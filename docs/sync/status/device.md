@@ -288,6 +288,7 @@ job is its compile check (no Windows target in the container).
 | TT-SAL/taskdeck#43 | W1a: adapters, store, harness (the work of #41, after #42) | 93ce6ef |
 | TT-SAL/taskdeck#44 | spec: W1a's 31 findings (device, engine, seal; SEAL-FRAME-005 flagged, L7) | 6b870c6 |
 | TT-SAL/taskdeck#45 | W1b: the first sync (runtime, transport, create, pairing, devicectl, the two e2e tests); CI green on the three systems, `first_sync` passing in CI's Linux job (Node 24) | 86ce75d |
+| TT-SAL/taskdeck#56 | W5: the wire check (snapshot duty, purge, move, reset trust end to end; the relay address follows a move); the compaction test kept as a working paper | cc2aaeb |
 | TT-SAL/taskdeck#53 | W4: create board from this folder, `reset_trust`, the DPAPI and Keychain key stores; their tests passing on CI's Windows (`dpapi_round_trips_and_another_entropy_cannot_unwrap_dev_key_003`) and macOS (`the_keychain_store_round_trips_in_a_temporary_keychain_dev_key_004`) runners | df9fc70 |
 | TT-SAL/taskdeck#52 | seal: the genesis snapshot of an imported board (f1-5), `RegisterFailed` with the engine's code (f3-10), with the two lines of `pairing.rs` the API change needs (f6-10) | 7945ee6 |
 | TT-SAL/taskdeck#51 | W3: operations, the transport's admin requests, user actions, platform events, identity flows; `revoke_with_three_devices` | 2912baf |
@@ -374,16 +375,20 @@ None of these blocks what is merged; each is listed with the fit entry that has 
 
 ## What the lead would do next (not started)
 
-1. Seal's small pull requests first, since `desktop` will meet them: the genesis snapshot (f1-5)
-   and `RegisterFailed { code }` (f3-10); the accessors (f1-1, f1-3, f1-4, f1-10) with them, so the
-   adapter's second §13.2 parser and the probe `classify` go.
-2. The crash suite on the sealed store (plan §6.7 task 3), while the store is fresh in memory.
-3. The transport's remaining part (task 4: backoff, budgets, the socket for the Worker) and the
-   end-to-end suite against `wrangler dev` (task 10, the gate's `worker-e2e` row).
-4. The platform key stores (task 5: DPAPI, the Keychain), then the fetchers (task 6), since the
-   desktop's calendar and weather need them, then blobs and operations (tasks 7, 8).
-5. V2's fifteen scenarios and the hostile proxy (task 10) last, with the stage's verify and
-   security passes the plan's §7 asks for.
+In this order, under the owner's model of 2026-11-28 (prototype grade, formats and keys exact):
+
+1. **Fetchers** (plan §6.7 task 6): ICS with its address guard and weather, feeding the overlay and
+   `weather()` in both modes; `desktop` drops today's fetch threads once they land.
+2. **The shared picture and blobs** (task 7), and the **socket and backoff** of the transport (task
+   4) with the end-to-end suite against `wrangler dev` (the Worker has push; the standby does not).
+3. **The harness clock**, so `docs/sync/status/device/w5-compaction-duty.rs.txt` can go back into
+   `tests/e2e/wire.rs`: a relay clock the test alone drives.
+4. **The open protocol and engine questions**, each a small pull request of its own: f7-5 (reset
+   trust on the same relay), f7-3 (a follow's candidate dropped), f7-4 (an own frame's seq raising
+   the known head), seal's accessors (f1-1, f1-3, f1-4, f1-10).
+5. **Backups and the recovery tool's online steps** (task 11) once `recovery` is merged.
+6. Then the final hardening stage of the owner's model: the crash suite (task 3), V2's scenarios and
+   the hostile proxy (task 10), budgets, the spec consolidation (every "spec text due" above).
 
 ## Gate
 
