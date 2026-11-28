@@ -66,3 +66,67 @@ Entry shape:
 - Done here: `deck::board_error`: `core/gone` 410, other `core/*` 409, `device/write_failed` 500,
   `device/legacy_unreadable` 503, with fixed texts
 - Proposed fix: none
+
+## b2a-1. devicectl's `ack_banner` and `dismiss_alarm` cannot take an argument named `id`
+- Kind: spec-wrong
+- Where: `device.md` §19.2, the row `ack_banner`, `dismiss_alarm` (argument `id`); DEV-CTL-004
+- Says / does: the argument `id` is also the request's own member, which the strict parser refuses
+  to read twice, so the row as written cannot be sent
+- Done here: nothing (B2a's devicectl took `banner_id` and `alarm_id`; its commit was dropped, D6)
+- Proposed fix: for `device`: name the arguments `banner_id` and `alarm_id` (a protocol, so the spec)
+
+## b2a-2. `revoke`'s refusals at the start are more than §17.8 lists
+- Kind: spec-unclear
+- Where: `device.md` §17.8 (`engine/revoke_target`, `engine/op_busy`); `engine.md` §28
+- Says / does: the engine can also refuse an operation at its start with `engine/not_eligible`,
+  `engine/halted` or `engine/clock_unconfirmed`; the screens show any refusal by its code
+- Proposed fix: for `device`: list them in the row
+
+## b2a-3. The revoking device gets no banner of its own revocation
+- Kind: decision
+- Where: `engine.md` §14.2, ENG-BANNER-001 (a banner on every device except the entry's author)
+- Says / does: the desktop that revokes shows the result from `status().engine.devices[i].status`,
+  not from a banner; the revoked device ends with the stop `Revoked` (B2a's test: the relay's
+  `403 relay/revoked` reached it before the revoking entry)
+- Proposed fix: none
+
+## b2-1. No key store yet on any release build; `begin_create` does not answer `device/no_keystore`
+- Kind: device-gap
+- Where: `device.md` §12.2, §17.10 (`begin_create` lists `no_keystore`); `DpapiKeyStore`, `KeychainKeyStore` (`unimplemented!()`); `store/folder.rs` `create_identity`
+- Says / does: with `NoKeyStore` (kind 0, every call `Unavailable`) `begin_create` succeeds (it draws the keys and asks the relay for a door) and only `finish` fails, with `device/keystore_unavailable`; no call answers `device/no_keystore`. The Windows and macOS stores still panic in every method, and a release build aborts on a panic
+- Done here: release builds use `NoKeyStore` on all three systems until the platform stores exist (`deck::key_store`); `deck::keys_kept()` is false there and the SYNC section shows "This build cannot keep keys on this system" instead of Create and Join. Only `test-trust` builds (the `FileKeyStore`) can create or join
+- Proposed fix: device: `begin_create` and `join` refuse a store of kind 0 with `device/no_keystore` before any request (§12.2); the platform stores (its task 5)
+
+## b2-2. The standby launcher of the device harness cannot be reused from the root package
+- Kind: misfit
+- Where: `tests/e2e/harness/standby.rs` (`CARGO_MANIFEST_DIR/../../relay/standby.js`)
+- Says / does: the path is relative to `crates/taskdeck-device`; from the root package it points outside the repository
+- Done here: `tests/desktop/standby.rs`, the same launcher with the root's path; Node is found by the harness's `node.rs` through `#[path]`. The synced flows use a manual `TestClock` per device, as the e2e suite does, so the 2 s pairing polls and 30 s `hello` polls run at once
+- Proposed fix: none (the harness could take the path from its caller)
+
+## b2-3. A join does not report the folder it set the plain files aside in
+- Kind: device-gap
+- Where: `device.md` §18.4, DEV-PAIR-004; `create.rs` (join persist) drops `local::set_aside`'s folder name; `OpenWarning::SetAside` only at `open` (f4-14)
+- Done here: after a join ends `Done`, the SYNC section names the newest `local-*` folder of the data folder (`deck_sync::set_aside_folder`)
+- Proposed fix: device: carry the name in `PairState::Done` or in `status()`
+
+## b2-4. Linux has no capture exclusion and no device authentication
+- Kind: decision
+- Where: DEV-PAIR-001, DEV-FACADE-003
+- Says / does: no X11 or Wayland call keeps a window out of screenshots, and there is no system prompt like Windows Hello or Touch ID
+- Done here: Linux release builds keep no keys, so no code or seed is ever shown and no membership change happens there (`NoVerifier`); Linux `test-trust` builds approve with the screen's own "Are you sure?" (`deck_sync::screen_confirms`) and show the sheets without exclusion
+- Proposed fix: none
+
+## b2-5. Secrets in egui's text fields
+- Kind: misfit
+- Where: README "Secrets"; egui `TextEdit`
+- Says / does: the fields edit a `Zeroizing<String>` in place, but egui keeps its own undo copies of a field's text in its memory, which are not zeroized; egui's labels lay the code and the seed out in galleys it caches for a frame
+- Done here: the create secret is a password field; every secret field is cleared (`mem::replace` with an empty `Zeroizing`) when its call is made
+- Proposed fix: none for the prototype; a field without undo (a custom `TextBuffer`) when hardening
+
+## b2-6. The board fingerprint moves with every entry
+- Kind: spec-unclear
+- Where: `status().engine.fingerprint` (`engine.md` §30.1)
+- Says / does: it is the fingerprint of the confirmed state (it changed between two reads of the same board after one more entry), not of the board's identity; the brief's "the board's fingerprint" reads as the latter
+- Done here: the SYNC section shows it as "Fingerprint" beside the relay address (which names the board); the create test checks the relay address and the active identity's board id across a restart
+- Proposed fix: none, or a board-identity fingerprint in `status()`

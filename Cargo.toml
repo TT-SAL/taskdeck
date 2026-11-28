@@ -142,6 +142,9 @@ test-trust = ["taskdeck-device/test-trust"]
 # versions; the rest of this table keeps its own requirements.
 taskdeck-device = { workspace = true }
 taskdeck-core = { workspace = true }
+# The engine's status types the SYNC section shows (`Status`, `DeviceRow`,
+# `Banner`), as the facade hands them over.
+taskdeck-sync = { workspace = true }
 # Secrets typed into the window (a pairing code, a create secret) are held in
 # `Zeroizing` from the text field on (SYNC_PLAN.md §3.4).
 zeroize = { workspace = true }
@@ -186,6 +189,16 @@ tiny_http = "0.12"
 # features off: the matrix is drawn as glyphs or by egui's painter, never turned
 # into an image.
 qrcode = { version = "0.14", default-features = false }
+
+# Device authentication before membership changes (DEV-FACADE-003) and
+# capture exclusion while a pairing code or a recovery seed shows
+# (DEV-PAIR-001), `src/platform_auth.rs`: crates already in Cargo.lock.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.4"
+block2 = "0.6.2"
 
 [build-dependencies]
 embed-resource = "3.0"

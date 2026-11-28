@@ -3,10 +3,15 @@
 //! the code paths the window runs. Built only with the feature `test-trust`
 //! (the test key store beside the data folder, `device.md` §12.6).
 //!
-//! This file starts with the `edit` flow in local-only mode (plan §6.9 task
-//! 1); `create`, `pair` and `revoke` against the standby relay join it.
+//! The `edit` flow in local-only mode (plan §6.9 task 1), then `create`,
+//! `pair`, `edit` and `revoke` against the standby relay (task 2), through
+//! `task_deck::deck_sync`, the SYNC section's windowless flows.
+
+mod standby;
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDate, TimeZone};
 use task_deck::archive::Outcome;
@@ -223,4 +228,313 @@ fn scheme_other_than(schemes: &serde_json::Value, not: u32) -> (u32, [[u8; 4]; 6
         }
     }
     panic!("the fixture has a second scheme");
+}
+
+/* ───────────────────────── the synced flows (task 2) ───────────────────────── */
+
+use standby::Standby;
+use task_deck::deck_sync::{self, Approve, Done, PairState, SyncFlows};
+use taskdeck_device::{Device, DeviceStatus, Mode};
+use zeroize::Zeroizing;
+
+/// How long one condition may take, in real time.
+const SETTLE: Duration = Duration::from_secs(90);
+
+/// The manual clock of a test device (`TestClock`): moved only by the test,
+/// so the engine's 2 s pairing polls and 30 s `hello` polls run at once.
+struct Clock(Mutex<(i64, u64)>);
+
+impl Clock {
+    fn advance(&self, ms: u64) {
+        if let Ok(mut g) = self.0.lock() {
+            g.0 += ms as i64;
+            g.1 += ms;
+        }
+    }
+    fn wall(&self) -> i64 {
+        self.0.lock().map_or(0, |g| g.0)
+    }
+}
+
+impl taskdeck_device::TestClock for Clock {
+    fn wall_ms(&self) -> i64 {
+        self.0.lock().map_or(0, |g| g.0)
+    }
+    fn mono_ms(&self) -> u64 {
+        self.0.lock().map_or(0, |g| g.1)
+    }
+}
+
+fn real_now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970").as_millis() as i64
+}
+
+/// One desktop: its data folder opened through `Deck`, the SYNC section's
+/// flows with the approving verifier, and its manual clock.
+struct Node {
+    deck: Deck,
+    flows: SyncFlows,
+    clock: Arc<Clock>,
+    data: PathBuf,
+    name: &'static str,
+}
+
+impl Node {
+    /// Opens `<root>/<name>/taskdeck_data` (created empty when missing) with
+    /// the clock at `start_ms`.
+    fn open(root: &Path, name: &'static str, start_ms: i64) -> Node {
+        let data = root.join(name).join("taskdeck_data");
+        std::fs::create_dir_all(&data).expect("the data folder");
+        let clock = Arc::new(Clock(Mutex::new((start_ms, 1))));
+        let mut options = deck::options(&data);
+        options.clock = Some(clock.clone());
+        options.default_device_name = name.to_string();
+        let (deck, messages) = Deck::open(options);
+        assert!(deck.device().is_some(), "{name} opens: {messages:?}");
+        let flows = SyncFlows::new(Arc::new(Approve), Arc::new(|| {}));
+        Node { deck, flows, clock, data, name }
+    }
+
+    fn device(&self) -> &Device {
+        self.deck.device().expect("the device")
+    }
+
+    fn status(&self) -> DeviceStatus {
+        self.device().status()
+    }
+
+    /// Stops the runtime and opens the folder again, the clock never going back.
+    fn restart(&mut self) {
+        let wall = self.clock.wall().max(real_now_ms());
+        self.deck.shutdown().expect("a clean shutdown");
+        let root = self.data.parent().and_then(Path::parent).expect("the root").to_path_buf();
+        *self = Node::open(&root, self.name, wall);
+    }
+
+    fn has_item(&mut self, name: &str) -> bool {
+        self.deck.refresh();
+        self.deck.items.iter().any(|a| a.name == name)
+    }
+
+    fn add(&mut self, name: &str) {
+        apply(
+            &mut self.deck,
+            Command::Add { name: name.into(), deadline: None, importance: Some(1), is_event: false, time_importance: None },
+        );
+    }
+}
+
+/// Live, nothing queued, the board at the relay's head, no halt and no stop.
+fn synced(s: &DeviceStatus) -> bool {
+    s.mode == Mode::Synced
+        && s.engine.as_ref().is_some_and(|e| {
+            e.session == taskdeck_sync::SessionState::Live
+                && e.queued == 0
+                && e.halt.is_none()
+                && e.stops.is_empty()
+                && e.board_seq == e.head.seq
+        })
+}
+
+fn head(s: &DeviceStatus) -> u64 {
+    s.engine.as_ref().map_or(0, |e| e.head.seq)
+}
+
+fn converged(a: &DeviceStatus, b: &DeviceStatus) -> bool {
+    synced(a) && synced(b) && head(a) == head(b)
+}
+
+/// Advances every clock by `step_ms` and waits a little on the change
+/// counters, until `done` holds.
+fn settle(nodes: &mut [&mut Node], step_ms: u64, what: &str, mut done: impl FnMut(&mut [&mut Node]) -> bool) {
+    let end = Instant::now() + SETTLE;
+    loop {
+        if done(nodes) {
+            return;
+        }
+        if Instant::now() >= end {
+            let statuses: Vec<String> = nodes.iter().map(|n| format!("{}: {:?} {:?}", n.name, n.status().mode, n.status().engine)).collect();
+            panic!("{what}: not reached in {SETTLE:?}\n{}", statuses.join("\n"));
+        }
+        for n in nodes.iter_mut() {
+            n.clock.advance(step_ms);
+            let since = n.device().changes().any;
+            n.device().wait_for_change(since, 50);
+        }
+    }
+}
+
+/// A device row of `s` by name.
+fn row<'a>(s: &'a DeviceStatus, name: &str) -> Option<&'a taskdeck_sync::DeviceRow> {
+    s.engine.as_ref()?.devices.iter().find(|d| d.name == name)
+}
+
+/// The `create` flow of the SYNC section: "Create a board" with the relay
+/// host, its create secret and this device's name; the sheet read through
+/// the flow and typed back; `finish`; synced (device.md §18.1).
+fn create(root: &Path, standby: &Standby) -> Node {
+    let mut a = Node::open(root, "desk", real_now_ms());
+    assert_eq!(a.device().mode(), Mode::LocalOnly);
+    a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk");
+    let mut flow = match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::CreateBegun(Ok(flow))) => flow,
+        other => panic!("begin_create: {other:?}"),
+    };
+    let sheet = flow.sheet();
+    assert!(sheet.relay_address.starts_with("127.0.0.1:"), "the sheet names the relay: {}", sheet.relay_address);
+    deck_sync::confirm_sheet(&mut flow, Zeroizing::new(sheet.seed_groups.to_string())).expect("the sheet retyped");
+    a.flows.finish_create(flow);
+    let address = match a.flows.wait(Duration::from_secs(120)) {
+        Some(Done::Created(Ok(created))) => created.address,
+        other => panic!("finish: {other:?}"),
+    };
+    assert_eq!(address, sheet.relay_address);
+    drop(sheet);
+    settle(&mut [&mut a], 30_000, "the genesis", |n| synced(&n[0].status()));
+    a
+}
+
+/// The `pair` flow: "Pair a device" on A (device authentication, then
+/// `pair_start`), "Join a board" on B with the address and code, the six
+/// digits A shows typed on B, A confirms (device.md §18.3).
+fn pair(a: &mut Node, b: &mut Node, name: &str) {
+    a.flows.pair_start(a.device());
+    let sheet = match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::PairShown(Ok(sheet))) => sheet,
+        other => panic!("pair_start: {other:?}"),
+    };
+    assert_eq!(a.status().pairing, PairState::ShowingCode);
+    deck_sync::join(b.device(), &sheet.address_display, Zeroizing::new(sheet.code_display.to_string()), name).expect("join");
+    drop(sheet);
+    let mut digits = String::new();
+    settle(&mut [&mut *a, &mut *b], 2_000, "the six digits", |n| {
+        if let (PairState::ShowSas { digits: d }, PairState::AskSas) = (n[0].status().pairing, n[1].status().pairing) {
+            digits = d;
+            true
+        } else {
+            false
+        }
+    });
+    assert_eq!(digits.len(), 6);
+    deck_sync::join_sas(b.device(), Zeroizing::new(digits)).expect("the digits");
+    assert_eq!(b.status().pairing, PairState::Accepted);
+    assert!(deck_sync::pairing_line(&b.status().pairing).contains("confirm on the other device"));
+    deck_sync::pair_confirm(a.device()).expect("pair_confirm");
+    settle(&mut [&mut *a, &mut *b], 2_000, "the join", |n| {
+        n[0].status().pairing == PairState::Done && n[1].status().pairing == PairState::Done
+    });
+    assert_eq!(b.device().mode(), Mode::Synced);
+    settle(&mut [&mut *a, &mut *b], 30_000, "both converge", |n| converged(&n[0].status(), &n[1].status()));
+}
+
+/// create: A creates a board on the standby from an empty folder; shut
+/// down and reopened, it is still synced on that board.
+#[test]
+fn create_a_board_on_the_standby() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = create(root.path(), &standby);
+    let address = a.status().relay_address.expect("the relay address");
+    let board = a.device().identities().iter().find(|i| i.active).map(|i| i.board_id).expect("an active identity");
+    let before = a.status().engine.expect("an engine status");
+    assert!(!before.fingerprint.is_empty(), "the board's fingerprint shows");
+    let me = before.devices.iter().find(|d| d.is_self).expect("this device in the list");
+    assert_eq!(me.name, "desk");
+    a.restart();
+    assert_eq!(a.device().mode(), Mode::Synced);
+    settle(&mut [&mut a], 30_000, "after the restart", |n| synced(&n[0].status()));
+    let after = a.status().engine.expect("an engine status");
+    assert_eq!(a.status().relay_address.as_deref(), Some(address.as_str()), "the same relay address");
+    let again = a.device().identities().iter().find(|i| i.active).map(|i| i.board_id);
+    assert_eq!(again, Some(board), "the same board");
+    assert!(after.head.seq >= before.head.seq);
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// pair: B joins A's board with the code and the digits; both end `Done`;
+/// B's mirror holds A's items; each device's list shows both.
+#[test]
+fn pair_a_second_desktop() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = create(root.path(), &standby);
+    a.add("Made before the pairing");
+    settle(&mut [&mut a], 30_000, "A's item confirmed", |n| synced(&n[0].status()));
+    let mut b = Node::open(root.path(), "laptop", real_now_ms());
+    pair(&mut a, &mut b, "laptop");
+    assert!(b.has_item("Made before the pairing"), "B's mirror holds A's items");
+    for n in [&a, &b] {
+        let s = n.status();
+        assert!(row(&s, "desk").is_some() && row(&s, "laptop").is_some(), "{} lists both devices", n.name);
+        assert_eq!(s.engine.as_ref().map(|e| e.devices.iter().filter(|d| d.is_self).count()), Some(1));
+    }
+    a.deck.shutdown().expect("A shuts down");
+    b.deck.shutdown().expect("B shuts down");
+}
+
+/// edit: an edit through the mirror's `apply` on each device reaches the
+/// other, and A's notes draft, flushed, reaches B.
+#[test]
+fn edit_on_two_synced_desktops() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = create(root.path(), &standby);
+    let mut b = Node::open(root.path(), "laptop", real_now_ms());
+    pair(&mut a, &mut b, "laptop");
+
+    a.add("From the desk");
+    settle(&mut [&mut a, &mut b], 30_000, "A's edit on B", |n| n[1].has_item("From the desk"));
+    b.add("From the laptop");
+    settle(&mut [&mut a, &mut b], 30_000, "B's edit on A", |n| n[0].has_item("From the laptop"));
+
+    a.deck.set_notes_draft("Notes from the desk.".into()).expect("a draft");
+    a.deck.flush_notes_draft().expect("the draft flushed");
+    settle(&mut [&mut a, &mut b], 30_000, "A's notes on B", |n| {
+        n[1].deck.refresh();
+        n[1].deck.notes == "Notes from the desk."
+    });
+    assert_eq!(b.deck.notes_text(), "Notes from the desk.");
+    a.deck.shutdown().expect("A shuts down");
+    b.deck.shutdown().expect("B shuts down");
+}
+
+/// revoke: A revokes B through the screen's path (device authentication by
+/// the approving verifier, `revoke`, `wait_op` off the UI thread):
+/// `wait_op` is `Ok`, A's list shows B revoked, B reports itself revoked,
+/// and an edit on A after it still reaches the relay.
+#[test]
+fn revoke_the_second_desktop() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = create(root.path(), &standby);
+    let mut b = Node::open(root.path(), "laptop", real_now_ms());
+    pair(&mut a, &mut b, "laptop");
+
+    let laptop = row(&a.status(), "laptop").expect("B in A's list").dev;
+    a.flows.revoke(a.device(), laptop, false);
+    let mut result = None;
+    settle(&mut [&mut a, &mut b], 30_000, "the revocation", |n| {
+        for done in n[0].flows.take() {
+            match done {
+                Done::Revoked { dev, replace: false, result: r } if dev == laptop => result = Some(r),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let b_revoked = n[1].status().engine.is_some_and(|e| deck_sync::stopped_for_good(&e));
+        result.is_some() && b_revoked
+    });
+    assert_eq!(result.expect("wait_op answered").map_err(|e| e.code), Ok(()));
+    let s = a.status();
+    assert_eq!(row(&s, "laptop").map(|r| r.status), Some(taskdeck_sync::DeviceStatus::Revoked), "A shows B revoked");
+    let b_stops = b.status().engine.expect("B's status").stops;
+    assert!(b_stops.iter().any(|s| matches!(s.kind, taskdeck_sync::StopKind::Revoked { .. })), "B reports itself revoked: {b_stops:?}");
+
+    let before = head(&a.status());
+    a.add("After the revocation");
+    settle(&mut [&mut a], 30_000, "A's edit at the relay", |n| {
+        let s = n[0].status();
+        synced(&s) && head(&s) > before
+    });
+    a.deck.shutdown().expect("A shuts down");
+    b.deck.shutdown().expect("B shuts down");
 }

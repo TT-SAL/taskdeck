@@ -19,6 +19,15 @@ pub mod phone;
 pub mod board;
 // The board on the device runtime, and the display mirror the window reads.
 pub mod deck;
+// Settings → SYNC without a window: the flows the screens and the headless
+// tests call (create, join, pair, revoke, the notices and banners).
+pub mod deck_sync;
+// Device authentication and capture exclusion, on the systems that have them.
+#[cfg(any(windows, target_os = "macos"))]
+pub mod platform_auth;
+/// The window handle types capture exclusion reads, as winit re-exports them.
+#[cfg(all(feature = "desk", any(windows, target_os = "macos")))]
+pub(crate) use winit::raw_window_handle as rwh;
 pub mod ics;
 pub mod subscriptions;
 pub mod sync;

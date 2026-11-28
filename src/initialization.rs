@@ -850,6 +850,11 @@ impl<'a> App<'a> {
         let full_output = egui_ctx.run_ui(raw_input, |ui| {
             task_app.ui(ui);
         });
+        // Capture exclusion follows Settings → SYNC's sheets (DEV-PAIR-001): a
+        // flag compared once a frame, applied before this frame is presented.
+        if let Some(window) = self.window.as_ref() {
+            self.task_app.apply_capture_exclusion(window);
+        }
 
         // egui reports the points-per-pixel it actually laid the frame out with
         // (window scale factor × egui's zoom factor). Feeding that same value to

@@ -30,7 +30,7 @@ use chrono::{DateTime, Local, Utc};
 use taskdeck_core::board as core_board;
 use taskdeck_core::intent::{Intent, WireTime};
 use taskdeck_core::time::Instant;
-use taskdeck_device::{Device, DeviceError, KeyStore, OpenOptions, OpenWarning, Published};
+use taskdeck_device::{Changes, Device, DeviceError, IdentityInfo, KeyStore, Mode, OpenOptions, OpenWarning, Published};
 
 use crate::archive::{Archived, Outcome};
 use crate::board::{Board, BoardError, Command, Kind, Reply};
@@ -54,19 +54,21 @@ pub fn key_store(data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(taskdeck_device::FileKeyStore::new(data_dir.with_file_name(format!("{name}.testkeys"))))
 }
 
-#[cfg(all(not(feature = "test-trust"), windows))]
-pub fn key_store(_data_dir: &Path) -> Arc<dyn KeyStore> {
-    Arc::new(taskdeck_device::DpapiKeyStore)
-}
-
-#[cfg(all(not(feature = "test-trust"), target_os = "macos"))]
-pub fn key_store(_data_dir: &Path) -> Arc<dyn KeyStore> {
-    Arc::new(taskdeck_device::KeychainKeyStore)
-}
-
-#[cfg(all(not(feature = "test-trust"), not(windows), not(target_os = "macos")))]
+/// Release builds: `NoKeyStore` on every system for now. Linux has none by
+/// design (`device.md` §12.2); `DpapiKeyStore` and `KeychainKeyStore` are
+/// still `unimplemented!()` in the device crate (its task 5), and a release
+/// build aborts on a panic, so they are not handed to the facade until they
+/// exist (notes.md b2-1).
+#[cfg(not(feature = "test-trust"))]
 pub fn key_store(_data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(NoKeyStore)
+}
+
+/// Whether this build can keep a device's keys, so create and join can be
+/// offered (with `NoKeyStore` the facade accepts `begin_create` and fails
+/// only at `finish`, `device/keystore_unavailable`: notes.md b2-1).
+pub fn keys_kept() -> bool {
+    cfg!(feature = "test-trust")
 }
 
 /// Linux release builds have no key store (`device.md` §12.2): every call
@@ -206,6 +208,13 @@ pub struct Deck {
     refused: Option<String>,
     /// What the refreshes since the last `take_changes` changed.
     pending: Refreshed,
+    /// The change counters and mode last looked at (the SYNC section's).
+    seen_changes: Changes,
+    seen_mode: Option<Mode>,
+    /// The identity `open` reported (`OpenReport.identity`).
+    identity: Option<IdentityInfo>,
+    /// The `open` warnings, kept for the SYNC section (a set-aside folder).
+    warnings: Vec<OpenWarning>,
     data_dir: PathBuf,
 }
 
@@ -218,6 +227,9 @@ pub struct Refreshed {
     pub archive: bool,
     /// Its list of subscribed calendars changed.
     pub subscriptions: bool,
+    /// The sync status, pairing, notices, banners, operations or the mode
+    /// moved: the SYNC section redraws.
+    pub sync: bool,
 }
 
 impl std::ops::BitOrAssign for Refreshed {
@@ -225,6 +237,7 @@ impl std::ops::BitOrAssign for Refreshed {
         self.board |= other.board;
         self.archive |= other.archive;
         self.subscriptions |= other.subscriptions;
+        self.sync |= other.sync;
     }
 }
 
@@ -248,11 +261,13 @@ impl Deck {
         // never hands out a number a page already holds (as today's board did).
         mirror.seed_version(clock_version());
         mirror.replace(Vec::new(), Some(Vec::new()), String::new(), Vec::new(), overlay);
-        let mut deck = Deck { device: None, mirror, sids: HashMap::new(), seen_view: None, archive_print: None, refused: None, pending: Refreshed::default(), data_dir };
+        let mut deck = Deck { device: None, mirror, sids: HashMap::new(), seen_view: None, archive_print: None, refused: None, pending: Refreshed::default(), seen_changes: Changes::default(), seen_mode: None, identity: None, warnings: Vec::new(), data_dir };
         let mut messages = Vec::new();
         match Device::open(options) {
             Ok((device, report)) => {
                 messages.extend(report.warnings.iter().map(warning_message));
+                deck.warnings = report.warnings.clone();
+                deck.identity = report.identity;
                 if let Some(import) = &report.import
                     && import.unreadable_lines > 0
                 {
@@ -276,6 +291,17 @@ impl Deck {
     /// The facade, when the folder opened.
     pub fn device(&self) -> Option<&Device> {
         self.device.as_ref()
+    }
+
+    /// The identity `open` reported (`OpenReport.identity`): the old one
+    /// in `KeyLost` mode or after a stop for good.
+    pub fn identity(&self) -> Option<&IdentityInfo> {
+        self.identity.as_ref()
+    }
+
+    /// The warnings `open` reported.
+    pub fn open_warnings(&self) -> &[OpenWarning] {
+        &self.warnings
     }
 
     /// The data folder.
@@ -318,14 +344,22 @@ impl Deck {
     /// call). The overlay stays the UI's (D5).
     pub fn refresh(&mut self) -> Refreshed {
         let Some(device) = &self.device else { return Refreshed::default() };
+        let (changes, mode) = (device.changes(), device.mode());
+        let seen = self.seen_changes;
+        let sync = self.seen_mode != Some(mode)
+            || (changes.status, changes.pairing, changes.notices, changes.banners, changes.ops)
+                != (seen.status, seen.pairing, seen.notices, seen.banners, seen.ops);
+        self.seen_changes = changes;
+        self.seen_mode = Some(mode);
+        self.pending.sync |= sync;
         let view = device.view();
         if self.seen_view == Some(view.version()) {
-            return Refreshed::default();
+            return Refreshed { sync, ..Refreshed::default() };
         }
         self.seen_view = Some(view.version());
         let before = self.mirror.subscriptions().to_vec();
         let archive = self.rebuild(&view);
-        let refreshed = Refreshed { board: true, archive, subscriptions: before != self.mirror.subscriptions() };
+        let refreshed = Refreshed { board: true, archive, subscriptions: before != self.mirror.subscriptions(), sync };
         self.pending |= refreshed;
         refreshed
     }
@@ -493,6 +527,27 @@ impl Deck {
     pub fn flush_notes_draft(&mut self) -> Result<(), BoardError> {
         let device = self.device_or_refused()?;
         device.flush_notes_draft().map_err(|e| board_error(&e))?;
+        self.refresh();
+        Ok(())
+    }
+
+    /// The notes merge to resolve (`device.md` §17.6), while there is one.
+    pub fn notes_merge(&self) -> Option<taskdeck_device::NotesMerge> {
+        self.device.as_ref().and_then(Device::notes_merge)
+    }
+
+    /// The merge view's "Save": the merged text goes on the board.
+    pub fn resolve_notes(&mut self, text: String) -> Result<(), BoardError> {
+        let device = self.device_or_refused()?;
+        device.resolve_notes(text).map_err(|e| board_error(&e))?;
+        self.refresh();
+        Ok(())
+    }
+
+    /// The merge view's "Discard mine": the draft goes, the board's notes stay.
+    pub fn discard_notes_draft(&mut self) -> Result<(), BoardError> {
+        let device = self.device_or_refused()?;
+        device.discard_notes_draft().map_err(|e| board_error(&e))?;
         self.refresh();
         Ok(())
     }
