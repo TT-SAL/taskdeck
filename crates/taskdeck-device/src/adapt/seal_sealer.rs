@@ -345,6 +345,12 @@ impl SealSealer {
     }
 
     /// The board id.
+    /// The genesis anchor's recovery signing key and salt, on the creating
+    /// device until seq 1 is purged past (§18.1 `resume_create`).
+    pub(crate) fn anchor_public(&self) -> Option<([u8; 32], [u8; 16])> {
+        self.anchor.as_ref().map(|a| (a.rsign_pk, a.salt))
+    }
+
     pub fn board_id(&self) -> [u8; 16] {
         self.board.0
     }

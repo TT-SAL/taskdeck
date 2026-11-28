@@ -85,7 +85,7 @@ pub(crate) fn net_call(inner: &crate::Inner, req: Req) -> Result<Resp, Fail> {
 }
 
 /// A refusal answer as the facade's error (its code and HTTP status).
-fn relay_error(r: &Result<Resp, Fail>) -> DeviceError {
+pub(crate) fn relay_error(r: &Result<Resp, Fail>) -> DeviceError {
     match r {
         Err(Fail::Insecure) => err("device/insecure_url"),
         Err(Fail::Unreachable) => err("device/create_failed"),
@@ -350,52 +350,72 @@ impl Flow {
         };
         ask(&inner.tx, |reply| Call::CreatePersist { new: Box::new(persist), reply })??;
         // 8. `create`, retried when no answer came (the relay's Repeat).
-        let rp = &self.recovery;
         let pk = self.keys.public();
-        let mut body = Vec::with_capacity(100 + self.frame_1.len());
-        body.extend_from_slice(&rp.sign_pk);
-        body.extend_from_slice(&self.salt);
-        body.extend_from_slice(&pk.dev.0);
-        body.extend_from_slice(&pk.sign_pk);
-        body.extend_from_slice(&(self.frame_1.len() as u32).to_be_bytes());
-        body.extend_from_slice(&self.frame_1);
-        let mut answer = Err(Fail::Unreachable);
-        for attempt in 0..3 {
-            if attempt > 0 {
-                std::thread::sleep(Duration::from_millis(1_000));
-            }
-            let req = Req {
-                method: Method::Post,
-                host: self.host.clone(),
-                path: format!("/v1/b/{}/create", hex(&self.board)),
-                auth: Auth::Create(self.create_secret.clone()),
-                proof: None,
-                body: Some(body.clone()),
-                limit: wire::JSON_MAX,
-            };
-            answer = net_call(&inner, req);
-            if !matches!(answer, Err(Fail::Unreachable)) {
-                break;
-            }
-        }
-        let token = match &answer {
-            Ok(resp) if resp.status == 200 => wire::json_obj(&resp.body)
-                .and_then(|mut o| {
-                    let seq = o.u53("seq")?;
-                    let _chain: [u8; 32] = o.hex("chain")?;
-                    let token = Zeroizing::new(o.string("token")?);
-                    let door: [u8; 5] = o.hex("door")?;
-                    o.finish()?;
-                    (seq == 1 && door == self.door && wire::is_token(&token)).then_some(token)
-                })
-                .ok_or_else(|| err("device/create_failed"))?,
-            _ => return Err(relay_error(&answer)),
-        };
+        let body = create_body(&self.recovery.sign_pk, &self.salt, &pk.dev.0, &pk.sign_pk, &self.frame_1);
+        let token = post_create(&inner, &self.host, &self.board, &self.door, &self.create_secret, &body)?;
         // 9, 10.
-        let token = RelayToken { host: self.host.clone(), generation: 1, push: None, token };
         ask(&inner.tx, |reply| Call::CreateActivate { token, reply })??;
         Ok(CreatedBoard { address: wire::address_text(&self.host, &self.board, &self.door) })
     }
+}
+
+/// §18.1 step 8: `POST …/create` with the create secret, retried when no
+/// answer came (the relay's Repeat answers the same create with a new
+/// token); the token of its answer.
+pub(crate) fn post_create(
+    inner: &crate::Inner,
+    host: &str,
+    board: &[u8; 16],
+    door: &[u8; 5],
+    secret: &Zeroizing<String>,
+    body: &[u8],
+) -> Result<RelayToken, DeviceError> {
+    let mut answer = Err(Fail::Unreachable);
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(1_000));
+        }
+        let req = Req {
+            method: Method::Post,
+            host: host.to_string(),
+            path: format!("/v1/b/{}/create", hex(board)),
+            auth: Auth::Create(secret.clone()),
+            proof: None,
+            body: Some(body.to_vec()),
+            limit: wire::JSON_MAX,
+        };
+        answer = net_call(inner, req);
+        if !matches!(answer, Err(Fail::Unreachable)) {
+            break;
+        }
+    }
+    let token = match &answer {
+        Ok(resp) if resp.status == 200 => wire::json_obj(&resp.body)
+            .and_then(|mut o| {
+                let seq = o.u53("seq")?;
+                let _chain: [u8; 32] = o.hex("chain")?;
+                let token = Zeroizing::new(o.string("token")?);
+                let d: [u8; 5] = o.hex("door")?;
+                o.finish()?;
+                (seq == 1 && d == *door && wire::is_token(&token)).then_some(token)
+            })
+            .ok_or_else(|| err("device/create_failed"))?,
+        _ => return Err(relay_error(&answer)),
+    };
+    Ok(RelayToken { host: host.to_string(), generation: 1, push: None, token })
+}
+
+/// The body of `create` (relay.md §10.2): `rsign_pk ‖ salt ‖ dev ‖ sign_pk ‖
+/// u32 len ‖ frame_1`.
+pub(crate) fn create_body(rsign_pk: &[u8; 32], salt: &[u8; 16], dev: &[u8; 16], sign_pk: &[u8; 32], frame_1: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(100 + frame_1.len());
+    body.extend_from_slice(rsign_pk);
+    body.extend_from_slice(salt);
+    body.extend_from_slice(dev);
+    body.extend_from_slice(sign_pk);
+    body.extend_from_slice(&(frame_1.len() as u32).to_be_bytes());
+    body.extend_from_slice(frame_1);
+    body
 }
 
 /// §18.1 step 7, on the sync thread.

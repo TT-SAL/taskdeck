@@ -195,7 +195,7 @@ pub(crate) fn json_obj(body: &[u8]) -> Option<Obj> {
     Obj::new(strict_json::parse_bytes(body, 8)?)
 }
 
-fn head_of(v: Value) -> Option<Head> {
+pub(crate) fn head_of(v: Value) -> Option<Head> {
     let mut o = Obj::new(v)?;
     let h = Head { seq: o.u53("seq")?, chain: o.hex::<32>("chain")? };
     o.finish()?;
@@ -366,6 +366,25 @@ pub(crate) fn hex_field<const N: usize>(o: &mut Obj, k: &str) -> Option<[u8; N]>
     hex_exact::<N>(o.take(k)?.as_str()?)
 }
 
+/// `n × (u32 len ‖ frame)` (relay.md §12.7 `seed-tail`, §12.9 `extra`):
+/// `None` for no frame, more than 256, a frame above 262,144 bytes, or more
+/// than 1,048,576 bytes of frames in all.
+pub(crate) fn length_prefixed(frames: &[Vec<u8>]) -> Option<Vec<u8>> {
+    if frames.is_empty() || frames.len() > 256 {
+        return None;
+    }
+    let total: usize = frames.iter().map(Vec::len).sum();
+    if total > PART_MAX || frames.iter().any(|f| f.len() > FRAME_MAX) {
+        return None;
+    }
+    let mut o = Vec::with_capacity(total + 4 * frames.len());
+    for f in frames {
+        o.extend_from_slice(&u32::try_from(f.len()).ok()?.to_be_bytes());
+        o.extend_from_slice(f);
+    }
+    Some(o)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +444,16 @@ mod tests {
         let w = parse_hello(h).expect("parses");
         assert_eq!((w.head.seq, w.last_ctr, w.fenced, w.push), (1, Some(0), false, false));
         assert!(parse_hello(&h[..h.len() - 1]).is_none());
+    }
+
+    /// relay.md §12.7 `seed-tail`, §12.9 `extra`: `n × (u32 len ‖ frame)`,
+    /// 1 to 256 frames, at most 1,048,576 bytes of frames.
+    #[test]
+    fn length_prefixed_frames() {
+        assert_eq!(length_prefixed(&[vec![1, 2], vec![3]]), Some(vec![0, 0, 0, 2, 1, 2, 0, 0, 0, 1, 3]));
+        assert_eq!(length_prefixed(&[]), None);
+        assert_eq!(length_prefixed(&vec![vec![0u8; 1]; 257]), None);
+        assert_eq!(length_prefixed(&vec![vec![0u8; FRAME_MAX]; 4]).map(|b| b.len()), Some(4 * (FRAME_MAX + 4)));
+        assert_eq!(length_prefixed(&vec![vec![0u8; FRAME_MAX]; 5]), None);
     }
 }

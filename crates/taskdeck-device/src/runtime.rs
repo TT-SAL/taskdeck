@@ -106,6 +106,9 @@ pub(crate) struct Shared {
     pub(crate) changes: Mutex<Changes>,
     pub(crate) changed: Condvar,
     pub(crate) waker: Mutex<Option<Waker>>,
+    /// The `OpDone` results by ticket, for `wait_op` (§17.8). Written
+    /// before the turn's publish, which notifies `changed` under `changes`.
+    pub(crate) ops_done: Mutex<BTreeMap<u64, Result<(), &'static str>>>,
 }
 
 impl Shared {
@@ -120,6 +123,24 @@ impl Shared {
         match self.changes.lock() {
             Ok(g) => *g,
             Err(p) => *p.into_inner(),
+        }
+    }
+
+    pub(crate) fn op_result(&self, ticket: u64) -> Option<Result<(), &'static str>> {
+        match self.ops_done.lock() {
+            Ok(g) => g.get(&ticket).copied(),
+            Err(p) => p.into_inner().get(&ticket).copied(),
+        }
+    }
+
+    pub(crate) fn put_op_result(&self, ticket: u64, r: Result<(), &'static str>) {
+        match self.ops_done.lock() {
+            Ok(mut g) => {
+                g.insert(ticket, r);
+            }
+            Err(p) => {
+                p.into_inner().insert(ticket, r);
+            }
         }
     }
 
@@ -201,6 +222,14 @@ pub(crate) enum Call {
     /// §18.1 steps 9 and 10: the token, the activation, the reopen.
     CreateActivate { token: RelayToken, reply: Sender<Result<(), DeviceError>> },
     Pair(crate::pairing::PairCall),
+    /// An operation (§17.7, §17.8): its ticket, or the engine's refusal.
+    Op { op: taskdeck_sync::Operation, secret: Option<crate::ops::MoveSecret>, reply: Sender<Result<u64, DeviceError>> },
+    /// A user action (§17.7).
+    User { action: taskdeck_sync::UserAction, reply: Sender<Result<(), DeviceError>> },
+    /// A platform event (§17.9).
+    Platform { event: crate::ops::PlatformEvent, reply: Sender<Result<(), DeviceError>> },
+    /// The identity flows (§17.2, §18.1, §18.4).
+    Identity(crate::flows::IdentityCall),
 }
 
 /// A change of the per-device settings (§16).
@@ -253,6 +282,7 @@ pub(crate) struct Dirty {
     pub(crate) banners: bool,
     pub(crate) pairing: bool,
     pub(crate) overlay: bool,
+    pub(crate) ops: bool,
 }
 
 /// How the sync thread starts.
@@ -315,6 +345,18 @@ pub(crate) struct Runtime {
     /// The data folder's lock, held for the runtime's life (§5.2).
     pub(crate) lock: store::Lock,
     pub(crate) cloud: bool,
+    /// The running move whose create secret the transport holds (§17.8).
+    pub(crate) move_ticket: Option<u64>,
+    /// The latest `Notify(MoveCode)` and `Notify(MoveReport)` (§17.8 `move_status`).
+    pub(crate) move_code: Option<String>,
+    pub(crate) move_report: Option<(u64, bool)>,
+    /// The `MoveCodeResult` of the current `handle` call (ENG-MOVE-008).
+    pub(crate) move_code_result: Option<Result<(), &'static str>>,
+    /// §17.9: `true` on desktops at `open`, `false` on Android (DEV-NET-017).
+    pub(crate) foreground: bool,
+    /// A re-pair's unsent commands, until resubmitted (§18.4).
+    pub(crate) repair: Option<crate::ops::RePair>,
+    pub(crate) repair_ticket: Option<u64>,
 }
 
 /// How long `shutdown` waits for the engine's `ReadyToExit` (§17.2: the
@@ -381,6 +423,13 @@ impl Runtime {
             lock: s.lock,
             cloud: s.cloud,
             deferred: Vec::new(),
+            move_ticket: None,
+            move_code: None,
+            move_report: None,
+            move_code_result: None,
+            foreground: s.desktop,
+            repair: None,
+            repair_ticket: None,
         };
         let mut init = Init { import: None, warnings: Vec::new() };
         if let Some(o) = s.opened {
@@ -437,6 +486,12 @@ impl Runtime {
         self.draft = None;
         self.feed(Event::Start(loaded));
         self.restore_draft(draft);
+        // Tickets are unique across restarts: an operation or a pairing
+        // record the engine resumes keeps the ticket it was given
+        // (ENG-OPS-003), so new tickets start above it and above the clock.
+        let wall = u64::try_from(self.clock.wall_ms()).unwrap_or(0).min((1 << 53) - (1 << 32));
+        let resumed = self.synced.as_ref().map_or(0, |s| s.engine.status().ops.iter().map(|o| o.ticket).max().unwrap_or(0));
+        self.next_ticket = self.next_ticket.max(wall).max(resumed + 1);
         Ok(())
     }
 
@@ -484,6 +539,7 @@ impl Runtime {
         self.check_exit();
         self.pair_progress();
         self.check_draft();
+        self.check_resubmit();
         let published = self.publish();
         for reply in self.deferred.drain(..) {
             reply();
@@ -492,6 +548,11 @@ impl Runtime {
         if published && let Some(w) = self.shared.waker() {
             w();
         }
+    }
+
+    /// The engine's next tick now (§17.9 `notify_resume`).
+    pub(crate) fn tick_now(&mut self) {
+        self.tick_at = Some(self.clock.mono_ms());
     }
 
     fn tick_due(&self) -> bool {
@@ -602,6 +663,24 @@ impl Runtime {
             Notification::StatusChanged | Notification::AlarmRaised { .. } | Notification::ReplaceReady { .. } => {
                 self.dirty.status = true
             }
+            Notification::OpProgress { .. } => {
+                self.dirty.ops = true;
+                self.dirty.status = true;
+            }
+            Notification::OpDone { ticket, result } => self.op_done(ticket, result),
+            Notification::MoveCode { text } => {
+                self.move_code = Some(text);
+                self.dirty.status = true;
+            }
+            Notification::MoveReport { carried_through, old_relay_answered } => {
+                self.move_report = Some((carried_through, old_relay_answered));
+                self.dirty.status = true;
+            }
+            Notification::MoveCodeResult { result } => self.move_code_result = Some(result),
+            Notification::Unsent { commands, from_device_no, origin_state } => {
+                self.unsent(commands, from_device_no, origin_state);
+            }
+            Notification::ResubmitReport { ticket, .. } => self.resubmit_report(ticket),
             Notification::NoticesAdded { .. } => self.dirty.notices = true,
             Notification::BannersChanged => self.dirty.banners = true,
             Notification::PairRegistered { ticket, head, snapshot, added_seq } => {
@@ -670,6 +749,10 @@ impl Runtime {
                 self.deferred.push(later(reply, r));
             }
             Call::Pair(p) => self.pair_call(p),
+            Call::Op { op, secret, reply } => self.op_call(op, secret, reply),
+            Call::User { action, reply } => self.user_call(action, reply),
+            Call::Platform { event, reply } => self.platform_call(event, reply),
+            Call::Identity(c) => self.identity_call(c),
         }
     }
 
@@ -862,7 +945,7 @@ impl Runtime {
             self.dirty.status = true;
         }
         let d = std::mem::take(&mut self.dirty);
-        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay) {
+        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay || d.ops) {
             return false;
         }
         let sm = CoreMachine::new();
@@ -888,6 +971,8 @@ impl Runtime {
                 };
                 crate::draft::settings_into(&mut p, s.store.settings());
                 p.device_name = s.store.settings().device_name.clone();
+                p.purge_preview = s.engine.purge_preview();
+                p.restore_targets = s.engine.restore_targets();
             }
             (None, Some(l)) => {
                 p.board = if d.view || old.mode != Mode::LocalOnly { Arc::new(l.board.clone()) } else { old.board.clone() };
@@ -909,6 +994,8 @@ impl Runtime {
         p.pairing = self.pair.state();
         p.relay_address = self.relay_address.clone();
         p.identities = self.identities.clone();
+        p.move_code.clone_from(&self.move_code);
+        p.move_report = self.move_report;
         (p.draft, p.merge) = crate::draft::published(self.draft.as_ref(), &p.board);
         match self.shared.published.lock() {
             Ok(mut g) => *g = Arc::new(p),
@@ -936,6 +1023,9 @@ impl Runtime {
         }
         if d.overlay {
             c.overlay += 1;
+        }
+        if d.ops {
+            c.ops += 1;
         }
         drop(c);
         self.shared.changed.notify_all();
@@ -973,6 +1063,13 @@ fn refuse(c: Call, e: DeviceError) {
             let _ = reply.send(Err(e));
         }
         Call::Pair(p) => p.refuse(e),
+        Call::Op { reply, .. } => {
+            let _ = reply.send(Err(e));
+        }
+        Call::User { reply, .. } | Call::Platform { reply, .. } => {
+            let _ = reply.send(Err(e));
+        }
+        Call::Identity(c) => c.refuse(e),
     }
 }
 

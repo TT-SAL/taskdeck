@@ -6,9 +6,8 @@
 //! the sync thread before it is used (DEV-LOGIN-001).
 //!
 //! Not built yet (stage plan, noted in `fit.md`): the socket thread, backoff
-//! with jitter (a `Connect` after a failed one waits a fixed second instead),
-//! the request budget, and admin operations other than `register` and
-//! `revoke`.
+//! with jitter (a `Connect` after a failed one waits a fixed second instead,
+//! skipped once after `notify_resume`), and the request budget.
 
 pub(crate) mod http;
 pub(crate) mod wire;
@@ -18,7 +17,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use taskdeck_core::command::LogCommand;
-use taskdeck_seal::{AdminOp, DevId, DeviceKeys, FrameHash, OsEntropy, Signer};
+use taskdeck_seal::{AdminOp, BlobId, Chain, CompactArgs, DevId, DeviceKeys, FrameHash, OsEntropy, SeedArgs, SeedEntry, Signer};
 use taskdeck_sync::{
     AdminOk, AdminRequest, BlobMeta, BlobOk, BlobRequest, Effect, Event, RelayRefusal, RelayTarget,
 };
@@ -49,6 +48,12 @@ pub(crate) enum Job {
     /// A request of a flow (create, pairing). `Auth::Stored` takes the token
     /// stored for the request's host, with one login on `token_stale`.
     Raw { req: Req, reply: Reply },
+    /// The create secret of a move's new relay (device.md §17.8
+    /// `move_board`), held for its `Door` and `Seed`; `None` wipes it.
+    MoveSecret(Option<(String, Zeroizing<String>)>),
+    /// `notify_resume` (device.md §17.9, §10.7): the next `Connect` skips
+    /// the retry delay once.
+    Resume,
 }
 
 /// What the transport hands the sync thread.
@@ -79,6 +84,7 @@ pub(crate) fn run(rx: Receiver<Job>, sink: Sink, wall: WallClock) {
         dead_gen: None,
         connect_failed: false,
         target: None,
+        move_secret: None,
     };
     while let Ok(job) = rx.recv() {
         match job {
@@ -100,6 +106,8 @@ pub(crate) fn run(rx: Receiver<Job>, sink: Sink, wall: WallClock) {
                 let r = w.raw(req);
                 reply(r);
             }
+            Job::MoveSecret(s) => w.move_secret = s,
+            Job::Resume => w.connect_failed = false,
         }
     }
 }
@@ -123,7 +131,10 @@ enum Outcome {
 const BAD_ANSWER: &str = "device/bad_answer";
 const INSECURE: &str = "device/insecure_url";
 const TOKEN_STALE: &str = "relay/token_stale";
-const NOT_BUILT: &str = "device/not_built";
+/// No create secret is held for the new relay of a move.
+const NO_SECRET: &str = "device/create_secret";
+/// The new relay of a move did not answer.
+const UNREACHABLE: &str = "device/relay_unreachable";
 
 fn refusal(status: u16, code: &str) -> RelayRefusal {
     RelayRefusal { status, code: code.to_string(), until: None, head: None, index: None }
@@ -142,6 +153,7 @@ struct Worker {
     dead_gen: Option<u64>,
     connect_failed: bool,
     target: Option<RelayTarget>,
+    move_secret: Option<(String, Zeroizing<String>)>,
 }
 
 impl Worker {
@@ -466,11 +478,76 @@ impl Worker {
     }
 
     /// An admin request (§10.5): `admin-nonce` with this device as signer,
-    /// then the envelope of relay.md §12.1 signed by this device.
+    /// then the envelope of relay.md §12.1 signed by this device (seal.md
+    /// §16.2). `Door` is the `door` route of relay.md §10.9 and `SeedTail`
+    /// the `seed-tail` route of §12.7, neither signed; `Door` and `Seed` go
+    /// to the new relay with the create secret the runtime handed over for
+    /// the move (`Job::MoveSecret`), `SeedTail` with the token the `seed`
+    /// answer gave there. Every other operation goes to the current relay
+    /// with this device's token.
     fn admin(&mut self, conn: u64, req: u64, op: AdminRequest) {
         let deliver = |w: &Worker, result: Result<AdminOk, RelayRefusal>| {
             w.send(conn, Event::AdminResult { req, result });
         };
+        let Some(base) = self.board_path() else { return };
+        // The two unsigned routes.
+        match &op {
+            AdminRequest::Door { host } => {
+                let Some(secret) = self.create_secret_for(host) else { return deliver(self, Err(refusal(0, NO_SECRET))) };
+                let r = Req {
+                    method: Method::Get,
+                    host: host.clone(),
+                    path: format!("{base}/door"),
+                    auth: Auth::Create(secret),
+                    proof: None,
+                    body: None,
+                    limit: wire::JSON_MAX,
+                };
+                return match self.exchange(&r) {
+                    Outcome::Answer(r) if r.status == 200 => {
+                        let door = wire::json_obj(&r.body).and_then(|mut o| {
+                            let d: [u8; 5] = o.hex("door")?;
+                            o.finish()?;
+                            Some(d)
+                        });
+                        match door {
+                            Some(d) => deliver(self, Ok(AdminOk { door: Some(d), ..admin_ok() })),
+                            None => deliver(self, Err(refusal(0, BAD_ANSWER))),
+                        }
+                    }
+                    Outcome::Answer(_) | Outcome::Bad => deliver(self, Err(refusal(0, BAD_ANSWER))),
+                    Outcome::Refused(r) | Outcome::Paused(r) => deliver(self, Err(r)),
+                    Outcome::Insecure => deliver(self, Err(refusal(0, INSECURE))),
+                    // The new relay is not the session's: its silence does not end the session.
+                    Outcome::Disconnect { .. } => deliver(self, Err(refusal(0, UNREACHABLE))),
+                };
+            }
+            AdminRequest::SeedTail { host, first, frames } => {
+                let Some(fb) = wire::length_prefixed(frames) else { return deliver(self, Err(refusal(0, BAD_ANSWER))) };
+                let mut body = Vec::with_capacity(10 + fb.len());
+                body.extend_from_slice(&first.to_be_bytes());
+                body.extend_from_slice(&(frames.len() as u16).to_be_bytes());
+                body.extend_from_slice(&fb);
+                let out = self.post_to(host, None, format!("{base}/seed/tail"), body);
+                return match out {
+                    Ok(Outcome::Answer(r)) if r.status == 200 => {
+                        let head = wire::json_obj(&r.body).and_then(|mut o| {
+                            let h = wire::head_of(o.take("head")?)?;
+                            matches!(o.string("state")?.as_str(), "seeding" | "open").then_some(())?;
+                            o.finish()?;
+                            Some(h)
+                        });
+                        match head {
+                            Some(h) => deliver(self, Ok(AdminOk { head: Some(h), ..admin_ok() })),
+                            None => deliver(self, Err(refusal(0, BAD_ANSWER))),
+                        }
+                    }
+                    Ok(o) | Err(o) => deliver(self, Err(other_relay(o))),
+                };
+            }
+            _ => {}
+        }
+        // The signed operations: what is signed and what rides beside it.
         let (aop, extra, register_dev) = match &op {
             AdminRequest::Register { frame, dev, sign_pk } => (
                 AdminOp::Register { dev: DevId(*dev), sign_pk: *sign_pk, frame_hash: taskdeck_seal::frame_hash(frame) },
@@ -482,14 +559,78 @@ impl Worker {
                 seq.to_be_bytes().to_vec(),
                 Some(*dev),
             ),
+            AdminRequest::RecoveryRegisterSeq { seq, dev_r, sign_pk, frame_hash } => (
+                AdminOp::RecoveryRegister { dev: DevId(*dev_r), sign_pk: *sign_pk, frame_hash: FrameHash(*frame_hash) },
+                seq.to_be_bytes().to_vec(),
+                None,
+            ),
             AdminRequest::Revoke { dev } => (AdminOp::Revoke(DevId(*dev)), Vec::new(), None),
-            _ => return deliver(self, Err(refusal(0, NOT_BUILT))),
+            AdminRequest::Fence { host, door, home_gen, frame } => (
+                AdminOp::Fence { host: host.clone(), door: *door, home_gen: *home_gen },
+                frame.clone().unwrap_or_default(),
+                None,
+            ),
+            AdminRequest::Seed { home_gen, first_seq, chain_before, last_seq, chain_last, blob_id, devices, .. } => (
+                AdminOp::Seed(SeedArgs {
+                    home_gen: *home_gen,
+                    first_seq: *first_seq,
+                    chain_before: Chain(*chain_before),
+                    last_seq: *last_seq,
+                    chain_last: Chain(*chain_last),
+                    blob_id: BlobId(*blob_id),
+                    entries: devices
+                        .iter()
+                        .map(|d| SeedEntry {
+                            dev: DevId(d.dev),
+                            sign_pk: d.sign_pk,
+                            role: d.role,
+                            status: d.status,
+                            last_ctr: d.last_ctr,
+                        })
+                        .collect(),
+                }),
+                Vec::new(),
+                None,
+            ),
+            AdminRequest::Compact { below_seq, snap_entry_seq, blob_id, keep } => (
+                AdminOp::Compact(CompactArgs {
+                    below_seq: *below_seq,
+                    snap_entry_seq: *snap_entry_seq,
+                    blob_id: BlobId(*blob_id),
+                    keep_seqs: keep.clone(),
+                }),
+                Vec::new(),
+                None,
+            ),
+            AdminRequest::RestoreTail { first_seq, chain_before, frames } => {
+                let Some(fb) = wire::length_prefixed(frames) else { return deliver(self, Err(refusal(0, BAD_ANSWER))) };
+                let mut extra = Vec::with_capacity(32 + fb.len());
+                extra.extend_from_slice(chain_before);
+                extra.extend_from_slice(&fb);
+                let hashes = frames.iter().map(|f| taskdeck_seal::frame_hash(f)).collect();
+                (AdminOp::RestoreTail { first_seq: *first_seq, frames: hashes }, extra, None)
+            }
+            AdminRequest::Purge { before_seq, epoch } => {
+                (AdminOp::Purge { before_seq: *before_seq, epoch: *epoch }, Vec::new(), None)
+            }
+            AdminRequest::Door { .. } | AdminRequest::SeedTail { .. } => return,
         };
-        let Some(base) = self.board_path() else { return };
+        // `seed` goes to the new relay with its create secret; the rest to the session's relay.
+        let (host, secret) = match &op {
+            AdminRequest::Seed { host, .. } => match self.create_secret_for(host) {
+                Some(s) => (host.clone(), Some(s)),
+                None => return deliver(self, Err(refusal(0, NO_SECRET))),
+            },
+            _ => match self.host() {
+                Some(h) => (h, None),
+                None => return,
+            },
+        };
+        let seeding = secret.is_some();
         let Some(cfg) = self.cfg.as_ref() else { return };
         let signer = cfg.dev;
         // The nonce.
-        let nonce = match self.post_with_token(Method::Post, format!("{base}/admin/nonce"), signer.to_vec(), wire::JSON_MAX) {
+        let nonce = match self.post_to(&host, secret.clone(), format!("{base}/admin/nonce"), signer.to_vec()) {
             Ok(Outcome::Answer(r)) if r.status == 200 => {
                 let parsed = wire::json_obj(&r.body).and_then(|mut o| {
                     let n: [u8; 32] = o.hex("nonce")?;
@@ -502,7 +643,10 @@ impl Worker {
                     None => return deliver(self, Err(refusal(0, BAD_ANSWER))),
                 }
             }
-            Ok(Outcome::Refused(r)) | Err(Outcome::Refused(r)) => return deliver(self, Err(r)),
+            Ok(Outcome::Refused(r) | Outcome::Paused(r)) | Err(Outcome::Refused(r) | Outcome::Paused(r)) => {
+                return deliver(self, Err(r))
+            }
+            Ok(o) | Err(o) if seeding => return deliver(self, Err(other_relay(o))),
             Ok(o) | Err(o) => return self.fail(conn, Some(req), o),
         };
         let Some(cfg) = self.cfg.as_ref() else { return };
@@ -511,11 +655,12 @@ impl Worker {
             Err(e) => return deliver(self, Err(refusal(0, e.code()))),
         };
         let body = wire::admin_envelope(&signer, &nonce, &sig, &aop.args(), &extra);
-        match self.post_with_token(Method::Post, format!("{base}/admin/{}", aop.name()), body, wire::JSON_MAX) {
+        let out = self.post_to(&host, secret, format!("{base}/admin/{}", aop.name()), body);
+        match out {
             Ok(Outcome::Answer(r)) if r.status == 200 => {
                 let ok = match &op {
-                    AdminRequest::Register { .. } | AdminRequest::RegisterSeq { .. } => {
-                        wire::json_obj(&r.body).and_then(|mut o| {
+                    AdminRequest::Register { .. } | AdminRequest::RegisterSeq { .. } => wire::json_obj(&r.body)
+                        .and_then(|mut o| {
                             let seq = o.u53("seq")?;
                             let chain: [u8; 32] = o.hex("chain")?;
                             let token = Zeroizing::new(o.string("token")?);
@@ -527,8 +672,49 @@ impl Worker {
                                 let _ = (self.sink)(Back::RegisterToken { dev, token });
                             }
                             AdminOk { seq: Some(seq), chain: Some(chain), token: true, ..admin_ok() }
-                        })
+                        }),
+                    AdminRequest::RecoveryRegisterSeq { .. } => parse_seq_chain(&r.body, false),
+                    AdminRequest::Fence { .. } => parse_seq_chain(&r.body, true),
+                    AdminRequest::Seed { host, .. } => {
+                        let parsed = wire::json_obj(&r.body).and_then(|mut o| {
+                            let door: [u8; 5] = o.hex("door")?;
+                            let token = Zeroizing::new(o.string("token")?);
+                            o.u53("next_seq")?;
+                            matches!(o.string("state")?.as_str(), "seeding" | "open").then_some(())?;
+                            o.finish()?;
+                            wire::is_token(&token).then_some((door, token))
+                        });
+                        match parsed {
+                            // The signer's token on the new relay, durable before it is used
+                            // (DEV-LOGIN-001): `seed-tail` and the session there take it.
+                            Some((door, token)) => {
+                                let t = RelayToken { host: host.clone(), generation: 1, push: None, token };
+                                match self.store_token(t) {
+                                    Ok(()) => Some(AdminOk { door: Some(door), token: true, ..admin_ok() }),
+                                    Err(_) => return deliver(self, Err(refusal(0, "device/write_failed"))),
+                                }
+                            }
+                            None => None,
+                        }
                     }
+                    AdminRequest::Compact { .. } => wire::json_obj(&r.body).and_then(|mut o| {
+                        let deleted = o.u53("deleted")?;
+                        let floor = o.u53("floor")?;
+                        let more = o.boolean("more")?;
+                        o.finish()?;
+                        Some(AdminOk { deleted: Some(deleted), floor: Some(floor), more: Some(more), ..admin_ok() })
+                    }),
+                    AdminRequest::RestoreTail { .. } => wire::json_obj(&r.body).and_then(|mut o| {
+                        let head = wire::head_of(o.take("head")?)?;
+                        o.finish()?;
+                        Some(AdminOk { head: Some(head), ..admin_ok() })
+                    }),
+                    AdminRequest::Purge { .. } => wire::json_obj(&r.body).and_then(|mut o| {
+                        let purge_floor = o.u53("purge_floor")?;
+                        let done = o.u53("done")?;
+                        o.finish()?;
+                        Some(AdminOk { purge_floor: Some(purge_floor), done: Some(done), ..admin_ok() })
+                    }),
                     _ => wire::json_obj(&r.body).and_then(Obj::finish).map(|()| admin_ok()),
                 };
                 match ok {
@@ -540,8 +726,35 @@ impl Worker {
             Ok(Outcome::Refused(r) | Outcome::Paused(r)) | Err(Outcome::Refused(r) | Outcome::Paused(r)) => {
                 deliver(self, Err(r))
             }
+            Ok(o) | Err(o) if seeding => deliver(self, Err(other_relay(o))),
             Ok(o) | Err(o) => self.fail(conn, Some(req), o),
         }
+    }
+
+    /// The create secret held for a move to `host` (device.md §17.8 `move_board`).
+    fn create_secret_for(&self, host: &str) -> Option<Zeroizing<String>> {
+        self.move_secret.as_ref().filter(|(h, _)| h == host).map(|(_, s)| s.clone())
+    }
+
+    /// A `POST` to `host`: with the create secret when one is given, else
+    /// with the token stored for `host` (one login on `token_stale`).
+    fn post_to(&mut self, host: &str, secret: Option<Zeroizing<String>>, path: String, body: Vec<u8>) -> Result<Outcome, Outcome> {
+        let limit = wire::JSON_MAX;
+        if let Some(s) = secret {
+            let r = Req { method: Method::Post, host: host.to_string(), path, auth: Auth::Create(s), proof: None, body: Some(body), limit };
+            return Ok(self.exchange(&r));
+        }
+        let h = host.to_string();
+        let build = move |a: Auth| Req {
+            method: Method::Post,
+            host: h.clone(),
+            path: path.clone(),
+            auth: a,
+            proof: None,
+            body: Some(body.clone()),
+            limit,
+        };
+        self.with_token(host, &build)
     }
 
     /// A blob request (§10.5).
@@ -670,6 +883,29 @@ impl Worker {
             Outcome::Disconnect { .. } | Outcome::Bad => Err(Fail::Unreachable),
         }
     }
+}
+
+/// An outcome other than an answer, for a request to a relay that is not
+/// the session's (a move's new relay): a refusal, never a disconnect.
+fn other_relay(o: Outcome) -> RelayRefusal {
+    match o {
+        Outcome::Refused(r) | Outcome::Paused(r) => r,
+        Outcome::Disconnect { .. } => refusal(0, UNREACHABLE),
+        Outcome::Insecure => refusal(0, INSECURE),
+        Outcome::Answer(_) | Outcome::Bad => refusal(0, BAD_ANSWER),
+    }
+}
+
+/// `{"seq", "chain"}` (relay.md §12.6, §12.12); `{}` too when `empty_ok`.
+fn parse_seq_chain(body: &[u8], empty_ok: bool) -> Option<AdminOk> {
+    let mut o = wire::json_obj(body)?;
+    if empty_ok && o.is_empty() {
+        return Some(admin_ok());
+    }
+    let seq = o.u53("seq")?;
+    let chain: [u8; 32] = o.hex("chain")?;
+    o.finish()?;
+    Some(AdminOk { seq: Some(seq), chain: Some(chain), ..admin_ok() })
 }
 
 fn admin_ok() -> AdminOk {

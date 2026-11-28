@@ -51,6 +51,8 @@ const META: &str = "meta.tdk";
 const MARKER: &str = "marker.tdk";
 const HISTORY: &str = "history.tdk";
 const DRAFT: &str = "draft.tdk";
+/// `unsent.tdk` (device.md §6.1, §18.4).
+pub const UNSENT_TDK: &str = "unsent.tdk";
 
 /// `base-<seq>.tdk`, the seq zero-padded to 20 digits (device.md §6.1).
 pub fn base_name(seq: u64) -> String {
@@ -325,6 +327,29 @@ impl IdentityStore {
         }
         let b = Zeroizing::new(codec::encode_draft(draft)?);
         self.replace_sealed(DRAFT, 15, &[&b[..]]).map(|_| ())
+    }
+
+    /// Writes `unsent.tdk` (device.md §18.4, kind 18) by the replace
+    /// procedure: `from_device_no u16 ‖ vb32(origin_state) ‖ n u32 ‖ n ×
+    /// vb32(command payload)`, so that a re-pair's unsent commands survive a
+    /// restart (DEV-PAIR-005).
+    pub fn write_unsent(&mut self, from_device_no: u16, origin_state: &[u8], commands: &[Vec<u8>]) -> Result<(), DeviceError> {
+        if self.failed {
+            return Err(err(WRITE_FAILED));
+        }
+        let vb32 = |o: &mut Vec<u8>, b: &[u8]| -> Result<(), DeviceError> {
+            o.extend_from_slice(&u32::try_from(b.len()).map_err(|_| err(WRITE_FAILED))?.to_be_bytes());
+            o.extend_from_slice(b);
+            Ok(())
+        };
+        let mut b = Zeroizing::new(Vec::new());
+        b.extend_from_slice(&from_device_no.to_be_bytes());
+        vb32(&mut b, origin_state)?;
+        b.extend_from_slice(&u32::try_from(commands.len()).map_err(|_| err(WRITE_FAILED))?.to_be_bytes());
+        for c in commands {
+            vb32(&mut b, c)?;
+        }
+        self.replace_sealed(UNSENT_TDK, crate::store::KIND_UNSENT, &[&b[..]]).map(|_| ())
     }
 
     /// Removes `draft.tdk` (device.md §17.6): the draft's entry was applied

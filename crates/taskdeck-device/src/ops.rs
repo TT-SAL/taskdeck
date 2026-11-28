@@ -1,0 +1,197 @@
+//! Operations, user actions and platform events on the sync thread
+//! (device.md §17.7 to §17.9, `engine.md` §28, §30.4): each call becomes the
+//! engine input its row names, answered after the turn's publish.
+//!
+//! An operation's answer is its ticket, or the refusal the engine gave in
+//! the same `handle` call (`engine/op_busy`, `engine/revoke_target`, ...);
+//! its later `OpDone` is kept in `Shared::ops_done` for `wait_op`.
+
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+
+use taskdeck_sync::{Event, Operation, StateMachine, UserAction};
+use zeroize::Zeroizing;
+
+use crate::net::Job;
+use crate::runtime::{DeviceZone, Runtime, err, later};
+use crate::{CoreMachine, DeviceError};
+
+/// A platform event (device.md §17.9).
+pub(crate) enum PlatformEvent {
+    Foreground(bool),
+    Resume,
+    Zone(taskdeck_core::time::TableZone),
+}
+
+/// What a move holds while it runs (device.md §17.8 `move_board`).
+pub(crate) struct MoveSecret {
+    pub(crate) host: String,
+    pub(crate) secret: Zeroizing<String>,
+}
+
+/// The re-pair of §18.4 in progress: the old identity's unsent commands,
+/// resubmitted once the new engine has joined.
+pub(crate) struct RePair {
+    pub(crate) commands: Vec<Vec<u8>>,
+    pub(crate) from_device_no: u16,
+    pub(crate) old_dir: std::path::PathBuf,
+    pub(crate) sent: bool,
+}
+
+/// The facade's names of the engine's operation kinds (§17.8 `OpView`).
+pub(crate) fn op_kind(kind: &str) -> &'static str {
+    const KINDS: &[&str] =
+        &["restore_to", "purge", "move", "follow_address", "revoke", "skip", "rules_override", "close_board", "adopt"];
+    KINDS.iter().find(|k| **k == kind).copied().unwrap_or("other")
+}
+
+impl Runtime {
+    /// `Op(..)` (§17.7, §17.8): the ticket, or the engine's refusal of the
+    /// same `handle` call. A move's create secret goes to the transport
+    /// first and is wiped when the move ends.
+    pub(crate) fn op_call(&mut self, op: Operation, secret: Option<MoveSecret>, reply: Sender<Result<u64, DeviceError>>) {
+        if self.synced.is_none() {
+            self.deferred.push(later(reply, Err(err("device/wrong_mode"))));
+            return;
+        }
+        let ticket = self.ticket();
+        let restore = matches!(op, Operation::RestoreTo { .. });
+        if let Some(m) = secret {
+            self.move_ticket = Some(ticket);
+            self.net.submit(Job::MoveSecret(Some((m.host, m.secret))));
+        }
+        self.feed(Event::Op { ticket, op });
+        let done = self.shared.op_result(ticket);
+        let r = match done {
+            Some(Err(code)) => {
+                // ENG-RESET-001's refusal, under the facade's code (§17.8).
+                let code = if restore && code == "engine/restore_target" { "device/restore_target" } else { code };
+                Err(err(code))
+            }
+            _ => Ok(ticket),
+        };
+        self.deferred.push(later(reply, r));
+    }
+
+    /// `OpDone` (§30.3): kept for `wait_op`; a move's create secret wiped.
+    pub(crate) fn op_done(&mut self, ticket: u64, result: Result<(), &'static str>) {
+        self.shared.put_op_result(ticket, result);
+        if self.move_ticket == Some(ticket) {
+            self.move_ticket = None;
+            self.net.submit(Job::MoveSecret(None));
+        }
+        self.dirty.ops = true;
+        self.dirty.status = true;
+    }
+
+    /// `User(..)` (§17.7): a `MoveCode` is answered by the
+    /// `MoveCodeResult` of the same `handle` call (ENG-MOVE-008).
+    pub(crate) fn user_call(&mut self, action: UserAction, reply: Sender<Result<(), DeviceError>>) {
+        if self.synced.is_none() {
+            self.deferred.push(later(reply, Err(err("device/wrong_mode"))));
+            return;
+        }
+        let code = matches!(action, UserAction::MoveCode { .. });
+        self.move_code_result = None;
+        self.feed(Event::User(action));
+        let r = if code {
+            match self.move_code_result.take() {
+                Some(Ok(())) => Ok(()),
+                Some(Err(c)) => Err(err(c)),
+                None => Err(err("engine/move_no_fence")),
+            }
+        } else {
+            Ok(())
+        };
+        self.dirty.status = true;
+        self.dirty.notices = true;
+        self.dirty.banners = true;
+        self.deferred.push(later(reply, r));
+    }
+
+    /// The platform events of §17.9.
+    pub(crate) fn platform_call(&mut self, event: PlatformEvent, reply: Sender<Result<(), DeviceError>>) {
+        match event {
+            PlatformEvent::Foreground(visible) => {
+                // §10.9: no socket is built yet, so the foreground only
+                // decides whether a resume polls now.
+                let was = self.foreground;
+                self.foreground = visible;
+                if visible && !was {
+                    self.resume();
+                }
+            }
+            PlatformEvent::Resume => self.resume(),
+            PlatformEvent::Zone(z) => {
+                self.zone = Arc::new(DeviceZone::Table(z));
+                self.dirty.view = true;
+                self.dirty.overlay = true;
+            }
+        }
+        self.deferred.push(later(reply, Ok(())));
+    }
+
+    /// `notify_resume` (§10.7): the next `Connect` skips the retry delay
+    /// once, and the engine looks at its timers now.
+    fn resume(&mut self) {
+        self.net.submit(Job::Resume);
+        if self.synced.is_some() {
+            self.tick_now();
+        }
+    }
+
+    /// §18.4: once the new engine has joined, the old identity's unsent
+    /// commands are resubmitted with the new identity's minter, and the
+    /// facade's minter becomes what the rebind leaves (`core.md` §7.5).
+    pub(crate) fn check_resubmit(&mut self) {
+        self.check_repair_abort();
+        let Some(rp) = self.repair.as_ref() else { return };
+        if rp.sent {
+            return;
+        }
+        let Some(s) = self.synced.as_mut() else { return };
+        let Some(device_no) = s.engine.device_no() else { return };
+        let mut commands = Vec::with_capacity(rp.commands.len());
+        for c in &rp.commands {
+            match taskdeck_core::command::parse_command(c) {
+                Ok(c) => commands.push(c),
+                Err(_) => continue,
+            }
+        }
+        let minter = match s.minter {
+            Some(m) if m.device_no == device_no => m,
+            _ => taskdeck_core::ids::IdMinter::new(device_no),
+        };
+        let origin_state = CoreMachine::origin_state(&minter);
+        let from = rp.from_device_no;
+        // The rebind the engine makes, made here too, for the minter after it.
+        let after = CoreMachine::new().rebind(&commands, from, device_no, s.engine.view(), &origin_state);
+        if let Ok((_, origin_after)) = &after
+            && let Some(m) = CoreMachine::minter(origin_after)
+        {
+            s.minter = Some(m);
+        }
+        if let Some(rp) = self.repair.as_mut() {
+            rp.sent = true;
+        }
+        let ticket = self.ticket();
+        self.repair_ticket = Some(ticket);
+        self.feed(Event::Resubmit { ticket, commands, from_device_no: from, origin_state });
+    }
+
+    /// `ResubmitReport` (§18.4): `unsent.tdk` of the old identity removed.
+    pub(crate) fn resubmit_report(&mut self, ticket: u64) {
+        if self.repair_ticket != Some(ticket) {
+            return;
+        }
+        self.repair_ticket = None;
+        if let Some(rp) = self.repair.take() {
+            let p = rp.old_dir.join(crate::store::UNSENT_TDK);
+            if self.files.exists(&p) {
+                let _ = self.files.remove(&p);
+                let _ = self.files.sync_dir(&rp.old_dir);
+            }
+        }
+        self.dirty.status = true;
+    }
+}
