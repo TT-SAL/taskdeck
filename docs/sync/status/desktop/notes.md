@@ -130,3 +130,38 @@ Entry shape:
 - Says / does: it is the fingerprint of the confirmed state (it changed between two reads of the same board after one more entry), not of the board's identity; the brief's "the board's fingerprint" reads as the latter
 - Done here: the SYNC section shows it as "Fingerprint" beside the relay address (which names the board); the create test checks the relay address and the active identity's board id across a restart
 - Proposed fix: none, or a board-identity fingerprint in `status()`
+
+## b3-1. Release builds keep keys on Windows and macOS (b2-1 closed for them)
+- Kind: decision
+- Where: `device.md` §12.2; `taskdeck_device::platform_key_store()`; `src/deck.rs` `key_store`, `keys_kept`
+- Says / does: release builds hand the facade `platform_key_store()` (DPAPI, the login Keychain) and `NoKeyStore` only where it is `None` (Linux); `keys_kept()` is true where a store exists, so Create and Join show there
+- Done here: `deck::release_key_store`, `deck::release_keys_kept`; unit test `a_release_build_keeps_keys_in_the_platform_store`. The stores have run only in CI's Windows and macOS jobs (device's status)
+- Proposed fix: none (`begin_create` answering `device/no_keystore` for kind 0 stays open, b2-1)
+
+## b3-2. Linux has no print dialog for the recovery sheet
+- Kind: decision
+- Where: SYNC.md §5.5, V3-15, DEV-SHEET-001; `src/sheet_print.rs`
+- Says / does: Windows prints through `PrintDlgW` and GDI `TextOutW` on the printer DC (no output file in `DOCINFOW`), macOS through `NSPrintOperation` on an `NSTextView`; Linux has no dialog callable without a new dependency (GTK, CUPS)
+- Done here: Linux shows "copy the sheet by hand" under the full-screen sheet; Linux release builds keep no keys, so they never show a sheet
+- Proposed fix: none
+
+## b3-3. The system print dialogs can still print to a PDF file
+- Kind: misfit
+- Where: SYNC.md §5.5 ("never through a file"); "Microsoft Print to PDF", macOS's PDF menu in the print panel
+- Says / does: TaskDeck never writes the sheet to a file, but the user may pick a print-to-file destination in the system's own dialog; neither dialog lets an app remove it
+- Done here: nothing; the sheet's text is held in `Zeroizing` and the system objects only
+- Proposed fix: none for the prototype; a warning line beside "Print…" when hardening
+
+## b3-4. No facade call for "the old relay is gone" during a move
+- Kind: device-gap
+- Where: `engine.md` §28.3 stage 2, `UserAction::OldRelayGone`, ENG-MOVE-011; `Device` has no call that sends it
+- Says / does: a move whose old relay does not answer waits in stage 2 until the user says the relay is gone; the desktop cannot say it
+- Done here: the SYNC section shows the move as running; nothing offers "the old relay is gone"
+- Proposed fix: device: `old_relay_gone()` in §17.8 (a short call, desktops)
+
+## b3-5. Purge, move, follow and reset trust are wired but not run end to end here
+- Kind: decision
+- Where: brief `m3-sync-part-two.md` "Tests"; `device`'s status ("Not yet end to end: purge, move, `follow_address`"; `reset_trust` f6-8)
+- Says / does: `device` has not merged an end-to-end run of these against the standby as passing
+- Done here: each is a `SyncFlows` call (`purge`, `move_board`, `follow_address`, `reset_trust` then `finish_create`) behind its screen; no headless test of them yet
+- Proposed fix: none; add one headless test each once `device`'s W5 merges them as passing

@@ -54,21 +54,31 @@ pub fn key_store(data_dir: &Path) -> Arc<dyn KeyStore> {
     Arc::new(taskdeck_device::FileKeyStore::new(data_dir.with_file_name(format!("{name}.testkeys"))))
 }
 
-/// Release builds: `NoKeyStore` on every system for now. Linux has none by
-/// design (`device.md` §12.2); `DpapiKeyStore` and `KeychainKeyStore` are
-/// still `unimplemented!()` in the device crate (its task 5), and a release
-/// build aborts on a panic, so they are not handed to the facade until they
-/// exist (notes.md b2-1).
+/// Release builds: the platform's store (`DpapiKeyStore` on Windows,
+/// `KeychainKeyStore` on macOS, `taskdeck_device::platform_key_store()`);
+/// `NoKeyStore` only where there is none (Linux, `device.md` §12.2).
 #[cfg(not(feature = "test-trust"))]
 pub fn key_store(_data_dir: &Path) -> Arc<dyn KeyStore> {
-    Arc::new(NoKeyStore)
+    release_key_store()
+}
+
+/// The store a release build hands the facade (`device.md` §12.2).
+pub fn release_key_store() -> Arc<dyn KeyStore> {
+    taskdeck_device::platform_key_store().unwrap_or_else(|| Arc::new(NoKeyStore))
 }
 
 /// Whether this build can keep a device's keys, so create and join can be
-/// offered (with `NoKeyStore` the facade accepts `begin_create` and fails
-/// only at `finish`, `device/keystore_unavailable`: notes.md b2-1).
+/// offered: `test-trust` builds (the `FileKeyStore`) and release builds
+/// where the platform has a store (Windows, macOS). With `NoKeyStore` the
+/// facade accepts `begin_create` and fails only at `finish`
+/// (`device/keystore_unavailable`: notes.md b2-1).
 pub fn keys_kept() -> bool {
-    cfg!(feature = "test-trust")
+    cfg!(feature = "test-trust") || release_keys_kept()
+}
+
+/// Whether a release build of this system keeps keys (`device.md` §12.2).
+pub fn release_keys_kept() -> bool {
+    taskdeck_device::platform_key_store().is_some()
 }
 
 /// Linux release builds have no key store (`device.md` §12.2): every call
@@ -806,5 +816,25 @@ mod tests {
         let name = device_name_from(&long);
         assert!(name.len() <= 64 && !name.is_empty());
         assert!(build_id().len() <= 64);
+    }
+
+    /// A release build hands the facade the platform's key store where there
+    /// is one, and offers create and join exactly there (`device.md` §12.2;
+    /// notes.md b2-1). Without `test-trust` this checks `key_store` itself.
+    #[test]
+    fn a_release_build_keeps_keys_in_the_platform_store() {
+        let platform = taskdeck_device::platform_key_store();
+        let want = platform.as_ref().map_or(0, |k| k.kind());
+        assert_eq!(release_key_store().kind(), want);
+        assert_eq!(release_keys_kept(), platform.is_some());
+        assert_eq!(cfg!(any(windows, target_os = "macos")), platform.is_some());
+        #[cfg(not(feature = "test-trust"))]
+        {
+            let dir = std::env::temp_dir().join("taskdeck_data");
+            assert_eq!(key_store(&dir).kind(), want);
+            assert_eq!(keys_kept(), platform.is_some());
+        }
+        #[cfg(feature = "test-trust")]
+        assert!(keys_kept());
     }
 }

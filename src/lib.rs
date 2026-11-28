@@ -25,6 +25,8 @@ pub mod deck_sync;
 // Device authentication and capture exclusion, on the systems that have them.
 #[cfg(any(windows, target_os = "macos"))]
 pub mod platform_auth;
+// The recovery sheet through the system's print dialog, from memory (SYNC.md §5.5).
+pub mod sheet_print;
 /// The window handle types capture exclusion reads, as winit re-exports them.
 #[cfg(all(feature = "desk", any(windows, target_os = "macos")))]
 pub(crate) use winit::raw_window_handle as rwh;
