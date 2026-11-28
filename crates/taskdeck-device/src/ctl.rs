@@ -421,6 +421,37 @@ impl Ctl {
                 answer(r.map(|s| obj(submitted_json(&s))))
             }
             "release_hold" if empty(&a) => answer(self.device.release_hold().map(|()| Map::new())),
+            // The notes draft (§17.6): commands of this build beyond §19.2's
+            // table, so that the end-to-end suite can drive the draft
+            // (finding f4-12).
+            "notes_draft" if empty(&a) => {
+                let d = self.device.notes_draft().map(|d| json!({"text": d.text, "base_rev": d.base_rev, "edited_ms": d.edited_ms}));
+                answer(Ok(obj(json!({"draft": d}))))
+            }
+            "notes_merge" if empty(&a) => {
+                let m = self.device.notes_merge().map(|m| {
+                    json!({"mine": m.mine, "theirs": m.theirs, "base_rev": m.base_rev, "current_rev": m.current_rev})
+                });
+                answer(Ok(obj(json!({"merge": m}))))
+            }
+            "set_notes_draft" => {
+                let Some(text) = a.string("text") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.set_notes_draft(text).map(|()| Map::new()))
+            }
+            "flush_notes_draft" if empty(&a) => answer(
+                self.device.flush_notes_draft().map(|s| obj(json!({"submitted": s.map(|s| submitted_json(&s))}))),
+            ),
+            "resolve_notes" => {
+                let Some(text) = a.string("text") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.resolve_notes(text).map(|s| obj(submitted_json(&s))))
+            }
+            "discard_notes_draft" if empty(&a) => answer(self.device.discard_notes_draft().map(|()| Map::new())),
             "snapshot" => {
                 let from = a.string("from").and_then(|t| chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").ok());
                 let days = a.u53("days").and_then(|d| u32::try_from(d).ok());

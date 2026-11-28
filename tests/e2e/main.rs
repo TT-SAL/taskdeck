@@ -9,4 +9,5 @@
 
 mod harness;
 mod first_sync;
+mod notes;
 mod smoke;

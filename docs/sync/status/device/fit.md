@@ -353,3 +353,147 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Done here: `NewIdentity.history` (ascending `(seq, HistoryRecord::to_bytes)`), appended to `history.tdk` after `device.tdk` and before `bootstrap.tdk`; empty for a creating device. `SealSealer::join_identity(board, keys, roots, membership)` checks every bundle root against the commitment the snapshot's membership records for its epoch (a root without one, or a mismatch, is `seal/bundle_invalid`) and lays out `identity.tdk` with no pending root and no anchor. `create_identity` also writes `pending.tds` for a join, which `activate` then removes; the plain files of a local-only board are not set aside (§18.4 is not built).
 - Proposed fix: §18.3: "…`history.tdk` (written before `bootstrap.tdk`) … `pending.tds` as for a create, removed by the activation."
 - Evidence: `first_sync::first_sync` (the joined device restarts from its files and holds the board with the same state hash)
+
+## f4-1. The device has no TOML parser; `userconfig.toml` is read and written line by line
+- Kind: misfit
+- Where: device.md §9.2 step 1, §9.3 step 6, §18.2, DEV-CREATE-007 ("today's parser", `write_config_value`); DEV-GEN-011; `local::read_config`, `local::write_coordinates` (src/local.rs)
+- Says / does: the spec asks for today's `initialization` parser (the `toml` crate with a fallback) and today's `toml_edit` single-key writer; neither crate is among the device's dependencies, and none may be added.
+- Done here: the reader takes the top-level `key = value` lines before the first `[table]`, `coordinates` as two finite `f32` (today's type, widened to `f64` for `LegacyConfig`) and `selected_colorscheme_id` as `u32` clamped to 200,000. The writer replaces the `coordinates` line in place (every other byte kept), appends it when absent, writes `[lat / 100, lon / 100]` as `f64` in TOML float form (`52.52`, `13.41`), by the replace procedure. Values today's writer never produces (multi-line arrays, inline tables, keys in quotes) are not read.
+- Proposed fix: device.md §9.2/§18.2: "today's parser, for the two keys and the line shape today's writer produces (no TOML library: DEV-GEN-011)"; or allow a TOML parser in DEV-GEN-011.
+- Evidence: `local::tests::the_config_reader_takes_coordinates_and_the_scheme`, `the_change_set_is_written_in_todays_order_dev_local_001`
+
+## f4-2. `open` cannot return the import report with `device/legacy_unreadable`
+- Kind: spec-unclear
+- Where: device.md §9.2 step 2 ("`open` fails with `device/legacy_unreadable` and the import report"), §17.2, §25 (`open -> Result<(Device, OpenReport), DeviceError>`)
+- Says / does: the report is in `OpenReport`, which exists only on success; `DeviceError` has `code`, `status`, `message`.
+- Done here: the failure's kind and ids travel in `DeviceError.message` as `"<kind>: <id>,<id>"` (`"id_range: 1099511627776"`): counts, kinds and ids only (CORE-IMP-003). `import_check` answers the same way.
+- Proposed fix: §21/§25: `DeviceError` gains `import: Option<Box<ImportReport>>`, or §9.2 says the message holds the failure's kind and ids in that form.
+- Evidence: `local::tests::another_import_failure_is_legacy_unreadable_and_writes_nothing_dev_local_004`
+
+## f4-3. The open report has no warning for frozen subscriptions, and no kind for a quarantined plain file
+- Kind: spec-silent
+- Where: device.md §9.2 step 2, §9.2 step 4, §25 `OpenWarning`
+- Says / does: §9.2 reports the quarantines and the frozen subscriptions in the open report; `OpenWarning::Quarantined { kind: u8, file }` has a sealed file kind, and nothing names the freeze.
+- Done here: a quarantined plain file is `Quarantined { kind: 0, file: "<name>" }` (no sealed kind is 0); a new variant `OpenWarning::SubscriptionsFrozen` (src/lib.rs).
+- Proposed fix: §25: `OpenWarning::SubscriptionsFrozen`; §9.2: "a plain file's quarantine is reported with `kind` 0".
+- Evidence: `local::tests::unreadable_files_are_quarantined_or_frozen_dev_local_004`
+
+## f4-4. `device.json` that is missing, unreadable or holds a synced-only field
+- Kind: decision
+- Where: device.md §16 (`device.json`; `device_name` required); `local::read_device_json`
+- Says / does: §16 says what `device.json` holds and that it is created on the first write; not what a missing `device_name` or an unreadable file means.
+- Done here: missing or unreadable (or holding `tokens`, `minter` or `backup`): the defaults with `default_device_name`; the first write writes `device_name` too (`{"device_name":"desk",…}`), canonical JSON, by the replace procedure.
+- Proposed fix: §16: "an absent or unreadable `device.json` is read as the defaults with the open's `default_device_name`".
+- Evidence: `local::tests::local_settings_live_in_device_json_dev_set_001`
+
+## f4-5. The local-only `version()` is 0 at open and raised once per applied command
+- Kind: decision
+- Where: device.md §9.1 (`local_seq` starts at 1), §17.5 (`version()`: "the local-only counter"), `core.md` §14.3 item 1
+- Says / does: §17.5 does not say which value the local counter starts at.
+- Done here: `version() = local_seq − 1`: 0 at each open, so the snapshot of an unchanged legacy folder carries `version: 0` as today's fixtures do; a command that changed nothing (`Compiled.command` none) does not raise it.
+- Proposed fix: §17.5: "`version()` … in local-only mode `local_seq − 1`".
+- Evidence: `local::tests::the_snapshot_equals_the_fixtures`, `a_local_board_round_trips_through_its_files_dev_local_003`
+
+## f4-6. The home place is written as `f64` hundredths; a missing `userconfig.toml` is created
+- Kind: decision
+- Where: device.md §9.3 step 6; today's `write_config_value` (fails on a missing file), `float_pair_array` (`f32` widened)
+- Says / does: today's desktop writes `[f32 as f64]` pairs (`52.52000045776367`); the spec says `[lat / 100, lon / 100]`.
+- Done here: `f64::from(lat) / 100.0` (`52.52`), which today's `f32` reader reads back to the same hundredths; a missing `userconfig.toml` is created holding that one line (today's desktop always has the file).
+- Proposed fix: §9.3 step 6: "the values `lat / 100` and `lon / 100` as `f64`; the file created when it is missing".
+- Evidence: `local::tests::the_change_set_is_written_in_todays_order_dev_local_001`
+
+## f4-7. The synced overlay is empty, and the synced compile step runs with an empty overlay
+- Kind: spec-silent
+- Where: device.md §17.4 ("compile … the overlay"), §17.5 `overlay()`, §6.4.10 (`overlay.tdk`); `runtime::compile_synced`
+- Says / does: the store does not read or write `overlay.tdk` yet (the ICS fetcher is later work), so in synced mode there is no overlay.
+- Done here: `Published::overlay()` is empty and `overlay_fetched()` is `[]` in synced mode; `reflow` and the snapshot see no subscribed events there. In local-only mode the overlay is today's `subscribed_cache.json` (§9.2 step 3) and the compile step gets it.
+- Proposed fix: none (the fetcher's task brings `overlay.tdk`).
+- Evidence: `local::tests::each_read_query_wraps_its_core_function_dev_facade_004` (local-only overlay)
+
+## f4-8. Reading `draft.tdk` at open: which state the draft is in
+- Kind: spec-silent
+- Where: device.md §17.6 ("so a draft survives a restart"), §6.4.13; `Runtime::restore_draft` (src/draft.rs)
+- Says / does: the spec says the draft survives; not whether, after the restart, its entry is pending, applied, refused or was never sent.
+- Done here: text equal to the confirmed notes: applied, `draft.tdk` removed; a pending `set_notes` mark: the draft follows that entry; else the newest own `set_notes` refusal `core/notes_stale`: the merge is open; else the draft is unflushed and is flushed 30,000 ms later. A `draft.tdk` that does not open is quarantined like `marker.tdk` (kind 15).
+- Proposed fix: §17.6: these four cases, in this order.
+- Evidence: `notes::the_notes_draft_in_synced_mode` (the shutdown flush, then the restart)
+
+## f4-9. The local-only flush, `flush_notes_draft`'s return, and a refusal other than `notes_stale`
+- Kind: decision
+- Where: device.md §17.6 (table, "In local-only mode there is no conflict"); §25 `flush_notes_draft -> Result<Option<Submitted>, …>`
+- Says / does: §17.6's table answers `Submitted`; §25 `Option<Submitted>`; local-only "has no conflict" but a `set_notes` with an old `base` would still be `core/notes_stale` at compile.
+- Done here: local-only flushes against the board's current `notes_rev` (no conflict possible) and ends the draft once `notepad_text.json` is written; no `draft.tdk` in local-only mode (a crash loses at most 30 s of typing, as today). `flush_notes_draft` is `None` with nothing unflushed or while the merge is open (DEV-FACADE-006). A flushed draft's entry refused with any other code ends the flight, keeps the draft and writes `draft.tdk`, without a new flush until the next edit; an `EnqueueRefused` flush is flushed again on the 30 s schedule.
+- Proposed fix: §17.6: these rules; the table's `flush_notes_draft` row as `Option<Submitted>`.
+- Evidence: `local::tests::the_local_draft_is_saved_on_its_schedule_dev_facade_005`
+
+## f4-10. "Create board from this folder" is refused with a code of its own
+- Kind: decision
+- Where: device.md §18.1 step 2, §18.2, §21; fit f1-5; `create::begin`
+- Says / does: W1b refused every source but `Empty` with `device/legacy_unreadable`, which says the plain files cannot be imported (they can).
+- Done here: `ThisFolder`, `Folder(path)` and `CurrentBoard` are refused with the new `device/needs_genesis_snapshot` before any request, until f1-5 is decided.
+- Proposed fix: §21: `device/needs_genesis_snapshot` ("this build cannot seal a genesis snapshot of a non-empty board", §18.1 step 4), removed when f1-5 is.
+- Evidence: `create.rs` (`begin`); not driven by a test (the source is checked before any request)
+
+## f4-11. The archive's tie order differs from today's file order
+- Kind: spec-unclear
+- Where: device.md §9.3 step 2 ("every row oldest first in the archive order"), `core.md` §6.12, §14.3 item 8; fixtures/README.md ("Order in `state`")
+- Says / does: rows with equal `archived_at` come in the archive order of `core.md` §6.12; today's rewrite wrote them in its in-memory order (the file's order). `small`'s three rows at 2026-10-12T11:30 come out 25, 26, 28 where the fixture has 28, 26, 25.
+- Done here: the archive order (as §9.3 says); every line is byte for byte today's; `archive-10k` (no ties) is equal in order.
+- Proposed fix: §9.3 step 2: "rows that tie on `archived_at` in the archive order, which may differ from the order today's build wrote them in; both builds read either order".
+- Evidence: `local::tests::the_writers_give_todays_bytes_for_the_board_fixtures_dev_local_003`
+
+## f4-12. devicectl drives the notes draft with commands §19.2 does not list
+- Kind: spec-silent
+- Where: device.md §19.2's table; `ctl.rs`
+- Says / does: the draft calls of §17.6 have no devicectl commands, so the synced draft (which needs two devices and a relay) could not be tested end to end.
+- Done here: `notes_draft` (`{"draft": null | {text, base_rev, edited_ms}}`), `set_notes_draft {text}`, `flush_notes_draft` (`{"submitted": null | Submitted}`), `notes_merge` (`{"merge": null | {mine, theirs, base_rev, current_rev}}`), `resolve_notes {text}` (`Submitted`), `discard_notes_draft`.
+- Proposed fix: §19.2: these six rows.
+- Evidence: `notes::the_notes_draft_in_synced_mode`
+
+## f4-13. A local-only `apply` that panics
+- Kind: spec-silent
+- Where: device.md §9.3 ("`apply` … under `catch_unwind`"), §17.4 errors
+- Says / does: the code for a caught panic in local-only mode is not named.
+- Done here: `engine/trial_panic`, the code a synced submit gets for the same fault (§17.4's list); the board and the files are unchanged.
+- Proposed fix: §9.3: "a panic is `engine/trial_panic`".
+- Evidence: `local.rs` (`LocalBoard::submit`)
+
+## f4-14. A join's set-aside is not in any open report
+- Kind: spec-unclear
+- Where: device.md §18.4 ("The open report of the synced mode names the folder"), §17.2 (a join reopens inside the running facade, with no new `OpenReport`)
+- Says / does: the join is activated inside the facade; there is no open report to carry `SetAside`, and a later `open` cannot tell a set-aside folder from an old one.
+- Done here: the plain files are moved to `local-<YYYYMMDD-HHMMSS>/` (local time) before `active.tds`, every move undone on a failure (`device/set_aside_failed`, the join not activated, its directory left inactive); the folder's name is not reported.
+- Proposed fix: §18.4: the folder's name in `DeviceStatus` (or `status().pairing = Done { set_aside }`) until the next `open`.
+- Evidence: `local::tests::a_join_sets_aside_the_plain_files_dev_pair_004`; `first_sync::first_sync` (a folder with no plain files)
+
+## f4-15. §17.5 names read queries that §25's `Published` lacks
+- Kind: spec-unclear
+- Where: device.md §17.5 (`group_by_month(rows)`, "the other planner functions that take a day"), §25 `impl Published`
+- Says / does: §17.5's table lists them; §25 does not.
+- Done here: §25's list exactly; `zone()` lets the desktop call `archive::group_by_month(rows, view.zone())`, `planner::appears_on` and the others itself.
+- Proposed fix: §17.5: "the other functions of `core.md` §14.2 that take a zone are called with `zone()`".
+- Evidence: `local::tests::each_read_query_wraps_its_core_function_dev_facade_004`
+
+## f4-16. The transcripts' recorded states are not replayed through the local Store
+- Kind: decision
+- Where: brief f4 "Tests" ("where a fixture's recorded state exists, equal to it"); fixtures/transcripts
+- Says / does: the transcripts carry today's ids (the legacy counter: 30, 31, …); local-only mode mints `2^40 + n` (§9.2), so a replay needs core's id map and session-index translation (crates/taskdeck-core/tests/transcripts.rs).
+- Done here: the recorded state of each board fixture (its files) is compared byte for byte with the writers' output, and the round trip of every intent kind is compared with the bytes the writers give for the board before the reopen; the apply itself is covered by core's transcript test.
+- Proposed fix: none; a later task may port core's replay with the id map if wanted.
+- Evidence: `local::tests::the_writers_give_todays_bytes_for_the_board_fixtures_dev_local_003`, `a_local_board_round_trips_through_its_files_dev_local_003`
+
+## f4-17. A pairing read's refusal was reported as `seal/bundle_invalid`
+- Kind: misfit
+- Where: device.md §18.3 "Refusals and lost answers", §21; `pairing.rs` (blob meta, log and frame reads), `pairing::intern`
+- Says / does: W1b's meta and log reads answered any refused answer (an `Ok` with a 4xx) with `seal/bundle_invalid`, the frame read every failure; `intern` knew 16 relay codes.
+- Done here: `read_failed`: a `200` that does not parse or holds nothing is `seal/bundle_invalid`; a refusal or a lost answer is the relay's code (`device/bad_answer` when it does not parse) or `device/relay_unreachable`, for the meta, log and frame reads; `intern` passes all 66 codes of `relay.md` §19 through.
+- Proposed fix: none (the spec already says this; W1b's follow-up)
+- Evidence: `pairing::tests::a_failed_read_names_the_relays_code`, `every_relay_code_passes_through`
+
+## f4-18. `import_check` tests the lock without creating `.lock`
+- Kind: decision
+- Where: device.md DEV-LOCK-004, §17.12 ("writes nothing"); `store::lock_held_elsewhere`
+- Says / does: `try_lock` needs an open file; the lock procedure of §5.2 creates `.lock`.
+- Done here: a missing `.lock` is held by no one (nothing created); an existing one is opened read-only and `try_lock_shared` is tried and released at once. A source folder open in this same process is refused too.
+- Proposed fix: DEV-LOCK-004: "a missing `.lock` is free; nothing is created".
+- Evidence: `local::tests::import_check_reports_and_writes_nothing`
