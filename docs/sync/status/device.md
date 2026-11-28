@@ -90,6 +90,7 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 | W1a | H ∥ (F1 → F2) | H: the end-to-end harness and a standby smoke test (`tests/e2e/`). F1: the adapters `StateMachine` over core and `Sealer` over seal, with an in-process engine test. F2: the sealed store, the key stores of `test-trust`, `Loaded` at open | the work; one spec change for what it found |
 | W1b | F3 (a continuation agent F3b only if F3 does not finish) | one builder, brief `f3-first-sync.md`: transport, runtime, the facade's subset, creating a board, `taskdeck-devicectl`, one device end to end through the standby (part A); pairing (both roles, the snapshot blob it needs) and the first-sync test in CI (part B). One agent rather than two, because each agent's start costs about 83,000 tokens and a second would read the whole runtime again | "device: first sync"; one spec change |
 | W3 | F5 (a continuation F5b only if needed) | brief `f5-operations.md`: every operation (revoke and replace, restore, purge, rules override, move), the transport's admin operations, the user actions on notices, banners and alarms, the platform events, the identity flows; an end-to-end test of revoke with three devices (the first real epoch rotation) | "device: operations" |
+| W5 | F7 alone (no continuation: the budget) | brief `f7-wire-check.md`: the relay paths daily use will run, end to end against the standby: the snapshot and compaction duties, purge, the move and `follow_address`, `reset_trust` | "device: wire check" |
 | W4 | F6 (a continuation F6b only if needed) | brief `f6-genesis-keystores.md`: seal's genesis snapshot of a non-empty board (fit f1-5, a format: spec, code, vectors) and `RegisterFailed { code }` (f3-10), in `seal`'s paths and a pull request of their own; then "Create board from this folder" and `reset_trust`; then the DPAPI and Keychain key stores | the seal change; "device: genesis and key stores" |
 | W2 | F4 (a continuation F4b only if F4 does not finish) | brief `f4-facade.md`: local-only mode over today's plain files (§9.1 to §9.3), the `Published` read queries (§17.5), the notes draft (§17.6), the facade calls `desktop`'s first task makes, devicectl's `snapshot`, and W1b's two code follow-ups | "device: facade"; one spec change |
 
@@ -267,6 +268,7 @@ job is its compile check (no Windows target in the container).
 | TT-SAL/taskdeck#43 | W1a: adapters, store, harness (the work of #41, after #42) | 93ce6ef |
 | TT-SAL/taskdeck#44 | spec: W1a's 31 findings (device, engine, seal; SEAL-FRAME-005 flagged, L7) | 6b870c6 |
 | TT-SAL/taskdeck#45 | W1b: the first sync (runtime, transport, create, pairing, devicectl, the two e2e tests); CI green on the three systems, `first_sync` passing in CI's Linux job (Node 24) | 86ce75d |
+| TT-SAL/taskdeck#53 | W4: create board from this folder, `reset_trust`, the DPAPI and Keychain key stores; their tests passing on CI's Windows (`dpapi_round_trips_and_another_entropy_cannot_unwrap_dev_key_003`) and macOS (`the_keychain_store_round_trips_in_a_temporary_keychain_dev_key_004`) runners | df9fc70 |
 | TT-SAL/taskdeck#52 | seal: the genesis snapshot of an imported board (f1-5), `RegisterFailed` with the engine's code (f3-10), with the two lines of `pairing.rs` the API change needs (f6-10) | 7945ee6 |
 | TT-SAL/taskdeck#51 | W3: operations, the transport's admin requests, user actions, platform events, identity flows; `revoke_with_three_devices` | 2912baf |
 | TT-SAL/taskdeck#47 | W2: the facade for `desktop` (local-only mode, the read queries, the notes draft); its merge unblocks wave 3 | fe6a3f5 |
@@ -327,8 +329,8 @@ None of these blocks what is merged; each is listed with the fit entry that has 
   local-only edits while a create from this folder runs (f6-9); `resume_create` and the create's
   source (f6-4); the genesis upload resends the whole blob on a retry (f6-3); nothing in the device
   reads a genesis snapshot yet (`open_genesis_snapshot` is for `recovery`'s replay from seq 1).
-- **The platform key stores** have run only in CI's Windows and macOS jobs (TT-SAL/taskdeck#53's run
-  is their first).
+- **The platform key stores** pass their tests on CI's Windows and macOS runners (#53); they have run
+  nowhere else yet.
 - **Seal's API** gives the adapter less than the traits need; each workaround is honest and tested:
   `Membership` not `Clone` and without field accessors (f1-1), no opener for one own frame
   (f1-3), no `genesis_membership` (f1-4), no inflated length from `seal_snapshot` (f1-10)
