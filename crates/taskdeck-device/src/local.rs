@@ -689,26 +689,65 @@ pub(crate) fn set_aside(
         return Ok(None);
     }
     let name = format!("local-{}", local_stamp(now_ms, zone));
-    let to = dir.join(&name);
+    move_aside(files, dir, &name, &[])?;
+    Ok(Some(name))
+}
+
+/// "Create board from this folder" (§18.2, DEV-CREATE-004), after
+/// `active.tds` was written: the plain files moved, untouched, into
+/// `pre-sync-<YYYYMMDD-HHMMSS>/` (local time), each by one `rename`, then
+/// `sync_dir`; `userconfig.toml` and `colorschemes.json` copied there, since
+/// the desktop still reads them. On a failure every earlier rename is undone
+/// in reverse order (`device/set_aside_failed`). Returns the folder's name.
+pub(crate) fn set_aside_pre_sync(
+    files: &dyn FileLayer,
+    dir: &Path,
+    now_ms: i64,
+    zone: &dyn Zone,
+) -> Result<String, DeviceError> {
+    let name = format!("pre-sync-{}", local_stamp(now_ms, zone));
+    move_aside(files, dir, &name, &[CONFIG, COLORSCHEMES])?;
+    Ok(name)
+}
+
+/// Moves the plain files of `dir` (those present) into `dir/name/`, copies
+/// `copy` there, and syncs both directories; every move is undone on a
+/// failure (`device/set_aside_failed`).
+fn move_aside(files: &dyn FileLayer, dir: &Path, name: &str, copy: &[&str]) -> Result<(), DeviceError> {
+    let to = dir.join(name);
     let failed = || err("device/set_aside_failed");
     files.create_dir(&to).map_err(|_| failed())?;
     let mut moved: Vec<&str> = Vec::new();
+    let undo = |moved: &[&str]| {
+        for m in moved.iter().rev() {
+            let _ = files.rename(&to.join(m), &dir.join(m));
+        }
+        let _ = files.sync_dir(dir);
+    };
     for n in [ITEMS, ARCHIVE, NOTES, SUBSCRIPTIONS, OVERLAY, DEVICE_JSON, FEEDS] {
         if !files.exists(&dir.join(n)) {
             continue;
         }
         if files.rename(&dir.join(n), &to.join(n)).is_err() {
-            for m in moved.iter().rev() {
-                let _ = files.rename(&to.join(m), &dir.join(m));
-            }
-            let _ = files.sync_dir(dir);
+            undo(&moved);
             return Err(failed());
         }
         moved.push(n);
     }
+    for n in copy {
+        let from = dir.join(n);
+        if !files.exists(&from) {
+            continue;
+        }
+        let ok = files.read(&from).and_then(|b| files.write_new(&to.join(n), &b)).and_then(|()| files.sync(&to.join(n)));
+        if ok.is_err() {
+            undo(&moved);
+            return Err(failed());
+        }
+    }
     files.sync_dir(&to).map_err(|_| failed())?;
     files.sync_dir(dir).map_err(|_| failed())?;
-    Ok(Some(name))
+    Ok(())
 }
 
 #[cfg(test)]

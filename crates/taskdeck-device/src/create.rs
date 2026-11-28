@@ -5,8 +5,11 @@
 //! mode; and, for a joining device, its identity directory from the
 //! pairing machine's `Joined`.
 //!
-//! Only `CreateSource::Empty` is built (finding f1-5: a genesis snapshot of
-//! a non-empty board cannot be sealed yet).
+//! Every source is built: `Empty`, `ThisFolder` and `Folder(path)` (the
+//! plain files imported with `legacy::import`, §18.2), `CurrentBoard` (reset
+//! trust, §18.6). A genesis board that is not `BoardData::empty()` gets its
+//! genesis snapshot (seal.md §20.4, fit f1-5), kept in `genesis.tdb` and
+//! uploaded with the board's first token (purpose 3).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,7 +25,7 @@ use taskdeck_seal::{
 use taskdeck_sync::{Bootstrap, RelayTarget, SnapshotMaterial, StateMachine};
 use zeroize::Zeroizing;
 
-use crate::adapt::{GenesisInput, SealSealer};
+use crate::adapt::{GenesisBlob, GenesisInput, SealSealer};
 use crate::net::{Auth, Fail, Job, Method, Req, Resp, wire};
 use crate::runtime::{Call, Runtime, ask, err};
 use crate::store::{self, DeviceSettings, FolderState, NewIdentity, RelayToken, StoreDescriptor};
@@ -51,6 +54,25 @@ pub(crate) struct Flow {
     at_ms: i64,
     confirmed: bool,
     recovery: RecoveryPublic,
+    /// The sealed genesis snapshot, for a genesis board that is not empty.
+    genesis_blob: Option<GenesisBlob>,
+    source: Kind,
+}
+
+/// Which of §18.1's sources a flow creates from: what step 10 does after
+/// the activation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Empty,
+    ThisFolder,
+    Folder,
+    CurrentBoard,
+}
+
+/// The source of step 2 that the sync thread reads (`Call::GenesisBoard`).
+pub(crate) enum SourceArg {
+    ThisFolder,
+    Folder(std::path::PathBuf),
 }
 
 /// The inactive identity directory of §18.1 step 7.
@@ -62,6 +84,9 @@ pub(crate) struct Persist {
     settings: DeviceSettings,
     bootstrap: Bootstrap,
     l_d: Zeroizing<[u8; 32]>,
+    genesis_blob: Option<Vec<u8>>,
+    /// Reset trust: the old identity stays active and synced until step 10.
+    beside_synced: bool,
 }
 
 fn se(e: taskdeck_seal::SealError) -> DeviceError {
@@ -137,24 +162,46 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
     if !inner.desktop {
         return Err(err("device/not_on_this_platform"));
     }
-    if inner.shared.view().mode == Mode::Synced {
+    // `CurrentBoard` needs the synced board (§18.6); the others start from
+    // local-only or key-lost mode.
+    let kind = match &request.source {
+        CreateSource::Empty => Kind::Empty,
+        CreateSource::ThisFolder => Kind::ThisFolder,
+        CreateSource::Folder(_) => Kind::Folder,
+        CreateSource::CurrentBoard => Kind::CurrentBoard,
+    };
+    let view = inner.shared.view();
+    if (view.mode == Mode::Synced) != (kind == Kind::CurrentBoard) {
         return Err(err("device/wrong_mode"));
-    }
-    if !matches!(request.source, CreateSource::Empty) {
-        // Finding f1-5: a genesis snapshot of a non-empty board cannot be
-        // sealed as `seal.md` stands, so only an empty board can be created
-        // (finding f4-10: a code of its own, not `legacy_unreadable`).
-        return Err(err("device/needs_genesis_snapshot"));
     }
     let host = relay_host(&request.relay_host)?;
     let secret = request.create_secret;
     if secret.len() != 64 || !secret.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(err("device/create_secret"));
     }
-    // 2. The genesis board.
+    // 2. The genesis board: the canonical bytes of the empty board, of the
+    // source's import (`legacy::import`, read on the sync thread with the
+    // device's file layer), or the engine's confirmed board unchanged.
     let sm = CoreMachine::new();
-    let board_data = BoardData::empty();
-    let genesis = sm.canonical_bytes(&board_data);
+    let empty = sm.canonical_bytes(&BoardData::empty());
+    let genesis = match request.source {
+        CreateSource::Empty => empty.clone(),
+        CreateSource::ThisFolder => ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::ThisFolder, reply })??,
+        CreateSource::Folder(p) => ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::Folder(p), reply })??,
+        CreateSource::CurrentBoard => match view.confirmed_state() {
+            Some((bytes, _)) => bytes.to_vec(),
+            None => return Err(err("device/wrong_mode")),
+        },
+    };
+    drop(view);
+    // seq 1 fixes rules version 1 (seal.md §12.2), and the engine refuses a
+    // genesis board of another (`engine/bad_genesis`, ENG-BOOT-004): refused
+    // here, before any request (fit f6-2).
+    let board_data = BoardData::from_canonical_bytes(&genesis).map_err(|_| err("engine/bad_genesis"))?;
+    if board_data.rules != 1 {
+        return Err(err("engine/bad_genesis"));
+    }
+    let snapshot_board = (genesis != empty).then_some(genesis.as_slice());
     // 3. Keys first, then the door.
     let seed = RecoverySeed::generate(&mut OsEntropy).map_err(se)?;
     let recovery = seed.keys();
@@ -190,7 +237,7 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
     // 4. Seq 1.
     let at_ms = inner.clock.wall_ms();
     let writer = copy_keys(&keys)?;
-    let (sealer, frame_1) = SealSealer::create(GenesisInput {
+    let (sealer, frame_1, genesis_blob) = SealSealer::create(GenesisInput {
         recovery: &recovery,
         salt,
         keys,
@@ -198,6 +245,7 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
         device_name: &request.device_name,
         at_ms,
         board_hash: sm.board_hash(&board_data),
+        board: snapshot_board,
     })
     .map_err(|e| err(e.code))?;
     let identity = taskdeck_sync::Sealer::export_identity(&sealer);
@@ -221,7 +269,127 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
         at_ms,
         confirmed: false,
         recovery: rp,
+        genesis_blob,
+        source: kind,
     })
+}
+
+/// §18.1 step 2 for a folder source, on the sync thread: the source's
+/// `.lock` free (DEV-LOCK-004; this data folder's is the facade's own), its
+/// plain files read with its own `userconfig.toml` (DEV-CREATE-007), and
+/// `legacy::import` (`core.md` §15); a failure is `device/legacy_unreadable`
+/// with the report's kind and ids. The genesis board's canonical bytes.
+pub(crate) fn genesis_board(rt: &Runtime, source: &SourceArg) -> Result<Vec<u8>, DeviceError> {
+    let dir = match source {
+        SourceArg::ThisFolder => rt.data_dir.clone(),
+        SourceArg::Folder(p) => {
+            if store::lock_held_elsewhere(p) {
+                return Err(err("device/folder_locked"));
+            }
+            p.clone()
+        }
+    };
+    import_bytes(&*rt.files, &dir)
+}
+
+/// The canonical bytes of `legacy::import` of a folder's plain files.
+pub(crate) fn import_bytes(files: &dyn crate::FileLayer, dir: &std::path::Path) -> Result<Vec<u8>, DeviceError> {
+    let legacy = crate::local::read_folder(files, dir)?;
+    let (board, report) = taskdeck_core::legacy::import(&legacy);
+    match board {
+        Some(b) => Ok(b.to_canonical_bytes()),
+        None => {
+            let f = report.failure.as_ref();
+            Err(crate::local::unreadable_error(f.map(|f| f.kind), f.map_or(&[][..], |f| &f.ids[..])))
+        }
+    }
+}
+
+/// §18.1 step 9 for an imported board: `blob-begin` (purpose 3, `seq = 1`,
+/// the `blob`, `size` and `sha256` the Genesis item names) with the board's
+/// first token, then every part. A repeated begin is answered as the first
+/// (relay.md §10.7 "Repeat") and a part already stored with the same bytes
+/// is answered 200, so a retry or a `resume_create` sends the whole blob
+/// again (fit f6-3). `device/create_failed` for an answer that does not fit.
+pub(crate) fn upload_genesis(
+    inner: &crate::Inner,
+    host: &str,
+    board: &[u8; 16],
+    token: &Zeroizing<String>,
+    blob: &[u8],
+    r: &taskdeck_seal::GenesisSnapshot,
+) -> Result<(), DeviceError> {
+    let mut body = Vec::with_capacity(65);
+    body.extend_from_slice(&r.blob.0);
+    body.push(3);
+    body.extend_from_slice(&1u64.to_be_bytes());
+    body.extend_from_slice(&(blob.len() as u64).to_be_bytes());
+    body.extend_from_slice(&r.sha256);
+    let base = format!("/v1/b/{}/blobs", hex(board));
+    let send = |method: Method, path: String, body: Vec<u8>| -> Result<Resp, DeviceError> {
+        let mut answer = Err(Fail::Unreachable);
+        for attempt in 0..3 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(1_000));
+            }
+            let req = Req {
+                method,
+                host: host.to_string(),
+                path: path.clone(),
+                auth: Auth::Token(token.clone()),
+                proof: None,
+                body: Some(body.clone()),
+                limit: wire::JSON_MAX,
+            };
+            answer = net_call(inner, req);
+            if !matches!(answer, Err(Fail::Unreachable)) {
+                break;
+            }
+        }
+        match answer {
+            Ok(resp) if resp.status == 200 => Ok(resp),
+            other => Err(relay_error(&other)),
+        }
+    };
+    let chunks: Vec<&[u8]> = blob.chunks(wire::PART_MAX).collect();
+    let resp = send(Method::Post, base.clone(), body)?;
+    let parts = wire::json_obj(&resp.body).and_then(|mut o: Obj| {
+        let id: [u8; 16] = o.hex("id")?;
+        let p = o.u53("parts")?;
+        o.finish()?;
+        (id == r.blob.0).then_some(p)
+    });
+    if parts != Some(chunks.len() as u64) || u64::from(r.parts) != chunks.len() as u64 {
+        return Err(err("device/create_failed"));
+    }
+    for (i, c) in chunks.iter().enumerate() {
+        let resp = send(Method::Put, format!("{base}/{}/{i}", hex(&r.blob.0)), c.to_vec())?;
+        wire::json_obj(&resp.body)
+            .and_then(|mut o: Obj| {
+                o.u53("received")?;
+                o.boolean("complete")?;
+                o.finish()
+            })
+            .ok_or_else(|| err("device/create_failed"))?;
+    }
+    Ok(())
+}
+
+/// §18.6: `Op(CloseBoard { host, door })` on the old board's engine, naming
+/// the new board's relay and door, waited for at most 600,000 ms; anything
+/// but `Ok` is `device/close_failed` (DEV-CREATE-006).
+fn close_old_board(inner: &crate::Inner, host: &str, door: [u8; 5]) -> Result<(), DeviceError> {
+    let op = taskdeck_sync::Operation::CloseBoard { host: host.to_string(), door };
+    let ticket = ask(&inner.tx, |reply| Call::Op { op, secret: None, reply })?.map_err(|_| err("device/close_failed"))?;
+    let end = std::time::Instant::now() + Duration::from_millis(600_000);
+    loop {
+        match inner.shared.op_result(ticket) {
+            Some(Ok(())) => return Ok(()),
+            Some(Err(_)) => return Err(err("device/close_failed")),
+            None if std::time::Instant::now() >= end => return Err(err("device/close_failed")),
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
 }
 
 impl Flow {
@@ -347,14 +515,26 @@ impl Flow {
             settings,
             bootstrap: Bootstrap::Genesis { board: self.genesis.clone(), frame_1: self.frame_1.clone(), relay },
             l_d: self.l_d.clone(),
+            genesis_blob: self.genesis_blob.as_ref().map(|b| b.bytes.clone()),
+            beside_synced: self.source == Kind::CurrentBoard,
         };
         ask(&inner.tx, |reply| Call::CreatePersist { new: Box::new(persist), reply })??;
         // 8. `create`, retried when no answer came (the relay's Repeat).
         let pk = self.keys.public();
         let body = create_body(&self.recovery.sign_pk, &self.salt, &pk.dev.0, &pk.sign_pk, &self.frame_1);
         let token = post_create(&inner, &self.host, &self.board, &self.door, &self.create_secret, &body)?;
-        // 9, 10.
-        ask(&inner.tx, |reply| Call::CreateActivate { token, reply })??;
+        // 9. The token durable, then the genesis snapshot uploaded with it.
+        ask(&inner.tx, |reply| Call::CreateToken { token: token.clone(), reply })??;
+        if let Some(b) = &self.genesis_blob {
+            upload_genesis(&inner, &self.host, &self.board, &token.token, &b.bytes, &b.reference)?;
+        }
+        // §18.6: the old board closed, pointing at the new one, before step 10.
+        if self.source == Kind::CurrentBoard {
+            close_old_board(&inner, &self.host, self.door)?;
+        }
+        // 10.
+        let set_aside = self.source == Kind::ThisFolder;
+        ask(&inner.tx, |reply| Call::CreateActivate { token, set_aside, reply })??;
         Ok(CreatedBoard { address: wire::address_text(&self.host, &self.board, &self.door) })
     }
 }
@@ -420,7 +600,7 @@ pub(crate) fn create_body(rsign_pk: &[u8; 32], salt: &[u8; 16], dev: &[u8; 16], 
 
 /// §18.1 step 7, on the sync thread.
 pub(crate) fn persist(rt: &mut Runtime, p: Persist) -> Result<(), DeviceError> {
-    if rt.synced.is_some() || rt.pending_create.is_some() {
+    if rt.synced.is_some() != p.beside_synced || rt.pending_create.is_some() {
         return Err(err("device/wrong_mode"));
     }
     rt.lock_ok()?;
@@ -430,7 +610,7 @@ pub(crate) fn persist(rt: &mut Runtime, p: Persist) -> Result<(), DeviceError> {
         identity: &p.identity,
         settings: p.settings,
         bootstrap: &p.bootstrap,
-        genesis_blob: None,
+        genesis_blob: p.genesis_blob.as_deref(),
         history: &[],
     };
     let store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &p.l_d, new)?;
@@ -438,9 +618,22 @@ pub(crate) fn persist(rt: &mut Runtime, p: Persist) -> Result<(), DeviceError> {
     Ok(())
 }
 
+/// §18.1 step 9, on the sync thread: the token written into `device.tdk`
+/// of the pending identity before the genesis snapshot is uploaded with it.
+pub(crate) fn save_token(rt: &mut Runtime, token: RelayToken) -> Result<(), DeviceError> {
+    let Some(store) = rt.pending_create.as_mut() else { return Err(err("device/wrong_mode")) };
+    let mut settings = store.settings().clone();
+    settings.put_token(token);
+    store.write_settings(settings)
+}
+
 /// §18.1 steps 9 and 10, on the sync thread: the token durable, then
-/// `active.tds`, then the reopen in synced mode (DEV-CREATE-003).
-pub(crate) fn activate(rt: &mut Runtime, token: RelayToken) -> Result<(), DeviceError> {
+/// `active.tds`; for `ThisFolder` the plain files set aside into
+/// `pre-sync-<stamp>/` (§18.2, DEV-CREATE-004); then the reopen in synced
+/// mode (DEV-CREATE-003). A failed set-aside is undone and reported as
+/// `device/set_aside_failed` after the reopen: the board is created and
+/// active (§18.2).
+pub(crate) fn activate(rt: &mut Runtime, token: RelayToken, set_aside: bool) -> Result<(), DeviceError> {
     let Some(mut store) = rt.pending_create.take() else { return Err(err("device/wrong_mode")) };
     let mut settings = store.settings().clone();
     settings.put_token(token);
@@ -448,7 +641,13 @@ pub(crate) fn activate(rt: &mut Runtime, token: RelayToken) -> Result<(), Device
     let d = store::read_store_descriptor(&*rt.files, store.dir())?;
     drop(store);
     store::activate(&*rt.files, &rt.data_dir, &d.board_id, &d.dev)?;
-    rt.reopen()
+    let aside = if set_aside {
+        crate::local::set_aside_pre_sync(&*rt.files, &rt.data_dir, rt.wall_ms(), rt.zone.zone()).map(|_| ())
+    } else {
+        Ok(())
+    };
+    rt.reopen()?;
+    aside
 }
 
 /// Persisting a join (§18.3), on the sync thread, after the machine's

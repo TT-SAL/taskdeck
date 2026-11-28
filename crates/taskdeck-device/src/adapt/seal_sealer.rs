@@ -100,6 +100,19 @@ pub struct GenesisInput<'a> {
     pub at_ms: i64,
     /// `SHA-256` of the genesis board's canonical bytes (`SM::board_hash`).
     pub board_hash: Hash32,
+    /// The genesis board's canonical bytes when it is not
+    /// `BoardData::empty()` (device.md §18.1 step 4): its genesis snapshot is
+    /// sealed and the `Genesis` item names it. `None` for an empty board.
+    pub board: Option<&'a [u8]>,
+}
+
+/// The sealed genesis snapshot of an imported board (device.md §18.1 step 4,
+/// seal.md §20.4 "The genesis snapshot"): its sealed bytes, which are never
+/// sealed again (DEV-CREATE-005), and the `snapshot` object the `Genesis`
+/// item carries.
+pub struct GenesisBlob {
+    pub bytes: Vec<u8>,
+    pub reference: seal::GenesisSnapshot,
 }
 
 /// The sealer over `taskdeck-seal` (device.md §4.1, decision D6).
@@ -181,11 +194,14 @@ impl SealSealer {
     /// (device.md §18.1 step 4; seal.md §12.2, §13.3): the `Genesis` item
     /// naming this device, epoch 1 with `R_1`'s commitment and its wraps to
     /// this device and `dev_R` (ascending), rules 1, hash version 1, the
-    /// state hash of the genesis board and `M_1`, no snapshot (finding
-    /// f1-5); signed by the recovery identity with `ctr = 1`, `based_on =
-    /// (0, C_0)`, sealed under `K_entry,1`. Draws the entry id, the two
-    /// wraps, then the nonce.
-    pub fn create(g: GenesisInput<'_>) -> Result<(SealSealer, Vec<u8>), SealerError> {
+    /// state hash of the genesis board and `M_1`, and, when `g.board` is
+    /// given, the genesis snapshot: its body in the genesis form (the board,
+    /// `M_1`, that state hash, a zero chain, no history) sealed under
+    /// `K_snap,1` by this device with `seal_genesis_snapshot` (fit f1-5);
+    /// signed by the recovery identity with `ctr = 1`, `based_on = (0, C_0)`,
+    /// sealed under `K_entry,1`. Draws the entry id, the two wraps, the
+    /// snapshot's blob id and nonce when there is one, then the nonce.
+    pub fn create(g: GenesisInput<'_>) -> Result<(SealSealer, Vec<u8>, Option<GenesisBlob>), SealerError> {
         let rp = g.recovery.public();
         let board = seal::board_id(&rp.sign_pk, &g.salt);
         let dev_r = rp.dev(&board);
@@ -244,6 +260,30 @@ impl SealSealer {
         let m1 = m1.encode().ok_or(code("seal/bad_payload"))?;
         Membership::from_canonical_bytes(&m1).map_err(se)?;
         let state_hash = taskdeck_sync::state_hash(1, &g.board_hash, &m1);
+        let genesis_blob = match g.board {
+            None => None,
+            Some(board_bytes) => {
+                let body = SnapshotBody {
+                    seq: 1,
+                    chain: Chain([0; 32]),
+                    hash_version: 1,
+                    state_hash,
+                    board: board_bytes.to_vec(),
+                    membership: m1.clone(),
+                    history: Vec::new(),
+                };
+                let key = seal::derive_epoch_key(&g.root1, &board, 1, KeyKind::Snap);
+                let sb = seal::seal_genesis_snapshot(&body, &key, &board, &me.dev, &mut OsEntropy).map_err(se)?;
+                let reference = seal::GenesisSnapshot {
+                    blob: sb.id,
+                    sha256: sb.sha256,
+                    size: sb.bytes.len() as u64,
+                    parts: sb.parts,
+                    inflated: inflated_len(&body),
+                };
+                Some(GenesisBlob { bytes: sb.bytes, reference })
+            }
+        };
         let item = seal::CtlItem::Genesis(seal::Genesis {
             salt: g.salt,
             recovery: rp,
@@ -259,7 +299,7 @@ impl SealSealer {
             rules: 1,
             hash_version: 1,
             state_hash,
-            snapshot: None,
+            snapshot: genesis_blob.as_ref().map(|b| b.reference.clone()),
         });
         let signer = Signer::Recovery(g.recovery, board);
         let payload = seal::ctl_payload(&[item], &signer, &board, 1, &entry_id, g.at_ms).map_err(se)?;
@@ -275,7 +315,42 @@ impl SealSealer {
         let mut s = SealSealer::blank(g.keys, board)?;
         s.roots.insert(1, copy_root(&g.root1));
         s.anchor = Some(GenesisAnchor { rsign_pk: rp.sign_pk, salt: g.salt, root1: g.root1 });
-        Ok((s, frame))
+        Ok((s, frame, genesis_blob))
+    }
+
+    /// The `snapshot` object of the `Genesis` item in `frame_1`, seq 1 of
+    /// this sealer's board, classified from its genesis anchor (device.md
+    /// §18.1, `resume_create`: the SHA-256 of `genesis.tdb` is checked
+    /// against it). `None` without an anchor, for a frame that is not
+    /// accepted as seq 1, or for a Genesis that names no snapshot.
+    pub(crate) fn genesis_snapshot_ref(&self, frame_1: &[u8]) -> Option<seal::GenesisSnapshot> {
+        let anchor = self.anchor.as_ref()?;
+        let roots = |e: u32| self.roots.get(&e);
+        let chain_at = |_: u64| None;
+        let none = |_: u64| -> Option<&[u8]> { None };
+        let input = ReceiptInput {
+            seq: 1,
+            frame: frame_1,
+            prev_chain: seal::chain_zero(&self.board),
+            membership: self.zero.seal(),
+            roots: &roots,
+            chain_at: &chain_at,
+            retained_from: 1,
+            own: None,
+            supported_rules: &[1],
+            genesis: Some(anchor),
+            skip_targets: &none,
+        };
+        let r = seal::classify(&input).ok()?;
+        let opened = match (&r.class, &r.opened) {
+            (seal::Class::Accept, Some(o)) => o,
+            _ => return None,
+        };
+        let rec = HistoryRecord::from_accepted(1, frame_1, opened).ok()?;
+        match rec.items().ok()?.as_slice() {
+            [seal::CtlItem::Genesis(g)] => g.snapshot.clone(),
+            _ => None,
+        }
     }
 
     /// The sealer of a later `open` (device.md §6.4.7): the board id (the

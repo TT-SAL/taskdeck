@@ -19,6 +19,12 @@ pub(crate) struct Resume {
     pub(crate) board: [u8; 16],
     pub(crate) door: [u8; 5],
     pub(crate) body: Vec<u8>,
+    /// `genesis.tdb` and the `snapshot` object of the Genesis item, whose
+    /// SHA-256 they matched, for an imported board.
+    pub(crate) genesis: Option<(Vec<u8>, taskdeck_seal::GenesisSnapshot)>,
+    /// Whether step 10 sets the plain files aside (§18.2): this folder's
+    /// plain files import to the genesis board, which is not empty.
+    pub(crate) set_aside: bool,
 }
 
 pub(crate) enum IdentityCall {
@@ -179,17 +185,37 @@ impl Runtime {
             _ => err("device/keystore_failed"),
         })?;
         let opened = IdentityStore::open(self.files.clone(), &dir, board, dev, &l_d, self.build_id(), self.wall_ms())?;
-        let (host, door, frame_1) = match &opened.loaded.bootstrap {
-            Some(Bootstrap::Genesis { frame_1, relay, .. }) => (relay.host.clone(), relay.door, frame_1.clone()),
+        let (host, door, frame_1, genesis_board) = match &opened.loaded.bootstrap {
+            Some(Bootstrap::Genesis { frame_1, relay, board }) => {
+                (relay.host.clone(), relay.door, frame_1.clone(), board.clone())
+            }
             _ => return Err(err("device/create_failed")),
         };
         let sealer = opened.sealer()?;
+        // §18.1: the sealed genesis snapshot is `genesis.tdb`, whose SHA-256
+        // must be the one the Genesis item names; both or neither exist.
+        let genesis = match (sealer.genesis_snapshot_ref(&frame_1), opened.store.read_genesis_blob()?) {
+            (None, None) => None,
+            (Some(r), Some(bytes)) => {
+                use sha2::Digest as _;
+                let got: [u8; 32] = sha2::Sha256::digest(&bytes).into();
+                if !bool::from(subtle::ConstantTimeEq::ct_eq(&got[..], &r.sha256[..])) || bytes.len() as u64 != r.size {
+                    return Err(err("device/create_failed"));
+                }
+                Some((bytes, r))
+            }
+            _ => return Err(err("device/create_failed")),
+        };
+        // The source is not recorded (fit f6-4): this folder was it when its
+        // plain files still import to the genesis board.
+        let set_aside = genesis.is_some()
+            && crate::create::import_bytes(&*self.files, &self.data_dir).is_ok_and(|b| b == genesis_board);
         let (rsign_pk, salt) = sealer.anchor_public().ok_or_else(|| err("device/create_failed"))?;
         let keys = sealer.device_keys().ok_or_else(|| err("device/create_failed"))?;
         let pk = keys.public();
         let body = crate::create::create_body(&rsign_pk, &salt, &pk.dev.0, &pk.sign_pk, &frame_1);
         self.pending_create = Some(opened.store);
-        Ok(Resume { host, board, door, body })
+        Ok(Resume { host, board, door, body, genesis, set_aside })
     }
 
     /// `re_pair` (§18.4): `User(ExportUnsent)` (whose `Unsent` is written

@@ -219,8 +219,13 @@ pub(crate) enum Call {
     Shutdown { reply: Sender<Result<(), DeviceError>> },
     /// §18.1 step 7: the inactive identity directory.
     CreatePersist { new: Box<crate::create::Persist>, reply: Sender<Result<(), DeviceError>> },
-    /// §18.1 steps 9 and 10: the token, the activation, the reopen.
-    CreateActivate { token: RelayToken, reply: Sender<Result<(), DeviceError>> },
+    /// §18.1 step 2 for a folder source: the import's canonical bytes.
+    GenesisBoard { source: crate::create::SourceArg, reply: Sender<Result<Vec<u8>, DeviceError>> },
+    /// §18.1 step 9: the token durable in the pending identity.
+    CreateToken { token: RelayToken, reply: Sender<Result<(), DeviceError>> },
+    /// §18.1 steps 9 and 10: the token, the activation, the set-aside of
+    /// §18.2 when `set_aside`, the reopen.
+    CreateActivate { token: RelayToken, set_aside: bool, reply: Sender<Result<(), DeviceError>> },
     Pair(crate::pairing::PairCall),
     /// An operation (§17.7, §17.8): its ticket, or the engine's refusal.
     Op { op: taskdeck_sync::Operation, secret: Option<crate::ops::MoveSecret>, reply: Sender<Result<u64, DeviceError>> },
@@ -744,8 +749,16 @@ impl Runtime {
                 let r = crate::create::persist(self, *new);
                 self.deferred.push(later(reply, r));
             }
-            Call::CreateActivate { token, reply } => {
-                let r = crate::create::activate(self, token);
+            Call::GenesisBoard { source, reply } => {
+                let r = crate::create::genesis_board(self, &source);
+                self.deferred.push(later(reply, r));
+            }
+            Call::CreateToken { token, reply } => {
+                let r = crate::create::save_token(self, token);
+                self.deferred.push(later(reply, r));
+            }
+            Call::CreateActivate { token, set_aside, reply } => {
+                let r = crate::create::activate(self, token, set_aside);
                 self.deferred.push(later(reply, r));
             }
             Call::Pair(p) => self.pair_call(p),
@@ -1059,7 +1072,13 @@ fn refuse(c: Call, e: DeviceError) {
             let _ = reply.send(Err(e));
         }
         Call::Draft(d) => d.refuse(e),
-        Call::Shutdown { reply } | Call::CreatePersist { reply, .. } | Call::CreateActivate { reply, .. } => {
+        Call::Shutdown { reply }
+        | Call::CreatePersist { reply, .. }
+        | Call::CreateToken { reply, .. }
+        | Call::CreateActivate { reply, .. } => {
+            let _ = reply.send(Err(e));
+        }
+        Call::GenesisBoard { reply, .. } => {
             let _ = reply.send(Err(e));
         }
         Call::Pair(p) => p.refuse(e),
