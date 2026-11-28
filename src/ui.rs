@@ -5,7 +5,7 @@ use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRa
 use image::{ImageBuffer, Rgba};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::Deck, sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, phone, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather::{self, WeatherService}};
+use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, phone, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather::{self, WeatherService}};
 
 /// The calendar's column headings. The same Monday-first list a `Recurrence`
 /// bit indexes into, so there is one place a weekday is named.
@@ -1403,10 +1403,64 @@ pub struct TaskAppConfig {
     pub event_proxy: EventLoopProxy<()>,
     /// Frame cap while awake, or `FRAME_CAP_UNCAPPED`.
     pub frame_cap_fps: u32,
-    /// The `taskdeck-server` setting, kept for the settings sheet: the desktop
-    /// no longer runs as its client (stage desktop, decision D4).
-    pub server_url: String,
-    pub server_token: String,
+}
+
+/// Settings → SYNC's fields and sheets. The create secret, the code typed
+/// on the joining device, the digits and the retyped sheet live in
+/// `Zeroizing` from the text field on and are cleared when the call that
+/// needs them is made.
+#[derive(Default)]
+struct SyncUi {
+    relay_host: String,
+    create_secret: zeroize::Zeroizing<String>,
+    device_name: String,
+    join_address: String,
+    join_code: zeroize::Zeroizing<String>,
+    sas: zeroize::Zeroizing<String>,
+    sheet_typed: zeroize::Zeroizing<String>,
+    sheet_checked: bool,
+    /// A create in progress: the recovery sheet shows.
+    flow: Option<taskdeck_device::CreateFlow>,
+    /// A pairing started here: the code sheet shows.
+    pair_sheet: Option<taskdeck_device::PairSheet>,
+    /// A worker thread is running this.
+    busy: Option<&'static str>,
+    message: Option<String>,
+    /// Asked "Are you sure?" (Linux test builds, `deck_sync::screen_confirms`).
+    confirm: Option<SyncPending>,
+    /// The notes merge view's merged text.
+    merged: Option<String>,
+}
+
+/// An "auth" call of Settings → SYNC waiting for device authentication.
+#[derive(Clone)]
+enum SyncPending {
+    Create,
+    Pair,
+    Revoke { dev: [u8; 16], replace: bool, name: String },
+    Forget { board: [u8; 16], dev: [u8; 16] },
+}
+
+impl SyncPending {
+    fn question(&self) -> String {
+        match self {
+            SyncPending::Create => "Create a new board on this relay?".into(),
+            SyncPending::Pair => "Pair a new device with this board?".into(),
+            SyncPending::Revoke { name, replace: false, .. } => format!("Revoke '{name}'? It will no longer read or change the board."),
+            SyncPending::Revoke { name, replace: true, .. } => {
+                format!("Replace '{name}'? It is revoked, and that machine is to be paired again as a new device.")
+            }
+            SyncPending::Forget { .. } => "Forget the old identity? Its key is deleted from this computer.".into(),
+        }
+    }
+}
+
+/// A facade error as the SYNC section says it.
+fn sync_error(what: &str, e: &taskdeck_device::DeviceError) -> String {
+    match &e.message {
+        Some(m) => format!("{what}: {m} ({})", e.code),
+        None => format!("{what} ({}).", e.code),
+    }
 }
 
 pub struct TaskApp {
@@ -1648,13 +1702,13 @@ pub struct TaskApp {
     /// The QR code last painted, keyed by the link it encodes.
     phone_qr: Option<(String, usize, Vec<bool>)>,
 
-    /* ───────────────────────── Server ───────────────────────── */
-    /// The sync engine, when this copy is a client of a `taskdeck-server`.
-    sync: Option<sync::SyncHandle>,
-    /// The settings sheet's fields. Applied at the next start: the board is
-    /// fetched, and the engine started, before there is a window.
-    server_url_input: String,
-    server_token_input: String,
+    /* ───────────────────────── Sync ───────────────────────── */
+    /// Settings → SYNC's worker threads (`deck_sync`): the long facade calls.
+    sync_flows: deck_sync::SyncFlows,
+    /// Settings → SYNC's fields, sheets and last message.
+    sync_ui: SyncUi,
+    /// Whether the window is excluded from capture now (DEV-PAIR-001).
+    capture_excluded: bool,
 
     /* ───────────────────────── Misc ───────────────────────── */
     use_date_for_addable: bool,
@@ -1663,6 +1717,13 @@ pub struct TaskApp {
 impl TaskApp {
     pub fn new(config: TaskAppConfig) -> Self {
         let now = Local::now();
+        // Settings → SYNC's worker threads wake the event loop when done.
+        let sync_wake: deck_sync::Wake = {
+            let proxy = config.event_proxy.clone();
+            Arc::new(move || {
+                let _ = proxy.send_event(());
+            })
+        };
 
         let active_colorscheme =
             resolve_colorscheme(&config.colorschemes, config.selected_colorscheme_id);
@@ -1836,10 +1897,10 @@ impl TaskApp {
             phone_addresses_checked: None,
             phone_qr: None,
 
-            /* Server */
-            sync: None,
-            server_url_input: config.server_url,
-            server_token_input: config.server_token,
+            /* Sync */
+            sync_flows: deck_sync::SyncFlows::new(deck_sync::platform_verifier(), sync_wake),
+            sync_ui: SyncUi::default(),
+            capture_excluded: false,
 
             /* Misc */
             use_date_for_addable: true,
@@ -3473,15 +3534,6 @@ impl TaskApp {
     /// The phone view: on or off, where to point the phone, and the feed.
     fn settings_phone(&mut self, ui: &mut Ui, ctx: &Context) {
         settings_section(ui, "PHONE", "settings_phone", |ui| {
-            if let Some(sync) = &self.sync {
-                // This copy is a client: the phone belongs on the server,
-                // which is on when this computer is not. Serving from here
-                // still works — a phone edit here is queued like any other.
-                let server = sync.server().to_string();
-                settings_row(ui, "", |ui| {
-                    settings_note(ui, format!("the board lives on {server}; point the phone at the server's own link"));
-                });
-            }
             settings_row(ui, "Phone view", |ui| {
                 let previous = self.phone_enabled;
                 ui.checkbox(
@@ -3687,105 +3739,546 @@ impl TaskApp {
         }
     }
 
-    /// Where the board lives when it is not here: a `taskdeck-server`.
-    ///
-    /// Applied at the next start rather than live. The board is fetched, and
-    /// the engine started, before there is a window — switching a running
-    /// copy from its own board to a server's (or back) would mean deciding
-    /// what happens to the edits in between, and a restart answers that
-    /// honestly: the outbox goes with you.
-    fn settings_server(&mut self, ui: &mut Ui) {
-        settings_section(ui, "SERVER", "settings_server", |ui| {
-            settings_row(ui, "Board on", |ui| {
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.server_url_input)
-                        .hint_text("http://100.x.y.z:7373 — empty: this computer")
-                        .desired_width(SETTINGS_CONTROL_WIDTH * 1.4),
-                );
-                if field.lost_focus() {
-                    let value = self.server_url_input.trim().to_string();
-                    self.server_url_input = value.clone();
-                    self.persist_config_value("server_url", value);
+    /* ───────────────────────── Settings → SYNC ───────────────────────── */
+
+    /// The results the SYNC section's worker threads sent back (each woke the
+    /// event loop), taken in once per frame.
+    fn take_sync_results(&mut self) {
+        for done in self.sync_flows.take() {
+            self.sync_ui.busy = None;
+            match done {
+                deck_sync::Done::CreateBegun(Ok(flow)) => {
+                    // The create secret is not needed again: cleared now.
+                    self.sync_ui.create_secret = zeroize::Zeroizing::new(String::new());
+                    self.sync_ui.sheet_typed = zeroize::Zeroizing::new(String::new());
+                    self.sync_ui.sheet_checked = false;
+                    self.sync_ui.flow = Some(flow);
                 }
-            });
-            settings_row(ui, "Its key", |ui| {
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.server_token_input)
-                        .password(true)
-                        .hint_text("the server's phone_token")
-                        .desired_width(SETTINGS_CONTROL_WIDTH * 1.4),
-                );
-                if field.lost_focus() {
-                    let value = self.server_token_input.trim().to_string();
-                    self.server_token_input = value.clone();
-                    self.persist_config_value("server_token", value);
+                deck_sync::Done::CreateBegun(Err(e)) => self.sync_ui.message = Some(sync_error("The board was not created", &e)),
+                deck_sync::Done::Created(Ok(created)) => {
+                    self.sync_ui.message = Some(format!("The board was created at {}. This computer now syncs it.", created.address));
                 }
-            });
-            settings_row(ui, "", |ui| {
-                settings_note(ui, "takes effect at the next start");
-                if settings_button(ui, "Restart now").clicked() {
-                    self.restart_self();
-                }
-            });
-            match &self.sync {
-                Some(sync) => {
-                    let status = sync.status();
-                    settings_row(ui, "Now", |ui| {
-                        let mut text = if status.online {
-                            format!("in touch with {}", sync.server())
-                        } else {
-                            format!("out of touch with {}", sync.server())
-                        };
-                        if status.pending > 0 {
-                            text.push_str(&format!(" · {} change{} waiting", status.pending, if status.pending == 1 { "" } else { "s" }));
-                        }
-                        settings_note(ui, text);
+                deck_sync::Done::Created(Err(e)) => self.sync_ui.message = Some(sync_error("The board was not created", &e)),
+                deck_sync::Done::PairShown(Ok(sheet)) => self.sync_ui.pair_sheet = Some(sheet),
+                deck_sync::Done::PairShown(Err(e)) => self.sync_ui.message = Some(sync_error("Pairing did not start", &e)),
+                deck_sync::Done::Revoked { replace, result: Ok(()), .. } => {
+                    self.sync_ui.message = Some(if replace {
+                        "The device was replaced: pair that machine again as a new device.".into()
+                    } else {
+                        "The device was revoked.".into()
                     });
-                    if let Some(error) = status.last_error.filter(|_| !status.online) {
-                        settings_row(ui, "", |ui| settings_note(ui, error));
+                }
+                deck_sync::Done::Revoked { result: Err(e), .. } => self.sync_ui.message = Some(sync_error("The device was not revoked", &e)),
+                deck_sync::Done::Forgotten(Ok(())) => self.sync_ui.message = Some("The old identity was forgotten.".into()),
+                deck_sync::Done::Forgotten(Err(e)) => self.sync_ui.message = Some(sync_error("The old identity was not forgotten", &e)),
+            }
+        }
+        // A finished or stopped pairing closes the code sheet.
+        if self.sync_ui.pair_sheet.is_some()
+            && let Some(device) = self.board.device()
+            && matches!(device.status().pairing, deck_sync::PairState::Done | deck_sync::PairState::Aborted { .. } | deck_sync::PairState::Idle)
+        {
+            self.sync_ui.pair_sheet = None;
+        }
+    }
+
+    /// Whether a pairing code or a recovery seed is on screen (DEV-PAIR-001).
+    pub fn wants_capture_excluded(&self) -> bool {
+        self.sync_ui.flow.is_some() || self.sync_ui.pair_sheet.is_some()
+    }
+
+    /// Excludes the window from capture while a code or seed shows, and lets
+    /// it be captured again after (Windows `SetWindowDisplayAffinity`, macOS
+    /// `NSWindow.sharingType`; Linux has no such call, notes.md b2-4).
+    pub fn apply_capture_exclusion(&mut self, window: &winit::window::Window) {
+        let wanted = self.wants_capture_excluded();
+        if wanted == self.capture_excluded {
+            return;
+        }
+        self.capture_excluded = wanted;
+        #[cfg(any(windows, target_os = "macos"))]
+        crate::platform_auth::exclude_from_capture(window, wanted);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = window;
+    }
+
+    /// "Are you sure?" on Linux, where no system prompt asks (test builds only:
+    /// release builds there keep no keys, so nothing here runs).
+    fn sync_ask(&mut self, pending: SyncPending) {
+        if deck_sync::screen_confirms() {
+            self.sync_ui.confirm = Some(pending);
+        } else {
+            self.sync_run(pending);
+        }
+    }
+
+    fn sync_run(&mut self, pending: SyncPending) {
+        let Some(device) = self.board.device().cloned() else { return };
+        self.sync_ui.message = None;
+        match pending {
+            SyncPending::Create => {
+                let secret = std::mem::replace(&mut self.sync_ui.create_secret, zeroize::Zeroizing::new(String::new()));
+                self.sync_flows.begin_create(&device, &self.sync_ui.relay_host, secret, &self.sync_ui.device_name);
+                self.sync_ui.busy = Some("Creating the board…");
+            }
+            SyncPending::Pair => {
+                self.sync_flows.pair_start(&device);
+                self.sync_ui.busy = Some("Starting the pairing…");
+            }
+            SyncPending::Revoke { dev, replace, .. } => {
+                self.sync_flows.revoke(&device, dev, replace);
+                self.sync_ui.busy = Some(if replace { "Replacing the device…" } else { "Revoking the device…" });
+            }
+            SyncPending::Forget { board, dev } => {
+                self.sync_flows.forget_identity(&device, board, dev);
+                self.sync_ui.busy = Some("Forgetting the old identity…");
+            }
+        }
+    }
+
+    /// Settings → SYNC, part one (plan §6.9 task 2): what shows depends on the
+    /// mode and the status.
+    fn settings_sync(&mut self, ui: &mut Ui) {
+        settings_section(ui, "SYNC", "settings_sync", |ui| {
+            let Some(device) = self.board.device().cloned() else {
+                settings_row(ui, "", |ui| settings_note(ui, "the board is not open, so it cannot be synced"));
+                return;
+            };
+            if let Some(busy) = self.sync_ui.busy {
+                settings_row(ui, "", |ui| {
+                    ui.spinner();
+                    settings_note(ui, busy);
+                });
+            }
+            if let Some(message) = self.sync_ui.message.clone() {
+                settings_row(ui, "", |ui| {
+                    settings_note(ui, message);
+                    if settings_button(ui, "OK").clicked() {
+                        self.sync_ui.message = None;
                     }
-                    // About this disk, not the server: said here as in the
-                    // menu bar, because it is what the next start would lose.
-                    if let Some(problem) = status.storage_error {
-                        settings_row(ui, "", |ui| settings_note(ui, problem));
+                });
+            }
+            if let Some(pending) = self.sync_ui.confirm.clone() {
+                settings_row(ui, "Are you sure?", |ui| {
+                    settings_note(ui, pending.question());
+                    if settings_button(ui, "Yes").clicked() {
+                        self.sync_ui.confirm = None;
+                        self.sync_run(pending);
+                    }
+                    if settings_button(ui, "No").clicked() {
+                        self.sync_ui.confirm = None;
+                    }
+                });
+            }
+            let status = device.status();
+            let stopped = status.engine.as_ref().is_some_and(deck_sync::stopped_for_good);
+            match status.mode {
+                taskdeck_device::Mode::LocalOnly => self.sync_local_only(ui, &device, &status),
+                taskdeck_device::Mode::Synced => {
+                    self.sync_synced(ui, &device, &status);
+                    if stopped {
+                        self.sync_old_identity(ui, &device);
                     }
                 }
-                None => {
-                    settings_row(ui, "Now", |ui| settings_note(ui, "the board is on this computer"));
+                taskdeck_device::Mode::KeyLost => {
+                    settings_row(ui, "Now", |ui| settings_note(ui, "this device's key is gone from the system's key store"));
+                    self.sync_old_identity(ui, &device);
                 }
             }
         });
     }
 
-    /// The menu bar's word on the server: in touch, sending, or out of touch
-    /// with changes waiting. Absent when the board is local — nothing to say.
-    fn sync_indicator(&mut self, ui: &mut Ui) {
-        let Some(sync) = &self.sync else { return };
-        let status = sync.status();
-        let (mut text, mut color) = match (status.online, status.pending) {
-            (true, 0) => ("● server".to_string(), Color32::from_rgb(120, 190, 140)),
-            (true, n) => (format!("↑ {n} sending…"), PLANNER_BEHIND_COLOR),
-            (false, 0) => ("○ offline".to_string(), Color32::from_white_alpha(120)),
-            (false, n) => (format!("○ offline · {n} waiting"), PLANNER_BEHIND_COLOR),
+    fn sync_local_only(&mut self, ui: &mut Ui, device: &taskdeck_device::Device, status: &taskdeck_device::DeviceStatus) {
+        settings_row(ui, "Now", |ui| settings_note(ui, "the board is on this computer only"));
+        if !deck::keys_kept() {
+            settings_row(ui, "", |ui| settings_note(ui, "This build cannot keep keys on this system, so it cannot create or join a board."));
+            return;
+        }
+        if self.sync_ui.device_name.is_empty() {
+            self.sync_ui.device_name = deck::default_device_name();
+        }
+        let joining = !matches!(status.pairing, deck_sync::PairState::Idle);
+        if !joining {
+            settings_row(ui, "Create a board", |ui| settings_note(ui, "a new board on a relay, synced from this computer"));
+            settings_row(ui, "Relay", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.relay_host).hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+            });
+            settings_row(ui, "Create secret", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut *self.sync_ui.create_secret)
+                        .password(true)
+                        .hint_text("64 hex characters, pasted")
+                        .desired_width(SETTINGS_CONTROL_WIDTH * 1.4),
+                );
+            });
+            settings_row(ui, "This device", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.device_name).desired_width(SETTINGS_CONTROL_WIDTH));
+            });
+            settings_row(ui, "", |ui| {
+                let ready = self.sync_ui.busy.is_none() && !self.sync_ui.relay_host.trim().is_empty() && !self.sync_ui.create_secret.trim().is_empty();
+                if ui.add_enabled(ready, Button::new(RichText::new("Create board").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                    self.sync_ask(SyncPending::Create);
+                }
+                settings_note(ui, "the board starts empty; \"Create board from this folder\" comes later");
+            });
+            settings_row(ui, "Join a board", |ui| settings_note(ui, "the address and code another device shows"));
+            settings_row(ui, "Address", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).hint_text("relay.example.org/…").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+            });
+            settings_row(ui, "Code", |ui| {
+                // Typed, not suggested: no autocomplete in egui's fields.
+                ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.join_code).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+            });
+            settings_row(ui, "", |ui| {
+                let ready = !self.sync_ui.join_address.trim().is_empty() && !self.sync_ui.join_code.trim().is_empty();
+                if ui.add_enabled(ready, Button::new(RichText::new("Join").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                    let code = std::mem::replace(&mut self.sync_ui.join_code, zeroize::Zeroizing::new(String::new()));
+                    if let Err(e) = deck_sync::join(device, &self.sync_ui.join_address, code, &self.sync_ui.device_name) {
+                        self.sync_ui.message = Some(sync_error("Joining did not start", &e));
+                    }
+                }
+            });
+            return;
+        }
+        self.sync_pairing_rows(ui, device, &status.pairing, false);
+    }
+
+    /// The pairing's progress on either side.
+    fn sync_pairing_rows(&mut self, ui: &mut Ui, device: &taskdeck_device::Device, state: &deck_sync::PairState, existing: bool) {
+        let line = deck_sync::pairing_line(state);
+        settings_row(ui, "Pairing", |ui| {
+            settings_note(ui, line);
+            if !matches!(state, deck_sync::PairState::Done | deck_sync::PairState::Idle) && settings_button(ui, "Cancel").clicked() {
+                let _ = deck_sync::pair_cancel(device);
+                self.sync_ui.pair_sheet = None;
+            }
+        });
+        match state {
+            deck_sync::PairState::AskSas => settings_row(ui, "Six digits", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.sas).desired_width(120.0));
+                if settings_button(ui, "Check").clicked() {
+                    let digits = std::mem::replace(&mut self.sync_ui.sas, zeroize::Zeroizing::new(String::new()));
+                    if let Err(e) = deck_sync::join_sas(device, digits) {
+                        self.sync_ui.message = Some(sync_error("The digits were not accepted", &e));
+                    }
+                }
+            }),
+            deck_sync::PairState::ShowSas { .. } if existing => settings_row(ui, "", |ui| {
+                if settings_button(ui, "The new device accepted the digits").clicked()
+                    && let Err(e) = deck_sync::pair_confirm(device)
+                {
+                    self.sync_ui.message = Some(sync_error("The pairing was not confirmed", &e));
+                }
+            }),
+            deck_sync::PairState::Done if !existing => {
+                let folder = deck_sync::set_aside_folder(self.board.data_dir());
+                settings_row(ui, "", |ui| match folder {
+                    Some(folder) => settings_note(ui, format!("Joined. This folder's own files were set aside in {folder}.")),
+                    None => settings_note(ui, "Joined."),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn sync_synced(&mut self, ui: &mut Ui, device: &taskdeck_device::Device, status: &taskdeck_device::DeviceStatus) {
+        let now = chrono::Utc::now().timestamp_millis();
+        let Some(engine) = status.engine.as_ref() else {
+            settings_row(ui, "Now", |ui| settings_note(ui, "starting…"));
+            return;
         };
-        let mut hover = format!("The board lives on {}.", sync.server());
-        if status.pending > 0 {
-            hover.push_str("\nChanges made here are kept and sent when the server answers.");
+        settings_row(ui, "Now", |ui| settings_note(ui, deck_sync::sync_line(engine, now)));
+        if let Some(address) = &status.relay_address {
+            settings_row(ui, "Board", |ui| settings_note(ui, address.clone()));
         }
-        if let Some(error) = status.last_error.filter(|_| !status.online) {
-            hover.push_str(&format!("\n\n{error}"));
+        settings_row(ui, "Fingerprint", |ui| settings_note(ui, engine.fingerprint.clone()));
+        if let Some(line) = deck_sync::clock_line(engine) {
+            settings_row(ui, "Clock", |ui| {
+                settings_note(ui, line);
+                if settings_button(ui, "Confirm the clock").clicked() {
+                    let _ = deck_sync::confirm_clock(device);
+                }
+            });
         }
-        if let Some(problem) = &status.storage_error {
-            // About this disk, not the network: said whether or not the
-            // server is in touch, because it is what the next start loses.
-            text.push_str(" · outbox not saved");
-            color = PLANNER_BEHIND_COLOR;
-            hover.push_str(&format!(
-                "\n\n{problem}\nChanges are still sent while the server answers, but would be lost at a restart while it does not."
-            ));
+        if deck_sync::rejoin_pending(engine) {
+            settings_row(ui, "", |ui| {
+                settings_note(ui, deck_sync::REJOIN_LINE);
+                if settings_button(ui, "Rebuild").clicked() {
+                    let _ = deck_sync::confirm_rejoin(device);
+                }
+            });
         }
+        for line in deck_sync::rules_blockers(engine) {
+            settings_row(ui, "Rules", |ui| settings_note(ui, line));
+        }
+        for banner in engine.banners.iter().filter(|b| !b.acked) {
+            let text = deck_sync::banner_line(banner);
+            let subject = banner.subject.filter(|_| banner.kind == taskdeck_sync::BannerKind::DeviceAdded);
+            settings_row(ui, "Notice", |ui| {
+                settings_note(ui, text);
+                if let Some(dev) = subject
+                    && settings_button(ui, "Revoke").clicked()
+                {
+                    let name = banner.subject_name.clone().unwrap_or_default();
+                    self.sync_ask(SyncPending::Revoke { dev, replace: false, name });
+                }
+                if settings_button(ui, "OK").clicked() {
+                    let _ = deck_sync::ack_banner(device, banner.id);
+                }
+            });
+        }
+        let view = device.view();
+        let items = &self.board.items;
+        let name = |id: u64| items.iter().find(|a| a.id == id).map(|a| a.name.clone());
+        for notice in deck_sync::open_notices(view.notices()) {
+            let line = deck_sync::notice_line(&notice.record, &engine.devices, &name);
+            settings_row(ui, "", |ui| {
+                settings_note(ui, line);
+                if settings_button(ui, "Dismiss").clicked() {
+                    let _ = deck_sync::dismiss_notice(device, notice);
+                }
+            });
+        }
+        if let Some(merge) = self.board.notes_merge() {
+            self.sync_notes_merge(ui, &merge);
+        }
+        // The device list (`status().engine.devices`).
+        for row in &engine.devices {
+            let revoked = row.status == taskdeck_sync::DeviceStatus::Revoked;
+            let mut text = format!("key {}", row.key_fp);
+            if row.is_self {
+                text.push_str(" · this device");
+            }
+            text.push_str(if revoked { " · revoked" } else { " · current" });
+            if !row.is_self {
+                text.push_str(&format!(" · {}", deck_sync::last_seen(row.last_beat_ms, row.last_entry_ms, now)));
+            }
+            let (dev, name) = (row.dev, row.name.clone());
+            settings_row(ui, &row.name, |ui| {
+                settings_note(ui, text);
+                if !row.is_self && !revoked && self.sync_ui.busy.is_none() {
+                    if settings_button(ui, "Revoke").clicked() {
+                        self.sync_ask(SyncPending::Revoke { dev, replace: false, name: name.clone() });
+                    }
+                    if settings_button(ui, "Replace").on_hover_text("Revoke it and pair that machine again as a new device").clicked() {
+                        self.sync_ask(SyncPending::Revoke { dev, replace: true, name });
+                    }
+                }
+            });
+        }
+        if matches!(status.pairing, deck_sync::PairState::Idle) {
+            settings_row(ui, "", |ui| {
+                if ui.add_enabled(self.sync_ui.busy.is_none(), Button::new(RichText::new("Pair a device").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                    self.sync_ask(SyncPending::Pair);
+                }
+            });
+        } else {
+            self.sync_pairing_rows(ui, device, &status.pairing, true);
+        }
+    }
+
+    /// The notes merge view: mine and theirs side by side, the merged text
+    /// editable (`device.md` §17.6).
+    fn sync_notes_merge(&mut self, ui: &mut Ui, merge: &taskdeck_device::NotesMerge) {
+        let merged = self.sync_ui.merged.get_or_insert_with(|| merge.mine.clone());
+        let mut theirs = merge.theirs.clone();
+        let mut mine = merge.mine.clone();
+        settings_row(ui, "Notes changed elsewhere", |ui| {
+            ui.vertical(|ui| {
+                settings_note(ui, "On the board");
+                ui.add(egui::TextEdit::multiline(&mut theirs).interactive(false).desired_width(SETTINGS_CONTROL_WIDTH * 0.9));
+            });
+            ui.vertical(|ui| {
+                settings_note(ui, "This device's version");
+                ui.add(egui::TextEdit::multiline(&mut mine).interactive(false).desired_width(SETTINGS_CONTROL_WIDTH * 0.9));
+            });
+        });
+        settings_row(ui, "Merged", |ui| {
+            ui.add(egui::TextEdit::multiline(merged).desired_width(SETTINGS_CONTROL_WIDTH * 1.8));
+        });
+        let mut action = None;
+        settings_row(ui, "", |ui| {
+            if settings_button(ui, "Save").clicked() {
+                action = Some(true);
+            }
+            if settings_button(ui, "Discard mine").clicked() {
+                action = Some(false);
+            }
+        });
+        let result = match action {
+            Some(true) => {
+                let text = self.sync_ui.merged.take().unwrap_or_default();
+                self.board.resolve_notes(text)
+            }
+            Some(false) => {
+                self.sync_ui.merged = None;
+                self.board.discard_notes_draft()
+            }
+            None => return,
+        };
+        if let Err(e) = result {
+            self.show_error(e.message);
+        }
+        self.after_board_change(false);
+    }
+
+    /// The old identity, after a revocation, a stop for good or a lost key:
+    /// "Pair this machine again" and "Forget the old identity".
+    fn sync_old_identity(&mut self, ui: &mut Ui, device: &taskdeck_device::Device) {
+        let old = device.identities().into_iter().find(|i| i.active).or_else(|| {
+            self.board.identity().map(|i| taskdeck_device::StoredIdentity { board_id: i.board_id, dev: i.dev, key_store: 0, created_ms: 0, active: true })
+        });
+        if let Some(old) = &old {
+            settings_row(ui, "Old identity", |ui| {
+                settings_note(ui, format!("board {} · device {}", deck_sync::hex(&old.board_id[..4]), deck_sync::hex(&old.dev[..4])));
+            });
+        }
+        if self.sync_ui.device_name.is_empty() {
+            self.sync_ui.device_name = deck::default_device_name();
+        }
+        settings_row(ui, "Pair again", |ui| settings_note(ui, "the address and code another device shows; unsent changes are sent after"));
+        settings_row(ui, "Address", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+        });
+        settings_row(ui, "Code", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.join_code).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+        });
+        settings_row(ui, "", |ui| {
+            if settings_button(ui, "Pair this machine again").clicked() {
+                let code = std::mem::replace(&mut self.sync_ui.join_code, zeroize::Zeroizing::new(String::new()));
+                if let Err(e) = deck_sync::re_pair(device, &self.sync_ui.join_address, code, &self.sync_ui.device_name) {
+                    self.sync_ui.message = Some(sync_error("Pairing again did not start", &e));
+                }
+            }
+            if let Some(old) = old
+                && settings_button(ui, "Forget the old identity").clicked()
+            {
+                self.sync_ask(SyncPending::Forget { board: old.board_id, dev: old.dev });
+            }
+        });
+        let state = device.status().pairing;
+        if !matches!(state, deck_sync::PairState::Idle) {
+            self.sync_pairing_rows(ui, device, &state, false);
+        }
+    }
+
+    /// The recovery sheet and the pairing code, full screen over everything,
+    /// with the window excluded from capture while either shows.
+    fn show_sync_sheets(&mut self, ctx: &Context) {
+        if self.sync_ui.flow.is_none() && self.sync_ui.pair_sheet.is_none() {
+            return;
+        }
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::new("sync_sheet"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                ui.painter().rect_filled(screen, 0.0, Color32::from_rgb(12, 12, 14));
+                ui.set_min_size(screen.size());
+                ui.vertical_centered(|ui| {
+                    ui.add_space(screen.height() * 0.12);
+                    if self.sync_ui.flow.is_some() {
+                        self.recovery_sheet(ui);
+                    } else {
+                        self.pairing_sheet(ui);
+                    }
+                });
+            });
+    }
+
+    fn recovery_sheet(&mut self, ui: &mut Ui) {
+        let Some(flow) = self.sync_ui.flow.as_mut() else { return };
+        let sheet = flow.sheet();
+        let big = FontId::new(30.0, FontFamily::Name("space".into()));
+        ui.label(RichText::new("Recovery sheet").size(22.0));
+        ui.add_space(8.0);
+        ui.label("Write this down and keep it somewhere safe. It is the only way back to the board if every device is lost.");
+        ui.add_space(16.0);
+        ui.label(RichText::new(sheet.seed_groups.as_str()).font(big));
         ui.add_space(12.0);
-        ui.label(RichText::new(text).color(color)).on_hover_text(hover);
+        ui.label(format!("Relay address: {}", sheet.relay_address));
+        ui.label(format!("Recovery key: {}", sheet.recovery_fp));
+        ui.label(format!("Release key: {}", sheet.release_fp));
+        ui.label(format!("Date: {}", sheet.date));
+        drop(sheet);
+        ui.add_space(20.0);
+        if !self.sync_ui.sheet_checked {
+            ui.label("Type the sheet's groups back to check you have them:");
+            ui.add(egui::TextEdit::multiline(&mut *self.sync_ui.sheet_typed).desired_width(560.0).desired_rows(3));
+            ui.horizontal(|ui| {
+                if ui.button("Check").clicked() {
+                    let typed = std::mem::replace(&mut self.sync_ui.sheet_typed, zeroize::Zeroizing::new(String::new()));
+                    match self.sync_ui.flow.as_mut().map(|f| deck_sync::confirm_sheet(f, typed)) {
+                        Some(Ok(())) => self.sync_ui.sheet_checked = true,
+                        Some(Err(e)) => self.sync_ui.message = Some(sync_error("The typed sheet does not match", &e)),
+                        None => {}
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    self.sync_ui.flow = None;
+                }
+            });
+            if let Some(message) = &self.sync_ui.message {
+                ui.label(RichText::new(message.clone()).color(PLANNER_BEHIND_COLOR));
+            }
+        } else {
+            ui.label("The sheet matches.");
+            ui.horizontal(|ui| {
+                if ui.button("Create the board").clicked()
+                    && let Some(flow) = self.sync_ui.flow.take()
+                {
+                    self.sync_ui.message = None;
+                    self.sync_flows.finish_create(flow);
+                    self.sync_ui.busy = Some("Creating the board on the relay…");
+                }
+                if ui.button("Cancel").clicked() {
+                    self.sync_ui.flow = None;
+                }
+            });
+        }
+    }
+
+    fn pairing_sheet(&mut self, ui: &mut Ui) {
+        let Some(device) = self.board.device().cloned() else { return };
+        let state = device.status().pairing;
+        let big = FontId::new(30.0, FontFamily::Name("space".into()));
+        ui.label(RichText::new("Pair a device").size(22.0));
+        ui.add_space(8.0);
+        if let Some(sheet) = &self.sync_ui.pair_sheet {
+            ui.label("On the new device, choose Join a board and type:");
+            ui.add_space(12.0);
+            ui.label(RichText::new(sheet.address_display.clone()).font(big.clone()));
+            ui.label(RichText::new(sheet.code_display.as_str()).font(big.clone()));
+        }
+        ui.add_space(16.0);
+        ui.label(deck_sync::pairing_line(&state));
+        if let deck_sync::PairState::ShowSas { digits } = &state {
+            ui.label(RichText::new(digits.clone()).font(big));
+            if ui.button("The new device accepted the digits").clicked()
+                && let Err(e) = deck_sync::pair_confirm(&device)
+            {
+                self.sync_ui.message = Some(sync_error("The pairing was not confirmed", &e));
+            }
+        }
+        if ui.button("Cancel").clicked() {
+            let _ = deck_sync::pair_cancel(&device);
+            self.sync_ui.pair_sheet = None;
+        }
+    }
+
+    /// The menu bar's word on sync, when the board is synced.
+    fn sync_indicator(&mut self, ui: &mut Ui) {
+        let Some(device) = self.board.device() else { return };
+        let status = device.status();
+        let Some(engine) = status.engine.as_ref().filter(|_| status.mode == taskdeck_device::Mode::Synced) else { return };
+        let (text, color) = match engine.session {
+            taskdeck_sync::SessionState::Live if engine.queued == 0 => ("● synced".to_string(), Color32::from_rgb(120, 190, 140)),
+            taskdeck_sync::SessionState::Live => (format!("↑ {} sending…", engine.queued), PLANNER_BEHIND_COLOR),
+            _ if engine.queued > 0 => (format!("○ offline · {} waiting", engine.queued), PLANNER_BEHIND_COLOR),
+            _ => ("○ offline".to_string(), Color32::from_white_alpha(120)),
+        };
+        ui.add_space(12.0);
+        ui.label(RichText::new(text).color(color)).on_hover_text(deck_sync::sync_line(engine, chrono::Utc::now().timestamp_millis()));
     }
 
     /// A link on the settings sheet: the text, wrapped to the sheet, and a
@@ -7313,6 +7806,11 @@ impl TaskApp {
 
         self.show_archive(ctx);
 
+        // Settings → SYNC: what its worker threads finished, then the
+        // recovery sheet or the pairing code over everything while one shows.
+        self.take_sync_results();
+        self.show_sync_sheets(ctx);
+
         if self.settings_flag && !self.color_picker_flag {
             egui::Window::new("Settings")
                 .collapsible(false)
@@ -7338,7 +7836,7 @@ impl TaskApp {
                             self.settings_weather(ui);
                             self.settings_calendars(ui);
                             self.settings_phone(ui, ctx);
-                            self.settings_server(ui);
+                            self.settings_sync(ui);
                             ui.add_space(4.0);
                         });
 

@@ -4148,6 +4148,7 @@ dependencies = [
 name = "task_deck"
 version = "1.0.0"
 dependencies = [
+ "block2 0.6.2",
  "chrono",
  "egui",
  "egui-wgpu",
@@ -4160,6 +4161,7 @@ dependencies = [
  "image",
  "kmeans_colors",
  "mimalloc",
+ "objc2 0.6.4",
  "palette",
  "pollster",
  "qrcode",
@@ -4168,11 +4170,13 @@ dependencies = [
  "serde_json",
  "taskdeck-core",
  "taskdeck-device",
+ "taskdeck-sync",
  "tempfile",
  "tiny_http",
  "toml 0.9.12+spec-1.1.0",
  "toml_edit 0.23.10+spec-1.0.0",
  "wgpu",
+ "windows",
  "winit",
  "zeroize",
 ]

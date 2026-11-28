@@ -1,4 +1,5 @@
-//! Any panic ends the process, as it did under `panic = "abort"`.
+//! Any panic ends the process, as it did under `panic = "abort"`, except on
+//! the device runtime's sync thread.
 //!
 //! The release profile unwinds (Cargo.toml says why), so without this a panic
 //! on a background thread (a phone worker, the pulse, the weather, the sync
@@ -6,15 +7,25 @@
 //! without it, out of reach of the service manager's restart. Both binaries call
 //! [`abort_on_panic`] first thing in release builds; debug builds unwind as
 //! they always did.
+//!
+//! The sync thread (named [`SYNC_THREAD`]) is the exception: its guards catch
+//! a panic of a local `apply` (`engine/trial_panic`) and of a poison entry
+//! from another device (SYNC.md §4.5), so a panic there unwinds to them.
 
 use std::panic;
 
-/// Install a panic hook that prints the panic as before, then aborts.
+/// The name of the device runtime's sync thread (`taskdeck-device`, `Device::open`).
+pub const SYNC_THREAD: &str = "taskdeck-sync";
+
+/// Install a panic hook that prints the panic as before, then aborts, unless
+/// the panic is on the sync thread, which unwinds to its guards.
 pub fn abort_on_panic() {
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         previous(info);
-        std::process::abort();
+        if std::thread::current().name() != Some(SYNC_THREAD) {
+            std::process::abort();
+        }
     }));
 }
 
@@ -100,6 +111,21 @@ mod tests {
             if mode == "hook" {
                 super::abort_on_panic();
             }
+            if mode == "sync" {
+                // The sync thread's guard catches the panic and the thread
+                // goes on (SYNC.md §4.5); the process lives.
+                super::abort_on_panic();
+                let worker = thread::Builder::new()
+                    .name(super::SYNC_THREAD.into())
+                    .spawn(|| {
+                        let caught = std::panic::catch_unwind(|| panic!("{MESSAGE}"));
+                        caught.is_err()
+                    })
+                    .unwrap();
+                assert!(worker.join().unwrap(), "the guard did not see the panic");
+                println!("{OUTLIVED}");
+                return;
+            }
             let worker = thread::spawn(|| panic!("{MESSAGE}"));
             assert!(worker.join().is_err(), "the worker did not panic");
             println!("{OUTLIVED}");
@@ -118,6 +144,11 @@ mod tests {
         let printed = err.matches(MESSAGE).count();
         assert_eq!(printed, 1, "without the hook, the panic message was printed {printed} times:\n{err}");
         assert!(out.contains(OUTLIVED), "without the hook, the child did not outlive the panic:\n{out}");
+
+        // On the sync thread the panic unwinds to its guard.
+        let (status, out, sync_err) = run_child("sync");
+        assert!(status.success(), "on the sync thread: {status}\nstdout:\n{out}\nstderr:\n{sync_err}");
+        assert!(out.contains(OUTLIVED), "on the sync thread, the child did not outlive the caught panic:\n{out}");
 
         // The hook must print the panic exactly as the default hook does. The
         // line names the thread by its id, which differs between the two runs.
