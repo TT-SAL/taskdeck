@@ -92,7 +92,7 @@ One facade owns one data folder and runs these threads, each named:
 |---|---|---|---|---|
 | sync | `taskdeck-sync` | at `open`, in every mode | owns the engine (synced mode) or the local-only board (§9); runs the compile step; performs every store write and read; publishes views | network I/O, image decoding, waiting on a lock held by another thread for longer than one channel send |
 | net | `taskdeck-net` | synced mode, at the first `Connect` | owns the socket: writes socket messages, reads with a 200 ms read timeout, sends protocol pings | file I/O |
-| https | `taskdeck-https` | synced mode, at the first HTTPS request | performs HTTPS requests one at a time, in the order the sync thread queued them | file I/O |
+| https | `taskdeck-https` | at the first HTTPS request, in any mode: a create (§18.1 steps 3 and 8) and a join (§18.3) send requests before the facade is in synced mode | performs HTTPS requests one at a time, in the order they were queued: by the sync thread, and by a create flow on its caller's thread, which waits for the answer (§18.1 steps 3 and 8) | file I/O; it hands a token it learns to the sync thread (§10.3) |
 | calendars | `taskdeck-calendars` | when the board has a subscription | ICS fetches (§13.1), one at a time | file I/O; it hands results to the sync thread |
 | weather | `taskdeck-weather` | at `open` | Open-Meteo fetches (§13.2) | file I/O |
 | picture | `taskdeck-picture` | on demand | decoding and re-encoding pictures (§14) | network or file I/O |
@@ -111,7 +111,7 @@ Each loop turn, in order:
 1. Receive one input: first from the **local queue** (inputs the sync thread produced for itself: `Persisted`, `PersistFailed`, `LocalRead`), else from the **call queue** (facade requests), else from the **event queue** (transport, fetcher, picture, backup and timer inputs). The three queues are drained in that priority; within one queue, in arrival order. When all three are empty, wait on the channel until the next scheduled tick (§8.4).
 2. Hand the input to the engine (or the local-only board), or perform the facade request (§17).
 3. Perform the effects (§8.2): `Persist` effects synchronously, each followed by its `Persisted` placed on the local queue; every other effect handed to its thread.
-4. If what the interfaces show changed, publish a new view and raise the change counters (§4.4).
+4. If what the interfaces show changed, publish a new view and raise the change counters (§4.4); then send the replies this turn produced: those of the facade requests it served, and a `submit`'s answer from `Enqueued` (§8.4). A read made after a write returned therefore sees what the write changed.
 
 A `Page` with up to 256 entries is one input; its persist and its apply are separate turns (`engine.md` §12.3 steps 8 and 9), so a facade request waits for at most one page persist and one page apply.
 
@@ -122,10 +122,10 @@ A `Page` with up to 256 entries is one input; its persist and its apply are sepa
 
 After a loop turn that changed the pending view, the status, the notices, the banners, the overlay, the weather report or the picture, the sync thread builds a `Published` value (§25) and swaps it into a `Mutex<Arc<Published>>`. A facade read locks that mutex only to clone the `Arc`, so a read never waits for the sync thread.
 
-`Published` holds: the pending `BoardData` (`Engine::view`, or the local-only board), the engine's `view_version` (or the local-only counter), `Engine::status()`, `Engine::pending()`, `Engine::notices()`, `Engine::purge_preview()`, the overlay, the weather report with the place it was fetched for, the weather place of §16 (`weather_source` and `own_place`), the processed picture, the device status of §17.3, the identity list of §17.2 (`identities()`), and the change counters. The pending `BoardData` is shared by `Arc` with the engine's adapter state where the adapter keeps it in an `Arc`; it is cloned at most once per published view.
+`Published` holds: the pending `BoardData` (`Engine::view`, or the local-only board), the engine's `view_version` (or the local-only counter), `Engine::status()`, `Engine::pending()`, `Engine::notices()`, `Engine::purge_preview()`, the overlay, the weather report with the place it was fetched for, the weather place of §16 (`weather_source` and `own_place`), the processed picture, the device status of §17.3, the identity list of §17.2 (`identities()`), in synced mode the confirmed board's canonical bytes with their state hash (`confirmed_state()`, §25), and the change counters. The pending `BoardData` is shared by `Arc` with the engine's adapter state where the adapter keeps it in an `Arc`; it is cloned at most once per published view.
 
 - **DEV-THREAD-006** (device) A facade read MUST answer from the latest published view and MUST NOT send anything to the sync thread or wait for it.
-- **DEV-THREAD-007** (device) The sync thread MUST publish a new view in the same loop turn in which the change became visible to the engine, and MUST publish at most one view per loop turn.
+- **DEV-THREAD-007** (device) The sync thread MUST publish a new view in the same loop turn in which the change became visible to the engine, MUST publish at most one view per loop turn, and MUST send the reply of a facade request, and a `submit`'s answer from `Enqueued`, only after it has published a view that holds what serving the request changed.
 
 ### 4.5 Calls from the UI thread and from JNI
 
@@ -610,10 +610,11 @@ The runtime turns each `Notify` (`engine.md` §30.3) into a facade effect:
 
 | Notification | Runtime |
 |---|---|
-| `Enqueued`, `EnqueueRefused` | answers the waiting `submit` (§17.4) |
+| `Enqueued`, `EnqueueRefused` | answers the waiting `submit` (§17.4), after the turn's publish (§4.3 step 4) |
 | `ViewChanged`, `StatusChanged`, `NoticesAdded`, `BannersChanged`, `AlarmRaised` | raise the matching change counters (§17.3) |
 | `OpProgress`, `OpDone` | update the operation's state and answer a waiting `wait_op` (§17.8) |
-| `PairRegistered`, `PairFailed` | feeds the existing-device pairing machine (§18.3) |
+| `PairRegistered` | feeds the existing-device pairing machine `Registered` (§18.3) |
+| `PairFailed { ticket, code }` | for the ticket of the running pairing: when E's machine has not ended, cancels it (`Cancel`: `DeleteTicket`, then `Abort`); then, whatever the machine's state, `Done` included, sets `status().pairing = Aborted { code }` with the engine's code, so that E never shows success for a device that was not added (§18.3) |
 | `MoveCode`, `MoveReport` | keeps them for `move_status` (§17.8) |
 | `MoveCodeResult { result }` | answers the waiting `enter_move_code` (§17.8) |
 | `Unsent` | keeps them for `re_pair` (§18.4) |
@@ -706,7 +707,7 @@ The device keeps one token per relay host in `device.tdk` (§16), with the `gen`
 3. after a re-home, on the new relay, with the door.
 4. at every `Connect` while the engine is stopped `Revoked` (`engine.md` §24.4, its status's `stops`), even with a stored token, so that the answer carries the wraps of a reinstatement (ruling S24); `403 relay/revoked` ends the `Connect` as §10.6 states.
 
-Login: `POST /v1/b/{board}/login/nonce` with body `dev`, credential the stored token (any generation) or, when there is none, `Door <door hex>` with the door of the `Connect`'s relay target (`RelayTarget.door`: `meta.relay`, or the bootstrap's relay target before the first checkpoint, `engine.md` §7, §7.10); then `taskdeck_seal::sign_login(keys, origin, board, gen, nonce)` with `origin = taskdeck_seal::relay_origin(host)` of the device's own relay target, never from the relay; then `POST …/login` with `dev ‖ gen ‖ nonce ‖ client_nonce ‖ sig`. The answer's token and `gen` replace the stored ones in `device.tdk` (replace procedure) before the token is used; `push` updates the stored capability. When a `login` answer carries the wraps of the epoch roots this identity missed while it was revoked (its field `wraps`: `first_epoch` and the wraps in epoch order; ruling S24, `relay.md` §10.3, §12.5), the runtime sends `MissedRoots { first_epoch, wraps }` to the engine (`engine.md` §4.2) right after that login, before any other input, each wrap decoded from its 192 hex characters, and the engine hands them to the sealer adapter (`Sealer::take_missed_wraps`, `engine.md` §6.1, §24.4), which holds them in memory for classification, which opens each wrap with `unwrap_root` once its membership records that epoch's commitment, oldest epoch first, and checks the root against it (`seal.md` §7, SEAL-WRAP-002, SEAL-KEY-013), and the roots reach `identity.tdk` only through the engine's `WriteIdentity` after `keys_changed` (`engine.md` §6.1, D4). A wrap that does not open or a root that does not match is the commitment halt (`engine.md` §16.1). A request answered `token_stale` is sent once more with the new token; a second `token_stale` for the same request is handed to the engine as `RelayRefused`. A `login` refused with `401 relay/no_nonce` or `409 relay/bad_gen` (an expired or evicted nonce, or another login of this device in between) is restarted once from `login-nonce`; any other JSON refusal of `login-nonce` or `login`, or a second refusal of the restarted login, ends the `Connect` as §10.6 states.
+Login: `POST /v1/b/{board}/login/nonce` with body `dev`, credential the stored token (any generation) or, when there is none, `Door <door hex>` with the door of the `Connect`'s relay target (`RelayTarget.door`: `meta.relay`, or the bootstrap's relay target before the first checkpoint, `engine.md` §7, §7.10); then `taskdeck_seal::sign_login(keys, origin, board, gen, nonce)` with `origin = taskdeck_seal::relay_origin(host)` of the device's own relay target, never from the relay; then `POST …/login` with `dev ‖ gen ‖ nonce ‖ client_nonce ‖ sig`. The answer's token and `gen` replace the stored ones in `device.tdk` (replace procedure) before the token is used; `push` updates the stored capability. The https thread does no file I/O (§4.2): it hands the token, and a `push` it learns from a login or from `caps`, to the sync thread as an input, the sync thread replaces `device.tdk` and acknowledges, and the https thread waits for that acknowledgement before it sends anything with the token. The sync thread never waits for the https thread (DEV-THREAD-002). When a `login` answer carries the wraps of the epoch roots this identity missed while it was revoked (its field `wraps`: `first_epoch` and the wraps in epoch order; ruling S24, `relay.md` §10.3, §12.5), the runtime sends `MissedRoots { first_epoch, wraps }` to the engine (`engine.md` §4.2) right after that login, before any other input, each wrap decoded from its 192 hex characters, and the engine hands them to the sealer adapter (`Sealer::take_missed_wraps`, `engine.md` §6.1, §24.4), which holds them in memory for classification, which opens each wrap with `unwrap_root` once its membership records that epoch's commitment, oldest epoch first, and checks the root against it (`seal.md` §7, SEAL-WRAP-002, SEAL-KEY-013), and the roots reach `identity.tdk` only through the engine's `WriteIdentity` after `keys_changed` (`engine.md` §6.1, D4). A wrap that does not open or a root that does not match is the commitment halt (`engine.md` §16.1). A request answered `token_stale` is sent once more with the new token; a second `token_stale` for the same request is handed to the engine as `RelayRefused`. A `login` refused with `401 relay/no_nonce` or `409 relay/bad_gen` (an expired or evicted nonce, or another login of this device in between) is restarted once from `login-nonce`; any other JSON refusal of `login-nonce` or `login`, or a second refusal of the restarted login, ends the `Connect` as §10.6 states.
 
 **Tokens stored without a login.** The token of `create` (§18.1 step 9), the bundle's token (§18.3) and the token of `Seed` (§10.5) are stored without `push` and with `gen = 1`, the generation `relay.md` §5.2 gives every token that `create`, `register` and `seed` return. A `Connect` whose stored token has no `push` first sends `GET …/caps` with that token and stores the answer's `push` with it (replace procedure on `device.tdk`) before it chooses between the socket and HTTPS; a refused or failed `caps` ends the `Connect` as §10.6 states. A login answer's `push` replaces the stored one.
 
@@ -846,7 +847,7 @@ A timeout is a failure of §10.6's first row.
 
 `taskdeck-device` has one cargo feature for test-only trust, **`test-trust`**. No default feature set of any crate in the workspace enables it, and no crate a release artifact is built from depends on `taskdeck-device` with it (SYNC_PLAN.md §3.4). It enables exactly:
 
-1. relay targets and ICS URLs with the scheme `http` whose host is `127.0.0.1`, `[::1]` or `localhost`, for the standby relay and the fetcher test server on loopback (`relay.md` §15.2);
+1. relay targets and ICS URLs with the scheme `http` whose host is `127.0.0.1`, `[::1]` or `localhost`, for the standby relay and the fetcher test server on loopback (`relay.md` §15.2). A stored relay target holds a host and no scheme (`engine.md` §37 `RelayTarget`), so the scheme follows from the host: with the feature, a relay host `127.0.0.1` or `localhost`, with or without a port, is reached over `http` and every other over `https`. `begin_create` takes `https://<host>`, a bare host, or, with the feature, `http://<host>` for those two hosts; any other `scheme://` is `device/insecure_url`. `[::1]` is not a host of `seal.md` §5.4, so it is offered for ICS URLs only. The login origin stays `relay_origin(host)` = `https://<host>` over `http` too (§10.3), which is the origin the standby relay checks a login against;
 2. `TrustRoots::Extra(pem)`: one additional trust anchor, a test certificate, added to the platform verifier's roots;
 3. the address guard's exception for loopback addresses when the URL's host is one of the three loopback names of item 1 (§13.1.4);
 4. the test key stores `FileKeyStore` and `MemoryKeyStore` (§12.6);
@@ -1455,17 +1456,17 @@ These are flows (§18). Their calls:
 
 | Call | Screens | Returns | Errors | Auth | Blocks | Platforms |
 |---|---|---|---|---|---|---|
-| `begin_create(request)` | D | `CreateFlow` (§18.1) | `no_keystore`, `folder_locked`, `cloud_folder`, `relay/address`, `legacy_unreadable`, `folder_locked` (source) | auth | long: imports the source | desktops |
+| `begin_create(request)` | D | `CreateFlow` (§18.1) | `no_keystore`, `folder_locked`, `cloud_folder`, `relay/address`, `device/insecure_url`, `device/create_secret`, `legacy_unreadable`, `folder_locked` (source); for `door` (step 3), the `relay/*` codes of `door` and `device/create_failed` | auth | long: imports the source | desktops |
 | `CreateFlow::sheet()` | D | `SheetData`: the seed's 14 groups (zeroizing), the relay address, the recovery key fingerprint, the release-signing key fingerprint, the date | — | — | read | desktops |
 | `CreateFlow::confirm_sheet(typed)` | D | `()` | `seal/sheet_*` codes, `device/sheet_mismatch`, `device/sheet_test_failed` | — | short | desktops |
 | `CreateFlow::finish()` | D | `CreatedBoard { address }`; the facade reopens in synced mode | `relay/*` codes of `create`, `device/create_failed` | — | long: at most 120,000 ms | desktops |
 | `resume_create(create_secret)` | D | as `finish` (§18.1 step 10) | as `finish` | auth | long | desktops |
 | `abandon_create()` | D | `()` | — | — | short | desktops |
-| `pair_start()` | D, A | `PairSheet { address_display, code_display }` (§18.3) | `engine/not_eligible`, `engine/halted`, `engine/pair_busy` | auth | long: at most 20,000 ms | desktops; API 30 |
+| `pair_start()` | D, A | `PairSheet { address_display, code_display }` (§18.3), once the relay has stored the ticket (`pair-open`) | `engine/not_eligible`, `engine/halted`, `engine/pair_busy`, checked against the engine's status before the machine starts (§18.3); the refusals of `Existing::start` (`seal.md` §17.10); the relay's code of a refused `pair-open`, or `device/relay_unreachable` | auth | long: at most 20,000 ms | desktops; API 30 |
 | `pair_confirm()` | D, A | `()`: the user confirmed on this device that the new one accepted the digits | `device/pair_state` | — | short | desktops; API 30 |
 | `pair_cancel()` | D, A | `()` | — | — | short | all |
 | `join(address, code, device_name)` | D, A | `()`; progress in `status().pairing` | `relay/address`, `seal/code_format`, `seal/code_check`, `no_keystore`, `folder_locked`, `cloud_folder` | — | short | all |
-| `join_sas(digits)` | D, A | `()`; `status().pairing` says "accepted" or "does not match" | `seal/sas_mismatch` after the third | — | short | all |
+| `join_sas(digits)` | D, A | `()`; `status().pairing` says "accepted" or "does not match" | `device/sas_format` (not six digits once spaces and hyphens are removed; costs no attempt, §18.3); `device/pair_state` outside `AskSas`; `seal/sas_mismatch` after the third | — | short | all |
 | `re_pair(address, code, device_name)` | D, A | as `join`, for a revoked, halted, stranded or closed identity, with its unsent commands resubmitted after the join (§18.4) | as `join` | — | short | all |
 | `begin_recovery_change()` | D | `RecoveryChangeFlow` (§18.5) | `engine/op_busy` | auth | short | desktops |
 | `RecoveryChangeFlow::confirm_current_sheet(typed)` | D | `()` | `seal/sheet_*` codes, `device/sheet_mismatch` | — | short | desktops |
@@ -1510,7 +1511,7 @@ The recovery sheet's data exists only inside a `CreateFlow` or `RecoveryChangeFl
 
 `begin_create(CreateRequest { relay_host, create_secret, source, device_name })`, with `source` one of `Empty` (`BoardData::empty()`), `ThisFolder` (the plain files of this data folder), `Folder(path)` (another folder's plain files) or `CurrentBoard` (reset trust, §18.6). In order; each failure leaves the data folder as it was:
 
-1. **Checks.** A desktop; a key store; the lock `Held`; the cloud check (§5.3); mode `LocalOnly` or `KeyLost` (or `Synced` for `CurrentBoard`); `relay_host`, after the normalisation of `relay.md` §5.4 step 4 (letters to lowercase, a trailing `:443` removed), a host of `seal.md` §5.4 (at most 255 bytes, `:port` included), else `relay/address`; the normalised host is the one stored and used; `create_secret` 64 lowercase hex characters, held zeroizing.
+1. **Checks.** A desktop; a key store; the lock `Held`; the cloud check (§5.3); mode `LocalOnly` or `KeyLost` (or `Synced` for `CurrentBoard`); `relay_host`, after the normalisation of `relay.md` §5.4 step 4 (letters to lowercase, a trailing `:443` removed), a host of `seal.md` §5.4 (at most 255 bytes, `:port` included), else `relay/address`; the normalised host is the one stored and used; a leading `https://` is removed first, and any other `scheme://` is `device/insecure_url` (with `test-trust`, §11.1 item 1 allows `http://` for a loopback host); `create_secret` 64 lowercase hex characters, held zeroizing, else `device/create_secret`, before any request.
 2. **Genesis board.** `ThisFolder` or `Folder`: the source's `.lock` is free (DEV-LOCK-004), its files are read, and `legacy::import` runs (`core.md` §15); a failure is `device/legacy_unreadable` with the report. `CurrentBoard`: the engine's confirmed board bytes, unchanged.
 3. **Door.** `GET /v1/b/<board>/door` needs the board id, so the keys come first: draw the recovery seed (`RecoverySeed::generate`), the salt, this device's keys, `L_d`, and `R_1`; compute `board_id` (`seal.md` §6.2) and `dev_R`; then ask the relay for the door with the create secret (`relay.md` §10.9). The relay address is `relay_host` and Crockford of `board_id ‖ door`.
 4. **Genesis frame.** When the genesis board is not `BoardData::empty()`, seal its genesis snapshot at `S = 1` (`seal.md` §20, purpose 3) and keep its sealed bytes; they are never sealed again. Build seq 1 with the sealer adapter: the `Genesis` item (`seal.md` §12.2) naming the first device, epoch 1 with its wraps and commitment, rules version 1, the state hash of the genesis board and `M_1`, and the genesis snapshot's blob id when there is one; signed by the recovery identity with `ctr = 1`.
@@ -1541,37 +1542,47 @@ The first board created from a legacy folder takes its palette from the scheme t
 
 ### 18.3 Pairing
 
-**On the existing device (E)** — `pair_start()` after device authentication (desktops; Android from API 30). The device runs `taskdeck_seal::pair::Existing` (`seal.md` §17.10) and performs its effects:
+**On the existing device (E)** — `pair_start()` after device authentication (desktops; Android from API 30). It first checks the engine's status for the refusals of `PairRegister` (`engine.md` §28.4), since the engine sees the pairing only after the user confirmed on E: a halt is `engine/halted`; no `device_no`, a stop, or a session other than `Live` is `engine/not_eligible`; a pairing of either role that has not ended is `engine/pair_busy`. Then it runs `taskdeck_seal::pair::Existing` (`seal.md` §17.10), returns the refusal of `Existing::start` when there is one, and performs the machine's effects. `pair_start` returns once the relay has answered `pair-open`: with the `PairSheet` on 200, so that the code shown is one the new device can use, or else with the code of that answer (below) after cancelling the machine. The engine checks the same refusals again at `PairRegister`; a refusal there reaches the runtime as `PairFailed`.
 
 | Machine effect | Device |
 |---|---|
-| `RegisterTicket { tid, slot A }` | `POST …/pair` with the token (`relay.md` §10.8) |
+| `RegisterTicket { tid, slot A }` | `POST …/pair` with the token (`relay.md` §10.8, `pair-open`) |
 | `ShowCode { code }` | returned by `pair_start` as `code_display` (`XXXX-XXXX-XXXX-XXXX-CC`), with the relay address's display form; the desktop shows them on the pairing sheet with capture excluded on the main window (SYNC_PLAN.md §2), never on the wall layout |
-| (waiting for B) | on the socket's `slot` notice, or every 2,000 ms over HTTPS, `GET …/pair/<tid>/b`; `404 relay/slot_empty` means wait |
+| (waiting for B) | on the socket's `slot` notice, or every 2,000 ms over HTTPS, `GET …/pair/<tid>/b`; `404 relay/slot_empty`, or no answer, means read again after 2,000 ms |
 | `PostSlot { C }` | `POST …/pair/<tid>/c` |
 | `ShowSas { digits }` | `status().pairing = ShowSas { digits }` |
-| user confirms | `pair_confirm()` → `UserConfirmed` |
-| `NeedSnapshotAndRegister { device item }` | `PairRegister { ticket, device }` to the engine (`engine.md` §28.4); the transport keeps the token string of the `register` answer for this ticket |
+| user confirms | `pair_confirm()` → `UserConfirmed`; outside `ShowSas`, `device/pair_state` |
+| `NeedSnapshotAndRegister { device item }` | `status().pairing = Registering`; `PairRegister { ticket, device }` to the engine (`engine.md` §28.4); the transport keeps the token string of the `register` answer for this ticket |
 | `Notify(PairRegistered { head, snapshot, added_seq })` | `Registered { h, chain, snapshot ref, added_seq, token, roots, host, door }` to the machine, with the token kept above and, from the sealer adapter, the roots of the snapshot's epoch and of the epoch before it when that is 2 or more, never a later root (`seal.md` §17.8, `engine.md` ENG-OPS-006) |
+| `Notify(PairFailed { ticket, code })` | §8.4: `Cancel` to the machine when it has not ended, then `status().pairing = Aborted { code }` with the engine's code, also after `Done` |
 | `PostSlot { D }` | `POST …/pair/<tid>/d` |
-| `Done`, `Abort { code }` | `status().pairing = Done` or `Aborted { code }`; on abort, `DELETE …/pair/<tid>` |
+| `DeleteTicket { tid }` | `DELETE …/pair/<tid>` (`pair-close`) |
+| `Done` | `status().pairing = Done` |
+| `Abort { code }` | `status().pairing = Aborted { code }`; no request: the machine emits `DeleteTicket` itself where one is due, and none after a refused start or a `RegisterFailed` |
 
-The machine aborts 600,000 ms after its start (SEAL-PAIR-013). A device that crashes while registering leaves a `DeviceAdded` for a device that never joins: it shows in every device list with no last beat, and the user revokes it (decided here, §26).
+The machine aborts 600,000 ms after its start (SEAL-PAIR-013). A device that crashes while registering leaves a `DeviceAdded` for a device that never joins: it shows in every device list with no last beat, and the user revokes it (decided here, §26). The same holds when E's machine aborts after `Registered` (the values did not fit the bundle's table, `seal.md` §17.10): the `DeviceAdded` is already sequenced, and the runtime does nothing more.
 
 **On the new device (N)** — `join(address, code, device_name)`; N needs no device authentication (it holds nothing yet). Checks first: the lock, the cloud check, a key store, mode `LocalOnly` or `KeyLost`; `parseAddress` (`relay.md` §5.4) and the code's check characters (`seal.md` §17.2) before any request (RELAY-ADDR-002, SEAL-CODE-002). Then `taskdeck_seal::pair::New`:
 
 | Machine effect | Device |
 |---|---|
-| `FetchSlot { tid, ticket_key, A }`, `{ C }`, `{ D }` | `GET …/pair/<tid>/<label>` with `Door` and `X-TD-Proof: <ticket_key hex>`; `slot_empty` means poll again after 2,000 ms |
+| `FetchSlot { tid, ticket_key, A }`, `{ C }`, `{ D }` | `GET …/pair/<tid>/<label>` with `Door` and `X-TD-Proof: <ticket_key hex>`; `slot_empty`, or no answer, means read again after 2,000 ms |
 | `PostSlot { B }` | `POST …/pair/<tid>/b` with `Door` and the proof; N's keys are generated in memory and kept zeroizing |
 | `AskSas` | `status().pairing = AskSas`; `join_sas(digits)` → `SasEntered` |
 | `ShowAccepted` | `status().pairing = Accepted` (the user then confirms on E) |
-| `FetchSnapshot { token, blob, parts }` | `GET …/blobs/<blob>` and its parts with the bundle's token |
-| `ReadLog { token, from }` | `GET …/log?after=<from − 1>` pages to the head with that token |
+| `FetchSnapshot { token, blob, parts }` | `status().pairing = Joining`; `GET …/blobs/<blob>` with the bundle's token, which must name that blob, `parts` parts and `complete` (else `seal/bundle_invalid`), then `GET …/blobs/<blob>/<i>` for `i` from 0 to `parts − 1`, in order; one `Snapshot` with every part |
+| `ReadLog { token, from }` | `GET …/log?after=<from − 1>&limit=256` with that token, then from the last seq received while the page's `more` is set; one `Entries` with every entry of every page, in seq order |
+| `FetchFrames { token, seqs }` | for each seq `t` of `seqs`, in order, `GET …/log?after=<t − 1>&limit=1` with that token; one `Frames` with the first entry of each answer |
 | `Joined { device_no, keys, bundle, snapshot }` | persist (below) |
 | `Abort { code }` | `status().pairing = Aborted { code }`; every secret erased |
 
-**Persisting the join**, in order: `KeyStore::create(L_d)`; the identity directory (created when the key store has not, §12.5) with `store.tds`, `identity.tdk` (keys and the bundle's roots), `device.tdk` (`device_name`, the bundle's token for the host (without `push`, §10.3), `minter` for its `device_no`, `history_complete: true`), `history.tdk` from the bootstrap snapshot's history (`seal.md` §20.4, §15.7), and `bootstrap.tdk` (`Join` with the snapshot material, `added_seq` and the relay target); then the plain files are set aside (§18.4); then `active.tds` is replaced; then the facade reopens in synced mode with `Bootstrap::Join` (`engine.md` §19.8). A crash before `active.tds` leaves an inactive directory, ignored by `open`, and a `DeviceAdded` that the user pairs again over.
+**Refusals and lost answers.** A slot read answered `slot_empty`, or not answered, is read again after 2,000 ms. Any other refusal, of either role (a slot read, a slot post, `pair-open`, a blob or a log read), and a post, `pair-open`, blob or log read with no answer, end the pairing: the runtime sends `Cancel` to the machine (on E it emits `DeleteTicket`) and sets `status().pairing = Aborted { code }` with the relay's code when it is a code of `relay.md` §19, `device/relay_refused` for any other code, `device/bad_answer` for a refusal that does not parse, and `device/relay_unreachable` when there was no answer. A blob's meta or a log page that is answered 200 and does not parse is `seal/bundle_invalid`.
+
+**Time and the digits.** The runtime hands each machine `Tick { now }` every 1,000 ms while it is neither `Done` nor `Aborted`, `now` being the device's monotonic time (§8.1), the same clock as the `now` of `Existing::start` and `CodeEntered`. `join_sas(digits)` removes every space and hyphen and hands the machine exactly six ASCII digits; any other text is refused with `device/sas_format` before the machine sees it, so it costs none of the three attempts (`seal.md` §17.7 compares the digits as handed).
+
+**`status().pairing`.** `Idle` before any pairing. On E: `ShowingCode` from the relay's answer to `pair-open` until `ShowSas`; `ShowSas` until the user confirms; `Registering` from `NeedSnapshotAndRegister`; `Done` once slot D is posted; `Aborted` as above. On N: `Joining` from `join` until `AskSas`; `AskSas` until the digits match; `Accepted` while it waits for slot D; `Joining` again from `FetchSnapshot` until the engine started from the join has applied the `DeviceAdded` and has a `device_no` (`engine.md` §19.8); then `Done`. A pairing that ended stays `Done` or `Aborted` until the next `pair_start` or `join`, or the next `open`.
+
+**Persisting the join**, in order: `KeyStore::create(L_d)`; the identity directory (created when the key store has not, §12.5) with `store.tds`, `identity.tdk`, `device.tdk` (`device_name`, the bundle's token for the host (without `push`, §10.3), `minter` for its `device_no`, `history_complete: true`), `history.tdk` from the bootstrap snapshot's history in ascending seq (`seal.md` §20.4, §15.7), and `bootstrap.tdk` (`Join` with the snapshot material, `added_seq` and the relay target), in that order; then the plain files are set aside (§18.4); then `active.tds` is replaced; then the facade reopens in synced mode with `Bootstrap::Join` (`engine.md` §19.8). `identity.tdk` holds the keys and the bundle's roots, with no pending root and no genesis anchor (§6.4.7); before it is written, each root is checked against the commitment that the snapshot's membership records for its epoch (SEAL-KEY-013), and a root without one, or one that does not match, fails the join with `seal/bundle_invalid`. A join writes no `pending.tds`: a crash before `active.tds` leaves an inactive directory, ignored by `open`, and a `DeviceAdded` that the user pairs again over. A failure while persisting ends the pairing with `Aborted { code }` and that code.
 
 - **DEV-PAIR-001** (device, desktop) The desktop MUST exclude the main window from screen capture while the pairing sheet shows the code or the sheet shows a seed, and MUST NOT show either on the wall layout.
 - **DEV-PAIR-002** (device) The device MUST perform the effects of both pairing machines exactly as the two tables of §18.3 state, and MUST NOT persist any key, root or token of a joining device before the machine emitted `Joined`.
@@ -1614,11 +1625,13 @@ A headless device for tests: one process, one facade, one data folder, built onl
 ```text
 taskdeck-devicectl run --data <dir> --keys <dir> [--platform windows|macos|linux|android:<api>]
                        [--name <device name>] [--zone utc|fixed:<seconds>|table:<file>]
-                       [--trust-pem <file>] [--clock manual|system] [--crash-at <k>] [--build-id <text>]
+                       [--trust-pem <file>] [--clock manual|manual:<ms>|system] [--crash-at <k>] [--build-id <text>]
 taskdeck-devicectl import-check <folder>
 ```
 
-`run` opens the facade with `FileKeyStore` in `--keys`, the given platform (default `linux`, which for devicectl is treated as a desktop for every platform gate, so desktop-only flows can be driven headless), zone (default `utc`), an extra trust anchor (`TrustRoots::Extra`), a manual clock (default `manual`, starting at 2026-01-05T12:00:00Z, moved only by the `clock` command, used as both `wall_ms` and the compile clock; `mono_ms` advances with it) and, with `--crash-at k`, `CrashFiles` aborting at the k-th write boundary. It then reads requests from standard input, one JSON object per line, and writes one JSON object per line to standard output: an answer per request, in order, and event lines between them.
+`run` opens the facade with `FileKeyStore` in `--keys`, the given platform (default `linux`, which for devicectl is treated as a desktop for every platform gate, so desktop-only flows can be driven headless), zone (default `utc`), an extra trust anchor (`TrustRoots::Extra`), a clock (default `manual`, below) and, with `--crash-at k`, `CrashFiles` aborting at the k-th write boundary. It then reads requests from standard input, one JSON object per line, and writes one JSON object per line to standard output: an answer per request, in order, and event lines between them.
+
+**The manual clock** is used as both `wall_ms` and the compile clock, and for `mono_ms` (§8.1). Its wall clock starts at the host's clock when `run` starts, so that it agrees with a relay that runs on the host's clock (the engine's clock guard, `engine.md` §27.2, blocks composing at a skew above an hour), or with `--clock manual:<ms>` at `<ms>` milliseconds since the epoch (an integer within ±(2^53 − 1)); its monotonic clock starts when `run` starts. After that it moves only by the `clock` command: `set_ms` sets the wall clock and leaves the monotonic clock as it is, so that a jump of the wall clock is not elapsed time; `advance_ms` (at least 0) moves both by the same amount. `--clock system` uses the host's clocks, as a release build does.
 
 ### 19.2 Protocol
 
@@ -1630,7 +1643,7 @@ Request: `{"id": u53, "cmd": string, ...arguments}`. Answer: `{"id": u53, "ok": 
 |---|---|---|---|
 | `status` | | `status()` | `DeviceStatus` (§17.8) |
 | `snapshot` | `from` date, `days` | `view().answer_snapshot` | `{"snapshot": …}` |
-| `board` | | `view().board()` | `{"canonical": hex, "state_hash": hex32}` (the board bytes and the state hash with the current membership) |
+| `board` | | `view().confirmed_state()` | `{"canonical": hex, "state_hash": hex32}`: the confirmed board's canonical bytes and the state hash of it and `M_B` (`engine.md` §18.3); `device/needs_sync` in local-only mode |
 | `submit`, `submit_named` | `intent`: the intent JSON (`core.md` §12.2) | `submit_json` | `Submitted` (§17.4) |
 | `release_hold` | | `release_hold` | |
 | `notices`, `dismiss_notice` | `seq`, `index` (dismiss) | | `{"notices": […]}`, each a `NoticeView` (`notices`) |
@@ -1650,7 +1663,7 @@ Request: `{"id": u53, "cmd": string, ...arguments}`. Answer: `{"id": u53, "ok": 
 | `confirm_sheet` | `text` | | |
 | `finish_create`, `resume_create`, `abandon_create` | `create_secret` (resume) | | `{"address": …}` |
 | `pair_start` | | | `{"code": …, "address": …}` (test only) |
-| `pair_status`, `pair_confirm`, `pair_cancel` | | | `{"state": …, "sas"?: digits}` |
+| `pair_status`, `pair_confirm`, `pair_cancel` | | | `{"state": …, "sas"?: digits, "reason"?: code}`: `state` is the `PairState` variant's name in snake case (`idle`, `showing_code`, `show_sas`, `registering`, `ask_sas`, `accepted`, `joining`, `done`, `aborted`), after the call for `pair_confirm` and `pair_cancel`; `sas` only for `show_sas`; `reason` only for `aborted`, its `code` |
 | `join`, `re_pair` | `address`, `code`, `name` | | |
 | `join_sas` | `digits` | | |
 | `begin_recovery_change`, `finish_recovery_change` | | | `{"seq": …}` (finish) |
@@ -1666,7 +1679,7 @@ Request: `{"id": u53, "cmd": string, ...arguments}`. Answer: `{"id": u53, "ok": 
 | `fetch_now` | | the calendars and weather threads fetch at once | |
 | `export_legacy` | `target` | | |
 | `wait` | `since`, `timeout_ms` | `wait_for_change` | `Changes` (§17.3) |
-| `clock` | `set_ms` or `advance_ms` | the manual clock | `{"wall_ms": …}` |
+| `clock` | `set_ms` or `advance_ms` | the manual clock (§19.1); with `--clock system`, `device/ctl_request` | `{"wall_ms": …}` |
 | `shutdown` | | `shutdown` | then exits with 0 |
 | `kill` | | `std::process::abort()` at once | no answer |
 
@@ -1756,7 +1769,9 @@ Codes the device returns from facade calls, puts in the open report, in statuses
 | `device/write_failed` | a write to the data folder failed | §9.3, §18.7 (a plain file); §7.3 (a `Persist` step, reported to the engine as `PersistFailed`); §7.4 (a write during `open`) | show it; the change was not made; after a failed `Persist` or `open`, open again |
 | `device/identity_active` | `forget_identity` named the active identity outside `KeyLost` mode | §17.2 | choose another identity |
 | `device/insecure_url` | a URL is not `https` | DEV-NET-001, §13.1 | ask for an `https` address |
-| `device/bad_answer` | a relay answer failed strict parsing | §10.5 | the engine's `RelayProtocol` alarm |
+| `device/bad_answer` | a relay answer failed strict parsing | §10.5, §18.3 | the engine's `RelayProtocol` alarm; for a pairing, shown as its end |
+| `device/relay_unreachable` | a pairing request other than a slot read (`pair-open`, a slot post, a blob or log read) had no answer | §17.10, §18.3 | pair again |
+| `device/relay_refused` | the relay refused a pairing request with a code that is not in `relay.md` §19 | §18.3 | pair again; report it |
 | `device/ics_address` | a feed's host or address is refused | §13.1.4 | shown as the feed's status |
 | `device/ics_dns` | a feed's host does not resolve | §13.1.2 | shown as the feed's status |
 | `device/ics_connect` | a feed's host cannot be reached | §13.1.2 | shown; retried next round |
@@ -1789,8 +1804,10 @@ Codes the device returns from facade calls, puts in the open report, in statuses
 | `device/restore_target` | the seq is not an offered restore target | §17.8 | choose from `restore_targets` |
 | `device/sheet_mismatch` | the retyped sheet is not the seed, or the current sheet typed for a recovery-key change is not the board's current recovery key | §18.1, §18.5 | retype |
 | `device/sheet_test_failed` | the test backup did not open | §18.1 | report the bug; do not finish |
-| `device/create_failed` | the relay refused `create`, or the genesis snapshot kept for it is damaged | §18.1 | show the relay code; for a damaged snapshot, abandon the create and start again |
+| `device/create_secret` | a create secret that is not 64 lowercase hex characters | §18.1 step 1 | retype it |
+| `device/create_failed` | the relay refused `door` or `create` with a code those routes do not name, gave no answer, or answered a body that does not parse; or the genesis snapshot kept for it is damaged | §18.1 | show the relay code; for a damaged snapshot, abandon the create and start again |
 | `device/pair_state` | a pairing call out of order | §17.10 | follow the screen |
+| `device/sas_format` | `join_sas` was given text that is not six ASCII digits once spaces and hyphens are removed; no attempt is counted | §18.3 | retype the digits |
 | `device/set_aside_failed` | moving the plain files failed | §18.2, §18.4 | show it; for a join, nothing was activated |
 | `device/close_failed` | the old board's `CloseBoard` failed | §18.6 | retry; the new board stays pending |
 | `device/export_target` | the export folder is not empty, not absolute, or inside the data folder | §18.7 | choose another |
@@ -2053,6 +2070,7 @@ pub struct Submitted { pub reply: taskdeck_core::compile::Reply, pub entry_id: O
 pub struct Published { /* §4.4 */ }
 impl Published {
     pub fn board(&self) -> &taskdeck_core::board::BoardData;
+    pub fn confirmed_state(&self) -> Option<(&[u8], [u8; 32])>;   // synced mode: the confirmed board's canonical bytes and the state hash of it and M_B (engine.md §18.3, hash_version 1); None in local-only mode
     pub fn version(&self) -> u64;
     pub fn zone(&self) -> &dyn taskdeck_core::time::Zone;
     pub fn ranked_ids(&self, now: taskdeck_core::time::Instant) -> Vec<u64>;
@@ -2117,7 +2135,7 @@ impl RecoveryChangeFlow {
 }
 pub struct PairSheet { pub address_display: String, pub code_display: zeroize::Zeroizing<String> }
 pub enum PairState { Idle, ShowingCode, ShowSas { digits: String }, Registering, AskSas, Accepted,
-                     Joining, Done, Aborted { code: &'static str } }
+                     Joining, Done, Aborted { code: &'static str } }   // §18.3 "status().pairing"
 
 // ---------- backups (§15)
 pub enum DestinationKind { Folder, Offline }
@@ -2234,7 +2252,7 @@ Non-normative. Each states the default this spec takes.
 5. **Segments end at bases** (§15.2), so a segment's membership and chain come from a base file without replay. Decided here (SYNC.md: "that month's frames").
 6. **A device that joined by pairing receives the control history** in its bootstrap snapshot (ruling S27, `seal.md` §20.4), so any desktop can write backups however it joined (SYNC.md §6.6). Decided there.
 7. **The recovery tool's read-token epoch.** A recovery identity cannot read before it mints, so it asks with epoch 1 and, when refused, with the `read_epoch` the relay's `relay/stale_epoch` refusal carries (`relay.md` §4.2; the lead's note under ruling S28). Decided there.
-8. **A crash on E while registering a pairing** leaves a `DeviceAdded` for a device that never joins; it appears with no last beat and the user revokes it (§18.3). Decided here (SYNC.md is silent); persisting the pairing machine would keep its secrets on disk.
+8. **A crash on E while registering a pairing**, or an abort of E's machine after `Registered`, leaves a `DeviceAdded` for a device that never joins; it appears with no last beat and the user revokes it (§18.3). Decided here (SYNC.md is silent); persisting the pairing machine would keep its secrets on disk.
 9. **The `507 relay/storage_refused` pause** is passed to the engine as a `RelayRefused` with `until` (§10.6), which `engine.md` §11.9 handles as a pause of writes until `until`, with reads going on and no alarm. Decided there.
 10. **Polling while visible on a relay without push** is the engine's 30-second `hello`, also on a desktop that runs all day: about 2,880 requests, inside the 5,000 budget. Decided here (ruling S9 leaves the rate to the device).
 11. **The client's request count is written every 100 requests** and restarts with a margin of 100 (§10.8), rather than on every request. Decided here.
