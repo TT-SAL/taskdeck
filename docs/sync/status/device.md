@@ -398,6 +398,17 @@ for each pull request: the CI jobs it triggers, read by the lead; `cargo test` a
 `taskdeck-device` with and without `test-trust`; `bash tests/e2e/ci.sh`; and `cargo test -p
 taskdeck-sync` (with its 50 default seeds) when the engine's crate changes.
 
+## Changes by the desktop session
+
+`desktop` (its status file `docs/sync/status/desktop.md`) changes this stage's paths only in small
+pull requests of its own (the owner's decision of 2026-11-28):
+
+- **`export_legacy` and `CreateFlow::import_report`** (desktop's B4, part A): `Device::export_legacy`
+  as §18.7 and DEV-EXPORT-001 say, on the sync thread through `Call::ExportLegacy`, from the pending
+  view in local-only and synced mode, with `local.rs`'s writers; devicectl's `export_legacy` row; the
+  create flow keeps the import's report (`Call::GenesisBoard` returns it beside the bytes), so
+  `CreateFlow::import_report` answers. Test: `local_tests::export_legacy_writes_todays_files_that_import_back_dev_export_001`.
+
 ## Open questions for the owner
 
 None yet.

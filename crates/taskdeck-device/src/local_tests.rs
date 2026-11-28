@@ -860,3 +860,73 @@ fn the_local_draft_is_saved_on_its_schedule_dev_facade_005() {
     assert!(d.notes_draft().is_none());
     assert!(d.shutdown().is_ok());
 }
+
+// ---------------------------------------------------------------- export (§18.7)
+
+/// DEV-EXPORT-001: a board with items, archive rows, notes, subscriptions,
+/// a palette and a home place, exported into a new folder, imports back
+/// (`legacy::import`) to the same items, rows, notes, subscriptions,
+/// palette and home place; a relative, non-empty or inside-the-data-folder
+/// target is refused with `device/export_target` and nothing is written.
+#[test]
+fn export_legacy_writes_todays_files_that_import_back_dev_export_001() {
+    let (t, data) = copy_of("boards/small");
+    let (d, _) = open_device(&data, berlin());
+    let palette = [[10, 20, 30, 255], [40, 50, 60, 255], [70, 80, 90, 255], [1, 2, 3, 4], [5, 6, 7, 8], [9, 9, 9, 9]];
+    for i in [
+        r#"{"op":"add","name":"exported task","deadline":"2026-10-28T09:00","importance":2}"#,
+        r#"{"op":"create","kind":"event","name":"exported event","day":"2026-10-21","start":840,"minutes":30}"#,
+        r#"{"op":"complete","id":1}"#,
+        r#"{"op":"set_notes","text":"exported notes"}"#,
+        r#"{"op":"set_home","lat":52.52,"lon":13.4}"#,
+        r#"{"op":"add_subscription","name":"Exported","url":"https://example.invalid/x.ics"}"#,
+    ] {
+        d.submit(intent(i)).unwrap_or_else(|e| panic!("{i}: {e:?}"));
+    }
+    d.submit(Intent::SetPalette { colors: palette }).expect("palette");
+    let v = d.view();
+    let b = v.board();
+    assert!(!b.items.is_empty() && !b.archive.is_empty() && !b.subscriptions.is_empty());
+
+    // Refused targets.
+    let code = |p: &Path| d.export_legacy(p).map_err(|e| e.code);
+    assert_eq!(code(Path::new("relative/out")), Err("device/export_target"));
+    assert_eq!(code(&data.join("inside")), Err("device/export_target"));
+    assert!(!data.join("inside").exists());
+    let full = t.path().join("full");
+    std::fs::create_dir(&full).expect("mkdir");
+    std::fs::write(full.join("x"), b"x").expect("write");
+    assert_eq!(code(&full), Err("device/export_target"));
+    assert_eq!(names(&full), ["x"]);
+
+    // A new folder, with a missing parent.
+    let out = t.path().join("export").join("legacy");
+    d.export_legacy(&out).expect("export");
+    assert_eq!(
+        names(&out),
+        ["archived.jsonl", "colorschemes.json", "notepad_text.json", "read_at_startup.json", "subscriptions.json", "userconfig.toml"]
+    );
+    let folder = read_folder(&OsFiles, &out).expect("read");
+    let (back, report) = import(&folder);
+    let back = back.unwrap_or_else(|| panic!("{:?}", report.failure));
+    let z = berlin();
+    assert_eq!(items_bytes(&back, &z).expect("i"), items_bytes(b, &z).expect("i"), "the same items");
+    assert_eq!(archive_bytes(&back, &z).expect("a"), archive_bytes(b, &z).expect("a"), "the same rows");
+    assert_eq!(back.notes, "exported notes");
+    assert_eq!(back.subscriptions, b.subscriptions);
+    assert_eq!(back.palette, palette);
+    assert_eq!(back.home, b.home);
+    assert!(report.palette_set && report.home_set);
+
+    // An empty existing folder is accepted; six zero colours give `{}`.
+    d.submit(Intent::SetPalette { colors: [[0; 4]; 6] }).expect("palette");
+    let empty = t.path().join("empty");
+    std::fs::create_dir(&empty).expect("mkdir");
+    d.export_legacy(&empty).expect("export");
+    assert_eq!(read(&empty, COLORSCHEMES), b"{}");
+    let config = String::from_utf8(read(&empty, CONFIG)).expect("utf-8");
+    assert_eq!(config, "coordinates = [52.52, 13.4]\nselected_colorscheme_id = 0\n");
+    let (back, _) = import(&read_folder(&OsFiles, &empty).expect("read"));
+    assert_eq!(back.expect("imports").palette, [[0; 4]; 6]);
+    assert!(d.shutdown().is_ok());
+}

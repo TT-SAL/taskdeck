@@ -220,7 +220,16 @@ pub(crate) enum Call {
     /// §18.1 step 7: the inactive identity directory.
     CreatePersist { new: Box<crate::create::Persist>, reply: Sender<Result<(), DeviceError>> },
     /// §18.1 step 2 for a folder source: the import's canonical bytes.
-    GenesisBoard { source: crate::create::SourceArg, reply: Sender<Result<Vec<u8>, DeviceError>> },
+    GenesisBoard {
+        source: crate::create::SourceArg,
+        reply: Sender<Result<(Vec<u8>, taskdeck_core::legacy::ImportReport), DeviceError>>,
+    },
+    /// §18.7: the given (pending) board written as today's files.
+    ExportLegacy {
+        board: std::sync::Arc<taskdeck_core::board::BoardData>,
+        target: std::path::PathBuf,
+        reply: Sender<Result<(), DeviceError>>,
+    },
     /// §18.1 step 9: the token durable in the pending identity.
     CreateToken { token: RelayToken, reply: Sender<Result<(), DeviceError>> },
     /// §18.1 steps 9 and 10: the token, the activation, the set-aside of
@@ -768,6 +777,10 @@ impl Runtime {
                 let r = crate::create::genesis_board(self, &source);
                 self.deferred.push(later(reply, r));
             }
+            Call::ExportLegacy { board, target, reply } => {
+                let r = crate::local::export_legacy(&*self.files, &self.data_dir, &target, &board, self.zone.zone());
+                self.deferred.push(later(reply, r));
+            }
             Call::CreateToken { token, reply } => {
                 let r = crate::create::save_token(self, token);
                 self.deferred.push(later(reply, r));
@@ -1094,6 +1107,9 @@ fn refuse(c: Call, e: DeviceError) {
             let _ = reply.send(Err(e));
         }
         Call::GenesisBoard { reply, .. } => {
+            let _ = reply.send(Err(e));
+        }
+        Call::ExportLegacy { reply, .. } => {
             let _ = reply.send(Err(e));
         }
         Call::Pair(p) => p.refuse(e),

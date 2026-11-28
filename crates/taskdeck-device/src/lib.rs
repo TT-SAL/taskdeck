@@ -1008,9 +1008,22 @@ impl Device {
         if self.inner.android_api.is_some() { Ok(()) } else { Err(derr("device/not_on_this_platform")) }
     }
 
-    /// Writes the board as the legacy files (device.md §17.12, §18.7).
+    /// Writes the pending view as today's files into `target` (device.md
+    /// §17.12, §18.7, DEV-EXPORT-001), on the sync thread; desktops, in
+    /// local-only and synced mode. Long: the caller keeps it off its UI
+    /// thread.
     pub fn export_legacy(&self, target: &std::path::Path) -> Result<(), DeviceError> {
-        unimplemented!()
+        if !self.inner.desktop {
+            return Err(derr("device/not_on_this_platform"));
+        }
+        let view = self.view();
+        if view.mode == Mode::KeyLost {
+            return Err(derr("device/wrong_mode"));
+        }
+        let board = view.board.clone();
+        drop(view);
+        let target = target.to_path_buf();
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::ExportLegacy { board, target, reply })?
     }
 }
 
@@ -1446,8 +1459,9 @@ impl CreateFlow {
     }
 
     /// The import report of the source (device.md §18.1, §18.2).
+    /// `None` for a source that is not a folder (`Empty`, `CurrentBoard`).
     pub fn import_report(&self) -> Option<&taskdeck_core::legacy::ImportReport> {
-        unimplemented!()
+        self.flow.as_ref().and_then(|f| f.import_report())
     }
 
     /// Checks the typed sheet (device.md §18.1 step 6).

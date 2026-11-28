@@ -3,7 +3,7 @@
 //! calls `main`. Built only with `test-trust` (DEV-CTL-001).
 //!
 //! Commands built: every row of §19.2's table except the recovery-key
-//! change, backups, the picture, `fetch_now` and `export_legacy`, which are
+//! change, backups, the picture and `fetch_now`, which are
 //! answered with their id and `device/ctl_request` until their facade calls
 //! exist (a shortcut, `fit.md`); beyond the table, the notes draft's calls,
 //! `ops`, `identities` and `forget_identity`.
@@ -329,7 +329,6 @@ const NOT_BUILT: &[&str] = &[
     "delete_backups_before",
     "set_picture",
     "fetch_now",
-    "export_legacy",
 ];
 
 impl Ctl {
@@ -768,6 +767,13 @@ impl Ctl {
                     }
                     Err(e) => answer(Err(e)),
                 }
+            }
+            "export_legacy" => {
+                let Some(target) = a.string("target") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.export_legacy(std::path::Path::new(&target)).map(|()| Map::new()))
             }
             // ---- platform events (§17.9)
             "set_foreground" => {
