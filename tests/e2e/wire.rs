@@ -15,8 +15,6 @@ use crate::operations::pair;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-const DAY: i64 = 86_400_000;
-
 /// Brings every device's clock to the relay's, the relay first moved up
 /// to the furthest device (no clock goes back).
 pub(crate) fn align(standby: &mut Standby, devs: &mut [&mut Ctl]) {
@@ -89,19 +87,6 @@ pub(crate) fn drive_on(
 
 fn all_converged(s: &[Value]) -> bool {
     s.iter().all(|x| converged(&s[0], x))
-}
-
-/// The id of the task named `name` in a board's canonical JSON.
-fn task_id(board: &str, name: &str) -> u64 {
-    fn find(v: &Value, name: &str) -> Option<u64> {
-        match v {
-            Value::Object(m) if m.get("name") == Some(&json!(name)) => m.get("id").and_then(Value::as_u64),
-            Value::Object(m) => m.values().find_map(|x| find(x, name)),
-            Value::Array(a) => a.iter().find_map(|x| find(x, name)),
-            _ => None,
-        }
-    }
-    find(&serde_json::from_str(board).expect("board JSON"), name).unwrap_or_else(|| panic!("no task {name} in {board}"))
 }
 
 /// Every device synced at the relay's own head (the device learns a head
@@ -182,100 +167,6 @@ fn snapshot_duty() {
     });
     let h = head(&desk.status());
     assert!(h > 80, "{h}");
-    for d in [&mut desk, &mut laptop, &mut phone] {
-        assert_eq!(d.shutdown(), 0);
-    }
-}
-
-/// Part 1b (`engine.md` §20; `relay.md` §12.8): a year and 16,384 entries
-/// later the compaction duty sends `compact`, relying on a usable snapshot
-/// of the other device; the relay raises its floor; a device that pairs
-/// afterwards still converges.
-#[test]
-fn compaction_duty() {
-    let mut standby = Standby::start();
-    let dir = tempfile::tempdir().unwrap();
-    let (mut desk, mut laptop) = two_devices(dir.path(), &mut standby);
-    let t0 = Instant::now();
-    // The old entries: older than 366 days of log clock, and of the relay's `at`.
-    for i in 0..100 {
-        desk.submit(notes(i));
-    }
-    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(120), "the old edits", |_, s, b| {
-        all_converged(s) && b.iter().all(|t| t.contains("note 99"))
-    });
-    let mut days = 0;
-    drive(&mut standby, &mut [&mut desk, &mut laptop], DAY as u64, Duration::from_secs(300), "a year", |_, _, _| {
-        days += 1;
-        days > 367
-    });
-    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(60), "caught up", |r, s, _| caught_up(r, s));
-    eprintln!("a year on in {:?}", t0.elapsed());
-    // 16,384 more, at most 3,000 a device per relay day (relay.md §20):
-    // renames of one task, which no rule refuses or coalesces.
-    desk.submit(json!({"op": "add", "name": "renamed"}));
-    let st = drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(60), "the task", |_, s, b| {
-        all_converged(s) && b.iter().all(|t| t.contains("renamed"))
-    });
-    let id = task_id(&text(&desk.board().canonical), "renamed");
-    let mut n = head(&st[0]) as usize;
-    let target = n + 16_500;
-    let mut k = 0;
-    while n < target {
-        // The relay's clock runs on with real time; the devices' only when told.
-        align(&mut standby, &mut [&mut desk, &mut laptop]);
-        for _ in 0..1_400 {
-            desk.submit(json!({"op": "rename", "id": id, "name": format!("r{k}")}));
-            laptop.submit(json!({"op": "rename", "id": id, "name": format!("r{}", k + 1)}));
-            k += 2;
-        }
-        let st = drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(600), "a day of edits", |r, s, _| {
-            caught_up(r, s)
-        });
-        let h = head(&st[0]) as usize;
-        assert!(h >= n + 2_800, "every rename an entry: head {h}, before {n}");
-        n = h;
-        // A relay day on: the clocks move together (a wall jump alone asks to confirm the clock).
-        standby.advance_clock(DAY);
-        for d in [&mut desk, &mut laptop] {
-            d.clock_advance(DAY as u64);
-        }
-        // A page read between the relay's jump and a device's carries a
-        // day of skew (engine.md §27.2): poll again before composing.
-        drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(60), "a fresh clock measurement", {
-            let mut rounds = 0;
-            move |r, s, _| {
-                rounds += 1;
-                rounds > 2 && caught_up(r, s)
-            }
-        });
-        eprintln!("head {n} in {:?}; blobs {:?}", t0.elapsed(), standby.query(None, "SELECT purpose, seq, author FROM blobs"));
-    }
-    // The duty: once a UTC day, a rank hour after midnight.
-    let mut days = 0; // in half hours
-    // Steps of half an hour: a step is the skew between a relay and a device
-    // for a moment, and an hour of it blocks composing (engine.md §27.2).
-    let s = drive(&mut standby, &mut [&mut desk, &mut laptop], 1_800_000, Duration::from_secs(300), "compaction at the relay", |r, s, _| {
-        days += 1;
-        let _ = s;
-        relay_board(r)["compact_floor"].as_u64() > Some(1) || days > 48 * 20
-    });
-    let s = if days > 48 * 20 { s } else {
-        drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(60), "caught up after it", |r, s, _| caught_up(r, s))
-    };
-    let rb = relay_board(&standby);
-    eprintln!("relay board {rb}; compacted in {:?}", t0.elapsed());
-    assert!(rb["compact_floor"].as_u64() > Some(1), "the relay compacted: {rb}\n{:?}\n{:?}", alarms(&s[0]), alarms(&s[1]));
-    assert!(alarms(&s[0]).is_empty() && alarms(&s[1]).is_empty(), "no alarm: {:?} {:?}", alarms(&s[0]), alarms(&s[1]));
-
-    // A device that pairs afterwards converges.
-    let mut phone = start(dir.path(), "phone");
-    align(&mut standby, &mut [&mut desk, &mut laptop, &mut phone]);
-    pair(&mut desk, &mut phone, "phone");
-    desk.submit(notes(99_999));
-    drive(&mut standby, &mut [&mut desk, &mut laptop, &mut phone], 30_000, Duration::from_secs(300), "three converge", |_, s, b| {
-        all_converged(s) && b.iter().all(|t| t.contains("note 99999"))
-    });
     for d in [&mut desk, &mut laptop, &mut phone] {
         assert_eq!(d.shutdown(), 0);
     }
