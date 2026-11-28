@@ -90,6 +90,7 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 | W1a | H ∥ (F1 → F2) | H: the end-to-end harness and a standby smoke test (`tests/e2e/`). F1: the adapters `StateMachine` over core and `Sealer` over seal, with an in-process engine test. F2: the sealed store, the key stores of `test-trust`, `Loaded` at open | the work; one spec change for what it found |
 | W1b | F3 (a continuation agent F3b only if F3 does not finish) | one builder, brief `f3-first-sync.md`: transport, runtime, the facade's subset, creating a board, `taskdeck-devicectl`, one device end to end through the standby (part A); pairing (both roles, the snapshot blob it needs) and the first-sync test in CI (part B). One agent rather than two, because each agent's start costs about 83,000 tokens and a second would read the whole runtime again | "device: first sync"; one spec change |
 | W3 | F5 (a continuation F5b only if needed) | brief `f5-operations.md`: every operation (revoke and replace, restore, purge, rules override, move), the transport's admin operations, the user actions on notices, banners and alarms, the platform events, the identity flows; an end-to-end test of revoke with three devices (the first real epoch rotation) | "device: operations" |
+| W4 | F6 (a continuation F6b only if needed) | brief `f6-genesis-keystores.md`: seal's genesis snapshot of a non-empty board (fit f1-5, a format: spec, code, vectors) and `RegisterFailed { code }` (f3-10), in `seal`'s paths and a pull request of their own; then "Create board from this folder" and `reset_trust`; then the DPAPI and Keychain key stores | the seal change; "device: genesis and key stores" |
 | W2 | F4 (a continuation F4b only if F4 does not finish) | brief `f4-facade.md`: local-only mode over today's plain files (§9.1 to §9.3), the `Published` read queries (§17.5), the notes draft (§17.6), the facade calls `desktop`'s first task makes, devicectl's `snapshot`, and W1b's two code follow-ups | "device: facade"; one spec change |
 
 ## Decisions (with reasons)
@@ -249,6 +250,7 @@ job is its compile check (no Windows target in the container).
 | TT-SAL/taskdeck#43 | W1a: adapters, store, harness (the work of #41, after #42) | 93ce6ef |
 | TT-SAL/taskdeck#44 | spec: W1a's 31 findings (device, engine, seal; SEAL-FRAME-005 flagged, L7) | 6b870c6 |
 | TT-SAL/taskdeck#45 | W1b: the first sync (runtime, transport, create, pairing, devicectl, the two e2e tests); CI green on the three systems, `first_sync` passing in CI's Linux job (Node 24) | 86ce75d |
+| TT-SAL/taskdeck#51 | W3: operations, the transport's admin requests, user actions, platform events, identity flows; `revoke_with_three_devices` | 2912baf |
 | TT-SAL/taskdeck#47 | W2: the facade for `desktop` (local-only mode, the read queries, the notes draft); its merge unblocks wave 3 | fe6a3f5 |
 | TT-SAL/taskdeck#48 | spec: W2's 18 findings (`device.md`, `core.md` §15.2) | 8c9d59b |
 | TT-SAL/taskdeck#46 | spec: W1b's 13 findings (`device.md`; the pairing runtime's six open points answered) | f495c82 |
