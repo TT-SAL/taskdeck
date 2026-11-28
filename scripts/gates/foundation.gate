@@ -8,7 +8,7 @@ run | check-workspace  | "skeletons compile on ... Linux": every crate and targe
 run | wasm32           | the core and the engine compile for wasm32-unknown-unknown, as their gates will ask (§6.2, §6.5) | cargo check --locked -p taskdeck-core -p taskdeck-sync --target wasm32-unknown-unknown
 run | android-targets  | "skeletons compile ... for the Android targets": plain cargo check for crates without C code, cargo ndk for the rest; no NDK is a FAIL (§6.1 gate) | bash scripts/check-android-targets.sh
 run | spec-lint        | the specs follow README §4 and §6, and "a table in spec/README.md maps every requirement in SYNC.md §3–§9": the map must be filled (§6.1 gate, item 3) | bash scripts/spec-lint.sh
-run | fixtures         | fixtures/ is exactly what the generator writes (§6.1 item 5) | bash scripts/check-fixtures.sh
+run | fixtures         | fixtures/ holds exactly the files of MANIFEST.sha256, with those hashes (§6.1 item 5) | bash scripts/check-fixtures.sh
 run | script-tests     | the scripts' own tests (§6.1 item 6) | bash scripts/tests/run.sh
 run | release-panic    | release builds unwind and the panic is caught (§6.1 item 1, "panic = unwind ... with a test") | bash scripts/check-release-panic.sh
 run | build-date       | build.rs takes its date from SOURCE_DATE_EPOCH (§6.1 item 1) | bash scripts/check-build-date.sh

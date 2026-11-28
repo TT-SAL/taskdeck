@@ -160,7 +160,7 @@ pub const DESIGN_WIDTH_POINTS: f32 = 1920.0;
 pub const UI_SCALE_AUTO: u32 = 0;
 /// Default blur: a fraction of the picture's width, gentle.
 pub const BACKGROUND_BLUR_DEFAULT: u32 = 11;
-/// Default lightness ceiling for the phone, where text sits on the picture.
+/// Default lightness ceiling, where text sits on the picture.
 pub const BACKGROUND_LIGHT_DEFAULT: u32 = 39;
 /// Bounds for an explicit `ui_scale_percent`, and for the automatic fit. The
 /// lower bound keeps text legible in a small window; the upper bound is 100%
@@ -176,33 +176,6 @@ pub fn clamp_ui_scale_percent(percent: u32) -> u32 {
     } else {
         percent.clamp(UI_SCALE_MIN, UI_SCALE_MAX)
     }
-}
-
-/// A bind address from the file: an IP address as written (trimmed), or
-/// `phone::DEFAULT_BIND` for anything that is not one — the setting narrows
-/// where the phone view listens; it never turns the view off.
-pub fn clean_bind_address(text: &str) -> String {
-    match text.trim().parse::<std::net::IpAddr>() {
-        Ok(ip) => ip.to_string(),
-        Err(_) => crate::phone::DEFAULT_BIND.to_string(),
-    }
-}
-
-/// The address to hand out, from the file: an `http://` or `https://` origin
-/// with the trailing slash taken off, or empty for anything else.
-///
-/// Empty is the ordinary case and means "use this machine's own addresses".
-/// Anything that is not a URL is treated as empty rather than refused: the
-/// consequence of a typo here should be the links this app already knew how to
-/// build, not no links at all.
-pub fn clean_public_url(text: &str) -> String {
-    let text = text.trim().trim_end_matches('/');
-    let looks_right = (text.starts_with("https://") || text.starts_with("http://"))
-        && text.split("://").nth(1).is_some_and(|rest| {
-            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-            !host.is_empty() && host.contains('.')
-        });
-    if looks_right { text.to_string() } else { String::new() }
 }
 
 /// `frame_cap_fps = 0` means uncapped — the render loop of `DOCUMENTATION.md`
@@ -229,14 +202,6 @@ pub fn get_check_and_set_config(config_path: &Path) -> Config {
     let config = config_from(&extracted);
     write_normalized_config(config_path, &config);
     config
-}
-
-/// The settings as they are in `config_path`, creating, normalising and
-/// writing nothing — for a look at a setup that is not ours to touch
-/// (`taskdeck-server --print-link`, which may run as another user).
-pub fn read_config_only(config_path: &Path) -> Config {
-    let extracted = fs::read_to_string(config_path).map(|text| parse_config_text(&text)).unwrap_or_default();
-    config_from(&extracted)
 }
 
 /// Every setting, checked and defaulted, from the file's raw key → value.
@@ -314,19 +279,6 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
             .get("selected_colorscheme_id")
             .and_then(|n| n.parse::<u32>().ok().and_then(|x| Some(x.clamp(0, 200000))))
             .unwrap_or(0),
-        phone_server_enabled: extracted
-            .get("phone_server_enabled")
-            .map(|s| parse_config_bool(s))
-            .unwrap_or(false),
-        phone_server_port: extracted
-            .get("phone_server_port")
-            .and_then(|n| n.parse::<u16>().ok())
-            .filter(|port| *port >= crate::phone::PORT_MIN)
-            .unwrap_or(crate::phone::DEFAULT_PORT),
-        phone_token: extracted
-            .get("phone_token")
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default(),
         background_blur_percent: extracted
             .get("background_blur_percent")
             .and_then(|v| v.parse::<u32>().ok())
@@ -337,34 +289,17 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(BACKGROUND_LIGHT_DEFAULT)
             .min(100),
-        phone_bind_address: extracted
-            .get("phone_bind_address")
-            .map(|s| clean_bind_address(s))
-            .unwrap_or_else(|| crate::phone::DEFAULT_BIND.to_string()),
-        phone_public_url: extracted
-            .get("phone_public_url")
-            .map(|s| clean_public_url(s))
-            .unwrap_or_default(),
         frame_cap_fps: extracted
             .get("frame_cap_fps")
             .and_then(|n| n.parse::<u32>().ok())
             .map(clamp_frame_cap)
             .unwrap_or(FRAME_CAP_UNCAPPED),
-        server_url: extracted
-            .get("server_url")
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default(),
-        server_token: extracted
-            .get("server_token")
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default(),
     }
 }
 
 /// Write the settings file the way every other file here is written: whole,
 /// through a temporary file renamed into place. A power cut mid-write used to
-/// leave an empty file — and an empty file means a fresh token at the next
-/// start, which locks every phone and client out.
+/// leave an empty file.
 fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -423,14 +358,7 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["background_light_percent"] = value(config.background_light_percent as i64);
     doc["background_image_tint_percent"] = value(config.background_image_tint_percent as i64);
     doc["ui_scale_percent"] = value(config.ui_scale_percent as i64);
-    doc["phone_server_enabled"] = value(config.phone_server_enabled);
-    doc["phone_server_port"] = value(config.phone_server_port as i64);
-    doc["phone_token"] = value(config.phone_token.clone());
-    doc["phone_bind_address"] = value(config.phone_bind_address.clone());
-    doc["phone_public_url"] = value(config.phone_public_url.clone());
     doc["frame_cap_fps"] = value(config.frame_cap_fps as i64);
-    doc["server_url"] = value(config.server_url.clone());
-    doc["server_token"] = value(config.server_token.clone());
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -447,51 +375,24 @@ pub struct Config {
     pub selected_colorscheme_id: u32,
     pub three_day_weather: bool,
     pub background_image_tint_percent: u32,
-    /// How blurred the background is, on a 0–100 dial, on both surfaces.
+    /// How blurred the background is, on a 0–100 dial.
     ///
-    /// Not a pixel radius: a radius that reads well on a 720-pixel phone crop
-    /// is invisible on a 3000-pixel desktop picture. This is a fraction of the
+    /// Not a pixel radius: a radius that reads well on a small crop is
+    /// invisible on a 3000-pixel desktop picture. This is a fraction of the
     /// picture's own width, so one number means the same *look* at any size.
     pub background_blur_percent: u32,
-    /// How bright the phone is allowed to let the picture get, on a 0–100 dial.
-    ///
-    /// The phone solves its darkening against a ceiling on relative luminance,
-    /// because text sits directly on the picture there; this is that ceiling.
+    /// How bright the picture is allowed to get, on a 0–100 dial: a ceiling on
+    /// relative luminance, for text that sits directly on the picture.
     /// The desktop's own `background_image_tint_percent` is a different control
     /// for a different problem — a wall calendar's type is a heading.
     pub background_light_percent: u32,
     /// Percentage the whole UI is scaled by, or `UI_SCALE_AUTO` (0) to fit the
     /// layout to the window automatically.
     pub ui_scale_percent: u32,
-    /// Whether the phone view (`phone.rs`) is served while the app runs.
-    pub phone_server_enabled: bool,
-    /// Port it listens on. `phone::PORT_MIN` or above.
-    pub phone_server_port: u16,
-    /// The secret in the phone's link. Empty until `main` mints one, which
-    /// happens once and is then kept, so the link on the phone keeps working.
-    pub phone_token: String,
-    /// The address the phone view listens on: `phone::DEFAULT_BIND` (this
-    /// machine only) unless the file names another, which then serves alone.
-    /// Not on the settings sheet — a posture decided once, in the file.
-    pub phone_bind_address: String,
-    /// The address to *hand out*, when it is not the one to listen on.
-    ///
-    /// Empty by default, and then the links are built from this machine's own
-    /// addresses. Set it when something in front of the server owns the name a
-    /// phone should use — `tailscale serve`, a reverse proxy, a real domain —
-    /// and the printed links and the QR code use it verbatim. Without it, a
-    /// Tailscale setup hands out a bare `http://100.x.y.z:7373`, which works
-    /// but arrives with a browser warning and no offline shell, because it is
-    /// not a secure context.
-    pub phone_public_url: String,
     /// Frames per second the render loop is held to while awake, or
     /// `FRAME_CAP_UNCAPPED` (0) for the flat-out loop of §14.1. For laptops on
     /// battery; see `App::schedule_next_frame`.
     pub frame_cap_fps: u32,
-    /// A `taskdeck-server` to keep the board on — `http://host:port` — and
-    /// its key. Empty means the board lives here. See `sync.rs`, `SERVER.md`.
-    pub server_url: String,
-    pub server_token: String,
 }
 
 #[cfg(feature = "desk")]
@@ -1138,14 +1039,13 @@ impl ApplicationHandler for App<'_> {
         }
     }
 
-    // The weather thread and the phone view's thread both wake the UI this way.
-    // Phone commands are served *here* rather than only inside the frame, so a
-    // phone edit lands while the window is minimized or asleep — `handle_redraw`
-    // returns before running the frame in both of those states. Nothing the
-    // commands do needs egui: they go through the same setters a gesture uses,
-    // which end in a calendar rebuild and a save.
+    // The weather and calendar threads and the device runtime all wake the UI
+    // this way. What they bring is taken in *here* rather than only inside the
+    // frame, so it lands while the window is minimized or asleep —
+    // `handle_redraw` returns before running the frame in both of those
+    // states. Nothing it does needs egui.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
-        self.task_app.serve_phone_requests();
+        self.task_app.take_background_changes();
         if let Some(window) = self.window.as_ref() {
             window.request_redraw();
             window.request_redraw();
@@ -1179,14 +1079,7 @@ mod tests {
             background_blur_percent: BACKGROUND_BLUR_DEFAULT,
             background_light_percent: BACKGROUND_LIGHT_DEFAULT,
             ui_scale_percent: UI_SCALE_AUTO,
-            phone_server_enabled: false,
-            phone_server_port: crate::phone::DEFAULT_PORT,
-            phone_token: "abc".to_string(),
-            phone_bind_address: crate::phone::DEFAULT_BIND.to_string(),
-            phone_public_url: String::new(),
             frame_cap_fps: FRAME_CAP_UNCAPPED,
-            server_url: String::new(),
-            server_token: String::new(),
         }
     }
 
@@ -1196,57 +1089,6 @@ mod tests {
         assert_eq!(clamp_frame_cap(1), FRAME_CAP_MIN);
         assert_eq!(clamp_frame_cap(60), 60);
         assert_eq!(clamp_frame_cap(10_000), FRAME_CAP_MAX);
-    }
-
-    #[test]
-    fn a_bind_address_is_kept_when_it_is_one_and_every_interface_otherwise() {
-        assert_eq!(clean_bind_address(" 127.0.0.1 "), "127.0.0.1");
-        assert_eq!(clean_bind_address("100.64.0.7"), "100.64.0.7");
-        assert_eq!(clean_bind_address("::1"), "::1");
-        // Not an address: the phone view still comes up, on this machine,
-        // rather than not at all. The default is loopback now — `tailscale
-        // serve` reaches it there, so the ordinary setup needs nothing wider,
-        // and a fresh install is not on every network it ever joins.
-        for bad in ["", "kitchen", "192.168.1", "0.0.0.0:7373"] {
-            assert_eq!(clean_bind_address(bad), crate::phone::DEFAULT_BIND, "{bad:?}");
-        }
-
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("userconfig.toml");
-        fs::write(&path, "phone_bind_address = \" 100.64.0.7 \"\n").unwrap();
-        assert_eq!(get_check_and_set_config(&path).phone_bind_address, "100.64.0.7");
-        fs::write(&path, "phone_bind_address = \"kitchen\"\n").unwrap();
-        assert_eq!(get_check_and_set_config(&path).phone_bind_address, crate::phone::DEFAULT_BIND);
-        fs::write(&path, "phone_server_port = 7373\n").unwrap();
-        assert_eq!(get_check_and_set_config(&path).phone_bind_address, crate::phone::DEFAULT_BIND);
-        // And the normalised file carries the key from then on.
-        assert!(fs::read_to_string(&path).unwrap().contains("phone_bind_address = \"127.0.0.1\""));
-    }
-
-    #[test]
-    fn an_address_to_hand_out_is_taken_as_given_or_left_empty() {
-        // What goes on the QR when something in front of the server owns the
-        // name — `tailscale serve`, a proxy, a domain. Taken verbatim: the
-        // thing in front chose the scheme, host and port, and guessing at any
-        // of them is how a link that looks right stops working.
-        assert_eq!(clean_public_url(" https://a-laptop.tailnet.ts.net/ "), "https://a-laptop.tailnet.ts.net");
-        assert_eq!(clean_public_url("https://cal.example.com:8443"), "https://cal.example.com:8443");
-        // http is allowed here, unlike a calendar subscription: this one is
-        // the user's own server on their own network, and they may not have a
-        // certificate yet.
-        assert_eq!(clean_public_url("http://box.local.example.com"), "http://box.local.example.com");
-        // Anything that is not a URL falls back to the links the app already
-        // knew how to build, rather than to no links at all.
-        for bad in ["", "  ", "a-laptop.tailnet.ts.net", "https://", "ftp://x.example.com", "https://nodots"] {
-            assert_eq!(clean_public_url(bad), "", "{bad:?}");
-        }
-
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("userconfig.toml");
-        fs::write(&path, "phone_public_url = \"https://a-laptop.tailnet.ts.net/\"\n").unwrap();
-        assert_eq!(get_check_and_set_config(&path).phone_public_url, "https://a-laptop.tailnet.ts.net");
-        // And it is written back, so the key is discoverable in the file.
-        assert!(fs::read_to_string(&path).unwrap().contains("phone_public_url"));
     }
 
     #[test]
@@ -1266,10 +1108,10 @@ mod tests {
         // file down the line-by-line fallback — where a value that is one
         // quote character used to be sliced as `1..0`. The rest of the file
         // is still read; the broken line is skipped.
-        let broken = "phone_token = \"\nselected_colorscheme_id = 4\nbackground = '\n";
+        let broken = "three_day_weather = \"\nselected_colorscheme_id = 4\nbackground = '\n";
         let config = config_from(&parse_config_text(broken));
         assert_eq!(config.selected_colorscheme_id, 4);
-        assert_eq!(config.phone_token, "");
+        assert!(!config.three_day_weather);
         assert_eq!(config.background, "");
     }
 

@@ -32,7 +32,7 @@ touch_in() { local d="$1" p; shift; for p in "$@"; do mkdir -p "$(dirname "$d/$p
 echo "-- reads changes.sh would miss"
 BAD="$TMP/bad"
 mkdir -p "$BAD/src" "$BAD/crates/taskdeck-device/src" "$BAD/crates/taskdeck-core/src" \
-    "$BAD/docs/sync/status" "$BAD/deploy" "$BAD/crates/taskdeck-seal/src" "$BAD/relay/src"
+    "$BAD/docs/sync/status" "$BAD/docs/sync/runbooks" "$BAD/crates/taskdeck-seal/src" "$BAD/relay/src"
 # The root package's dependencies point at crates/probe-*: a crate no rule
 # names marks only foundation, while every real workspace crate under crates/
 # now reaches root through device (the desktop app links the device runtime).
@@ -50,7 +50,7 @@ path = "crates/probe-seal"
 path = "relay"
 [package]
 name = "app"
-build = "deploy/build.rs"
+build = "docs/sync/runbooks/build.rs"
 [[bin]]
 name = "app"
 path = "src/main.rs"
@@ -95,9 +95,9 @@ mkdir -p "$BAD/crates/taskdeck-broken"
 printf '[package]\nname = "broken"\n[dependencies\nx = { path = "../x" }\n' >"$BAD/crates/taskdeck-broken/Cargo.toml"
 cat >"$BAD/src/main.rs" <<'EOF'
 const A: &str = include_str!("../docs/sync/status/a.rs");
-#[path = "../deploy/b.rs"]
+#[path = "../docs/sync/runbooks/b.rs"]
 mod b;
-const C: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/c"));
+const C: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/sync/runbooks/c"));
 const D: &str = include_str!["../docs/sync/status/d.txt"];
 const E: &str = include_str!{"../docs/sync/status/e.txt"};
 #[cfg_attr(all(), path = "../docs/sync/status/f.rs")]
@@ -130,7 +130,7 @@ ln -s ../docs/sync/status "$BAD/src/assets"
 touch_in "$BAD" crates/taskdeck-{device,core,seal,backup,sync,recover,android}/src/lib.rs relay/src/lib.rs \
     crates/probe-{device,core,seal,backup,sync,recover}/src/lib.rs \
     docs/sync/research/{dotted,lit,cont,unix,windows}/src/lib.rs docs/sync/research/lib.rs docs/sync/runbooks/t.rs \
-    deploy/build.rs deploy/b.rs docs/sync/status/{a.rs,d.txt,e.txt,f.rs,g.txt,ja.txt,jb.txt,jc.txt,inc.txt,x.rs}
+    docs/sync/runbooks/build.rs docs/sync/runbooks/b.rs docs/sync/status/{a.rs,d.txt,e.txt,f.rs,g.txt,ja.txt,jb.txt,jc.txt,inc.txt,x.rs}
 tree "$BAD"
 expect "a tree with missed reads fails" 1 bash "$READS" "$BAD"
 output_has "the root package's path dependency on a crate that does not mark root" \
@@ -142,15 +142,15 @@ output_has "a dependency inherited from [workspace.dependencies] with name.works
 output_has "a dependency inherited from [workspace.dependencies] with { workspace = true }" \
     "Cargo.toml depends on crates/probe-seal (workspace): a change to crates/probe-seal/src/lib.rs does not mark root"
 output_has "a dependency table inherited from a [workspace.dependencies] table" \
-    "crates/taskdeck-device/Cargo.toml depends on relay (workspace): a change to relay/src/lib.rs does not mark recovery"
+    "crates/taskdeck-device/Cargo.toml depends on relay (workspace): a change to relay/src/lib.rs does not mark foundation recovery"
 output_lacks "a registry dependency inherited from the workspace is not a read" "depends on serde"
 output_has "a [lib] path into a path that needs no CI" \
     "crates/taskdeck-device/Cargo.toml builds ../../docs/sync/research/lib.rs: a change to docs/sync/research/lib.rs does not mark"
 output_has "a build script in a path that needs no CI" \
-    "Cargo.toml builds deploy/build.rs: a change to deploy/build.rs does not mark root"
+    "Cargo.toml builds docs/sync/runbooks/build.rs: a change to docs/sync/runbooks/build.rs does not mark root"
 output_has "include_str! into a path that needs no CI" \
     "src/main.rs reads ../docs/sync/status/a.rs: a change to docs/sync/status/a.rs does not mark root"
-output_has "#[path] into a path that needs no CI" "src/main.rs reads ../deploy/b.rs: a change to deploy/b.rs does not mark root"
+output_has "#[path] into a path that needs no CI" "src/main.rs reads ../docs/sync/runbooks/b.rs: a change to docs/sync/runbooks/b.rs does not mark root"
 output_has "a read through env! cannot be checked" "cannot be checked: env!"
 output_has "a path dependency written as a TOML literal string" \
     "Cargo.toml depends on crates/probe-backup: a change to crates/probe-backup/src/lib.rs does not mark root"
@@ -269,7 +269,7 @@ touch_in "$ROOTDEP" src/lib.rs build.rs README.md docs/sync/status/x.txt crates/
 tree "$ROOTDEP"
 expect "a crate of another area that depends on the root package fails" 1 bash "$READS" "$ROOTDEP"
 output_has "the root package's sources are checked" \
-    "crates/taskdeck-core/Cargo.toml depends on ../..: a change to src/lib.rs does not mark core"
+    "crates/taskdeck-core/Cargo.toml depends on ../..: a change to src/lib.rs does not mark foundation core"
 output_has "the root package's build script is checked" \
     "crates/taskdeck-core/Cargo.toml depends on ../..: a change to build.rs does not mark core"
 output_lacks "the root package is not every file of the tree (README.md)" "a change to README.md"
@@ -277,10 +277,7 @@ output_lacks "the root package is not every file of the tree (docs/sync/status)"
 
 echo "-- reads changes.sh covers"
 GOOD="$TMP/good"
-mkdir -p "$GOOD/src" "$GOOD/weather_svgs_2" "$GOOD/crates/a/src" "$GOOD/crates/b/src" "$GOOD/fixtures/generator/src"
-# The fixture generator links the root package (ruling 14): its sources mark
-# foundation, and a no-CI file at the top of the tree is not one of them.
-printf '[dependencies]\napp = { path = "../..", default-features = false }\n' >"$GOOD/fixtures/generator/Cargo.toml"
+mkdir -p "$GOOD/src" "$GOOD/weather_svgs_2" "$GOOD/crates/a/src" "$GOOD/crates/b/src"
 cat >"$GOOD/Cargo.toml" <<'EOF'
 [workspace.dependencies]
 a = { path = "crates/a" }
@@ -292,7 +289,7 @@ build = "build.rs"
 name = "app"
 path = "src/main.rs"
 [dependencies]
-# old = { path = "deploy/old" }
+# old = { path = "docs/sync/runbooks/old" }
 EOF
 printf '[dev-dependencies]\nb = { path = \x27../b\x27 }\n[dependencies]\nb.workspace = true\n[lib]\npath = "src/lib.rs"\n' \
     >"$GOOD/crates/a/Cargo.toml"
@@ -311,7 +308,7 @@ const T: &str = include_str!("../Cargo.toml");
 EOF
 ln -s main.rs "$GOOD/src/other.rs"
 touch_in "$GOOD" icon.png fonts/x.ttf fonts/y.ttf weather_svgs_2/04.svg weather_svgs_2/gen.rs src/page.html build.rs \
-    crates/a/src/lib.rs crates/b/src/lib.rs fixtures/generator/src/main.rs README.md LICENSE docs/sync/status/s.md
+    crates/a/src/lib.rs crates/b/src/lib.rs README.md LICENSE docs/sync/status/s.md
 tree "$GOOD"
 expect "a tree whose reads changes.sh covers passes" 0 bash "$READS" "$GOOD"
 

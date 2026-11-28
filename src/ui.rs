@@ -1,11 +1,11 @@
-use std::{collections::HashMap, error::Error, fs, path::PathBuf, process::{Command, exit}, sync::{Arc, atomic::Ordering, mpsc::{Receiver, Sender}}, time::Instant};
+use std::{collections::HashMap, error::Error, fs, path::PathBuf, process::{Command, exit}, sync::{Arc, atomic::Ordering}, time::Instant};
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike, Weekday};
 use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRadius, Event, FontData, FontDefinitions, FontFamily, FontId, Grid, Key, Label, Layout, Margin, PointerButton, Pos2, Rect, RichText, Stroke, StrokeKind, TextureHandle, Ui, Vec2, ViewportCommand, pos2, vec2};
 use image::{ImageBuffer, Rgba};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, phone, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather::{self, WeatherService}};
+use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather::{self, WeatherService}};
 
 /// The calendar's column headings. The same Monday-first list a `Recurrence`
 /// bit indexes into, so there is one place a weekday is named.
@@ -13,21 +13,10 @@ const WEEK_DAYS: [&str; 7] = tasks::WEEKDAY_NAMES;
 
 /// Labels for an undated task's **horizon** and a dated one's **severity**,
 /// and the order a combo presents the horizons in. Defined next to the model
-/// they describe (`tasks`), because the phone view names them too.
+/// they describe (`tasks`).
 const HORIZON: [&str; 4] = tasks::HORIZON_LABELS;
 const HORIZON_DISPLAY_ORDER: [u8; 4] = tasks::HORIZON_DISPLAY_ORDER;
 const IMPORTANCE: [&str; 5] = tasks::IMPORTANCE_LABELS;
-
-/// How long a restarted phone server keeps trying to bind its port while the
-/// old socket closes, and how often it tries.
-const PHONE_RESTART_WINDOW: std::time::Duration = std::time::Duration::from_secs(4);
-const PHONE_RETRY_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
-/// How long the addresses shown in Settings are trusted before being looked up
-/// again — a laptop that changes Wi-Fi should not show yesterday's address.
-const PHONE_ADDRESS_TTL: std::time::Duration = std::time::Duration::from_secs(20);
-/// Side of the QR code in Settings, and the quiet zone around it in modules.
-const PHONE_QR_SIZE: f32 = 176.0;
-const PHONE_QR_QUIET: usize = 3;
 
 /// How much accumulated error text the error window will hold before it stops
 /// appending and says so. See `show_error`.
@@ -36,7 +25,7 @@ const ERROR_TEXT_MORE: &str = "\n\n(more errors followed)";
 /// Tallest the error window's text area gets before it scrolls.
 const ERROR_TEXT_MAX_HEIGHT: f32 = 520.0;
 
-/// The masthead's "behind" figure, in the colour the phone view uses for today.
+/// The masthead's "behind" figure.
 const PLANNER_BEHIND_COLOR: Color32 = Color32::from_rgb(240, 195, 107);
 
 /* ─────────────────────────── Day planner layout ─────────────────────────── */
@@ -1388,7 +1377,6 @@ pub struct TaskAppConfig {
     pub three_day_weather: bool,
     pub background_image_tint_percent: u32,
     pub background_blur_percent: u32,
-    pub background_light_percent: u32,
     pub ui_scale_percent: u32,
     pub weather_service: WeatherService,
     /// The subscribed-calendar service, or `None` when this copy is a client:
@@ -1400,16 +1388,6 @@ pub struct TaskAppConfig {
     /// file that was quarantined), to surface in the error window once the UI is
     /// up. `None` when startup loaded cleanly.
     pub startup_error: Option<String>,
-    /// The phone view (`phone.rs`): whether to serve it, on which port, and
-    /// the key its link carries.
-    pub phone_enabled: bool,
-    pub phone_port: u16,
-    /// The address it listens on — `phone::DEFAULT_BIND` or one address.
-    pub phone_bind: String,
-    pub phone_token: String,
-    /// Its request queue — the server thread sends, the UI thread serves.
-    pub phone_tx: Sender<phone::PhoneRequest>,
-    pub phone_rx: Receiver<phone::PhoneRequest>,
     /// Wakes the event loop from another thread.
     pub event_proxy: EventLoopProxy<()>,
     /// Frame cap while awake, or `FRAME_CAP_UNCAPPED`.
@@ -1665,7 +1643,6 @@ pub struct TaskApp {
     background_options: Vec<String>,
     background_image_tint_percent: u32,
     background_blur_percent: u32,
-    background_light_percent: u32,
     /// Percentage the whole UI is scaled by, or `UI_SCALE_AUTO` for the
     /// fit-to-window default. See `apply_ui_scale`.
     ui_scale_percent: u32,
@@ -1728,35 +1705,6 @@ pub struct TaskApp {
     /* ───────────────────────── Calendar ───────────────────────── */
     row_contains_month_switch: Vec<Option<(String, String)>>,
 
-    /* ───────────────────────── Phone view ───────────────────────── */
-    phone_enabled: bool,
-    phone_port: u16,
-    /// Where it listens; from the file only (§21.7).
-    phone_bind: String,
-    /// The port the settings sheet is offering; applied when it settles.
-    phone_port_input: u16,
-    phone_token: String,
-    /// The listening server while the view is on. `None` while it is off —
-    /// and briefly after a restart, while the old socket closes.
-    phone_server: Option<phone::PhoneServer>,
-    /// Why the server is not running when it should be.
-    phone_error: Option<String>,
-    /// While set, `tend_phone_server` keeps trying to bind until this instant
-    /// before giving up and reporting the failure.
-    phone_retry_until: Option<Instant>,
-    phone_last_attempt: Option<Instant>,
-    phone_tx: Sender<phone::PhoneRequest>,
-    phone_rx: Receiver<phone::PhoneRequest>,
-    event_proxy: EventLoopProxy<()>,
-    /// The board's version, published to the server's threads so a phone
-    /// waiting on `/api/wait` is answered the moment it moves (§21.2).
-    phone_pulse: Arc<phone::Pulse>,
-    /// The addresses Settings points the phone at, and when they were looked up.
-    phone_addresses: Vec<String>,
-    phone_addresses_checked: Option<Instant>,
-    /// The QR code last painted, keyed by the link it encodes.
-    phone_qr: Option<(String, usize, Vec<bool>)>,
-
     /* ───────────────────────── Sync ───────────────────────── */
     /// Settings → SYNC's worker threads (`deck_sync`): the long facade calls.
     sync_flows: deck_sync::SyncFlows,
@@ -1793,7 +1741,7 @@ impl TaskApp {
 
         let userconfig_path = config.dirs.config_file();
 
-        let mut app = Self {
+        let app = Self {
             /* Animation */
             row_anim: Vec::new(),
             last_anim_time: 0.0,
@@ -1882,7 +1830,6 @@ impl TaskApp {
             background_options: config.background_options,
             background_image_tint_percent: config.background_image_tint_percent,
             background_blur_percent: config.background_blur_percent,
-            background_light_percent: config.background_light_percent,
             ui_scale_percent: config.ui_scale_percent,
             // Fitting automatically leaves no percentage to show, so the slider
             // starts from the top of the range rather than from zero.
@@ -1934,24 +1881,6 @@ impl TaskApp {
             /* Calendar */
             row_contains_month_switch: Vec::new(),
 
-            /* Phone view */
-            phone_enabled: config.phone_enabled,
-            phone_port: config.phone_port,
-            phone_bind: config.phone_bind,
-            phone_port_input: config.phone_port,
-            phone_token: config.phone_token,
-            phone_server: None,
-            phone_error: None,
-            phone_retry_until: None,
-            phone_last_attempt: None,
-            phone_tx: config.phone_tx,
-            phone_rx: config.phone_rx,
-            event_proxy: config.event_proxy,
-            phone_pulse: Arc::new(phone::Pulse::new()),
-            phone_addresses: Vec::new(),
-            phone_addresses_checked: None,
-            phone_qr: None,
-
             /* Sync */
             sync_flows: deck_sync::SyncFlows::new(deck_sync::platform_verifier(), sync_wake),
             sync_ui: SyncUi::default(),
@@ -1961,10 +1890,6 @@ impl TaskApp {
             use_date_for_addable: true,
         };
 
-        // Listening from the first moment rather than the first frame: a phone
-        // asking while the window is still coming up gets an answer as soon
-        // as the event loop is running.
-        app.tend_phone_server();
         app
     }
 
@@ -2812,7 +2737,7 @@ impl TaskApp {
 
     /// Every change to the data goes through here: the board carries the
     /// command out and saves, the calendar and task list are rebuilt so they
-    /// agree with it a frame later, the phone is told, and the planner's
+    /// agree with it a frame later, and the planner's
     /// ghosts follow the archive when the archive moved. Nothing in the UI
     /// changes an item any other way — which is what lets the same command be
     /// sent to a server instead, or queued while one is unreachable.
@@ -2836,7 +2761,7 @@ impl TaskApp {
 
     /// The mirror moved (a change made here, or one the facade published):
     /// the calendar and task list are rebuilt so they agree with it, the
-    /// phone is told, the planner's ghosts follow the archive, the calendars
+    /// planner's ghosts follow the archive, the calendars
     /// service hears of a changed list, and the palette, the home place and
     /// the notepad follow the board.
     fn after_board_change(&mut self, touches_calendars: bool) {
@@ -2845,7 +2770,6 @@ impl TaskApp {
             return;
         }
         self.summarize_calendar();
-        self.phone_changed();
         if changed.archive {
             self.rebuild_planner_ghosts();
         }
@@ -2882,10 +2806,10 @@ impl TaskApp {
     /// Take in a freshly fetched overlay, if the calendars thread has one.
     ///
     /// Polled here rather than beside the weather in the frame because
-    /// `serve_phone_requests` also runs from `App::user_event`: a fetch that
-    /// lands while the window is minimized or asleep then reaches the phone at
-    /// once instead of waiting for a redraw. The same reason `follow_device`
-    /// is called from here.
+    /// `take_background_changes` also runs from `App::user_event`: a fetch that
+    /// lands while the window is minimized or asleep is then taken in at once
+    /// instead of waiting for a redraw. The same reason `follow_device` is
+    /// called from here.
     fn adopt_calendar_overlay(&mut self) {
         let Some(calendars) = &self.calendars else { return };
         let version = calendars.version.load(Ordering::Relaxed);
@@ -2898,7 +2822,6 @@ impl TaskApp {
         let fresh = calendars.overlay();
         if self.board.adopt_overlay(fresh) {
             self.summarize_calendar();
-            self.phone_changed();
         }
         // A calendar nobody has named takes the best name going: the one the
         // feed gives itself, or failing that its host. Through `apply` like
@@ -3409,274 +3332,17 @@ impl TaskApp {
         self.planner_name_input.clear();
     }
 
-    /* ─────────────────────────── The phone view ─────────────────────────── */
+    /* ─────────────────────────── Background changes ─────────────────────────── */
 
-    /// Something the phone shows has changed: publish the board's version so
-    /// a phone waiting on `/api/wait` is answered now. Called after every
-    /// `apply`, and by a colour-scheme change — which is not a change to the
-    /// board, so the board is nudged first.
-    fn phone_changed(&mut self) {
-        self.phone_pulse.publish(self.board.version());
-    }
-
-    /// A change the phone should see that is not a change to the data — the
-    /// colour scheme. Moves the version so waiters wake.
-    fn phone_repaint(&mut self) {
-        self.board.touch();
-        self.phone_changed();
-    }
-
-    /// Serve whatever the phone has asked since the last call.
+    /// Take in whatever arrived since the last call: what the facade
+    /// published and a freshly fetched calendars overlay.
     ///
-    /// Called from `App::user_event` — the phone's thread pokes the event loop
-    /// after every request, so this runs even while the window is minimized or
-    /// asleep — and again at the top of each frame. Each command goes through
-    /// the same setter a desktop gesture uses, so the calendar, the task list
-    /// and the disk agree about it a moment later, and nothing the phone does
-    /// is a second way of changing a task.
-    pub fn serve_phone_requests(&mut self) {
+    /// Called from `App::user_event` (the fetch threads and the facade poke the
+    /// event loop, so this runs even while the window is minimized or asleep)
+    /// and again at the top of each frame.
+    pub fn take_background_changes(&mut self) {
         self.follow_device();
         self.adopt_calendar_overlay();
-        self.tend_phone_server();
-        while let Ok(request) = self.phone_rx.try_recv() {
-            let reply = self.execute_phone_command(request.command);
-            let _ = request.reply.send(reply);
-        }
-    }
-
-    /// Bring the server in line with the setting: start it when it should be
-    /// running and isn't, drop it when it shouldn't be.
-    ///
-    /// A restart (new port, new key, toggled off and on) cannot bind the same
-    /// port until the old socket has closed, which happens on the worker
-    /// thread a moment later — so for `PHONE_RESTART_WINDOW` a failed bind is
-    /// retried quietly, and only after that is it reported.
-    fn tend_phone_server(&mut self) {
-        if !self.phone_enabled {
-            self.phone_server = None;
-            self.phone_retry_until = None;
-            return;
-        }
-        if self.phone_server.is_some() {
-            return;
-        }
-        let retrying = self.phone_retry_until.is_some_and(|until| Instant::now() < until);
-        if self.phone_error.is_some() && !retrying {
-            return;
-        }
-        if self.phone_last_attempt.is_some_and(|at| at.elapsed() < PHONE_RETRY_EVERY) {
-            return;
-        }
-        self.phone_last_attempt = Some(Instant::now());
-
-        // The same picture the standalone server prepares, so the phone looks
-        // the same whichever process is serving it — and so a crop sent from
-        // the phone has somewhere to be kept.
-        let desk_picture = self
-            .background_options
-            .get(self.selected_background_index)
-            .map(|name| self.dirs.images.join(name));
-        phone::set_backdrop_home(self.dirs.data.clone(), self.dirs.config_file(), desk_picture, self.look_dials());
-        if phone::backdrop().is_none() {
-            let uploaded = self.dirs.data.join(phone::BACKGROUND_FILE);
-            let source = if uploaded.exists() {
-                Some(uploaded)
-            } else {
-                self.background_options
-                    .get(self.selected_background_index)
-                    .map(|name| self.dirs.images.join(name))
-            };
-            if let Some(picture) = source {
-                phone::set_backdrop(phone::prepare_backdrop(&picture, self.look_dials()));
-            }
-        }
-
-        // The wake pokes the event loop: `App::user_event` serves the queue,
-        // even while the window is minimized or asleep.
-        let proxy = self.event_proxy.clone();
-        let wake: phone::Wake = Arc::new(move || {
-            let _ = proxy.send_event(());
-        });
-        match phone::PhoneServer::start(
-            &self.phone_bind,
-            self.phone_port,
-            self.phone_token.clone(),
-            self.phone_tx.clone(),
-            wake,
-            Arc::clone(&self.phone_pulse),
-            self.board.version(),
-        ) {
-            Ok(server) => {
-                self.phone_server = Some(server);
-                self.phone_error = None;
-                self.phone_retry_until = None;
-                self.refresh_phone_addresses(true);
-            }
-            Err(error) => {
-                if !retrying {
-                    self.phone_error = Some(error);
-                    self.phone_retry_until = None;
-                }
-            }
-        }
-    }
-
-    /// Stop the server and start it again with the current port and key.
-    fn restart_phone_server(&mut self) {
-        self.phone_server = None;
-        self.phone_error = None;
-        self.phone_last_attempt = None;
-        self.phone_retry_until = Some(Instant::now() + PHONE_RESTART_WINDOW);
-        self.tend_phone_server();
-    }
-
-    fn set_phone_port(&mut self) {
-        let port = self.phone_port_input.max(phone::PORT_MIN);
-        self.phone_port_input = port;
-        if port == self.phone_port {
-            return;
-        }
-        self.phone_port = port;
-        self.persist_config_value("phone_server_port", port as i64);
-        self.restart_phone_server();
-    }
-
-    /// Mint a new key. Every link and feed subscription made with the old one
-    /// stops working, which is the point.
-    fn renew_phone_token(&mut self) {
-        self.phone_token = phone::generate_token();
-        self.persist_config_value("phone_token", self.phone_token.clone());
-        self.restart_phone_server();
-    }
-
-    fn refresh_phone_addresses(&mut self, force: bool) {
-        let stale = self.phone_addresses_checked.is_none_or(|at| at.elapsed() > PHONE_ADDRESS_TTL);
-        if force || stale {
-            self.phone_addresses = phone::addresses_for(&self.phone_bind);
-            self.phone_addresses_checked = Some(Instant::now());
-        }
-    }
-
-    /// The selected colour scheme's own bytes, for the phone. Not
-    /// `active_colorscheme`: `Color32` is premultiplied, and a translucent
-    /// tint read back through it has its RGB scaled down by its alpha — amber
-    /// arrives as brown.
-    fn phone_palette(&self) -> [[u8; 4]; 6] {
-        if let Some(palette) = self.board.palette() {
-            return palette;
-        }
-        self.colorschemes
-            .get(&self.selected_colorscheme_id)
-            .map(|scheme| scheme.colors)
-            .unwrap_or([[0; 4]; 6])
-    }
-
-    /// Answer one request from the phone: the two queries from the board as
-    /// it stands, everything else through `apply` like a desktop gesture. A
-    /// bad request becomes a message for the phone, not an error window at
-    /// the desk — a mistyped time on the phone is the phone's to hear about.
-    fn execute_phone_command(&mut self, command: phone::Command) -> phone::PhoneReply {
-        if command.is_query() {
-            let palette = self.phone_palette();
-            // `list_tasks` is the left column exactly as drawn: filtered and
-            // sorted by `summarize_calendar`, jitter and all.
-            let ranked = self.list_tasks.iter().map(|task| task.id).collect();
-            return self.board.answer_query(palette, Some(ranked), &command, Local::now());
-        }
-        self.apply(command).map(|reply| phone::reply_json(&reply, self.board.version()))
-    }
-
-    /// The phone view: on or off, where to point the phone, and the feed.
-    fn settings_phone(&mut self, ui: &mut Ui, ctx: &Context) {
-        settings_section(ui, "PHONE", "settings_phone", |ui| {
-            settings_row(ui, "Phone view", |ui| {
-                let previous = self.phone_enabled;
-                ui.checkbox(
-                    &mut self.phone_enabled,
-                    RichText::new("Serve it while TaskDeck runs").size(SETTINGS_LABEL_SIZE),
-                );
-                if previous != self.phone_enabled {
-                    self.persist_config_value("phone_server_enabled", self.phone_enabled);
-                    self.restart_phone_server();
-                }
-                let status = if !self.phone_enabled {
-                    "off".to_string()
-                } else if self.phone_server.is_some() {
-                    if self.phone_bind == phone::DEFAULT_BIND {
-                        format!("on port {}", self.phone_port)
-                    } else {
-                        format!("on {}:{} only", phone::host_for_url(&self.phone_bind), self.phone_port)
-                    }
-                } else if let Some(error) = &self.phone_error {
-                    error.clone()
-                } else {
-                    "starting…".to_string()
-                };
-                settings_note(ui, status);
-            });
-
-            settings_row(ui, "Port", |ui| {
-                let port = ui.add(
-                    egui::DragValue::new(&mut self.phone_port_input)
-                        .range(phone::PORT_MIN..=u16::MAX)
-                        .speed(1.0),
-                );
-                if port.drag_stopped() || port.lost_focus() {
-                    self.set_phone_port();
-                }
-                if self.phone_enabled && self.phone_error.is_some() && settings_button(ui, "Try again").clicked() {
-                    self.restart_phone_server();
-                }
-            });
-
-            if self.phone_enabled && self.phone_server.is_some() {
-                self.refresh_phone_addresses(false);
-                let addresses = self.phone_addresses.clone();
-                if addresses.is_empty() {
-                    settings_row(ui, "Open on the phone", |ui| {
-                        settings_note(ui, "no network address found — is this machine on a network?");
-                    });
-                } else {
-                    for (index, address) in addresses.iter().enumerate() {
-                        let url = phone::page_url(address, self.phone_port, &self.phone_token);
-                        settings_row(ui, if index == 0 { "Open on the phone" } else { "" }, |ui| {
-                            self.phone_link(ui, ctx, &url);
-                            // A look at it without reaching for the phone.
-                            if index == 0
-                                && settings_button(ui, "Open here").clicked()
-                                && let Err(error) = phone::open_in_browser(&url)
-                            {
-                                self.show_error(error);
-                            }
-                        });
-                    }
-                    let first = phone::page_url(&addresses[0], self.phone_port, &self.phone_token);
-                    settings_row(ui, "", |ui| self.paint_phone_qr(ui, &first));
-                    settings_row(ui, "", |ui| {
-                        settings_note(
-                            ui,
-                            "same Wi-Fi, or a Tailscale address from anywhere.\nThe link is the key: share it like a password.",
-                        );
-                    });
-
-                    let feed = phone::feed_url(&addresses[0], self.phone_port, &self.phone_token);
-                    settings_row(ui, "Calendar feed", |ui| self.phone_link(ui, ctx, &feed));
-                    settings_row(ui, "", |ui| {
-                        settings_note(
-                            ui,
-                            "subscribe from Google Calendar or the phone's own calendar\napp — read-only; events, due dates, the plan and routines",
-                        );
-                    });
-                }
-
-                settings_row(ui, "Key", |ui| {
-                    if settings_button(ui, "New key").clicked() {
-                        self.renew_phone_token();
-                    }
-                    settings_note(ui, "every old link and subscription stops working");
-                });
-            }
-        });
     }
 
     /// The calendars somebody else keeps (§23).
@@ -3817,21 +3483,12 @@ impl TaskApp {
                         format!("The board was created at {}. This computer now syncs it.", created.address)
                     };
                     if std::mem::take(&mut self.sync_ui.from_folder) {
-                        // SYNC.md §9 step 6: the plain files are set aside, and
-                        // the phone view's key goes (a new one is minted).
-                        let (folder, token) = deck_sync::after_create_from_folder(self.board.data_dir());
-                        match folder {
+                        // SYNC.md §9 step 6: the plain files are set aside.
+                        match deck_sync::after_create_from_folder(self.board.data_dir()) {
                             Some(folder) => message.push_str(&format!(
                                 " This folder's files were moved aside, untouched, into {folder}; an old TaskDeck can open that folder."
                             )),
                             None => message.push_str(" This folder's files could not be found moved aside."),
-                        }
-                        match token {
-                            Ok(()) => {
-                                self.renew_phone_token();
-                                message.push_str(" The phone view's old link no longer works.");
-                            }
-                            Err(why) => message.push_str(&format!(" {why}")),
                         }
                     }
                     self.sync_ui.message = Some(message);
@@ -4710,53 +4367,6 @@ impl TaskApp {
         };
         ui.add_space(12.0);
         ui.label(RichText::new(text).color(color)).on_hover_text(deck_sync::sync_line(engine, chrono::Utc::now().timestamp_millis()));
-    }
-
-    /// A link on the settings sheet: the text, wrapped to the sheet, and a
-    /// button that copies it.
-    fn phone_link(&self, ui: &mut Ui, ctx: &Context, url: &str) {
-        let width = ui.available_width().min(SETTINGS_CONTROL_WIDTH * 1.5);
-        ui.scope(|ui| {
-            ui.set_max_width(width);
-            ui.add(
-                Label::new(
-                    RichText::new(url)
-                        .font(FontId::new(SETTINGS_FINE_SIZE, FontFamily::Name("space".into())))
-                        .color(Color32::from_white_alpha(200)),
-                )
-                .wrap(),
-            );
-        });
-        if settings_button(ui, "Copy").clicked() {
-            ctx.copy_text(url.to_string());
-        }
-    }
-
-    /// The phone link as a QR code, painted module by module. Cached per link:
-    /// encoding is cheap, but not once a frame.
-    fn paint_phone_qr(&mut self, ui: &mut Ui, url: &str) {
-        if self.phone_qr.as_ref().map(|(encoded, _, _)| encoded.as_str()) != Some(url) {
-            self.phone_qr = phone::qr_modules(url).map(|(width, cells)| (url.to_string(), width, cells));
-        }
-        let Some((_, width, cells)) = &self.phone_qr else {
-            settings_note(ui, "could not draw the QR code");
-            return;
-        };
-        let modules = width + PHONE_QR_QUIET * 2;
-        // Whole points per module, so every module is the same size on screen.
-        let module = (PHONE_QR_SIZE / modules as f32).floor().max(1.0);
-        let side = module * modules as f32;
-        let (rect, _) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
-        let painter = ui.painter();
-        painter.rect_filled(rect, 4.0, Color32::WHITE);
-        for y in 0..*width {
-            for x in 0..*width {
-                if cells[y * width + x] {
-                    let min = rect.min + vec2((x + PHONE_QR_QUIET) as f32 * module, (y + PHONE_QR_QUIET) as f32 * module);
-                    painter.rect_filled(Rect::from_min_size(min, vec2(module, module)), 0.0, Color32::BLACK);
-                }
-            }
-        }
     }
 
     /// Add an undated, unplanned task from the tray's quick-add field. It lands
@@ -7284,14 +6894,6 @@ impl TaskApp {
     /// Persist the background brightness. The value itself is live — it is one
     /// multiply in the draw — so only the write to disk waits for the drag to
     /// stop.
-    /// The two dials, as the phone and the picture pipeline see them.
-    fn look_dials(&self) -> phone::LookDials {
-        phone::LookDials {
-            blur_percent: self.background_blur_percent,
-            light_percent: self.background_light_percent,
-        }
-    }
-
     fn set_background_tint(&mut self) {
         let clamped = self.background_image_tint_percent.clamp(0, 100);
         self.background_image_tint_percent = clamped;
@@ -7798,8 +7400,6 @@ impl TaskApp {
             self.show_error(error.message);
         }
         self.after_board_change(false);
-        // The phone paints in the selected scheme's colours (§21.4).
-        self.phone_repaint();
     }
     fn rename_current_colorscheme(&mut self) {
         self.colorschemes.entry(self.selected_colorscheme_id).or_insert(ColorScheme::default_scheme()).rename(self.colorscheme_rename_input.clone());
@@ -7838,8 +7438,6 @@ impl TaskApp {
     fn save_colorscheme_edits(&mut self) {
         if let Some(scheme) = self.colorscheme_being_edited.take() {
             self.colorschemes.insert(self.selected_colorscheme_id, scheme);
-            // The phone paints in these colours (§21.4).
-            self.phone_repaint();
         }
     }
     fn try_to_generate_colorscheme(&mut self) {
@@ -7925,9 +7523,9 @@ impl TaskApp {
             self.next_three_weekdays = next_three_weekdays(self.date);
         }
 
-        // Usually already served from `App::user_event`; this catches anything
-        // that arrived since, before the frame draws it.
-        self.serve_phone_requests();
+        // Usually already taken in from `App::user_event`; this catches
+        // anything that arrived since, before the frame draws it.
+        self.take_background_changes();
 
         egui::Panel::top("menu_bar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
@@ -8274,7 +7872,6 @@ impl TaskApp {
                             self.settings_calendar(ui);
                             self.settings_weather(ui);
                             self.settings_calendars(ui);
-                            self.settings_phone(ui, ctx);
                             self.settings_sync(ui);
                             ui.add_space(4.0);
                         });
@@ -9143,12 +8740,12 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
         image
     };
 
-    // The same softening the phone gets, from the same dial, so the two look
-    // like one program. The radius is a fraction of the picture's own width —
-    // a pixel radius that reads on a 720-pixel crop is invisible across three
-    // thousand — and it is baked into the texture rather than done per frame,
-    // because this is a backdrop that changes once in a session.
-    let sigma = phone::LookDials { blur_percent, light_percent: 0 }.blur_for(image.width());
+    // The radius is a fraction of the picture's own width — a pixel radius
+    // that reads on a 720-pixel crop is invisible across three thousand — and
+    // it is baked into the texture rather than done per frame, because this is
+    // a backdrop that changes once in a session. The scale puts the default 11
+    // near two pixels on screen.
+    let sigma = image.width() as f32 * blur_percent.min(100) as f32 * 0.0002;
     let image = if sigma >= 0.1 { image::imageops::blur(&image, sigma) } else { image };
 
     let size = [image.width() as usize, image.height() as usize];

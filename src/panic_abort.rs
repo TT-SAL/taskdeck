@@ -133,7 +133,6 @@ mod tests {
         }
 
         assert_main_installs_hook("src/main.rs", include_str!("main.rs"));
-        assert_main_installs_hook("src/server_main.rs", include_str!("server_main.rs"));
 
         let (status, out, hook_err) = run_child("hook");
         assert!(aborted(status), "with the hook: {status}\nstdout:\n{out}\nstderr:\n{hook_err}");

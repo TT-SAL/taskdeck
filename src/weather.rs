@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use crate::phone::Wake;
+use crate::deck_sync::Wake;
 
 /* ── What Open-Meteo answers with ──────────────────────────────────────────
  *
@@ -234,16 +234,16 @@ pub struct Report {
     pub days: Vec<Day>,
 }
 
-/// The last report fetched, for whoever serves the phone.
+/// The last report fetched, for whoever serves the forecast.
 ///
-/// Same shape as the backdrop in `phone.rs`: a process-global behind a mutex,
-/// set by the thread that fetches and read by the HTTP workers, so a request
-/// for the weather never has to reach the UI thread or the board. An `Arc` so
+/// A process-global behind a mutex, set by the thread that fetches and read
+/// by other threads, so a request for the weather never has to reach the UI
+/// thread or the board. An `Arc` so
 /// a worker can take a reference and let go of the lock before it starts
 /// writing bytes down a slow link.
 static REPORT: Mutex<Option<Arc<Report>>> = Mutex::new(None);
 
-/// What the phone view is served. `None` until the first fetch lands, and then
+/// What a reader of the forecast is served. `None` until the first fetch lands, and then
 /// never `None` again — a fetch that fails leaves the last good answer in
 /// place, because a forecast an hour old is worth far more than no forecast.
 pub fn latest_report() -> Option<Arc<Report>> {
@@ -623,11 +623,8 @@ sky_symbols![
 
 /// The symbol a WMO code is drawn as, and the one place that decision is made.
 ///
-/// Both the desktop's icon and the phone's `<img>` come from here, so the two
-/// screens can never disagree about what the sky looks like. The phone page
-/// carries a copy (`WX_SKY`) for the forecasts it fetches when the desk is out
-/// of reach, and a test in `phone.rs` holds that copy to this, code by code —
-/// as another holds its copy of `CITIES`.
+/// The desktop's icon comes from here, so every screen agrees about what the
+/// sky looks like.
 pub fn sky_symbol(code: i32, is_day: bool) -> &'static str {
     match code {
         // --- Clear & clouds ---
