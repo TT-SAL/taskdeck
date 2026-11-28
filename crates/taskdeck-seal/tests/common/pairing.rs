@@ -162,7 +162,7 @@ pub fn bundle_json(board: &BoardId, host: &str, door: &[u8; 5], roots: &[(u32, [
     serde_json::to_vec(&v).unwrap()
 }
 
-pub fn e_abort(fx: &[ExistingEffect]) -> Option<SealError> {
+pub fn e_abort(fx: &[ExistingEffect]) -> Option<&'static str> {
     fx.iter().find_map(|f| match f {
         ExistingEffect::Abort { code } => Some(*code),
         _ => None,

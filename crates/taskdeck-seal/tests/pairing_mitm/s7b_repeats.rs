@@ -95,7 +95,7 @@ fn e_ignores_slot_b_again() {
             }
             let fx = r.e_on(ExistingEvent::SlotB { bytes: changed(&r.slot_b, at_end) });
             assert_eq!(names_e(&fx), ["DeleteTicket", "Abort"], "registering {registering}, at_end {at_end}");
-            assert_eq!(e_abort(&fx), Some(SealError::SlotMac));
+            assert_eq!(e_abort(&fx), Some(SealError::SlotMac.code()));
             let b = r.slot_b.clone();
             assert!(r.e_on(ExistingEvent::SlotB { bytes: b }).is_empty(), "aborted");
             assert!(r.e_on(ExistingEvent::UserConfirmed).is_empty(), "aborted");

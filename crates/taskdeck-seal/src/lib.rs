@@ -32,8 +32,8 @@ pub use backup::{
     verify_backup_file, write_backup,
 };
 pub use blob::{
-    BlobKind, BlobRef, SealedBlob, SnapshotBody, open_blob, open_snapshot, open_snapshot_declared,
-    seal_blob, seal_snapshot, split_parts,
+    BlobKind, BlobRef, SealedBlob, SnapshotBody, open_blob, open_genesis_snapshot, open_snapshot,
+    open_snapshot_declared, seal_blob, seal_genesis_snapshot, seal_snapshot, split_parts,
 };
 pub use chain::{
     SyncFingerprint, chain_step, chain_zero, check_move_code, key_fingerprint, move_code,

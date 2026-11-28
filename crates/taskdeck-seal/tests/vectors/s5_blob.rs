@@ -16,7 +16,7 @@
 //! with the pinned crates (`common/blob.rs`), with id and nonce from the
 //! simulator's bytes.
 
-use crate::backup::{deflate, sha};
+use crate::backup::{BOARD_BYTES, copy_history, deflate, sha};
 use crate::blob::*;
 use crate::board::*;
 use crate::check_or_write;
@@ -95,6 +95,23 @@ fn run(c: &Value) -> Map<String, Value> {
             let epoch = c["epoch"].as_u64().unwrap() as u32;
             match seal_snapshot(&body, &key_from(c, &board), &board, epoch, &writer, &mut *rng) {
                 Ok(sb) => sealed(&mut out, sb),
+                Err(e) => err(&mut out, e),
+            }
+        }
+        "seal_genesis_snapshot" => {
+            let body = body_from(&c["body"]);
+            let mut rng = source(unhex(c["entropy"].as_str().unwrap()));
+            match seal_genesis_snapshot(&body, &key_from(c, &board), &board, &writer, &mut *rng) {
+                Ok(sb) => sealed(&mut out, sb),
+                Err(e) => err(&mut out, e),
+            }
+        }
+        "open_genesis_snapshot" => {
+            let rec = HistoryRecord::from_bytes(&unhex(c["record_1"].as_str().unwrap())).unwrap();
+            match open_genesis_snapshot(&parts, &rec, &key_from(c, &board), &board) {
+                Ok(b) => {
+                    out.insert("body".into(), body_json(&b));
+                }
                 Err(e) => err(&mut out, e),
             }
         }
@@ -499,6 +516,92 @@ fn seal_blob_vectors() {
     let mut foreign = snap_body(&other);
     foreign.seq = body.seq;
     cases.push(case(seal_in("seal_snapshot: a membership of another board", &foreign, &entropy), Some("seal/blob_open")));
+
+    // Added by task f6 (fit f1-5; §20.4 "The genesis snapshot", §20.5
+    // "Opening the genesis snapshot", SEAL-BLOB-011), after every earlier
+    // case so that none of their draws changes. A one-device board whose
+    // Genesis names its genesis snapshot: the body (`M_1`, a zero chain, no
+    // history) is sealed first, from a twin board without the snapshot (the
+    // same draws, so the same `M_1`), and the Genesis then names its hash.
+    let twin = Sim::new(90, 1);
+    let m1 = twin.m.to_canonical_bytes();
+    let g_board = twin.board;
+    let g_writer = twin.devs[0].public().dev;
+    let g_key = key_json(&twin.roots[&1], 1, "snap");
+    let g_body = SnapshotBody {
+        seq: 1,
+        chain: Chain([0; 32]),
+        hash_version: 1,
+        state_hash: state_hash(1, &sha(&[BOARD_BYTES]), &m1),
+        board: BOARD_BYTES.to_vec(),
+        membership: m1,
+        history: Vec::new(),
+    };
+    let g_entropy = Rng::new(91).bytes(40);
+    let gseal_in = |name: &str, b: &SnapshotBody| {
+        json!({
+            "name": name, "op": "seal_genesis_snapshot", "blob_kind": 1, "board_id": hex(&g_board.0), "epoch": 1,
+            "key": g_key, "s": 1, "writer": hex(&g_writer.0), "body": body_json(b), "entropy": hex(&g_entropy),
+        })
+    };
+    let mut c = case(gseal_in("seal_genesis_snapshot", &g_body), None);
+    let g_inflated = body_bytes(&g_body);
+    c.as_object_mut().unwrap().insert("inflated".into(), json!(hex(&g_inflated)));
+    let g_sealed = unhex(c["sealed"].as_str().unwrap());
+    cases.push(c);
+    let mut b2 = copy_body(&g_body);
+    b2.chain = twin.head().chain;
+    cases.push(case(gseal_in("seal_genesis_snapshot: a chain that is not zero", &b2), Some("seal/blob_open")));
+    let mut b2 = copy_body(&g_body);
+    b2.history = copy_history(&twin.history);
+    cases.push(case(gseal_in("seal_genesis_snapshot: a history record", &b2), Some("seal/blob_open")));
+    let g_ref = blob_ref(&g_sealed, g_inflated.len() as u64, 1);
+    fn names(r: &BlobRef, hash: [u8; 32]) -> impl FnOnce(&mut Genesis) + use<> {
+        let snap = GenesisSnapshot { blob: r.id, sha256: r.sha256, size: r.size, parts: r.parts, inflated: r.inflated };
+        move |g: &mut Genesis| {
+            g.state_hash = hash;
+            g.snapshot = Some(snap);
+        }
+    }
+    let gs = Sim::new_with(90, 1, names(&g_ref, g_body.state_hash));
+    assert_eq!(gs.m.to_canonical_bytes(), g_body.membership, "M_1 does not depend on the snapshot");
+    let gopen = |name: &str, parts: &[&[u8]], rec: &HistoryRecord, want: Option<&str>| {
+        case(
+            json!({
+                "name": name, "op": "open_genesis_snapshot", "parts": parts.iter().map(|p| hex(p)).collect::<Vec<_>>(),
+                "record_1": hex(&rec.to_bytes()), "writer": hex(&g_writer.0), "board_id": hex(&g_board.0), "key": g_key,
+            }),
+            want,
+        )
+    };
+    let mut c = gopen("open_genesis_snapshot", &split_parts(&g_sealed), &gs.history[0], None);
+    // What the reader filled in: C_1 of the Genesis frame, and its record.
+    assert_eq!(c["body"]["chain"], json!(hex(&gs.chains[1].0)));
+    c.as_object_mut().unwrap().insert("frame_1".into(), json!(hex(&gs.frames[0])));
+    cases.push(c);
+    cases.push(gopen("open_genesis_snapshot: a Genesis that names no snapshot", &split_parts(&g_sealed), &twin.history[0], Some("seal/blob_open")));
+    let mut f = g_sealed.clone();
+    f[80] ^= 1;
+    cases.push(gopen("open_genesis_snapshot step 2: a byte flipped", &split_parts(&f), &gs.history[0], Some("seal/blob_hash")));
+    // A body of the pairing form (a chain, the record of seq 1), sealed with
+    // `seal_snapshot` and named by a Genesis.
+    let mut pb = copy_body(&g_body);
+    pb.chain = twin.head().chain;
+    pb.history = copy_history(&twin.history);
+    let pf = seal_snapshot(&pb, &key_from(&json!({ "key": g_key }), &g_board), &g_board, 1, &g_writer, &mut *source(Rng::new(92).bytes(40))).unwrap();
+    let pr = blob_ref(&pf.bytes, body_bytes(&pb).len() as u64, 1);
+    let ps = Sim::new_with(90, 1, names(&pr, pb.state_hash));
+    cases.push(gopen("open_genesis_snapshot step 7: a body of the pairing form", &split_parts(&pf.bytes), &ps.history[0], Some("seal/blob_open")));
+    // The genesis snapshot opened as a snapshot at S = 1: its history is empty.
+    cases.push(case(
+        json!({
+            "name": "open_snapshot: a genesis snapshot (an empty history)", "op": "open_snapshot",
+            "parts": split_parts(&g_sealed).iter().map(|p| hex(p)).collect::<Vec<_>>(), "expected": expected_json(&g_ref),
+            "s": 1, "state_hash": hex(&g_body.state_hash), "hash_version": 1, "writer": hex(&g_writer.0),
+            "board_id": hex(&g_board.0), "key": g_key,
+        }),
+        Some("seal/blob_open"),
+    ));
 
     // Replay every case as another implementation would.
     for c in &cases {

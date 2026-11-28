@@ -155,7 +155,7 @@ impl Pair {
     }
 }
 
-fn abort_code_e(fx: &[ExistingEffect]) -> Option<SealError> {
+fn abort_code_e(fx: &[ExistingEffect]) -> Option<&'static str> {
     fx.iter().find_map(|f| match f {
         ExistingEffect::Abort { code } => Some(*code),
         _ => None,
@@ -436,11 +436,11 @@ fn a_slot_is_checked_before_its_body() {
     let n = wrong.len();
     wrong[n - 1] ^= 1;
     let fx = p.e.on(ExistingEvent::SlotB { bytes: wrong }, &mut p.ern);
-    assert_eq!(abort_code_e(&fx), Some(SealError::SlotMac));
+    assert_eq!(abort_code_e(&fx), Some(SealError::SlotMac.code()));
     let mut p = started();
     let (_, tid, mk) = keys_of(&secret_of(&p.code), &p.b.board);
     let fx = p.e.on(ExistingEvent::SlotB { bytes: slot_here(0x42, 0x4E, &tid, &mk, &bad_body) }, &mut p.ern);
-    assert_eq!(abort_code_e(&fx), Some(SealError::SlotFormat));
+    assert_eq!(abort_code_e(&fx), Some(SealError::SlotFormat.code()));
 }
 
 // Slot B's layout and limits: 119 to 242 bytes, 1 to 16 ascending rules
@@ -567,7 +567,7 @@ fn an_all_zero_dh_aborts() {
     let (_, tid, mk) = keys_of(&secret_of(&p.code), &p.b.board);
     let body = [&[0x77u8; 16][..], &[0x55; 32], &[0x66; 32], &[0; 32], &[1], &1u32.to_be_bytes(), &[1], b"P"].concat();
     let fx = p.e.on(ExistingEvent::SlotB { bytes: slot_here(0x42, 0x4E, &tid, &mk, &body) }, &mut p.ern);
-    assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: SealError::DhZero }]));
+    assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: "seal/dh_zero" }]));
 
     let mut p = started();
     let (_, tid, mk) = keys_of(&secret_of(&p.code), &p.b.board);
@@ -743,7 +743,7 @@ fn e_refuses_a_bundle_outside_its_table() {
         let mut ev = registered(70, 2);
         f(&mut ev);
         let fx = p.e.on(ev, &mut p.ern);
-        assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: SealError::BundleInvalid }]));
+        assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: "seal/bundle_invalid" }]));
     }
 }
 
@@ -758,7 +758,7 @@ fn an_abort_erases_and_is_final() {
     p.run_to_sas();
     assert!(p.e.sec.is_some() && p.n.sec.is_some() && p.n.keys.is_some());
     let fx = p.e.on(ExistingEvent::Cancel, &mut p.ern);
-    assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { tid }, ExistingEffect::Abort { code: SealError::PairCancelled }] if tid == p.e.tid));
+    assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { tid }, ExistingEffect::Abort { code: "seal/pair_cancelled" }] if tid == p.e.tid));
     assert!(p.e.sec.is_none());
     assert_eq!(p.e.state, ExistingState::Aborted);
     for ev in [ExistingEvent::UserConfirmed, ExistingEvent::Cancel, ExistingEvent::Tick { now: u64::MAX }, registered(70, 2)] {
@@ -796,7 +796,7 @@ fn the_time_limit() {
     let mut p = started();
     assert!(p.e.on(ExistingEvent::Tick { now: T0 + 599_999 }, &mut p.ern).is_empty());
     let fx = p.e.on(ExistingEvent::Tick { now: T0 + 600_000 }, &mut p.ern);
-    assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: SealError::PairTimeout }]));
+    assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: "seal/pair_timeout" }]));
     assert!(p.e.sec.is_none());
     assert!(p.n.on(NewEvent::Tick { now: u64::MAX }, &mut p.nrn).is_empty());
     p.n.on(code_entered(&p.code, p.b.board), &mut p.nrn);
@@ -807,7 +807,7 @@ fn the_time_limit() {
     // The limit holds in every state, `Showing` and `AwaitSas` included.
     let mut p = started();
     p.run_to_sas();
-    assert_eq!(abort_code_e(&p.e.on(ExistingEvent::Tick { now: T0 + 600_000 }, &mut p.ern)), Some(SealError::PairTimeout));
+    assert_eq!(abort_code_e(&p.e.on(ExistingEvent::Tick { now: T0 + 600_000 }, &mut p.ern)), Some(SealError::PairTimeout.code()));
     assert_eq!(abort_code_n(&p.n.on(NewEvent::Tick { now: T0 + 600_010 }, &mut p.nrn)), Some(SealError::PairTimeout));
 }
 
@@ -820,17 +820,17 @@ fn e_s_start_guard() {
     let b = Board::new(1);
     let own = b.devs[0].public().dev;
     let (e, fx) = Existing::start(&b.m, b.head(), ORIGIN, &DevId([0x99; 16]), 0, &mut OsEntropy);
-    assert!(matches!(fx[..], [ExistingEffect::Abort { code: SealError::CtlAuthor }]));
+    assert!(matches!(fx[..], [ExistingEffect::Abort { code: "seal/ctl_author" }]));
     assert_eq!(e.state, ExistingState::Aborted);
     for origin in ["relay.example.org", "http://relay.example.org", "https://Relay", "https://relay.example.org:443"] {
         let (_, fx) = Existing::start(&b.m, b.head(), origin, &own, 0, &mut OsEntropy);
-        assert!(matches!(fx[..], [ExistingEffect::Abort { code: SealError::HostFormat }]), "{origin}");
+        assert!(matches!(fx[..], [ExistingEffect::Abort { code: "seal/host_format" }]), "{origin}");
     }
     for at in 0..3 {
         let mut r = Rec::new(4);
         r.fail_at = Some(at);
         let (e, fx) = Existing::start(&b.m, b.head(), ORIGIN, &own, 0, &mut r);
-        assert!(matches!(fx[..], [ExistingEffect::Abort { code: SealError::Entropy }]));
+        assert!(matches!(fx[..], [ExistingEffect::Abort { code: "seal/entropy" }]));
         assert!(e.sec.is_none());
     }
     // N's draws on slot A, and E's nonce at `Registered`.
@@ -846,7 +846,7 @@ fn e_s_start_guard() {
     p.run_to_sas();
     p.e.on(ExistingEvent::UserConfirmed, &mut p.ern);
     p.ern.fail_at = Some(p.ern.draws.len());
-    assert_eq!(abort_code_e(&p.e.on(registered(70, 2), &mut p.ern)), Some(SealError::Entropy));
+    assert_eq!(abort_code_e(&p.e.on(registered(70, 2), &mut p.ern)), Some(SealError::Entropy.code()));
 }
 
 // Events a state does not expect abort (lead ruling): a slot with
@@ -861,12 +861,12 @@ fn unexpected_events_abort() {
     let ev_e: Vec<(fn() -> ExistingEvent, SealError)> = vec![
         (|| ExistingEvent::UserConfirmed, SealError::PairCancelled),
         (|| registered(70, 2), SealError::PairCancelled),
-        (|| ExistingEvent::RegisterFailed { code: SealError::PairRaced }, SealError::PairRaced),
+        (|| ExistingEvent::RegisterFailed { code: SealError::PairRaced.code() }, SealError::PairRaced),
     ];
     for (ev, code) in ev_e {
         let mut p = started();
         let fx = p.e.on(ev(), &mut p.ern);
-        assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: c }] if c == code));
+        assert!(matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: c }] if c == code.code()));
         assert!(!fx.iter().any(|f| matches!(f, ExistingEffect::PostSlot { .. })));
     }
     // In `Showing`: a second slot B that is not the one accepted (the same
@@ -879,19 +879,26 @@ fn unexpected_events_abort() {
     let mut other = slot_b;
     other[5] ^= 1;
     let fx = p.e.on(ExistingEvent::SlotB { bytes: other }, &mut p.ern);
-    assert_eq!(abort_code_e(&fx), Some(SealError::SlotMac));
+    assert_eq!(abort_code_e(&fx), Some(SealError::SlotMac.code()));
     let mut p = started();
     p.run_to_sas();
     let fx = p.e.on(registered(70, 2), &mut p.ern);
-    assert_eq!(abort_code_e(&fx), Some(SealError::PairCancelled));
+    assert_eq!(abort_code_e(&fx), Some(SealError::PairCancelled.code()));
     assert!(!fx.iter().any(|f| matches!(f, ExistingEffect::PostSlot { .. })));
     // `RegisterFailed` in `Registering`: only `Abort{code}` (§17.10).
     let mut p = started();
     p.run_to_sas();
     p.e.on(ExistingEvent::UserConfirmed, &mut p.ern);
-    let fx = p.e.on(ExistingEvent::RegisterFailed { code: SealError::PairRaced }, &mut p.ern);
-    assert!(matches!(fx[..], [ExistingEffect::Abort { code: SealError::PairRaced }]));
+    let fx = p.e.on(ExistingEvent::RegisterFailed { code: SealError::PairRaced.code() }, &mut p.ern);
+    assert!(matches!(fx[..], [ExistingEffect::Abort { code: "seal/pair_raced" }]));
     assert!(p.e.sec.is_none());
+    // A code of the engine's, not a seal code, is passed on unchanged (fit
+    // f3-10: `RegisterFailed{code: &'static str}`).
+    let mut p = started();
+    p.run_to_sas();
+    p.e.on(ExistingEvent::UserConfirmed, &mut p.ern);
+    let fx = p.e.on(ExistingEvent::RegisterFailed { code: "relay/unauthorized" }, &mut p.ern);
+    assert!(matches!(fx[..], [ExistingEffect::Abort { code: "relay/unauthorized" }]));
 
     let ev_n: Vec<(fn() -> NewEvent, SealError)> = vec![
         (|| NewEvent::Slot { bytes: vec![0; 84] }, SealError::SlotMac),
@@ -931,7 +938,7 @@ fn e_on_b_with(edit: impl FnOnce(&mut Membership)) -> (Existing, Vec<ExistingEff
 /// nothing posted, and the machine aborted.
 fn refused_for_cap(e: &Existing, fx: &[ExistingEffect]) {
     assert!(
-        matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: SealError::CtlDeviceCap }]),
+        matches!(fx[..], [ExistingEffect::DeleteTicket { .. }, ExistingEffect::Abort { code: "seal/ctl_device_cap" }]),
         "{:?}",
         abort_code_e(fx)
     );
