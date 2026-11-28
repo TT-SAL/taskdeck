@@ -544,7 +544,7 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Says / does: §17.2 removes every file, `store.tds` last, then the directory, then syncs `sync/`; `FileLayer` has `create_dir` and no `remove_dir`.
 - Done here: files through `FileLayer::remove`, the directories through `std::fs::remove_dir` (so a `CrashFiles` cannot cut there).
 - Proposed fix: `FileLayer::remove_dir(&Path)` in device.md §7.1, a write boundary of §7.6.
-- Evidence: `flows` (by reading); no test removes an identity yet
+- Evidence: `operations::re_pair_after_revoke` (the old identity forgotten after the re-pair)
 
 ## f5-7. Re-pair: who may, what happens to the old engine, and the minter after the resubmit (spec text: cross-crate API)
 - Kind: misfit
@@ -552,7 +552,7 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Says / does: §18.4 says the facade's minter is "the `origin_state` of the newest resubmitted record" after the report; neither `ResubmitReport` nor any accessor gives it. §18.4 does not say how the old engine stops before `join`, or what a failed join leaves.
 - Done here: `re_pair` needs a stop or a halt in `status()` (else `engine/not_eligible`); `User(ExportUnsent)`; its `Unsent` is written to `unsent.tdk` (kind 18) of the old directory in the same `handle` call; the old engine is set down (its state is durable) and the join runs as `join`. An aborted join reopens the old identity, which is still active. Once the new engine has a `device_no`, the runtime makes the same `StateMachine::rebind` the engine makes, takes the minter from its `origin_after`, and sends `Resubmit`; `unsent.tdk` goes after the report. The pending resubmit is held in memory only: a restart between the join and the report leaves `unsent.tdk` unsent (a shortcut).
 - Proposed fix: engine: `ResubmitReport { …, origin_state: Vec<u8> }`, the origin state after the rebind; device.md §18.4: the re-pair's preconditions and "an aborted join leaves the old identity active".
-- Evidence: none end to end yet
+- Evidence: `operations::re_pair_after_revoke` (an edit queued while revoked reaches the desk after the re-pair)
 
 ## f5-8. The user actions in local-only mode, and an `enter_move_code` without its result
 - Kind: decision

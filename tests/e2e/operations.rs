@@ -175,3 +175,96 @@ fn revoke_with_three_devices() {
     assert_eq!(laptop.shutdown(), 0);
     let _ = phone.shutdown();
 }
+
+/// `restore_to` (device.md §17.8, `engine.md` §28.1): the desk restores the
+/// board to a point between two edits; both devices converge on it.
+#[test]
+fn restore_to_a_point() {
+    let standby = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = start(dir.path(), "desk");
+    create(&mut desk, &standby, "desk");
+    crate::first_sync::settle(&mut desk, 30_000, "genesis", |s, _| synced(s, None));
+    let mut laptop = start(dir.path(), "laptop");
+    pair(&mut desk, &mut laptop, "laptop");
+    desk.submit(add("Kept"));
+    let (s, _) = settle_both(&mut desk, &mut laptop, 30_000, "the first edit", |a, ba, b, bb| {
+        converged(a, b) && ba.contains("Kept") && bb.contains("Kept")
+    });
+    let kept_at = head(&s);
+    laptop.submit(add("Undone"));
+    settle_both(&mut desk, &mut laptop, 30_000, "the second edit", |a, ba, b, bb| {
+        converged(a, b) && ba.contains("Undone") && bb.contains("Undone")
+    });
+    let targets = desk.call_ok("restore_targets", json!({}))["targets"].clone();
+    let t = targets
+        .as_array()
+        .and_then(|ts| ts.iter().filter_map(|x| x[0].as_u64()).filter(|s| *s >= kept_at).min())
+        .unwrap_or_else(|| panic!("a restore target at or after seq {kept_at}: {targets}"));
+    let ticket = desk.call_ok("restore_to", json!({"seq": t}))["ticket"].as_u64().expect("a ticket");
+    let end = Instant::now() + SETTLE;
+    loop {
+        let w = desk.call("wait_op", json!({"ticket": ticket, "timeout_ms": 100}));
+        assert_ne!(w["ok"], json!(false), "the restore failed: {w}");
+        if w["done"] == json!(true) {
+            break;
+        }
+        assert!(Instant::now() < end, "the restore did not end\n{}", desk.context());
+        for c in [&mut desk, &mut laptop] {
+            c.clock_advance(30_000);
+            let since = c.wait(0, 0)["any"].as_u64().unwrap_or(0);
+            c.wait(since, 50);
+        }
+    }
+    settle_both(&mut desk, &mut laptop, 30_000, "the restored state", |a, ba, b, bb| {
+        converged(a, b) && ba.contains("Kept") && !ba.contains("Undone") && bb.contains("Kept") && !bb.contains("Undone")
+    });
+    assert_eq!(desk.board().state_hash, laptop.board().state_hash);
+    assert_eq!(desk.shutdown(), 0);
+    assert_eq!(laptop.shutdown(), 0);
+}
+
+/// `re_pair` (device.md §18.4): a revoked phone pairs again as a new device;
+/// what it had not sent is resubmitted after the join (DEV-PAIR-005).
+#[test]
+fn re_pair_after_revoke() {
+    let standby = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = start(dir.path(), "desk");
+    create(&mut desk, &standby, "desk");
+    crate::first_sync::settle(&mut desk, 30_000, "genesis", |s, _| synced(s, None));
+    let mut phone = start(dir.path(), "phone");
+    pair(&mut desk, &mut phone, "phone");
+    settle_both(&mut desk, &mut phone, 30_000, "the phone holds the board", |a, _, b, _| converged(a, b));
+    let phone_dev = dev_of(&desk.status(), "phone");
+    let ticket = desk.call_ok("revoke", json!({"dev": phone_dev, "replace": true}))["ticket"].as_u64().unwrap();
+    settle_both(&mut desk, &mut phone, 30_000, "the revocation", |a, _, b, _| {
+        device_status(a, "phone") == "revoked" && revoked_stop(b)
+    });
+    assert_eq!(desk.call_ok("wait_op", json!({"ticket": ticket, "timeout_ms": 1000}))["done"], json!(true));
+    let queued = phone.call("submit", json!({"intent": add("Written while removed")}));
+    let old_identity = phone.call_ok("identities", json!({}))["identities"].clone();
+
+    let sheet = desk.pair_start();
+    phone.call_ok("re_pair", json!({"address": sheet.address, "code": sheet.code, "name": "phone again"}));
+    let (se, _) = settle_both(&mut desk, &mut phone, 2_000, "the six digits", |a, _, b, _| {
+        pairing(a) == "show_sas" && pairing(b) == "ask_sas"
+    });
+    phone.join_sas(se["pairing"]["sas"].as_str().unwrap());
+    desk.pair_confirm();
+    settle_both(&mut desk, &mut phone, 2_000, "the join", |a, _, b, _| pairing(a) == "done" && pairing(b) == "done");
+    // A revoked engine still queues an edit (engine.md §24.4); it is resubmitted after the join.
+    assert_eq!(queued["ok"], json!(true), "{queued}");
+    settle_both(&mut desk, &mut phone, 30_000, "the resubmitted edit reaches the desk", |a, ba, b, bb| {
+        converged(a, b) && ba.contains("Written while removed") && bb.contains("Written while removed")
+    });
+    let ids = phone.call_ok("identities", json!({}))["identities"].clone();
+    assert_eq!(ids.as_array().map(Vec::len), Some(2), "the old identity stays until forget_identity: {ids}");
+    let old = &old_identity[0];
+    phone.call_ok("forget_identity", json!({"board": old["board"], "dev": old["dev"]}));
+    let ids = phone.call_ok("identities", json!({}))["identities"].clone();
+    assert_eq!(ids.as_array().map(Vec::len), Some(1), "{ids}");
+    assert_eq!(ids[0]["active"], json!(true));
+    assert_eq!(desk.shutdown(), 0);
+    assert_eq!(phone.shutdown(), 0);
+}

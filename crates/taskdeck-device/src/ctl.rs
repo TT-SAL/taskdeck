@@ -1067,4 +1067,54 @@ mod tests {
         assert_eq!(s["snapshot"]["version"], json!(1), "{s}");
         assert!(c.device.shutdown().is_ok());
     }
+
+    /// The commands of W3 (§19.2, finding f5-1): their arguments checked,
+    /// and in local-only mode the facade's refusals.
+    #[test]
+    fn operation_commands_in_local_only_mode() {
+        let t = tempfile::tempdir().expect("tmp");
+        let mut c = device(t.path());
+        let dev = "00112233445566778899aabbccddeeff";
+        let r = answer(&mut c, &format!(r#"{{"id":1,"cmd":"revoke","dev":"{dev}","replace":false}}"#));
+        assert_eq!(r["error"], json!("device/wrong_mode"), "{r}");
+        let r = answer(&mut c, r#"{"id":2,"cmd":"revoke","dev":"00","replace":false}"#);
+        assert_eq!(r["error"], json!("device/ctl_request"), "a dev of 16 bytes");
+        let r = answer(&mut c, r#"{"id":3,"cmd":"ack_banner","banner_id":[5,0]}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"), "{r}");
+        let r = answer(&mut c, r#"{"id":4,"cmd":"ack_banner","banner_id":[5,256]}"#);
+        assert_eq!(r["error"], json!("device/ctl_request"), "an item index is a u8");
+        let r = answer(&mut c, r#"{"id":5,"cmd":"dismiss_alarm","alarm_id":3}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"));
+        let r = answer(&mut c, r#"{"id":6,"cmd":"restore_targets"}"#);
+        assert_eq!(r, json!({"id": 6, "ok": true, "targets": []}));
+        let r = answer(&mut c, r#"{"id":7,"cmd":"wait_op","ticket":9,"timeout_ms":0}"#);
+        assert_eq!(r, json!({"id": 7, "ok": true, "done": false}), "an unknown ticket waits to its timeout");
+        let r = answer(&mut c, r#"{"id":8,"cmd":"wait_op","ticket":9,"timeout_ms":60001}"#);
+        assert_eq!(r["error"], json!("device/ctl_request"));
+        let r = answer(&mut c, r#"{"id":9,"cmd":"move_board","host":"relay.example","create_secret":"ab"}"#);
+        assert_eq!(r["error"], json!("device/create_secret"));
+        let r = answer(&mut c, r#"{"id":10,"cmd":"move_board","host":"ftp://relay.example","create_secret":"ab"}"#);
+        assert_eq!(r["error"], json!("device/insecure_url"));
+        let r = answer(&mut c, r#"{"id":11,"cmd":"purge_preview"}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"));
+        let r = answer(&mut c, r#"{"id":12,"cmd":"ops"}"#);
+        assert_eq!(r, json!({"id": 12, "ok": true, "ops": []}));
+        let r = answer(&mut c, r#"{"id":13,"cmd":"abandon_create"}"#);
+        assert_eq!(r, json!({"id": 13, "ok": true}), "nothing pending: nothing to do");
+        let r = answer(&mut c, &format!(r#"{{"id":14,"cmd":"forget_identity","board":"{dev}","dev":"{dev}"}}"#));
+        assert_eq!(r, json!({"id": 14, "ok": true}), "an identity that is not there");
+        let r = answer(&mut c, r#"{"id":15,"cmd":"set_foreground","visible":false}"#);
+        assert_eq!(r, json!({"id": 15, "ok": true}));
+        let r = answer(&mut c, r#"{"id":16,"cmd":"resume"}"#);
+        assert_eq!(r, json!({"id": 16, "ok": true}));
+        let r = answer(&mut c, r#"{"id":17,"cmd":"background_sync","budget_ms":0}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"));
+        let r = answer(&mut c, r#"{"id":18,"cmd":"reset_trust","relay":"relay.example","create_secret":"ab","name":"n"}"#);
+        assert_eq!(r["error"], json!("device/needs_genesis_snapshot"), "fit f1-5");
+        let r = answer(&mut c, r#"{"id":19,"cmd":"enter_move_code","text":"x"}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"));
+        let r = answer(&mut c, r#"{"id":20,"cmd":"move_status"}"#);
+        assert_eq!(r, json!({"id": 20, "ok": true, "code": null, "carried_through": null, "old_relay_answered": null}));
+        assert!(c.device.shutdown().is_ok());
+    }
 }
