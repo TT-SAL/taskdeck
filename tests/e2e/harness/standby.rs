@@ -18,9 +18,12 @@ use std::time::{Duration, Instant};
 /// The child stays up until its standard input is closed.
 const LAUNCHER: &str = r#"
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 const { startStandby } = await import(pathToFileURL(process.env.TD_STANDBY_JS).href);
 const e = process.env;
-const s = await startStandby({ tokenKey: e.TD_TOKEN_KEY, createSecret: e.TD_CREATE_SECRET, origin: e.TD_RELAY_ORIGIN, dataDir: e.TD_DATA_DIR, listen: e.TD_LISTEN });
+// The relay's clock: the host's, moved by the offset (ms) in TD_CLOCK_FILE.
+const now = () => { let off = 0; try { off = Number(readFileSync(e.TD_CLOCK_FILE, 'utf8')) || 0; } catch {} return Date.now() + off; };
+const s = await startStandby({ tokenKey: e.TD_TOKEN_KEY, createSecret: e.TD_CREATE_SECRET, origin: e.TD_RELAY_ORIGIN, dataDir: e.TD_DATA_DIR, listen: e.TD_LISTEN, now });
 process.stdout.write(`${s.url}\n`);
 process.stdin.on('end', () => s.close().then(() => process.exit(0)));
 process.stdin.resume();
@@ -28,6 +31,16 @@ process.stdin.resume();
 
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// Reads the tables of a board file of the standby (`node:sqlite`, read
+/// only), printing each row as JSON with byte strings in lowercase hex.
+const QUERY: &str = r#"
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync(process.env.TD_DB, { readOnly: true });
+const hex = (v) => v instanceof Uint8Array ? Buffer.from(v).toString('hex') : typeof v === 'bigint' ? Number(v) : v;
+const rows = db.prepare(process.env.TD_SQL).all().map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, hex(v)])));
+process.stdout.write(JSON.stringify(rows));
+"#;
+
 /// Reserving a port and starting on it can lose the race to another process.
 const START_ATTEMPTS: usize = 5;
 
@@ -39,6 +52,8 @@ pub struct Standby {
     create_secret: String,
     data_dir: PathBuf,
     log: PathBuf,
+    clock_file: PathBuf,
+    clock_offset: i64,
     _root: tempfile::TempDir,
 }
 
@@ -58,6 +73,8 @@ impl Standby {
         let data_dir = root.path().join("relay-data");
         std::fs::create_dir(&data_dir).unwrap();
         let log = root.path().join("standby.stderr.log");
+        let clock_file = root.path().join("clock-offset");
+        std::fs::write(&clock_file, "0").unwrap();
         let token_key = random_hex(32);
         let create_secret = random_hex(32);
         let standby_js = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../relay/standby.js");
@@ -82,6 +99,7 @@ impl Standby {
                 .env("TD_RELAY_ORIGIN", format!("https://{host}"))
                 .env("TD_DATA_DIR", &data_dir)
                 .env("TD_LISTEN", &host)
+                .env("TD_CLOCK_FILE", &clock_file)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(stderr)
@@ -90,7 +108,7 @@ impl Standby {
             match read_url(&mut child) {
                 Ok(url) => {
                     assert_eq!(url, format!("http://{host}"), "the standby listens elsewhere than asked");
-                    return Standby { child: Some(child), url, host, token_key, create_secret, data_dir, log, _root: root };
+                    return Standby { child: Some(child), url, host, token_key, create_secret, data_dir, log, clock_file, clock_offset: 0, _root: root };
                 }
                 Err(why) => {
                     let _ = child.kill();
@@ -131,6 +149,48 @@ impl Standby {
     /// The folder of the relay's board files (`<board hex>.sqlite`).
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// The relay's clock (ms since the epoch): the host's, plus what
+    /// [`Standby::advance_clock`] added.
+    pub fn now_ms(&self) -> i64 {
+        let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        real + self.clock_offset
+    }
+
+    /// Moves the relay's clock forward by `ms` (its `at` columns, its days
+    /// of budgets, its age checks). The next request sees it.
+    pub fn advance_clock(&mut self, ms: i64) {
+        self.clock_offset += ms;
+        let tmp = self.clock_file.with_extension("tmp");
+        std::fs::write(&tmp, self.clock_offset.to_string()).unwrap();
+        std::fs::rename(&tmp, &self.clock_file).unwrap();
+    }
+
+    /// Runs `sql` read only on the file of the one board the standby holds
+    /// (or of `board`, 32 hex, when given) and returns its rows; byte
+    /// strings come back as lowercase hex.
+    pub fn query(&self, board: Option<&str>, sql: &str) -> Vec<serde_json::Value> {
+        let file = match board {
+            Some(b) => self.data_dir.join(format!("{b}.sqlite")),
+            None => {
+                let mut files: Vec<PathBuf> = std::fs::read_dir(&self.data_dir)
+                    .unwrap()
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.extension().is_some_and(|x| x == "sqlite"))
+                    .collect();
+                assert_eq!(files.len(), 1, "the standby holds one board: {files:?}");
+                files.pop().unwrap()
+            }
+        };
+        let out = Command::new(find_node())
+            .args(["--input-type=module", "--no-warnings", "-e", QUERY])
+            .env("TD_DB", &file)
+            .env("TD_SQL", sql)
+            .output()
+            .expect("node");
+        assert!(out.status.success(), "query {sql}: {}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).expect("the rows as JSON")
     }
 
     /// The file the standby's stderr is written to.

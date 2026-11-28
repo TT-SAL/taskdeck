@@ -19,7 +19,7 @@ use taskdeck_core::ids::IdMinter;
 use taskdeck_core::intent::Intent;
 use taskdeck_core::overlay::Overlay;
 use taskdeck_core::time::{Instant, Zone};
-use taskdeck_sync::{Config, Effect, Engine, Event, Input, Notification, RelayTarget, StateMachine, Status};
+use taskdeck_sync::{Config, Effect, Engine, Event, Input, Notification, PersistOp, RelayTarget, StateMachine, Status};
 use zeroize::Zeroizing;
 
 use crate::net::{self, Back, Job, NetConfig};
@@ -609,8 +609,23 @@ impl Runtime {
             match fx {
                 Effect::Persist { id, ops } => {
                     let history = s.engine.sealer().history();
+                    // The relay address follows `Meta.relay` once it is durable: a move
+                    // (`engine.md` §28.3 stage 5) or a followed move code changes it
+                    // (finding f7-2).
+                    let meta_relay = ops.iter().rev().find_map(|o| match o {
+                        PersistOp::WriteMeta(m) => Some(m.relay.clone()),
+                        _ => None,
+                    });
                     match s.store.persist(&ops, &history) {
-                        Ok(()) => self.local.push_back(Event::Persisted { id }),
+                        Ok(()) => {
+                            if let Some(r) = meta_relay {
+                                let board = s.board;
+                                self.relay_address = Some(crate::net::wire::address_text(&r.host, &board, &r.door));
+                                s.relay = Some(r);
+                                self.dirty.status = true;
+                            }
+                            self.local.push_back(Event::Persisted { id })
+                        }
                         Err(_) => self.local.push_back(Event::PersistFailed { id }),
                     }
                 }

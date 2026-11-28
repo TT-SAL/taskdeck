@@ -689,3 +689,51 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Done here: `create::begin` answers `device/wrong_mode` otherwise; `reset_trust` is `begin_create` with the source forced to `CurrentBoard`; the identity directory is persisted beside the running synced identity, which stays active until step 10.
 - Proposed fix: §18.1 step 1 says "only" for each.
 - Evidence: `ctl::tests` (`reset_trust` in local-only mode is `device/wrong_mode`)
+
+## f7-1. The relay's clock in the harness, and an acknowledged append is not a known head
+- Kind: decision
+- Where: `tests/e2e/harness/standby.rs` (`advance_clock`, `query`); engine.md §12.2; §20.2 (366 days, `L − 16,384`); relay.md §20 (3,000 appends a device a day)
+- Says / does: compaction needs entries 366 days old by the log clock and 365 by the relay's `at`, more than 16,384 entries, and at most 3,000 appends per device per relay day, which a standby on the host's clock cannot give. And the engine learns a relay head only from a welcome or a page (§12.2): after its appends are acknowledged (`queued` 0) its head stays where it was until the next poll, so "converged" by status alone is not "caught up".
+- Done here: the launcher passes `startStandby({ now })` a clock that adds the offset in a file (`Standby::advance_clock`); `Standby::query` reads a board's tables read only (`node:sqlite`); `wire::drive` moves the relay and the devices together, `wire::align` brings the devices to the relay with `clock_advance` (a `set_ms` moves the wall without `mono_ms`, and the drift soon asks `confirm_clock`), a day's jump is followed by fresh polls before composing (a page read between the relay's jump and the device's carries a day of skew: `engine/clock_unconfirmed`, engine.md §27.2), and `wire::caught_up` also compares the relay's `max(seq)`.
+- Proposed fix: none (spec-silent whether an own append's or a `fence` answer's seq raises the known head; see f7-4).
+- Evidence: `wire::compaction_duty`, `wire::snapshot_duty`
+
+## f7-2. The relay address stayed the old one after a move (format of what the device shows and hands out)
+- Kind: misfit
+- Where: device.md §17.8 (`status().relay_address`), §18.3 (the pairing address); `runtime.rs` `perform` (`Effect::Persist`); engine.md §28.3 stage 5 and step 2 of "every other device" (`meta.relay` changes)
+- Says / does: `relay_address` (and `Synced.relay`, which pairing uses for the address it hands out) was computed once at open from `Meta.relay`; after `move_board`, `enter_move_code` or `follow_address` the device showed, and would have paired with, the old relay's host and door. A device following the shown address went to the old, gone relay and never ended (`follow_address` stuck at stage 1, `connecting`).
+- Done here: on every durable `WriteMeta`, the runtime sets `relay_address` and `Synced.relay` from `Meta.relay` (`runtime.rs`, the `Effect::Persist` arm).
+- Proposed fix: device.md §17.8: `relay_address` is the address of `Meta.relay` as last persisted.
+- Evidence: `wire::move_board` (failed with "follow_address did not end" before the fix)
+
+## f7-3. While a follow's candidate is unreachable the engine reconnects to the old relay
+- Kind: engine-fault (suspected; not fixed)
+- Where: engine.md §28.3 "every other device" step 4; `taskdeck-sync` `engine/sess.rs` `step_session` (`Offline` connects `meta.relay`), `engine/movement.rs` `follow_begin`
+- Says / does: `FollowAddress` connects to the candidate once; when that session ends (`Disconnected`), `step_session` connects `meta.relay`, the old relay, and the operation stays at stage 1 until the 30-day operation timeout, never trying the candidate again. Met only through f7-2 (a wrong address); with the right address the follow ends at once.
+- Done here: nothing (not needed once f7-2 was fixed; the engine stage is paused).
+- Proposed fix: engine: while `follow` is set, `step_session` reconnects the candidate (or the follow ends with `engine/move_no_fence` after a disconnect).
+- Evidence: `wire::move_board` before f7-2's fix: phone status `ops: [follow_address stage 1]`, `session: connecting`, `relay_host` the old relay
+
+## f7-4. `finish_create` of reset trust waits on a poll the manual clock never brings
+- Kind: misfit (harness); spec-silent (engine.md §12.2)
+- Where: device.md §18.6 (wait for `CloseBoard`, at most 600,000 ms); engine.md §28.7, §12.2; `create::close_old_board`; fit f6-8
+- Says / does: `CloseBoard` ends when its `Fence` is applied from a page; the engine reads only when a welcome or page shows a higher head, so after the `fence` answer it waits for the next 30,000 ms poll of `mono_ms`. On the system clock that is at most 30 s; under `--clock manual` devicectl cannot advance the clock while `finish_create` blocks, so the flow waited the full 600,000 ms (f6-8). `CloseBoard` alone works against the standby (`wire::close_board_alone`).
+- Done here: devicectl (test-trust) adds `close_board { address }` (`Device::close_board`, test-trust only) and an optional `clock_step_ms` on `finish_create`, which runs the manual clock by that step every 20 ms while the flow waits.
+- Proposed fix: engine.md §12.2: an own frame's sequenced seq (`append` or `fence` answer) above `L` also raises the known relay head, so the engine reads at once.
+- Evidence: `wire::close_board_alone` (`wait_op` 5,000 ms without a clock step: `done: false`), `wire::reset_trust_whole`
+
+## f7-5. Reset trust on the same relay: the old board's devices never learn it was closed (protocol)
+- Kind: spec-wrong
+- Where: engine.md §28.7 ("finds it is no member of the board there (`relay/unauthorized` at login)"), device.md §18.6, relay.md §12.6; `CtlIntent::Fence { host, door, home_gen }`
+- Says / does: a follower logs in at the `Fence`'s host with its **own** board id, the only one it knows; the `Fence` names no board id. When the new board is on the same relay (the usual case of reset trust), that board is the old, fenced one, where the follower is still a member: login succeeds, it reads the fenced board (alarm `RelayProtocol` `relay/fenced`), no `Closed` stop comes, and `re_pair` is refused `engine/not_eligible`. On another relay it works as specified (stop `Closed`, action `RePair`).
+- Done here: `wire::reset_trust_whole` puts the new board on a second standby.
+- Proposed fix: the follower tells a close from a move: after following, a relay at the same host whose door for its board differs from the `Fence`'s door (or which answers its own board as fenced) means the board was closed: stop `Closed`. Or the close's `Fence` carries the new `board_id` (a format change of seal.md §12.7).
+- Evidence: `wire::reset_trust_whole` with `fresh` replaced by `standby`: laptop `alarms: [RelayProtocol relay/fenced]`, `stops: []`, `re_pair` → `engine/not_eligible`
+
+## f7-6. Following a close raises an evidence stop beside `Closed`
+- Kind: spec-unclear
+- Where: engine.md §28.7, §11.9 (`Closed`), §21 (evidence stops)
+- Says / does: after `enter_move_code` on a closed board's device and a refused login at the new relay, the status shows `stops: [Evidence, Closed]`, `stop_actions: [RestoreTail, RePair]` and an alarm `RelayBehind` with `relay/unauthorized`; only `Closed` and `RePair` are what §28.7 names.
+- Done here: nothing; the test checks `Closed` and `RePair`.
+- Proposed fix: engine.md §28.7: a refused login after following a `Fence` raises only `Closed`.
+- Evidence: `wire::reset_trust_whole` (laptop status after the code)

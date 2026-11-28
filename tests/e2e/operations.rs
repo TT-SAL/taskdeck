@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 const SETTLE: Duration = Duration::from_secs(90);
 
 /// Pairs `new` into the board of `existing` (device.md §18.3).
-fn pair(existing: &mut Ctl, new: &mut Ctl, name: &str) {
+pub(crate) fn pair(existing: &mut Ctl, new: &mut Ctl, name: &str) {
     let sheet = existing.pair_start();
     new.join(&sheet.address, &sheet.code, name);
     let (se, _) = settle_both(existing, new, 2_000, "the six digits", |a, _, b, _| {
@@ -28,7 +28,7 @@ fn pair(existing: &mut Ctl, new: &mut Ctl, name: &str) {
 
 /// Advances every device's clock by `step_ms` and waits a little, until
 /// `done` accepts the statuses and boards (in the order of `devs`).
-fn settle_all(devs: &mut [&mut Ctl], step_ms: u64, what: &str, mut done: impl FnMut(&[Value], &[String]) -> bool) -> Vec<Value> {
+pub(crate) fn settle_all(devs: &mut [&mut Ctl], step_ms: u64, what: &str, mut done: impl FnMut(&[Value], &[String]) -> bool) -> Vec<Value> {
     let end = Instant::now() + SETTLE;
     loop {
         let mut st = Vec::new();
@@ -54,7 +54,7 @@ fn settle_all(devs: &mut [&mut Ctl], step_ms: u64, what: &str, mut done: impl Fn
 }
 
 /// The `dev` (hex) of the device named `name` in a status's device rows.
-fn dev_of(s: &Value, name: &str) -> String {
+pub(crate) fn dev_of(s: &Value, name: &str) -> String {
     s["engine"]["devices"]
         .as_array()
         .and_then(|d| d.iter().find(|r| r["name"] == json!(name)))

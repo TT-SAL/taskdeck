@@ -13,3 +13,4 @@ mod genesis;
 mod notes;
 mod operations;
 mod smoke;
+mod wire;
