@@ -5,7 +5,7 @@ use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRa
 use image::{ImageBuffer, Rgba};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self, Board}, sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, phone, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather::{self, WeatherService}};
+use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::Deck, sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, phone, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather::{self, WeatherService}};
 
 /// The calendar's column headings. The same Monday-first list a `Recurrence`
 /// bit indexes into, so there is one place a weekday is named.
@@ -1364,8 +1364,8 @@ impl FpsCounter {
 pub struct TaskAppConfig {
     pub colorschemes: HashMap<u32, ColorScheme>,
     pub selected_colorscheme_id: u32,
-    /// The live set, the archive and the notepad, already read.
-    pub board: Board,
+    /// The open data folder and its display mirror (`deck.rs`).
+    pub board: Deck,
     pub dirs: AppDirs,
     pub background: String,
     pub background_options: Vec<String>,
@@ -1403,9 +1403,8 @@ pub struct TaskAppConfig {
     pub event_proxy: EventLoopProxy<()>,
     /// Frame cap while awake, or `FRAME_CAP_UNCAPPED`.
     pub frame_cap_fps: u32,
-    /// Running against a `taskdeck-server`: the engine that keeps the replica
-    /// in step (`sync.rs`), and the setting it came from.
-    pub sync: Option<sync::SyncHandle>,
+    /// The `taskdeck-server` setting, kept for the settings sheet: the desktop
+    /// no longer runs as its client (stage desktop, decision D4).
     pub server_url: String,
     pub server_token: String,
 }
@@ -1434,15 +1433,16 @@ pub struct TaskApp {
     /* ───────────────────────── Time & Date ───────────────────────── */
     date: DateTime<Local>,
     next_three_weekdays: (String, String, String),
-    /// Timestamp of the most recent notepad edit, used to debounce autosave.
-    /// `None` once there is nothing pending to save.
-    last_textbox_edit_time: Option<Instant>,
+    /// What the notepad shows and the user edits: the facade's notes draft
+    /// when there is one, else the board's notes (`device.md` §17.6). A
+    /// board refresh never writes over it while the field has the keyboard.
+    notes_input: String,
+    notes_focused: bool,
 
     /* ───────────────────────── Tasks & Events ───────────────────────── */
-    /// The data: live items, archive, notepad, and every way they change
-    /// (`board.rs`). The UI reads it every frame and changes it only through
-    /// `apply`.
-    board: Board,
+    /// The data: the facade and the display mirror the UI reads every frame
+    /// (`deck.rs`). Changed only through `apply`, which submits to the facade.
+    board: Deck,
     list_tasks: Vec<Active>,
     archive_view: ArchiveView,
 
@@ -1485,7 +1485,6 @@ pub struct TaskApp {
     new_event_flag: bool,
     error_flag: bool,
     settings_flag: bool,
-    should_save_textbox_text: bool,
 
     user_wants_to_complete_task_flag: bool,
     user_wants_to_delete_task_flag: bool,
@@ -1699,7 +1698,8 @@ impl TaskApp {
             /* Time */
             date: now,
             next_three_weekdays: next_three_weekdays(now),
-            last_textbox_edit_time: None,
+            notes_input: board.notes_text(),
+            notes_focused: false,
 
             /* Tasks */
             list_tasks: board.items.iter().filter(|t| !t.is_event).cloned().collect(),
@@ -1756,7 +1756,6 @@ impl TaskApp {
             planner_quick_add_input: String::new(),
             planner_scroll_to_hour: None,
             planner_ghosts: Vec::new(),
-            should_save_textbox_text: false,
 
             /* Settings */
             start_in_fullscreen: config.start_in_fullscreen,
@@ -1838,7 +1837,7 @@ impl TaskApp {
             phone_qr: None,
 
             /* Server */
-            sync: config.sync,
+            sync: None,
             server_url_input: config.server_url,
             server_token_input: config.server_token,
 
@@ -2109,7 +2108,7 @@ impl TaskApp {
                         // moment where a keystroke is only in memory, and this
                         // is that moment made visible.
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if self.should_save_textbox_text {
+                            if self.board.notes_unsaved() {
                                 ui.label(
                                     RichText::new("unsaved")
                                         .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
@@ -2149,7 +2148,7 @@ impl TaskApp {
                         .max_width(NOTEPAD_WIDTH)
                         .show(ui, |ui| {
                             let response = ui.add(
-                                egui::TextEdit::multiline(&mut self.board.notes)
+                                egui::TextEdit::multiline(&mut self.notes_input)
                                     // The card is the frame; a second one drawn
                                     // inside it is just a box in a box.
                                     .frame(egui::Frame::NONE)
@@ -2169,11 +2168,19 @@ impl TaskApp {
                                 // Nothing inserts one any more — the field is no
                                 // longer a code editor, so Tab leaves it — but
                                 // a paste still can.
-                                if self.board.notes.contains('\t') {
-                                    self.board.notes = utilities::detab(&self.board.notes);
+                                if self.notes_input.contains('\t') {
+                                    self.notes_input = utilities::detab(&self.notes_input);
                                 }
-                                self.should_save_textbox_text = true;
-                                self.last_textbox_edit_time = Some(Instant::now());
+                                // The facade holds the draft and saves it on
+                                // its own schedule (30 s), at focus loss and
+                                // at shutdown (device.md §17.6).
+                                if let Err(error) = self.board.set_notes_draft(self.notes_input.clone()) {
+                                    self.show_error(error.message);
+                                }
+                            }
+                            self.notes_focused = response.has_focus();
+                            if response.lost_focus() {
+                                self.flush_notes();
                             }
                         });
                     });
@@ -2694,38 +2701,66 @@ impl TaskApp {
     /// changes an item any other way — which is what lets the same command be
     /// sent to a server instead, or queued while one is unreachable.
     fn apply(&mut self, command: board::Command) -> Result<board::Reply, board::BoardError> {
-        // Stamped with this clock before anything else sees it, so the copy
-        // a server gets carries the same instant this board applied.
-        let now = Local::now();
-        let command = command.stamped(now);
-        let touches_archive = command.touches_archive();
+        self.apply_with(command, false)
+    }
+
+    /// `apply` for a create the screen follows with the name the user is
+    /// about to type (`Device::submit_named`); the naming editor releases
+    /// the hold when it closes.
+    fn apply_named(&mut self, command: board::Command) -> Result<board::Reply, board::BoardError> {
+        self.apply_with(command, true)
+    }
+
+    fn apply_with(&mut self, command: board::Command, named: bool) -> Result<board::Reply, board::BoardError> {
         let touches_calendars = command.touches_calendars();
-        let creates = command.creates_item();
-        // The notepad is not in the calendar: its autosave rebuilds nothing.
-        let only_notes = matches!(command, board::Command::SetNotes { .. });
-        // Kept for the server: the replica has applied it, the server must too.
-        let sent = self.sync.is_some().then(|| command.clone());
-        let result = self.board.apply(command, now);
-        if !only_notes {
-            self.summarize_calendar();
+        let result = if named { self.board.apply_named(command) } else { self.board.apply(command) };
+        self.after_board_change(touches_calendars);
+        result
+    }
+
+    /// The mirror moved (a change made here, or one the facade published):
+    /// the calendar and task list are rebuilt so they agree with it, the
+    /// phone is told, the planner's ghosts follow the archive, the calendars
+    /// service hears of a changed list, and the palette, the home place and
+    /// the notepad follow the board.
+    fn after_board_change(&mut self, touches_calendars: bool) {
+        let changed = self.board.take_changes();
+        if !changed.board {
+            return;
         }
+        self.summarize_calendar();
         self.phone_changed();
-        if touches_archive {
+        if changed.archive {
             self.rebuild_planner_ghosts();
         }
         // A calendar added, removed or switched back on is fetched now, not at
         // the next tick of a ten-minute timer: nobody pastes an address and
-        // then waits to find out whether it was the right one. A client has no
-        // service and needs none — the server saw the same command.
-        if touches_calendars
+        // then waits to find out whether it was the right one.
+        if (touches_calendars || changed.subscriptions)
             && let Some(calendars) = &self.calendars
         {
             calendars.set_subscriptions(self.board.subscriptions().to_vec());
         }
-        if let (Some(command), Some(sync), Ok(reply)) = (sent, &self.sync, &result) {
-            sync.queue(command, if creates { reply.id } else { None });
+        if let Some(palette) = self.board.palette() {
+            self.active_colorscheme = palette.map(|c| Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]));
         }
-        result
+        if !self.notes_focused {
+            self.notes_input = self.board.notes_text();
+        }
+    }
+
+    /// Whatever the facade published since the last look (its waker pokes the
+    /// event loop, as the weather and calendar threads do).
+    fn follow_device(&mut self) {
+        self.after_board_change(false);
+    }
+
+    /// The notepad lost focus: the draft is saved now (`device.md` §17.6).
+    fn flush_notes(&mut self) {
+        if let Err(error) = self.board.flush_notes_draft() {
+            self.show_error(error.message);
+        }
+        self.after_board_change(false);
     }
 
     /// Take in a freshly fetched overlay, if the calendars thread has one.
@@ -2733,7 +2768,7 @@ impl TaskApp {
     /// Polled here rather than beside the weather in the frame because
     /// `serve_phone_requests` also runs from `App::user_event`: a fetch that
     /// lands while the window is minimized or asleep then reaches the phone at
-    /// once instead of waiting for a redraw. The same reason `drain_sync_events`
+    /// once instead of waiting for a redraw. The same reason `follow_device`
     /// is called from here.
     fn adopt_calendar_overlay(&mut self) {
         let Some(calendars) = &self.calendars else { return };
@@ -2746,7 +2781,6 @@ impl TaskApp {
         // window down; the next fetch puts it back.
         let fresh = calendars.overlay();
         if self.board.adopt_overlay(fresh) {
-            self.board.save_overlay();
             self.summarize_calendar();
             self.phone_changed();
         }
@@ -2762,85 +2796,6 @@ impl TaskApp {
             .collect();
         for (id, name) in renames {
             self.apply_or_report(board::Command::RenameSubscription { id, name });
-        }
-    }
-
-    /// Take in what the sync engine has to say: the server's board, an id
-    /// that became real, a change the server refused, a change of touch.
-    fn drain_sync_events(&mut self) {
-        let Some(sync) = &self.sync else { return };
-        let mut events = Vec::new();
-        while let Ok(event) = sync.events.try_recv() {
-            events.push(event);
-        }
-        for event in events {
-            match event {
-                sync::SyncEvent::Board(state) => {
-                    // A board fetched before an edit made here in the same
-                    // frame would undo that edit until the next round trip;
-                    // with anything pending it is left, and the fetch after
-                    // the send brings a board that has it.
-                    if self.sync.as_ref().is_some_and(|sync| sync.status().pending > 0) {
-                        continue;
-                    }
-                    // The server's picture wins: the replica is replaced whole,
-                    // then kept on this disk for a start without the server.
-                    // The archive — the one file that grows — is rewritten
-                    // only when it actually differs.
-                    let archive_changed = {
-                        let mine = self.board.archive.entries();
-                        mine.len() != state.archive.len()
-                            || mine.first().map(|row| row.key()) != state.archive.first().map(|row| row.key())
-                    };
-                    // Notes being typed here are not written over by the
-                    // server's copy of them: the debounced save sends ours in
-                    // a moment, and last writer wins as everywhere else.
-                    let notes = if self.should_save_textbox_text { self.board.notes.clone() } else { state.notes };
-                    // The subscriptions and the overlay come in with the rest:
-                    // a client never fetches for itself, so this is the only
-                    // way either reaches it (§23).
-                    self.board.replace(state.items, Some(state.archive), notes, state.subscriptions, state.overlay);
-                    let kept = if archive_changed { self.board.save_all() } else { self.board.save_items_and_notes() };
-                    if let Err(why) = kept {
-                        self.show_error(format!("Could not keep a local copy of the server's board:\n{why}"));
-                    }
-                    self.summarize_calendar();
-                    self.rebuild_planner_ghosts();
-                    self.phone_changed();
-                }
-                sync::SyncEvent::Remapped { local, server } => {
-                    // Whatever the UI was pointing at follows the item to
-                    // its real id, so a block named right after it was made
-                    // is still the block under the editor.
-                    self.board.renumber(local, server);
-                    for slot in [
-                        &mut self.planner_selection,
-                        &mut self.planner_naming,
-                        &mut self.planner_due_edit,
-                        &mut self.confirm_complete_task,
-                        &mut self.confirm_delete_task,
-                    ] {
-                        if *slot == Some(local) {
-                            *slot = Some(server);
-                        }
-                    }
-                    if let Some(
-                        PlannerDrag::Move { id, .. } | PlannerDrag::Resize { id, .. } | PlannerDrag::FromBacklog { id },
-                    ) = self.planner_drag.as_mut()
-                        && *id == local
-                    {
-                        *id = server;
-                    }
-                    // The task list names items by id too.
-                    self.summarize_calendar();
-                }
-                sync::SyncEvent::Rejected { what, message } => {
-                    self.show_error(format!(
-                        "A change made here could not be applied on the server and was dropped — {what}:\n{message}"
-                    ));
-                }
-                sync::SyncEvent::Online(_) => {}
-            }
         }
     }
 
@@ -2910,7 +2865,7 @@ impl TaskApp {
 
     pub fn summarize_calendar(&mut self) {
         // 1) Sort and separate active things
-        let (mut events, tasks): (Vec<_>, Vec<_>) = self.board.items
+        let (mut events, tasks): (Vec<_>, Vec<_>) = self.board.items_mut()
             .drain(..)
             .partition(|a| a.is_event);
 
@@ -2919,7 +2874,9 @@ impl TaskApp {
         // `Option` (which orders `None` first) keeps this panic-free; the per-day
         // filtering below never places a deadline-less event on the grid, and such
         // items are still retained in `board.items` rather than dropped.
-        events.sort_by_key(|e| e.deadline);
+        // Ties by id, then by the first session: the mirror is a copy, so
+        // this is the UI's own display order (CORE-READ-006).
+        events.sort_by_key(|e| (e.deadline, e.id, e.sessions.first().map(|s| s.start)));
 
         // Sort tasks by importance score, highest first. The score is evaluated
         // exactly once per task here — capturing the intended per-rebuild random
@@ -2950,9 +2907,10 @@ impl TaskApp {
         let tasks_by_date = tasks::bucket_by_deadline_day(&deadline_tasks);
 
         // 3) Rebuild board.items sorted (if you need to keep the order)
-        self.board.items.clear();
-        self.board.items.extend(events.iter().cloned());
-        self.board.items.extend(tasks);
+        let items = self.board.items_mut();
+        items.clear();
+        items.extend(events.iter().cloned());
+        items.extend(tasks);
 
         // 4) Determine the starting Monday
         let today = self.date;
@@ -3313,7 +3271,15 @@ impl TaskApp {
             start: start_minutes,
             minutes,
         };
-        let Some(id) = self.apply_or_report(command).and_then(|reply| reply.id) else {
+        let created = match self.apply_named(command) {
+            Ok(reply) => reply.id,
+            Err(error) => {
+                self.show_error(error.message);
+                None
+            }
+        };
+        let Some(id) = created else {
+            self.board.release_hold();
             return;
         };
 
@@ -3353,7 +3319,7 @@ impl TaskApp {
     /// and the disk agree about it a moment later, and nothing the phone does
     /// is a second way of changing a task.
     pub fn serve_phone_requests(&mut self) {
-        self.drain_sync_events();
+        self.follow_device();
         self.adopt_calendar_overlay();
         self.tend_phone_server();
         while let Ok(request) = self.phone_rx.try_recv() {
@@ -3480,6 +3446,9 @@ impl TaskApp {
     /// tint read back through it has its RGB scaled down by its alpha — amber
     /// arrives as brown.
     fn phone_palette(&self) -> [[u8; 4]; 6] {
+        if let Some(palette) = self.board.palette() {
+            return palette;
+        }
         self.colorschemes
             .get(&self.selected_colorscheme_id)
             .map(|scheme| scheme.colors)
@@ -3496,7 +3465,7 @@ impl TaskApp {
             // `list_tasks` is the left column exactly as drawn: filtered and
             // sorted by `summarize_calendar`, jitter and all.
             let ranked = self.list_tasks.iter().map(|task| task.id).collect();
-            return phone::answer_query(&mut self.board, palette, Some(ranked), &command, Local::now());
+            return self.board.answer_query(palette, Some(ranked), &command, Local::now());
         }
         self.apply(command).map(|reply| phone::reply_json(&reply, self.board.version()))
     }
@@ -3910,15 +3879,17 @@ impl TaskApp {
         let Some(id) = self.planner_naming.take() else { return };
         let typed = self.planner_name_input.trim().to_string();
         self.planner_name_input.clear();
-        self.planner_naming_created = false;
+        let created = std::mem::take(&mut self.planner_naming_created);
 
         // Nothing typed keeps what the item has — the placeholder the board
         // gave a fresh block, or the old name on a rename.
         let unchanged = typed.is_empty() || self.board.item(id).is_none_or(|item| item.name == typed);
-        if unchanged {
-            return;
+        if !unchanged {
+            self.apply_or_report(board::Command::Rename { id, name: typed });
         }
-        self.apply_or_report(board::Command::Rename { id, name: typed });
+        if created {
+            self.board.release_hold();
+        }
     }
 
     /// Throw the title edit away — Escape.
@@ -3936,6 +3907,7 @@ impl TaskApp {
 
         if created {
             self.forget_active_thing(id);
+            self.board.release_hold();
         }
     }
 
@@ -6088,9 +6060,7 @@ impl TaskApp {
     /// Make sure the log is in memory, reporting a read failure rather than
     /// showing an empty archive as though nothing had ever been finished.
     fn load_archive(&mut self) {
-        if let Err(error) = self.board.load_archive() {
-            self.show_error(format!("Could not read the archive:\n{error}"));
-        }
+        // The mirror holds the archive from the first refresh on (`deck.rs`).
     }
 
     /// Put an archived item back on the board.
@@ -6794,7 +6764,12 @@ impl TaskApp {
     fn set_weather_coordinates(&mut self) {
         let coords = self.coordinates;
         self.weather_service.set_coordinates(coords);
-        self.persist_config_value("coordinates", utilities::float_pair_array(coords));
+        // The home place is a board setting; the facade writes `coordinates`
+        // to userconfig.toml, keeping every other line (device.md §9.3).
+        if let Err(error) = self.board.set_home(coords) {
+            self.show_error(error.message);
+        }
+        self.after_board_change(false);
     }
     fn set_selected_monitor_name(&mut self) {
         self.selected_monitor_name = self.monitor_options.get(self.selected_monitor_index).unwrap_or(&"".to_string()).to_string();
@@ -6862,37 +6837,18 @@ impl TaskApp {
 
         match Command::new(exe).args(std::env::args().skip(1)).spawn() {
             Ok(_) => {
-                self.flush_pending_saves();
-                self.shutdown_sync();
+                self.shutdown();
                 exit(0)
             }
             Err(e) => self.show_error(format!("Could not restart:\n{}", e)),
         }
     }
-    fn save_textbox_text(&mut self) {
-        if self.should_save_textbox_text {
-            // Through the board like every other change: it saves, and tells
-            // the phone, which shows the notepad too (§21.5). A silent failure
-            // would lose the user's notes; `apply_or_report` surfaces it.
-            let text = self.board.notes.clone();
-            self.apply_or_report(board::Command::SetNotes { text });
-            self.should_save_textbox_text = false;
-            self.last_textbox_edit_time = None;
-        }
-    }
-
-    /// Force-persist any unsaved state before the application exits.
-    /// Currently only the notepad text is buffered; this is a no-op when clean.
-    pub fn flush_pending_saves(&mut self) {
-        self.save_textbox_text();
-    }
-
-    /// On the way out: the sync engine files whatever it still holds and
-    /// stops, so an edit made in the last second is in `outbox.json` before
-    /// the process is gone.
-    pub fn shutdown_sync(&mut self) {
-        if let Some(sync) = &self.sync {
-            sync.shutdown();
+    /// On every way out: the facade flushes the notes draft and stops
+    /// (`device.md` §17.2). Replaces today's `flush_pending_saves` and
+    /// `shutdown_sync`.
+    pub fn shutdown(&mut self) {
+        if let Err(error) = self.board.shutdown() {
+            eprintln!("TaskDeck: the data folder did not close cleanly: {error}");
         }
     }
     fn set_colorscheme(&mut self) {
@@ -6903,8 +6859,14 @@ impl TaskApp {
         };
 
         self.active_colorscheme = selected_scheme;
-
-        self.persist_config_value("selected_colorscheme_id", self.selected_colorscheme_id as i64);
+        // The palette is a board setting: the scheme's six colours go to the
+        // board, and the selection and the schemes stay in today's two files
+        // (local-only mode reads the palette back from them, device.md §9.3).
+        let colors = self.colorschemes.get(&self.selected_colorscheme_id).map(|scheme| scheme.colors);
+        if let Err(error) = self.board.select_palette(self.selected_colorscheme_id, colors) {
+            self.show_error(error.message);
+        }
+        self.after_board_change(false);
         // The phone paints in the selected scheme's colours (§21.4).
         self.phone_repaint();
     }
@@ -7035,19 +6997,6 @@ impl TaskApp {
         // Usually already served from `App::user_event`; this catches anything
         // that arrived since, before the frame draws it.
         self.serve_phone_requests();
-
-        // Debounced notepad autosave: persist ~2s after the last edit. This uses
-        // wall-clock time so the cadence does not depend on the (uncapped) frame
-        // rate. A final flush also runs on exit (App::exiting), so edits made just
-        // before quitting are never lost.
-        if self.should_save_textbox_text {
-            let due = self
-                .last_textbox_edit_time
-                .map_or(true, |t| t.elapsed() >= std::time::Duration::from_secs(2));
-            if due {
-                self.save_textbox_text();
-            }
-        }
 
         egui::Panel::top("menu_bar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {

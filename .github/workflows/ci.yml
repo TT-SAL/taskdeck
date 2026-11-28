@@ -113,6 +113,8 @@ jobs:
         run: cargo test --locked --lib
       - name: The app builds
         run: cargo build --locked --bin TaskDeck
+      - name: The desktop's headless flows
+        run: cargo test --locked -p task_deck --features test-trust --test headless_flows
       - name: Release builds unwind on panic
         shell: bash
         run: bash scripts/check-release-panic.sh

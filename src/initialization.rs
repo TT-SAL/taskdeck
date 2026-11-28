@@ -1151,8 +1151,7 @@ impl ApplicationHandler for App<'_> {
     // etc.). Flush any buffered state so notepad edits made right before exit are
     // not lost. Note: this does not run on a hard kill or on panic (panic = abort).
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        self.task_app.flush_pending_saves();
-        self.task_app.shutdown_sync();
+        self.task_app.shutdown();
     }
 }
 

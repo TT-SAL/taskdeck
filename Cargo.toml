@@ -85,6 +85,9 @@ proptest = "1.12.0"
 name = "task_deck"
 version = "1.0.0"
 edition = "2024"
+# The test targets are listed: `tests/e2e/main.rs` is the device crate's suite
+# (its own `[[test]]`), not one of this package's.
+autotests = false
 
 [[bin]]
 name = "TaskDeck"
@@ -98,6 +101,13 @@ required-features = ["desk"]
 [[bin]]
 name = "taskdeck-server"
 path = "src/server_main.rs"
+
+# The desktop's headless flows (stage desktop): the code paths the screens
+# call (`src/deck.rs`), on the test key store and loopback trust.
+[[test]]
+name = "headless_flows"
+path = "tests/desktop/headless_flows.rs"
+required-features = ["test-trust"]
 
 # `desk` is the window: egui, wgpu, winit and the allocator that only `main.rs`
 # installs. It is on by default, so an ordinary `cargo build` is unchanged.
@@ -121,8 +131,20 @@ desk = [
     "dep:emath",
     "dep:mimalloc",
 ]
+# Test-only trust for the headless flows: the test key stores and clock, a
+# relay on loopback (device.md §11). Never in `default`, never in a release
+# build (SYNC_PLAN.md §3.4).
+test-trust = ["taskdeck-device/test-trust"]
 
 [dependencies]
+# The board lives in the device runtime (stage desktop, decision D1): the
+# facade and the core types it speaks. Workspace crates, at the workspace's
+# versions; the rest of this table keeps its own requirements.
+taskdeck-device = { workspace = true }
+taskdeck-core = { workspace = true }
+# Secrets typed into the window (a pairing code, a create secret) are held in
+# `Zeroizing` from the text field on (SYNC_PLAN.md §3.4).
+zeroize = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
