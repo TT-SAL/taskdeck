@@ -129,6 +129,6 @@ fn e_start_frees_no_code_unwiped_when_it_aborts() {
         out = Some(Existing::start(&sim.m, sim.head(), ORIGIN, &own, PT0, &mut rng))
     });
     let (_, fx) = out.unwrap();
-    assert!(matches!(fx[..], [ExistingEffect::Abort { code: SealError::Entropy }]));
+    assert!(matches!(fx[..], [ExistingEffect::Abort { code: "seal/entropy" }]));
     assert!(hits.is_empty(), "freed blocks held the code: {hits:?}");
 }

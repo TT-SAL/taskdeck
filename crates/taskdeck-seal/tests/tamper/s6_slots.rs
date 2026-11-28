@@ -110,7 +110,7 @@ fn every_byte_of_slot_b() {
         let mut f = start(&sim);
         let b = f.b();
         let fx = f.e.on(ExistingEvent::SlotB { bytes: flip(&b, i) }, &mut OsEntropy);
-        assert_eq!(e_abort(&fx), Some(SealError::SlotMac), "byte {i}");
+        assert_eq!(e_abort(&fx), Some(SealError::SlotMac.code()), "byte {i}");
         assert!(!fx.iter().any(|x| matches!(x, ExistingEffect::PostSlot { .. })));
     }
 }

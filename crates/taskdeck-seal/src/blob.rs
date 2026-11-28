@@ -17,8 +17,8 @@ use crate::backup::{RECORD_FIXED, agrees, projection};
 use crate::membership::Reader;
 use crate::prim::{deflate_raw, h, inflate_raw, take};
 use crate::{
-    BlobId, BoardId, Chain, DevId, Entropy, EpochRoot, HistoryRecord, KeyKind, Membership, SealError, SymKey, ctx,
-    derive_epoch_key, padded_len, state_hash,
+    BlobId, BoardId, Chain, CtlItem, DevId, Entropy, EpochRoot, HistoryRecord, KeyKind, Membership, SealError, SymKey,
+    chain_zero, ctx, derive_epoch_key, padded_len, state_hash,
 };
 
 /// `"TDB1"` (seal.md §20.2).
@@ -51,6 +51,8 @@ const HIST_MAX: usize = 1_048_576;
 /// The fixed part of a snapshot body: magic, `S`, `chain`, `hash_version`,
 /// `state_hash`, and the three length fields (seal.md §20.4).
 const BODY_FIXED: usize = 4 + 8 + 32 + 4 + 32 + 4 + 4 + 4;
+/// The `chain` of a genesis snapshot body: 32 zero bytes (seal.md §20.4).
+const GENESIS_CHAIN: [u8; 32] = [0; 32];
 
 /// A blob kind (seal.md §20.2, §26).
 pub enum BlobKind {
@@ -226,6 +228,44 @@ pub fn seal_snapshot(
     seal(KIND_SNAPSHOT, &compressed, key, board, epoch, body.seq, writer, rng, SealError::SnapshotLarge)
 }
 
+/// Seals the genesis snapshot of an imported board, blob kind 1 at `S = 1`
+/// under `K_snap,1` (seal.md §12.2 `snapshot`, §20.4 "The genesis
+/// snapshot", §26).
+///
+/// Its body is §20.4's with `seq = 1`, `chain` 32 zero bytes and an empty
+/// `history` (SEAL-BLOB-006, SEAL-BLOB-011): the Genesis frame that would
+/// give `C_1` and the history record of seq 1 names this blob's SHA-256, so
+/// neither exists when it is sealed; the reader fills both from the seq 1 it
+/// accepted (`open_genesis_snapshot`). `membership` is `M_1` (§13.3).
+///
+/// Refuses, before anything is drawn: `membership` bytes that do not parse
+/// (`seal/membership_format`); with `seal/blob_open`, a membership of another
+/// board than `board` or whose `ctl_seqs` are not `[1]`, a `seq` other than 1,
+/// a `chain` that is not zero and a `history` that is not empty; a body or a
+/// sealed blob over 67,108,864 bytes (`seal/snapshot_large`, no sealed bytes,
+/// SEAL-BLOB-009). `writer` is the Genesis item's `device.dev` (§20.2). Like
+/// `seal_snapshot`, it does not judge `hash_version` or `state_hash`. Then as
+/// `seal_snapshot` with epoch 1 and `S = 1`; `blob_id` then nonce are the only
+/// draws (SEAL-BLOB-010).
+pub fn seal_genesis_snapshot(
+    body: &SnapshotBody,
+    key: &SymKey,
+    board: &BoardId,
+    writer: &DevId,
+    rng: &mut dyn Entropy,
+) -> Result<SealedBlob, SealError> {
+    let m = Membership::from_canonical_bytes(&body.membership)?;
+    if m.board() != *board || m.ctl_seqs != [1] {
+        return Err(SealError::BlobOpen);
+    }
+    if body.seq != 1 || body.chain.0 != GENESIS_CHAIN || !body.history.is_empty() {
+        return Err(SealError::BlobOpen);
+    }
+    let bytes = encode_body(body)?;
+    let compressed = deflate_raw(&bytes).ok_or(SealError::SnapshotLarge)?;
+    seal(KIND_SNAPSHOT, &compressed, key, board, 1, 1, writer, rng, SealError::SnapshotLarge)
+}
+
 /// The key of step 4: the caller's, or the declared mode's from its roots.
 enum KeySource<'k, 'a> {
     Given(&'k SymKey),
@@ -386,11 +426,7 @@ fn verify_body(b: &[u8], expect: &Expect<'_>, board: &BoardId) -> Result<Snapsho
         return Err(bad);
     }
     if let Some((want, hash_version)) = expect.hash {
-        let recomputed = state_hash(hash_version, &h(&[&body.board]), &body.membership);
-        let same = body.state_hash.ct_eq(want) & body.hash_version.ct_eq(&hash_version) & recomputed.ct_eq(want);
-        if !bool::from(same) {
-            return Err(bad);
-        }
+        check_hash(&body, want, hash_version)?;
     }
     let m = Membership::from_canonical_bytes(&body.membership).map_err(|_| bad)?;
     if body.history.last().is_some_and(|r| r.seq > expect.s) {
@@ -401,6 +437,16 @@ fn verify_body(b: &[u8], expect: &Expect<'_>, board: &BoardId) -> Result<Snapsho
         return Err(bad);
     }
     Ok(body)
+}
+
+/// The comparisons of §20.5 step 7: the body's `state_hash` and
+/// `hash_version` are the expected ones, and so is the state hash recomputed
+/// from its own `board` and `membership` under that version
+/// (`seal/blob_open`).
+fn check_hash(body: &SnapshotBody, want: &[u8; 32], hash_version: u32) -> Result<(), SealError> {
+    let recomputed = state_hash(hash_version, &h(&[&body.board]), &body.membership);
+    let same = body.state_hash.ct_eq(want) & body.hash_version.ct_eq(&hash_version) & recomputed.ct_eq(want);
+    if bool::from(same) { Ok(()) } else { Err(SealError::BlobOpen) }
 }
 
 /// Opens a snapshot against its reference (seal.md §20.5, §26): the seven
@@ -502,6 +548,82 @@ pub fn open_snapshot_declared<'a>(
     // 7.
     let body = verify_body(&inflated, &Expect { s, hash: None }, board)?;
     Ok((body, epoch, len))
+}
+
+/// Opens the genesis snapshot of an imported board (seal.md §20.5 "Opening
+/// the genesis snapshot", §26; SEAL-BLOB-011) against `record_1`, the
+/// history record of the seq 1 the caller accepted
+/// (`HistoryRecord::from_accepted`).
+///
+/// First `record_1` verifies by the projection of §21.6 for `board`, as the
+/// first record of a history (its seq 1, its author `dev_R` of its Genesis
+/// item's recovery key, its signature, its items, the board id), and its
+/// only item is a `Genesis` with a `snapshot`; otherwise `seal/blob_open`.
+/// That item gives every expected value: `sha256`, `size`, `parts`,
+/// `inflated` from `snapshot`, epoch 1, `S = 1`, `writer = device.dev`, and
+/// `hash_version` and `state_hash`. Then steps 1 to 7 of `open_snapshot`,
+/// except that the body's `chain` must be 32 zero bytes and its `history`
+/// empty (`seal/blob_open`); the reader puts in their place `C_1` (from
+/// `C_0` and `record_1`'s `frame_hash`, §15.1) and `[record_1]`, and then
+/// checks the history against the membership as step 7 states. The body
+/// returned is the one a snapshot at `S = 1` would carry.
+pub fn open_genesis_snapshot(
+    parts: &[&[u8]],
+    record_1: &HistoryRecord,
+    key: &SymKey,
+    board: &BoardId,
+) -> Result<SnapshotBody, SealError> {
+    let bad = SealError::BlobOpen;
+    if record_1.seq != 1 {
+        return Err(bad);
+    }
+    let p = projection::project(core::slice::from_ref(record_1), board).map_err(|_| bad)?;
+    let items = record_1.items().map_err(|_| bad)?;
+    let [CtlItem::Genesis(g)] = items.as_slice() else {
+        return Err(bad);
+    };
+    let snap = g.snapshot.as_ref().ok_or(bad)?;
+    let check = Check {
+        sha256: &snap.sha256,
+        size: snap.size,
+        parts: snap.parts,
+        kind: KIND_SNAPSHOT,
+        epoch: Some(1),
+        key: KeySource::Given(key),
+        s: 1,
+        writer: &g.device.dev,
+        board,
+    };
+    let (compressed, _) = open_sealed(parts, &check)?;
+    // 6.
+    let cap = usize::try_from(snap.inflated).unwrap_or(usize::MAX).min(INFLATED_MAX);
+    let inflated = inflate_raw(&compressed, cap).ok_or(SealError::Inflate)?;
+    if u64::try_from(inflated.len()).ok() != Some(snap.inflated) {
+        return Err(SealError::Inflate);
+    }
+    // 7, with the genesis form.
+    let mut body = parse_body(&inflated).ok_or(bad)?;
+    if body.seq != 1 || body.chain.0 != GENESIS_CHAIN || !body.history.is_empty() {
+        return Err(bad);
+    }
+    check_hash(&body, &g.state_hash, g.hash_version)?;
+    let m = Membership::from_canonical_bytes(&body.membership).map_err(|_| bad)?;
+    if !agrees(&m, &p) {
+        return Err(bad);
+    }
+    let c0 = chain_zero(board);
+    body.chain = Chain(h(&[ctx::CHAIN, &c0.0, &1u64.to_be_bytes(), &record_1.frame_hash.0]));
+    body.history = vec![HistoryRecord {
+        seq: record_1.seq,
+        dev: record_1.dev,
+        ctr: record_1.ctr,
+        entry_id: record_1.entry_id,
+        at_ms: record_1.at_ms,
+        frame_hash: record_1.frame_hash,
+        items: record_1.items.clone(),
+        sig: record_1.sig,
+    }];
+    Ok(body)
 }
 
 /// Seals a blob of kind 2 (seal.md §20.2, §20.3, §26): `body` padded as

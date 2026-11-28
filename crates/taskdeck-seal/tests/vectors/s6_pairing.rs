@@ -67,7 +67,7 @@ fn invalid(name: &str, what: &str, value: Value, code: SealError) -> Value {
     json!({ "name": name, "base": BASE_NAME, what: value, "error": code.code() })
 }
 
-fn e_on_b(r: &mut Run, b: Vec<u8>) -> SealError {
+fn e_on_b(r: &mut Run, b: Vec<u8>) -> &'static str {
     e_abort(&r.e_on(ExistingEvent::SlotB { bytes: b })).unwrap()
 }
 
@@ -154,7 +154,7 @@ fn seal_pairing() {
         let mut q = base();
         q.step_b();
         assert_eq!(q.slot_b, slot_b);
-        assert_eq!(e_on_b(&mut q, b.clone()), code, "{name}");
+        assert_eq!(e_on_b(&mut q, b.clone()), code.code(), "{name}");
         cases.push(invalid(name, "slot_b", json!(hex(&b)), code));
     }
     // A board of sixteen current devices.
@@ -163,7 +163,7 @@ fn seal_pairing() {
     let h16 = Sim::new(6101, 16).head();
     q.step_b();
     let b16 = q.slot_b.clone();
-    assert_eq!(e_on_b(&mut q, b16.clone()), SealError::CtlDeviceCap);
+    assert_eq!(e_on_b(&mut q, b16.clone()), SealError::CtlDeviceCap.code());
     let mut c = inputs(&q, &m16, h16);
     c["name"] = json!("E: slot B on a board of sixteen current devices");
     c["slot_b"] = json!(hex(&b16));
@@ -222,7 +222,7 @@ fn seal_pairing() {
     // Time.
     let mut q = base();
     let fx = q.e_on(ExistingEvent::Tick { now: PT0 + 600_000 });
-    assert_eq!(e_abort(&fx), Some(SealError::PairTimeout));
+    assert_eq!(e_abort(&fx), Some(SealError::PairTimeout.code()));
     cases.push(invalid("E: a tick 600,000 ms after the start", "tick", json!(PT0 + 600_000), SealError::PairTimeout));
 
     check_or_write("seal-pairing.json", json!({ "spec": "seal.md §17", "cases": cases }));

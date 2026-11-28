@@ -925,7 +925,7 @@ pub fn e_event(i: &mut Input<'_>, r: &pairing::Run) -> ExistingEvent {
             host: if x % 2 == 0 { pairing::HOST.into() } else { text(&bytes) },
             door: [0; 5],
         },
-        4 => ExistingEvent::RegisterFailed { code: SealError::PairRaced },
+        4 => ExistingEvent::RegisterFailed { code: SealError::PairRaced.code() },
         5 => ExistingEvent::Cancel,
         _ => ExistingEvent::Tick { now: x },
     }

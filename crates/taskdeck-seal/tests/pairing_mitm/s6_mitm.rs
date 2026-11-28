@@ -173,7 +173,7 @@ fn e_posts_slot_c_only_after_slot_b_verified() {
         let b = bad(&r, r.slot_b.clone());
         let fx = r.e_on(ExistingEvent::SlotB { bytes: b });
         assert_eq!(fx.iter().map(e_name).collect::<Vec<_>>(), ["DeleteTicket", "Abort"]);
-        assert_eq!(e_abort(&fx), Some(SealError::SlotMac));
+        assert_eq!(e_abort(&fx), Some(SealError::SlotMac.code()));
     }
     let mut r = Run::new(Sim::new(608, 1), 0);
     r.step_b().step_c();

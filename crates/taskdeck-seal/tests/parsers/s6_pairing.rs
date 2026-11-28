@@ -89,7 +89,7 @@ fn e_event(r: Raw) -> ExistingEvent {
             host: if x % 2 == 0 { HOST.into() } else { s },
             door: [0; 5],
         },
-        3 => ExistingEvent::RegisterFailed { code: SealError::PairRaced },
+        3 => ExistingEvent::RegisterFailed { code: SealError::PairRaced.code() },
         4 => ExistingEvent::Cancel,
         _ => ExistingEvent::Tick { now: x },
     }

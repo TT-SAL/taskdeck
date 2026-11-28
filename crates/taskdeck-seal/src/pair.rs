@@ -26,7 +26,8 @@
 //! ruling: the last row of each table, an abort): any other slot is
 //! `seal/slot_mac` (it is not the slot the state awaits); on N, a
 //! `Snapshot`, `Entries` or `Frames` is `seal/bundle_invalid`; on E, a
-//! `RegisterFailed{code}` aborts with its own `code`; any other event
+//! `RegisterFailed{code}` aborts with its own `code` (the engine's, a
+//! `&'static str`, so E's `Abort` carries a code string); any other event
 //! (`UserConfirmed`, `Registered`, `CodeEntered`, `SasEntered`) is
 //! `seal/pair_cancelled`. `Tick` before the limit, and any event in `Done`
 //! or `Aborted`, does nothing.
@@ -820,8 +821,11 @@ pub enum ExistingEvent {
         host: String,
         door: [u8; 5],
     },
+    /// The engine's code for a `register` that failed (`engine.md` §30.3
+    /// `PairFailed`: an `engine/…`, `relay/…` or `seal/…` code), which the
+    /// machine passes to `Abort` unchanged.
     RegisterFailed {
-        code: super::SealError,
+        code: &'static str,
     },
     Cancel,
     Tick {
@@ -838,7 +842,9 @@ pub enum ExistingEffect {
     NeedSnapshotAndRegister { device: DeviceAdded },
     Done { dev: DevId },
     DeleteTicket { tid: [u8; 16] },
-    Abort { code: super::SealError },
+    /// The code of the abort: a `SealError`'s (`SealError::code`), or the
+    /// code of `RegisterFailed` unchanged.
+    Abort { code: &'static str },
 }
 
 /// An event for N's machine (seal.md §17.10, §26).
@@ -970,7 +976,7 @@ impl Existing {
             Ok(fx) => fx,
             Err(code) => {
                 e.state = ExistingState::Aborted;
-                vec![ExistingEffect::Abort { code }]
+                vec![ExistingEffect::Abort { code: code.code() }]
             }
         };
         (e, fx)
@@ -1055,7 +1061,7 @@ impl Existing {
                 self.erase();
                 vec![ExistingEffect::Abort { code }]
             }
-            (_, ExistingEvent::RegisterFailed { code }) => self.fail(code),
+            (_, ExistingEvent::RegisterFailed { code }) => self.fail_code(code),
             (_, ExistingEvent::SlotB { .. }) => self.fail(SealError::SlotMac),
             (_, ExistingEvent::UserConfirmed | ExistingEvent::Registered { .. }) => {
                 self.fail(SealError::PairCancelled)
@@ -1071,6 +1077,11 @@ impl Existing {
 
     /// The last row of E's table: `DeleteTicket{tid}`, `Abort{code}`.
     fn fail(&mut self, code: SealError) -> Vec<ExistingEffect> {
+        self.fail_code(code.code())
+    }
+
+    /// `fail` with a code that is not a `SealError` (`RegisterFailed`).
+    fn fail_code(&mut self, code: &'static str) -> Vec<ExistingEffect> {
         self.erase();
         vec![ExistingEffect::DeleteTicket { tid: self.tid }, ExistingEffect::Abort { code }]
     }

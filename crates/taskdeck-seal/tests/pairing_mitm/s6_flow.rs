@@ -137,7 +137,7 @@ fn with(p: DevicePublic, dev: Option<DevId>, sign_pk: Option<[u8; 32]>, hpke_pk:
 #[test]
 fn e_checks_slot_b_in_order() {
     let fails = |fx: &[ExistingEffect], code: SealError| {
-        assert_eq!((names_e(fx), e_abort(fx)), (vec!["DeleteTicket", "Abort"], Some(code)));
+        assert_eq!((names_e(fx), e_abort(fx)), (vec!["DeleteTicket", "Abort"], Some(code.code())));
     };
     let s = || Sim::new(620, 2);
     // Passes, and with more rules versions too.
@@ -595,8 +595,8 @@ fn a_rotation_racing_the_pairing() {
     }
     // E classified the rotation first.
     let mut r = confirmed(Sim::new(681, 2), 0);
-    let fx = r.e_on(ExistingEvent::RegisterFailed { code: SealError::PairRaced });
-    assert_eq!((names_e(&fx), e_abort(&fx)), (vec!["Abort"], Some(SealError::PairRaced)));
+    let fx = r.e_on(ExistingEvent::RegisterFailed { code: SealError::PairRaced.code() });
+    assert_eq!((names_e(&fx), e_abort(&fx)), (vec!["Abort"], Some(SealError::PairRaced.code())));
     assert!(r.e_on(ExistingEvent::UserConfirmed).is_empty());
     // A `DeviceAdded` sealed under the new epoch, all the same.
     let mut q = confirmed(Sim::new(682, 2), 0);
@@ -632,7 +632,7 @@ fn slots_replayed_or_reflected() {
         let own = if which == 0 { r.slot_a.clone() } else { r.slot_b.clone() };
         let bytes = if which == 0 { own } else { [&[B, ROLE_E][..], &own[2..]].concat() };
         let fx = r.e_on(ExistingEvent::SlotB { bytes });
-        assert_eq!(e_abort(&fx), Some(SealError::SlotMac));
+        assert_eq!(e_abort(&fx), Some(SealError::SlotMac.code()));
     }
     let mut r = Run::new(Sim::new(691, 1), 0);
     r.step_b();

@@ -849,3 +849,143 @@ fn a_genesis_snapshot() {
     assert_eq!(got.seq, 1);
     assert_ne!(got.chain, chain_zero(&x.b.board));
 }
+
+/// The genesis snapshot of `x` (one device, seq 1 only): its body with a zero
+/// chain and no history, sealed by the first device under `K_snap,1`, and the
+/// record of a Genesis whose `snapshot` and state hash name it.
+fn genesis_snapshot(x: &Hist) -> (SnapshotBody, SealedBlob, HistoryRecord) {
+    let m1 = x.b.m.to_canonical_bytes();
+    let hash = state_hash(1, &h(&[BOARD_BYTES]), &m1);
+    let body = SnapshotBody {
+        seq: 1,
+        chain: Chain([0; 32]),
+        hash_version: 1,
+        state_hash: hash,
+        board: BOARD_BYTES.to_vec(),
+        membership: m1,
+        history: Vec::new(),
+    };
+    let mut items = x.recs[0].items().unwrap();
+    let CtlItem::Genesis(g) = &mut items[0] else { panic!("not a Genesis") };
+    let sb = seal_genesis_snapshot(&body, &key(x, KeyKind::Snap), &x.b.board, &g.device.dev, &mut OsEntropy).unwrap();
+    g.state_hash = hash;
+    g.snapshot = Some(crate::GenesisSnapshot {
+        blob: sb.id,
+        sha256: sb.sha256,
+        size: sb.bytes.len() as u64,
+        parts: sb.parts,
+        inflated: encode_body(&body).unwrap().len() as u64,
+    });
+    let rec = x.signed(Who::R, 1, 1, &items);
+    (body, sb, rec)
+}
+
+/// A genesis snapshot (seal.md §20.4, §20.5, SEAL-BLOB-006, SEAL-BLOB-011):
+/// sealed with a zero chain and an empty history, opened against the record
+/// of the seq 1 that names it, and returned with `C_1` and that record in
+/// their place; `C_1` is `chain_step` of the Genesis frame.
+#[test]
+fn a_genesis_snapshot_is_filled_from_seq_1_seal_blob_011() {
+    let x = Hist::new(1);
+    let (_, sb, rec) = genesis_snapshot(&x);
+    let k = key(&x, KeyKind::Snap);
+    let got = open_genesis_snapshot(&split_parts(&sb.bytes), &rec, &k, &x.b.board).unwrap();
+    let c0 = chain_zero(&x.b.board);
+    assert_eq!(got.chain, Chain(h(&[ctx::CHAIN, &c0.0, &1u64.to_be_bytes(), &rec.frame_hash.0])));
+    assert_eq!(got.history.iter().map(HistoryRecord::to_bytes).collect::<Vec<_>>(), vec![rec.to_bytes()]);
+    assert_eq!((got.seq, got.board.as_slice()), (1, BOARD_BYTES));
+    // The chain rule is §15.1's: for the real Genesis frame and its record.
+    let f1 = &x.b.frames[0];
+    assert_eq!(crate::chain_step(&c0, 1, f1), Chain(h(&[ctx::CHAIN, &c0.0, &1u64.to_be_bytes(), &x.recs[0].frame_hash.0])));
+    // As a pairing snapshot at S = 1 the same blob is refused: its history is empty.
+    let r = BlobRef { id: sb.id, sha256: sb.sha256, size: sb.bytes.len() as u64, parts: sb.parts, inflated: got_inflated(&rec), epoch: 1 };
+    let hash = got.state_hash;
+    fails(open_snapshot(&split_parts(&sb.bytes), &r, 1, &hash, 1, &rec_writer(&rec), &k, &x.b.board), SealError::BlobOpen);
+}
+
+fn got_inflated(rec: &HistoryRecord) -> u64 {
+    match &rec.items().unwrap()[0] {
+        CtlItem::Genesis(g) => g.snapshot.as_ref().unwrap().inflated,
+        _ => unreachable!(),
+    }
+}
+
+fn rec_writer(rec: &HistoryRecord) -> DevId {
+    match &rec.items().unwrap()[0] {
+        CtlItem::Genesis(g) => g.device.dev,
+        _ => unreachable!(),
+    }
+}
+
+/// What the genesis snapshot's writer and reader refuse (seal.md §20.4,
+/// §20.5, SEAL-BLOB-011): a body that is not the genesis form, a record that
+/// is not a verified seq 1 naming a snapshot, a body of the pairing form.
+#[test]
+fn genesis_snapshot_refusals_seal_blob_011() {
+    let x = Hist::new(1);
+    let (body, sb, rec) = genesis_snapshot(&x);
+    let k = key(&x, KeyKind::Snap);
+    let w = rec_writer(&rec);
+    let seal_g = |b: &SnapshotBody| seal_genesis_snapshot(b, &k, &x.b.board, &w, &mut OsEntropy).map(|_| ());
+    let mut b = copy_body_g(&body);
+    b.chain = chain_zero(&x.b.board);
+    fails(seal_g(&b), SealError::BlobOpen);
+    let mut b = copy_body_g(&body);
+    b.history = x.recs();
+    fails(seal_g(&b), SealError::BlobOpen);
+    let mut b = copy_body_g(&body);
+    b.seq = 2;
+    fails(seal_g(&b), SealError::BlobOpen);
+    let two = Hist::new(2);
+    let mut b = copy_body_g(&body);
+    b.membership = two.b.m.to_canonical_bytes();
+    fails(seal_g(&b), SealError::BlobOpen);
+    let mut b = copy_body_g(&body);
+    b.membership.push(0);
+    fails(seal_g(&b), SealError::MembershipFormat);
+
+    let parts = split_parts(&sb.bytes);
+    // The real seq 1, whose Genesis names no snapshot.
+    fails(open_genesis_snapshot(&parts, &x.recs[0], &k, &x.b.board), SealError::BlobOpen);
+    // A record at another seq, and one whose signature fails.
+    let mut r2 = dup(&rec);
+    r2.seq = 2;
+    fails(open_genesis_snapshot(&parts, &r2, &k, &x.b.board), SealError::BlobOpen);
+    let mut r3 = dup(&rec);
+    r3.sig[0] ^= 1;
+    fails(open_genesis_snapshot(&parts, &r3, &k, &x.b.board), SealError::BlobOpen);
+    // Another board's reader.
+    fails(open_genesis_snapshot(&parts, &rec, &k, &two.b.board), SealError::BlobOpen);
+    // A byte of the blob changed: step 2.
+    let mut f = sb.bytes.clone();
+    f[80] ^= 1;
+    fails(open_genesis_snapshot(&split_parts(&f), &rec, &k, &x.b.board), SealError::BlobHash);
+    // A body of the pairing form (chain C_1, history [seq 1]) named by a Genesis.
+    let mut items = rec.items().unwrap();
+    let CtlItem::Genesis(g) = &mut items[0] else { panic!("not a Genesis") };
+    let mut pb = copy_body_g(&body);
+    pb.chain = crate::chain_step(&chain_zero(&x.b.board), 1, &x.b.frames[0]);
+    pb.history = x.recs();
+    let psb = seal_snapshot(&pb, &k, &x.b.board, 1, &w, &mut OsEntropy).unwrap();
+    g.snapshot = Some(crate::GenesisSnapshot {
+        blob: psb.id,
+        sha256: psb.sha256,
+        size: psb.bytes.len() as u64,
+        parts: psb.parts,
+        inflated: encode_body(&pb).unwrap().len() as u64,
+    });
+    let prec = x.signed(Who::R, 1, 1, &items);
+    fails(open_genesis_snapshot(&split_parts(&psb.bytes), &prec, &k, &x.b.board), SealError::BlobOpen);
+}
+
+fn copy_body_g(b: &SnapshotBody) -> SnapshotBody {
+    SnapshotBody {
+        seq: b.seq,
+        chain: b.chain,
+        hash_version: b.hash_version,
+        state_hash: b.state_hash,
+        board: b.board.clone(),
+        membership: b.membership.clone(),
+        history: b.history.iter().map(dup).collect(),
+    }
+}

@@ -551,7 +551,7 @@ Hex fields below are lowercase hexadecimal of the stated byte width (§5.3). Int
 | `rules` | integer | required | 1 | the first rules version |
 | `hash_version` | integer | required | 1 | the state-hash version of `state_hash` |
 | `state_hash` | hex, 32 | required | | the state hash after seq 1 (ruling S7): the genesis `BoardData` and `M_1` |
-| `snapshot` | object | optional | `{"blob": hex16, "sha256": hex32, "size": integer, "parts": integer, "inflated": integer}` with the constraints of §11.5 | for an imported board, the genesis snapshot blob (§20, blob kind 1, `S = 1`); absent for an empty board |
+| `snapshot` | object | optional | `{"blob": hex16, "sha256": hex32, "size": integer, "parts": integer, "inflated": integer}` with the constraints of §11.5 | for an imported board, the genesis snapshot blob (§20, blob kind 1, `S = 1`, in the genesis form of §20.4: a zero `chain` and an empty `history`, which the reader fills from this entry, §20.5); absent for an empty board |
 
 The Genesis frame is authored by the recovery identity: `dev = dev_R`, `ctr = 1`, `epoch = 1`, `based_on_seq = 0`, `based_on_chain = C_0`, and it is signed with the recovery signing key (ruling S2).
 
@@ -1262,7 +1262,7 @@ draws nothing until `Slot{A}`. §26 gives the events and effects with their fiel
 | `Posted` | `SlotB{bytes}` | §17.6 passes | `PostSlot{slot C}`; compute `T`, SAS; `ShowSas{digits}` | `Showing` |
 | `Showing` | `UserConfirmed` | | `NeedSnapshotAndRegister{device item}` (the engine takes the snapshot at `h`, seals `DeviceAdded`, appends with `register`); the item's `bootstrap_seq` is the head seq of `Start`, a placeholder that the engine replaces with the snapshot's seq (`engine.md` ENG-OPS-001) | `Registering` |
 | `Registering` | `Registered{h, chain, snapshot ref, added_seq, token, roots, host, door}` | the values are ones the bundle's table allows (§17.8); otherwise the last row, with `seal/bundle_invalid` | `PostSlot{slot D}`; `Done{dev_N}` | `Done` |
-| `Registering` | `RegisterFailed{code}` | | `Abort{code}` | `Aborted` |
+| `Registering` | `RegisterFailed{code}` (the engine's code of a failed `register`, `engine.md` §30.3 `PairFailed`: an `engine/…`, `relay/…` or `seal/…` code) | | `Abort{code}`, the code unchanged | `Aborted` |
 | any but `Done`, `Aborted` | `SlotB` failing §17.6, `Cancel`, or `Tick{now}` with `now − start ≥ 600,000` | | `DeleteTicket{tid}`; `Abort{code}` | `Aborted` |
 
 **N (new device):**
@@ -1471,9 +1471,11 @@ Before compression:
 | `membership` | 4 + n | vb32 | the canonical membership bytes `M_S` (§13.2) |
 | `history` | 4 + Σ | u32 count, then records | `n_hist`, then `n_hist` history records (§21.5), one for each seq in `M_S.ctl_seqs`, ascending, the first at seq 1 (ruling S27) |
 
+**The genesis snapshot.** The snapshot that a `Genesis` item names (§12.2, purpose 3 of `relay.md`, `S = 1`) is sealed before seq 1 exists, and seq 1 names its SHA-256: so `C_1` and the history record of seq 1, which both contain `H(frame_1)`, cannot be in it. Its body therefore has the **genesis form**: `S = 1`, `chain` 32 zero bytes, `n_hist = 0`; `hash_version`, `state_hash`, `board` and `membership` (`M_1`, §13.3) are as the table states, and `state_hash` equals the Genesis item's. It is sealed under `K_snap,1` at epoch 1 by the Genesis item's `device.dev` (§20.2) with `seal_genesis_snapshot` (§26), and opened only as §20.5 "Opening the genesis snapshot" states, where the reader puts `C_1` and the record of the seq 1 it accepted in place of the two empty fields. This is sound because nothing the two fields would carry is new to that reader: the signed Genesis item fixes the blob's SHA-256 (hence every sealed byte) and its state hash fixes the board and `M_1`, and the reader has accepted that very frame before it opens the blob. Any other snapshot, a pairing snapshot at `S = 1` among them, has the form of the table (SEAL-BLOB-006); each opener refuses the other form.
+
 The history lets a device that bootstraps from this snapshot (a pairing's, or a periodic one after compaction or purge) write backups whose history starts at seq 1 (SEAL-BKP-002), although it never received the control entries below `S`. It counts toward the inflated limit of 67,108,864 bytes.
 
-The body is compressed with raw DEFLATE (RFC 1951, `flate2`), and the result is `body` in §20.3. Its uncompressed length is at most 67,108,864 bytes: `seal_snapshot` refuses a longer body, or one whose sealed bytes would exceed the sealed-blob maximum of 67,108,864 bytes (§23), with `seal/snapshot_large`, and produces no sealed bytes (SEAL-BLOB-009). Near that maximum `P` rounds up to a multiple of 1,048,576, so the largest compressed body (and the largest body of a kind-2 blob) that fits is 66,060,284 bytes; its sealed blob is 66,060,355 bytes. `seal_snapshot` also refuses, before it draws, membership bytes that do not parse (`seal/membership_format`) and, with `seal/blob_open`, a membership of another board, a history whose seqs are not exactly the membership's `ctl_seqs` (SEAL-BLOB-006), and a history record with a seq above `S`. It does not run the projection and does not judge `hash_version` or `state_hash`: a body with such a fault is sealed; its reader refuses a `state_hash` or `hash_version` that differs from the signed one or that the body's board and membership do not give (§20.5 step 7), and whether the rules allow a version is judged by §17.9 step 5 and by the engine.
+The body is compressed with raw DEFLATE (RFC 1951, `flate2`), and the result is `body` in §20.3. Its uncompressed length is at most 67,108,864 bytes: `seal_snapshot` refuses a longer body, or one whose sealed bytes would exceed the sealed-blob maximum of 67,108,864 bytes (§23), with `seal/snapshot_large`, and produces no sealed bytes (SEAL-BLOB-009); `seal_genesis_snapshot` does the same. Near that maximum `P` rounds up to a multiple of 1,048,576, so the largest compressed body (and the largest body of a kind-2 blob) that fits is 66,060,284 bytes; its sealed blob is 66,060,355 bytes. `seal_snapshot` also refuses, before it draws, membership bytes that do not parse (`seal/membership_format`) and, with `seal/blob_open`, a membership of another board, a history whose seqs are not exactly the membership's `ctl_seqs` (SEAL-BLOB-006), and a history record with a seq above `S`. `seal_genesis_snapshot` refuses, before it draws, membership bytes that do not parse (`seal/membership_format`) and, with `seal/blob_open`, a membership of another board or whose `ctl_seqs` are not `[1]`, an `S` other than 1, a `chain` other than 32 zero bytes, and a non-empty history. Neither runs the projection and does not judge `hash_version` or `state_hash`: a body with such a fault is sealed; its reader refuses a `state_hash` or `hash_version` that differs from the signed one or that the body's board and membership do not give (§20.5 step 7), and whether the rules allow a version is judged by §17.9 step 5 and by the engine.
 
 ### 20.5 Opening, in order
 
@@ -1491,6 +1493,8 @@ For a blob of kind 2, steps 6 and 7 do not apply and `expected.inflated` is not 
 
 Splitting: part `i` (0-based) is bytes `i × 1,048,576` to `min((i + 1) × 1,048,576, size)` of the sealed bytes; `parts = ceil(size / 1,048,576)`. The relay stores parts by `(blob_id, i)` (`relay.md`).
 
+**Opening the genesis snapshot** (a reader that has accepted seq 1, and holds `R_1`, with a `Genesis` item that names a `snapshot`). `open_genesis_snapshot` (§26) is given the parts and `record_1`, the history record of that accepted seq 1 (`HistoryRecord::from_accepted`, §21.5). Before step 1, `record_1` verifies as the first record of a history by the projection steps of §21.6 (seq 1, `ctr` 1, its author `dev_R` of its Genesis item's recovery key, its signature, its items and the receiver's own `board_id`), and its only item is a `Genesis` with a `snapshot` (`seal/blob_open`). That item gives every expected value: `sha256`, `size`, `parts` and `inflated` from `snapshot`, epoch 1, `S = 1`, the writer `device.dev`, and `hash_version` and `state_hash`. Steps 1 to 6 are as above. Step 7 is as above with one difference: the body must have the genesis form of §20.4 (`chain` 32 zero bytes and no history record, else `seal/blob_open`); after the hash comparisons and the membership's parse, the reader sets `chain = C_1 = H(ctx("chain") ‖ C_0 ‖ u64 1 ‖ record_1.frame_hash)` (§15.1) and `history = [record_1]`, and the membership must agree with the projection of that history as step 7 states. The body returned is the one a snapshot at `S = 1` of the table would carry.
+
 **Opening a declared snapshot** (a rejoin, `engine.md` §19.7). A device that has not yet classified the announcing `snap` entry opens a snapshot from what the relay declares about the blob (`relay.md` §10.7): its `sha256`, its `size`, the seq `S`, and its `author`, used as `writer_dev`. The steps are those above, with these differences: step 1 uses the declared `size` and `parts = ceil(size / 1,048,576)`; step 2 the declared `sha256`; step 3 checks `magic`, `ver`, `suite` and `blob_kind = 1`, and reads `epoch` from bytes 7 to 11; step 4 takes the root of that epoch from the caller's roots (none: `seal/missing_root`) and derives `K_snap` from it; step 6 inflates under a cap of 67,108,864 bytes, with no expected length; step 7 checks `S` against the declared seq and compares neither `hash_version` nor `state_hash`. The reader returns the body together with the header's epoch and the inflated length. No declared value is trusted: the caller checks the seq, the state hash and its `hash_version`, `sha256`, `size`, `parts`, `inflated`, `epoch` and the writer against the signed `snap` entry once it has classified it (`engine.md` §19.7 step 5).
 
 - **SEAL-BLOB-001** (seal) A blob MUST be sealed as one AEAD message laid out as §20.2, with the AD of §20.2, before it is split into parts of at most 1,048,576 bytes as §20.5 states.
@@ -1499,9 +1503,10 @@ Splitting: part `i` (0-based) is bytes `i × 1,048,576` to `min((i + 1) × 1,048
 - **SEAL-BLOB-004** (seal) A snapshot body MUST be laid out as §20.4 and compressed with raw DEFLATE before padding and sealing.
 - **SEAL-BLOB-005** (seal) A writer MUST draw a fresh `blob_id` from `Entropy` for every blob it seals.
 - **SEAL-BLOB-010** (seal) A function that seals a blob MUST draw the `blob_id` (16 bytes) and then the nonce (24 bytes) from its `Entropy` argument, in that order, and MUST draw nothing else between or before them.
-- **SEAL-BLOB-006** (seal) A writer MUST put in a snapshot body's `history` exactly one history record (§21.5) for each seq in its membership's `ctl_seqs`, in seq order, starting at seq 1.
+- **SEAL-BLOB-006** (seal) A writer MUST put in a snapshot body's `history` exactly one history record (§21.5) for each seq in its membership's `ctl_seqs`, in seq order, starting at seq 1, except in the genesis snapshot that a `Genesis` item names (§20.4), whose body MUST have `S = 1`, a `chain` of 32 zero bytes and no history record.
 - **SEAL-BLOB-007** (seal) A reader MUST reject with `seal/blob_open` a snapshot whose history fails a projection step of §21.6 or disagrees with the snapshot's membership as §20.5 step 7 states.
 - **SEAL-BLOB-008** (seal) A reader opening a declared snapshot MUST check the parts against the declared `size` and SHA-256 before any decryption, MUST derive the key only from a root it already holds for the epoch in the sealed header, MUST open the AEAD before it parses any field of the body, and MUST inflate under a cap of 67,108,864 bytes.
+- **SEAL-BLOB-011** (seal) A reader MUST open the genesis snapshot only against the history record of the seq 1 it accepted, after that record verified by the projection of §21.6 and with every expected value taken from its `Genesis` item, MUST reject with `seal/blob_open` a body that is not in the genesis form of §20.4, and MUST put `C_1` and that record in place of its `chain` and `history` before it checks the history against the membership.
 - **SEAL-BLOB-009** (seal) A writer MUST refuse with `seal/snapshot_large`, and MUST produce no sealed bytes, when a snapshot body laid out as §20.4 exceeds 67,108,864 bytes before compression or its sealed blob would exceed 67,108,864 bytes.
 
 ## 21. Backups and segments
@@ -1793,7 +1798,7 @@ Stage `seal` publishes these families under `docs/sync/vectors/`, one JSON file 
 | `seal-code.json` | §17.2, §5.2 | secrets and typed strings with errors, case and look-alikes | code text, or the error |
 | `seal-sheet.json` | §18 | seeds and typed sheets | sheet text, or the error |
 | `seal-file.json` | §19 | `L_d`, kind, board, dev, `file_id`, record plaintexts, entropy | file bytes; reads with torn, bad and corrupt tails |
-| `seal-blob.json` | §20 | blob kind, epoch root, `S`, writer, body (a snapshot body with its history), entropy | sealed bytes, `sha256`, parts; opening failures in the order of §20.5, including a history that fails the projection or disagrees with the membership; declared-mode openings (§20.5) with the returned epoch and inflated length, and their failures |
+| `seal-blob.json` | §20 | blob kind, epoch root, `S`, writer, body (a snapshot body with its history), entropy | sealed bytes, `sha256`, parts; opening failures in the order of §20.5, including a history that fails the projection or disagrees with the membership; declared-mode openings (§20.5) with the returned epoch and inflated length, and their failures; the genesis snapshot sealed and opened against the record of seq 1 (with `frame_1`), and its refusals |
 | `seal-backup.json` | §21 | seed, writer keys, a small history, payload fields, entropy | file bytes; reader results for each step of §21.6, including forged, truncated and re-signed files; `verify_backup_file` results for a good file, a re-signed file, a file whose header names another `writer_sign_pk`, and a truncated one; history records built by `from_accepted` from accepted `ctl` entries, their bytes, and `from_bytes` failures |
 
 **Known-answer suites** (SYNC_PLAN.md §6.3), kept under `crates/taskdeck-seal/tests/kat/` with their source and licence noted: RFC 8032 §7.1 (Ed25519); RFC 9180 Appendix A for the suite DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 in base mode; RFC 5869 Appendix A test cases 1 to 3 (HKDF-SHA256); draft-irtf-cfrg-xchacha-03 Appendix A (XChaCha20-Poly1305); Wycheproof `ed25519_test.json` and `xchacha20_poly1305_test.json`. The `relay` stage runs the Wycheproof Ed25519 vectors and `seal-frame.json`, `seal-signatures.json` and `seal-chain.json` in its conformance suite (V1-16).
@@ -2028,11 +2033,11 @@ pub mod pair {
         SlotB { bytes: Vec<u8> }, UserConfirmed,
         Registered { h: u64, chain: super::Chain, snapshot: super::SnapAnnounce, added_seq: u64, token: String,
                      roots: Vec<(u32, super::EpochRoot)>, host: String, door: [u8; 5] },
-        RegisterFailed { code: super::SealError }, Cancel, Tick { now: u64 } }
+        RegisterFailed { code: &'static str }, Cancel, Tick { now: u64 } }  // the engine's code, passed to Abort unchanged
     pub enum ExistingEffect {
         RegisterTicket { tid: [u8; 16], slot_a: Vec<u8> }, ShowCode { code: String }, PostSlot { slot: Vec<u8> },
         ShowSas { digits: String }, NeedSnapshotAndRegister { device: super::DeviceAdded }, Done { dev: super::DevId },
-        DeleteTicket { tid: [u8; 16] }, Abort { code: super::SealError } }
+        DeleteTicket { tid: [u8; 16] }, Abort { code: &'static str } }      // a SealError's code(), or RegisterFailed's code
     pub enum NewEvent {
         CodeEntered { code: String, host: String, board_id: super::BoardId, door: [u8; 5], name: String, now: u64 },
         Slot { bytes: Vec<u8> }, SasEntered { digits: String }, Snapshot { parts: Vec<Vec<u8>> },
@@ -2079,6 +2084,10 @@ pub struct SnapshotBody { pub seq: u64, pub chain: Chain, pub hash_version: u32,
                           pub board: Vec<u8>, pub membership: Vec<u8>, pub history: Vec<HistoryRecord> }
 pub fn seal_snapshot(body: &SnapshotBody, key: &SymKey, board: &BoardId, epoch: u32, writer: &DevId,
                      rng: &mut dyn Entropy) -> Result<SealedBlob, SealError>;
+pub fn seal_genesis_snapshot(body: &SnapshotBody, key: &SymKey, board: &BoardId, writer: &DevId,
+                             rng: &mut dyn Entropy) -> Result<SealedBlob, SealError>;  // §20.4 genesis form; epoch 1, S = 1
+pub fn open_genesis_snapshot(parts: &[&[u8]], record_1: &HistoryRecord, key: &SymKey, board: &BoardId)
+                             -> Result<SnapshotBody, SealError>;  // §20.5 "Opening the genesis snapshot": chain C_1, history [record_1]
 pub fn open_snapshot(parts: &[&[u8]], expected: &BlobRef, s: u64, state_hash: &[u8; 32], hash_version: u32, writer: &DevId, key: &SymKey,
                      board: &BoardId) -> Result<SnapshotBody, SealError>;  // state_hash, hash_version: the signed entry's or the bundle's (§20.5 step 7)
 pub fn open_snapshot_declared<'a>(parts: &[&[u8]], sha256: &[u8; 32], size: u64, s: u64, writer: &DevId,

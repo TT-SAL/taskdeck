@@ -135,6 +135,13 @@ pub struct Sim {
 impl Sim {
     /// A board with `n` current devices.
     pub fn new(seed: u64, n: usize) -> Sim {
+        Sim::new_with(seed, n, |_| {})
+    }
+
+    /// `new`, with the Genesis item changed by `patch` before it is sealed;
+    /// `patch` draws nothing from the board's source, so the draws are
+    /// `new`'s (task f6: a Genesis that names a genesis snapshot).
+    pub fn new_with(seed: u64, n: usize, patch: impl FnOnce(&mut Genesis)) -> Sim {
         let mut rng = Rng::new(seed);
         let seed0 = rng.arr::<32>();
         let rk = recovery_from_seed(&seed0);
@@ -159,7 +166,8 @@ impl Sim {
             genesis_case: None,
             history: Vec::new(),
         };
-        let g = s.genesis_item();
+        let mut g = s.genesis_item();
+        patch(&mut g);
         let f = s.ctl(Who::R, vec![CtlItem::Genesis(g)], &Spec::default());
         let o = Opts { genesis: Some(s.anchor_parts()), ..Opts::default() };
         let inputs = s.inputs("genesis", &f, &o);
