@@ -49,7 +49,8 @@ time (plan §6.9: the stage is serial).
 |---|---|---|---|---|
 | M1 | task 1 | B1 (`opus`, `high`; B1b only if B1 stops) | `TaskApp` on the facade in local-only mode; the windowless glue the screens call; the headless `edit` flow; CI and manifest changes it needs | "desktop: the app on the facade" |
 | M2 | task 2 | B2 | Settings → SYNC, part one; `device`'s small additions (revoke, the acknowledgements) first, as a pull request of their own; the headless `create`, `pair`, `edit`, `revoke` flows against the standby | "desktop: SYNC settings, part one" |
-| M3 | task 3 (and 4) | B3 | what the facade offers of part two by then; task 4 once "Create board from this folder" works | one per milestone |
+| M3 | task 3 | B3 | the platform key stores in `deck.rs` first; then alarm evidence and adopt, the halted view and Skip, restore, purge with the retention wording, move, reset trust, the printed sheet (what the facade offers); the headless restore flow | "desktop: SYNC settings, part two" |
+| M4 | task 4 | B4 | `--import-check` and its test over every legacy fixture, "Create board from this folder" (built by `device`, #53), "Export legacy" (`export_legacy` in `device`'s paths, a pull request of its own, after `device`'s W5 merges) | "desktop: the import" |
 | M5 | task 5 | B5 (`sonnet`, `high`) | removing the replaced code, as far as its replacement exists | "desktop: the old code removed" |
 
 ## Decisions (with reasons)
@@ -125,6 +126,7 @@ time (plan §6.9: the stage is serial).
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#54 | M2: Settings → SYNC, part one (task 2), with `day-planner` (#53) merged in; CI green on all 29 jobs (the synced flows on Linux, the local-only flow on Windows and macOS; `src/platform_auth.rs` compiled on both) | ab1f373 |
 | TT-SAL/taskdeck#50 | M1: the app on the facade (task 1), with its CI rules (`device` marks `root`, `tests/desktop/**` marks `root`, the desktop job runs the headless flows); CI green on all 29 jobs, the headless flow on the three systems | 2ae6f22 |
 
 ## Gate

@@ -538,3 +538,66 @@ fn revoke_the_second_desktop() {
     a.deck.shutdown().expect("A shuts down");
     b.deck.shutdown().expect("B shuts down");
 }
+
+/* ─────────────────────── the synced flows of part two (task 3) ─────────────────────── */
+
+/// restore: A restores the board through the screen's path (the list of
+/// `restore_targets()`, device authentication by the approving verifier,
+/// `restore_to`, `wait_op` off the UI thread) to the point between A's edit
+/// and B's; both devices converge on it (`device.md` §17.8, `engine.md`
+/// §28.1, ENG-RESET-001).
+#[test]
+fn restore_to_a_point_on_two_desktops() {
+    use deck_sync::SyncOp;
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = create(root.path(), &standby);
+    let mut b = Node::open(root.path(), "laptop", real_now_ms());
+    pair(&mut a, &mut b, "laptop");
+
+    a.add("Kept");
+    settle(&mut [&mut a, &mut b], 30_000, "the first edit", |n| {
+        converged(&n[0].status(), &n[1].status()) && n[1].has_item("Kept")
+    });
+    let kept_at = head(&a.status());
+    b.add("Undone");
+    settle(&mut [&mut a, &mut b], 30_000, "the second edit", |n| {
+        converged(&n[0].status(), &n[1].status()) && n[0].has_item("Undone")
+    });
+
+    // The list the screen shows: dates in local time, newest first.
+    let list = deck_sync::restore_list(&a.device().restore_targets());
+    assert!(!list.is_empty(), "restore targets are offered");
+    let (target, line) = list.iter().filter(|(seq, _)| *seq >= kept_at).min_by_key(|(seq, _)| *seq).cloned().unwrap_or_else(|| {
+        panic!("a restore target at or after seq {kept_at}: {list:?}")
+    });
+    assert!(line.contains(&format!("entry {target}")), "{line}");
+
+    a.flows.restore_to(a.device(), target);
+    let mut result = None;
+    settle(&mut [&mut a, &mut b], 30_000, "the restore", |n| {
+        for done in n[0].flows.take() {
+            match done {
+                Done::OpEnded { op: SyncOp::Restore { seq }, result: r } if seq == target => result = Some(r),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        result.is_some()
+    });
+    assert_eq!(result.expect("wait_op answered").map_err(|e| e.code), Ok(()));
+    settle(&mut [&mut a, &mut b], 30_000, "the restored state on both", |n| {
+        let both = converged(&n[0].status(), &n[1].status());
+        both && n[0].has_item("Kept") && !n[0].has_item("Undone") && n[1].has_item("Kept") && !n[1].has_item("Undone")
+    });
+    // A restored-copy warning, where the status asks, is acknowledged.
+    for n in [&a, &b] {
+        let asks = n.status().engine.is_some_and(|e| e.warnings.iter().any(|w| matches!(w, taskdeck_sync::StatusWarning::RestoredCopy { .. })));
+        if asks {
+            deck_sync::ack_restored_copy(n.device()).expect("ack_restored_copy");
+        }
+    }
+    let (sa, sb) = (a.status().engine.expect("A's status"), b.status().engine.expect("B's status"));
+    assert_eq!(sa.fingerprint, sb.fingerprint, "both hold the same state");
+    a.deck.shutdown().expect("A shuts down");
+    b.deck.shutdown().expect("B shuts down");
+}

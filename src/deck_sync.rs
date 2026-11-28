@@ -112,6 +112,78 @@ pub enum Done {
     Revoked { dev: [u8; 16], replace: bool, result: Result<(), DeviceError> },
     /// `forget_identity` answered.
     Forgotten(Result<(), DeviceError>),
+    /// `reset_trust` answered: the flow holds the new board's recovery sheet
+    /// (§18.6); it ends with [`SyncFlows::finish_create`] like a create.
+    ResetBegun(Result<CreateFlow, DeviceError>),
+    /// An operation of part two ended (`wait_op`'s result), or why it did
+    /// not start; `UseThisCopy` is the short call after authentication.
+    OpEnded { op: SyncOp, result: Result<(), DeviceError> },
+}
+
+/// The operations of Settings → SYNC, part two (`device.md` §17.7, §17.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncOp {
+    Adopt,
+    Skip,
+    UseThisCopy,
+    Restore { seq: u64 },
+    Purge,
+    Move,
+    Follow,
+}
+
+impl SyncOp {
+    /// What the SYNC section says while it runs, and the reason the system's
+    /// authentication prompt gives.
+    pub fn doing(self) -> &'static str {
+        match self {
+            SyncOp::Adopt => "Adopting the other device's state…",
+            SyncOp::Skip => "Skipping the entry…",
+            SyncOp::UseThisCopy => "Keeping this copy…",
+            SyncOp::Restore { .. } => "Restoring the board…",
+            SyncOp::Purge => "Purging old history…",
+            SyncOp::Move => "Moving the board…",
+            SyncOp::Follow => "Following the moved board…",
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            SyncOp::Adopt => "adopt another device's state",
+            SyncOp::Skip => "skip an entry of the board",
+            SyncOp::UseThisCopy => "keep this device's copy of the board",
+            SyncOp::Restore { .. } => "restore the board to an earlier point",
+            SyncOp::Purge => "purge the board's old history",
+            SyncOp::Move => "move the board to another relay",
+            SyncOp::Follow => "follow the board to its new relay",
+        }
+    }
+
+    /// The line when it ended well.
+    pub fn done_line(self) -> &'static str {
+        match self {
+            SyncOp::Adopt => "The other device's state was adopted.",
+            SyncOp::Skip => "The entry was skipped.",
+            SyncOp::UseThisCopy => "This copy is kept.",
+            SyncOp::Restore { .. } => "The board was restored to the point chosen.",
+            SyncOp::Purge => "Old history was purged.",
+            SyncOp::Move => "The board was moved.",
+            SyncOp::Follow => "This device follows the board on its new relay.",
+        }
+    }
+
+    /// The start of the line when it failed.
+    pub fn failed_line(self) -> &'static str {
+        match self {
+            SyncOp::Adopt => "The state was not adopted",
+            SyncOp::Skip => "The entry was not skipped",
+            SyncOp::UseThisCopy => "This copy was not kept",
+            SyncOp::Restore { .. } => "The board was not restored",
+            SyncOp::Purge => "History was not purged",
+            SyncOp::Move => "The board was not moved",
+            SyncOp::Follow => "The moved board was not followed",
+        }
+    }
 }
 
 impl std::fmt::Debug for Done {
@@ -124,6 +196,8 @@ impl std::fmt::Debug for Done {
             Done::PairShown(r) => write!(f, "PairShown({:?})", code(r.as_ref().map(|_| ()))),
             Done::Revoked { replace, result, .. } => write!(f, "Revoked(replace {replace}, {:?})", code(result.as_ref().copied())),
             Done::Forgotten(r) => write!(f, "Forgotten({:?})", code(r.as_ref().copied())),
+            Done::ResetBegun(r) => write!(f, "ResetBegun({:?})", code(r.as_ref().map(|_| ()))),
+            Done::OpEnded { op, result } => write!(f, "OpEnded({op:?}, {:?})", code(result.as_ref().copied())),
         }
     }
 }
@@ -219,6 +293,84 @@ impl SyncFlows {
     }
 }
 
+impl SyncFlows {
+    /// Runs `start` after device authentication when `auth`, then `wait_op`
+    /// on its ticket; [`Done::OpEnded`] carries the result.
+    fn op(&self, device: &Device, op: SyncOp, auth: bool, start: impl FnOnce(&Device) -> Result<u64, DeviceError> + Send + 'static) {
+        let (device, verifier) = (device.clone(), self.verifier.clone());
+        self.spawn(move || {
+            let checked = if auth { verifier.verify(op.reason()) } else { Ok(()) };
+            let result = checked.and_then(|()| start(&device)).and_then(|ticket| wait_for_op(&device, ticket));
+            Done::OpEnded { op, result }
+        });
+    }
+
+    /// "Adopt this state" (§17.7, `engine.md` §22.3): the device chosen by the
+    /// key fingerprint the user read on its own screen and typed here.
+    pub fn adopt(&self, device: &Device, dev: [u8; 16], typed_fp: &str) {
+        let typed = typed_fp.trim().to_string();
+        self.op(device, SyncOp::Adopt, true, move |d| d.adopt(dev, &typed));
+    }
+
+    /// "Skip this entry" in the halted view (§17.7).
+    pub fn skip(&self, device: &Device, seq: u64) {
+        self.op(device, SyncOp::Skip, true, move |d| d.skip(seq));
+    }
+
+    /// "Use this copy" in the halted view (§17.7): auth, then the short call.
+    pub fn use_this_copy(&self, device: &Device) {
+        let (device, verifier) = (device.clone(), self.verifier.clone());
+        self.spawn(move || {
+            let result = verifier.verify(SyncOp::UseThisCopy.reason()).and_then(|()| device.use_this_copy());
+            Done::OpEnded { op: SyncOp::UseThisCopy, result }
+        });
+    }
+
+    /// "Restore to this point" (§17.8, `engine.md` §28.1): one of
+    /// `restore_targets()`.
+    pub fn restore_to(&self, device: &Device, seq: u64) {
+        self.op(device, SyncOp::Restore { seq }, true, move |d| d.restore_to(seq));
+    }
+
+    /// "Purge history" (§17.8, `engine.md` §28.2), after the dialog with
+    /// [`RETENTION_LINE`] and [`purge_line`].
+    pub fn purge(&self, device: &Device) {
+        self.op(device, SyncOp::Purge, true, |d| d.purge());
+    }
+
+    /// "Move board" (§17.8, `engine.md` §28.3): the new relay's host and its
+    /// create secret; the facade holds the secret for the operation and wipes
+    /// it at the end, the text field's copy is dropped here.
+    pub fn move_board(&self, device: &Device, host: &str, create_secret: Zeroizing<String>) {
+        let host = host.trim().to_string();
+        let secret = Zeroizing::new(create_secret.trim().to_string());
+        drop(create_secret);
+        self.op(device, SyncOp::Move, true, move |d| d.move_board(&host, secret));
+    }
+
+    /// "Follow the board" for a device that was away when it moved
+    /// (§17.8): the new address and the move code typed.
+    pub fn follow_address(&self, device: &Device, address: &str, code: Zeroizing<String>) {
+        let address = address.trim().to_string();
+        let code = Zeroizing::new(code.trim().to_string());
+        self.op(device, SyncOp::Follow, false, move |d| d.follow_address(&address, &code));
+    }
+
+    /// "Reset trust" (§18.6): authentication, then `reset_trust` with the
+    /// current board; [`Done::ResetBegun`] carries the flow and its sheet.
+    pub fn reset_trust(&self, device: &Device, relay_host: &str, create_secret: Zeroizing<String>, device_name: &str) {
+        let (device, verifier) = (device.clone(), self.verifier.clone());
+        let request = CreateRequest {
+            relay_host: relay_host.trim().to_string(),
+            create_secret: Zeroizing::new(create_secret.trim().to_string()),
+            source: CreateSource::CurrentBoard,
+            device_name: crate::deck::device_name_from(device_name),
+        };
+        drop(create_secret);
+        self.spawn(move || Done::ResetBegun(verifier.verify("reset the board's trust").and_then(|()| device.reset_trust(request))));
+    }
+}
+
 /// `wait_op` until the operation ends, or [`OP_TIMEOUT`].
 fn wait_for_op(device: &Device, ticket: u64) -> Result<(), DeviceError> {
     let end = Instant::now() + OP_WAIT;
@@ -287,6 +439,31 @@ pub fn confirm_clock(device: &Device) -> Result<(), DeviceError> {
 /// "Rebuild" (DEV-FACADE-011).
 pub fn confirm_rejoin(device: &Device) -> Result<(), DeviceError> {
     device.confirm_rejoin()
+}
+
+/// "Dismiss" on an alarm (ignored by the engine for a stopping alarm).
+pub fn dismiss_alarm(device: &Device, id: u64) -> Result<(), DeviceError> {
+    device.dismiss_alarm(id)
+}
+
+/// "OK" on the restored-copy warning (`engine.md` §11.3 step 3).
+pub fn ack_restored_copy(device: &Device) -> Result<(), DeviceError> {
+    device.ack_restored_copy()
+}
+
+/// "OK" on the continuity warning (`engine.md` §19.7 step 7).
+pub fn ack_continuity(device: &Device) -> Result<(), DeviceError> {
+    device.ack_continuity()
+}
+
+/// "OK" on the based-on-unchecked warning (`engine.md` §13.1).
+pub fn ack_based_on_unchecked(device: &Device) -> Result<(), DeviceError> {
+    device.ack_based_on_unchecked()
+}
+
+/// The move code typed on a device that saw the board's `Fence`.
+pub fn enter_move_code(device: &Device, code: Zeroizing<String>) -> Result<(), DeviceError> {
+    device.enter_move_code(code.trim())
 }
 
 /// The folder a join set the plain files aside in (`local-<stamp>`,
@@ -533,6 +710,213 @@ pub fn clock_line(status: &taskdeck_sync::Status) -> Option<String> {
         format!("This computer's clock looks wrong{skew}.")
     })
 }
+
+/* ─────────────────────────────── part two ─────────────────────────────── */
+
+/// SYNC.md §4.7 (V2-13, V3-7): where deleted text lingers, for the purge
+/// dialog and the archive's Forget dialog.
+pub const RETENTION_LINE: &str = "Deleted text lingers in the relay log (365 days, plus 30 days of point-in-time recovery), snapshots, device logs and bases (400 days) and backups. Purge history removes it from all of them.";
+
+/// A time of the log as local time, at the edge (`device.md` §9.3).
+pub fn local_time(ms: i64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(ms).single() {
+        Some(t) => t.format("%Y-%m-%d %H:%M").to_string(),
+        None => format!("{ms} ms"),
+    }
+}
+
+/// The restore targets as the list shows them, newest first: `(seq, line)`.
+pub fn restore_list(targets: &[(u64, i64)]) -> Vec<(u64, String)> {
+    let mut list: Vec<(u64, String)> = targets.iter().map(|(seq, ms)| (*seq, format!("{} (entry {seq})", local_time(*ms)))).collect();
+    list.reverse();
+    list
+}
+
+/// The purge dialog's line: what the purge reaches (ENG-PURGE-004).
+pub fn purge_line(preview: &taskdeck_device::PurgePreview) -> String {
+    format!(
+        "History up to {} (entry {}) is deleted on the relay, on every device and in their logs, and the board's keys are rotated.",
+        local_time(preview.reach_ms),
+        preview.reach_seq
+    )
+}
+
+fn short_hex(bytes: &[u8]) -> String {
+    hex(&bytes[..bytes.len().min(4)])
+}
+
+/// A device's name by its id, or its id's first bytes.
+pub fn name_of(devices: &[taskdeck_sync::DeviceRow], dev: &[u8; 16]) -> String {
+    devices.iter().find(|d| &d.dev == dev).map_or_else(|| format!("device {}", short_hex(dev)), |d| d.name.clone())
+}
+
+/// The halted view's line: frozen since, the entry's author (`device.md` §17.7).
+pub fn halt_line(halt: &taskdeck_sync::HaltView) -> String {
+    use taskdeck_sync::HaltKind;
+    let why = match &halt.kind {
+        HaltKind::Crash { .. } => "this device's TaskDeck could not apply it".to_string(),
+        HaltKind::Rules { version } => format!("it needs rules version {version}, newer than this device's TaskDeck"),
+        HaltKind::Commitment => "it does not match the state it commits to".to_string(),
+    };
+    format!(
+        "The board is frozen since {} at entry {}, written by '{}' (key {}): {why} ({}).",
+        local_time(halt.since_ms),
+        halt.seq,
+        halt.author_name,
+        halt.author_fp,
+        halt.code
+    )
+}
+
+/// What a stop offers, as a button or a line.
+pub fn stop_action_line(action: taskdeck_sync::StopAction) -> &'static str {
+    use taskdeck_sync::StopAction;
+    match action {
+        StopAction::RestoreTail => "This device repairs the relay from its own log.",
+        StopAction::ReHome => "Move the board to another relay.",
+        StopAction::Adopt => "Adopt the state of a device you trust, by its key fingerprint.",
+        StopAction::RePair => "Pair this machine again.",
+        StopAction::ReplaceDevice => "Replace this device.",
+        StopAction::UseThisCopy => "Use this copy, or skip the entry.",
+        StopAction::Restart => "Restart TaskDeck.",
+        StopAction::ConfirmRejoin => "Rebuild this device from the newest checked snapshot.",
+        StopAction::Wait => "Wait; it clears by itself.",
+    }
+}
+
+/// A stop's line: what stopped and since when.
+pub fn stop_line(stop: &taskdeck_sync::StopView) -> String {
+    use taskdeck_sync::StopKind;
+    let what = match &stop.kind {
+        StopKind::Evidence => "Sync stopped on evidence against the relay".to_string(),
+        StopKind::Divergence => "This device's state differs from the other devices'".to_string(),
+        StopKind::ForeignSigner => "The relay holds an entry signed by a key that is not on the board".to_string(),
+        StopKind::IdentityClone => "Another copy of this device is writing to the board".to_string(),
+        StopKind::Revoked { .. } => "This device was revoked".to_string(),
+        StopKind::LocalFault { code } => format!("This device met a fault of its own ({code})"),
+        StopKind::Stranded => "This device can no longer reach the board".to_string(),
+        StopKind::Rebootstrap { after } => format!("This device must rebuild after entry {after}"),
+        StopKind::Closed => "The board was closed".to_string(),
+        StopKind::Rejoin => "This device was away too long".to_string(),
+    };
+    format!("{what}, since {}. {}", local_time(stop.since_ms), stop_action_line(stop.action))
+}
+
+/// An alarm's line with its evidence (`engine.md` §21.1).
+pub fn alarm_line(alarm: &taskdeck_sync::AlarmRecord, devices: &[taskdeck_sync::DeviceRow]) -> String {
+    use taskdeck_sync::AlarmKind;
+    let what = match alarm.kind {
+        AlarmKind::RelayBehind => "The relay is behind what this device saw",
+        AlarmKind::Fork => "The relay showed two different histories",
+        AlarmKind::Counter => "A device's counter went backwards",
+        AlarmKind::Unechoed => "The relay changed an entry it had confirmed",
+        AlarmKind::Withheld => "The relay withheld entries",
+        AlarmKind::ForeignSigner => "An entry is signed by a key that is not on the board",
+        AlarmKind::IdentityClone => "Two copies of one device are writing",
+        AlarmKind::StateMismatch => "Devices disagree on the board's state",
+        AlarmKind::SnapshotMismatch => "A snapshot does not match the log",
+        AlarmKind::ResetMismatch => "A restore does not match the log",
+        AlarmKind::SkippedFrame => "An entry could not be read and was skipped",
+        AlarmKind::RefusedFrame => "An entry was refused",
+        AlarmKind::RelayProtocol => "The relay broke the protocol",
+        AlarmKind::BlobFailure => "A snapshot or picture could not be read",
+        AlarmKind::RestoredCopy => "This device runs from a restored copy",
+    };
+    let mut line = format!("{what} ({}).", local_time(alarm.raised_ms));
+    if let Some(seq) = alarm.seq {
+        line.push_str(&format!(" Entry {seq}."));
+    }
+    if let Some(author) = &alarm.author {
+        line.push_str(&format!(" Written by '{}'.", name_of(devices, author)));
+    }
+    if let Some(code) = &alarm.code {
+        line.push_str(&format!(" Code {code}."));
+    }
+    let evidence = evidence_line(&alarm.evidence, devices);
+    if !evidence.is_empty() {
+        line.push(' ');
+        line.push_str(&evidence);
+    }
+    line
+}
+
+/// The evidence of an alarm in a line (`engine.md` §21.1).
+pub fn evidence_line(evidence: &taskdeck_sync::Evidence, devices: &[taskdeck_sync::DeviceRow]) -> String {
+    use taskdeck_sync::Evidence;
+    match evidence {
+        Evidence::RelayBehind { relay_head, local_head, .. } => {
+            format!("Relay head {}, this device's {}.", relay_head.seq, local_head.seq)
+        }
+        Evidence::Fork { local_chain, relay_chain, source } => {
+            format!("Chain here {}, at the relay {} (seen in {source:?}).", short_hex(local_chain), short_hex(relay_chain))
+        }
+        Evidence::Counter { ctr, expected } => format!("Counter {ctr}, expected {expected}."),
+        Evidence::Unechoed { ack_chain, log_chain, .. } => {
+            format!("Confirmed chain {}, chain in the log {}.", short_hex(ack_chain), short_hex(log_chain))
+        }
+        Evidence::Withheld { missing_from, missing_to, relay_head, .. } => {
+            format!("Entries {missing_from} to {missing_to} missing; relay head {relay_head}.")
+        }
+        Evidence::ForeignSigner { ctr } => format!("Counter {ctr}."),
+        Evidence::IdentityClone { ctrs, .. } => format!("Counters seen twice: {ctrs:?}."),
+        Evidence::Mismatch { groups } => groups
+            .iter()
+            .map(|(hash, devs)| {
+                let names: Vec<String> = devs.iter().map(|d| name_of(devices, d)).collect();
+                format!("State {}: {}.", short_hex(hash), names.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        Evidence::Frame { frame_hash: Some(h) } => format!("Entry hash {}.", short_hex(h)),
+        Evidence::Frame { frame_hash: None } => String::new(),
+        Evidence::Request { request } => format!("Request {request}."),
+        Evidence::Blob { blob } => format!("Blob {}.", short_hex(blob)),
+        Evidence::RestoredCopy { entries } => format!("{entries} entries were not on the relay."),
+    }
+}
+
+/// The devices one may adopt the state of: every current device but this one
+/// (`engine.md` §22.3; the fingerprint typed is checked by the engine).
+pub fn adopt_candidates(status: &taskdeck_sync::Status) -> Vec<&taskdeck_sync::DeviceRow> {
+    status.devices.iter().filter(|d| !d.is_self && d.status == taskdeck_sync::DeviceStatus::Current).collect()
+}
+
+/// Whether a stop offers adoption.
+pub fn offers_adopt(status: &taskdeck_sync::Status) -> bool {
+    status.stops.iter().any(|s| s.action == taskdeck_sync::StopAction::Adopt)
+}
+
+/// The lines of the warnings shown until acknowledged.
+pub fn warning_line(warning: &taskdeck_sync::StatusWarning) -> String {
+    use taskdeck_sync::StatusWarning;
+    match warning {
+        StatusWarning::RestoredCopy { entries } => {
+            format!("This device runs from a restored copy: {entries} of its entries were not on the relay and were sent again.")
+        }
+        StatusWarning::ContinuityUnchecked { from } => format!("The board's history from entry {from} could not be checked against this device's."),
+        StatusWarning::BasedOnUnchecked { count } => format!("{count} changes were based on a state that was not checked."),
+    }
+}
+
+/// The move code line on the device that moved the board.
+pub fn move_code_line(status: &taskdeck_device::MoveStatus) -> Option<String> {
+    let code = status.code.as_ref()?;
+    let mut line = format!("Type this move code on the other devices: {code}");
+    if status.old_relay_answered == Some(false)
+        && let Some(l) = status.carried_through
+    {
+        line.push_str(&format!(" (the old relay did not answer: entries after {l} were not carried over)"));
+    }
+    Some(line)
+}
+
+/// What is not offered by the facade yet (`device` tasks 7 and 11).
+pub const NOT_YET: &[(&str, &str)] = &[
+    ("Recovery key", "changing the recovery key is not available yet"),
+    ("Backups", "backup destinations and their status are not available yet"),
+    ("Shared picture", "uploading the shared picture is not available yet"),
+];
 
 #[cfg(test)]
 mod tests {

@@ -194,7 +194,7 @@ qrcode = { version = "0.14", default-features = false }
 # capture exclusion while a pairing code or a recovery seed shows
 # (DEV-PAIR-001), `src/platform_auth.rs`: crates already in Cargo.lock.
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"
