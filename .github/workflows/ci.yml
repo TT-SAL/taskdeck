@@ -113,8 +113,15 @@ jobs:
         run: cargo test --locked --lib
       - name: The app builds
         run: cargo build --locked --bin TaskDeck
+      # The synced flows need Node 22 for the standby relay, which only the
+      # Linux runner's tool cache is known to hold (as device's decision L3
+      # for its e2e suite); Windows and macOS run the local-only flow.
       - name: The desktop's headless flows
+        if: matrix.os == 'ubuntu-latest'
         run: cargo test --locked -p task_deck --features test-trust --test headless_flows
+      - name: The desktop's local-only headless flow
+        if: matrix.os != 'ubuntu-latest'
+        run: cargo test --locked -p task_deck --features test-trust --test headless_flows -- local_only
       - name: Release builds unwind on panic
         shell: bash
         run: bash scripts/check-release-panic.sh
