@@ -750,6 +750,118 @@ fn move_aside(files: &dyn FileLayer, dir: &Path, name: &str, copy: &[&str]) -> R
     Ok(())
 }
 
+// ---------------------------------------------------------------- export (§18.7)
+
+/// The scheme id "Export legacy" writes the board's palette under (§18.7).
+const EXPORT_SCHEME_ID: u32 = 200_000;
+
+/// Today's `ColorScheme` (color.rs:12), field for field and in its order.
+#[derive(Serialize)]
+struct SchemeOut<'a> {
+    name: &'a str,
+    colors: [[u8; 4]; 6],
+    is_user_configurable: bool,
+}
+
+/// `colorschemes.json` of an export (§18.7): one scheme under `"200000"`
+/// holding the palette, or `{}` for six `[0,0,0,0]`; pretty JSON as
+/// today's `save_colorschemes` writes it.
+pub(crate) fn colorschemes_bytes(palette: &[[u8; 4]; 6]) -> Result<Vec<u8>, DeviceError> {
+    let mut map = std::collections::BTreeMap::new();
+    if palette.iter().any(|c| *c != [0, 0, 0, 0]) {
+        map.insert(EXPORT_SCHEME_ID.to_string(), SchemeOut { name: "Board palette", colors: *palette, is_user_configurable: true });
+    }
+    serde_json::to_vec_pretty(&map).map_err(|_| write_failed())
+}
+
+/// `userconfig.toml` of an export (§18.7): `coordinates = [lat / 100,
+/// lon / 100]` and `selected_colorscheme_id = 200000`, or 0 when the
+/// palette is six `[0,0,0,0]`.
+pub(crate) fn export_config_bytes(board: &BoardData) -> Vec<u8> {
+    let selected = if board.palette.iter().any(|c| *c != [0, 0, 0, 0]) { EXPORT_SCHEME_ID } else { 0 };
+    format!(
+        "coordinates = [{}, {}]\nselected_colorscheme_id = {selected}\n",
+        toml_float(f64::from(board.home.lat) / 100.0),
+        toml_float(f64::from(board.home.lon) / 100.0),
+    )
+    .into_bytes()
+}
+
+/// `target` resolved for the "outside the data folder" check: its nearest
+/// existing ancestor made canonical, then the components below it.
+fn resolve_target(target: &Path) -> PathBuf {
+    let mut base = target.to_path_buf();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(c) = std::fs::canonicalize(&base) {
+            let mut out = c;
+            for r in rest.iter().rev() {
+                out.push(r);
+            }
+            return out;
+        }
+        match (base.file_name().map(std::ffi::OsStr::to_os_string), base.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                base = parent.to_path_buf();
+            }
+            _ => return target.to_path_buf(),
+        }
+    }
+}
+
+/// "Export legacy" (§18.7, DEV-EXPORT-001), on the sync thread: `target`
+/// absolute, without `..`, outside the data folder, and a directory that
+/// does not exist (created, with its missing parents) or is empty, else
+/// `device/export_target`; then the six files of today's build, each by the
+/// replace procedure (temporary file, `sync`, `rename`, directory sync),
+/// from the given board by the mapping of §9.3; a failed write is
+/// `device/write_failed`.
+pub(crate) fn export_legacy(
+    files: &dyn FileLayer,
+    data_dir: &Path,
+    target: &Path,
+    board: &BoardData,
+    zone: &dyn Zone,
+) -> Result<(), DeviceError> {
+    let bad = || err("device/export_target");
+    if !target.is_absolute() || target.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(bad());
+    }
+    let data = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let resolved = resolve_target(target);
+    if resolved.starts_with(&data) || target.starts_with(data_dir) {
+        return Err(bad());
+    }
+    if files.exists(target) {
+        match files.list(target) {
+            Ok(entries) if entries.is_empty() => {}
+            _ => return Err(bad()),
+        }
+    } else {
+        let mut missing: Vec<&Path> = target.ancestors().take_while(|p| !files.exists(p)).collect();
+        missing.reverse();
+        for dir in missing {
+            files.create_dir(dir).map_err(|_| write_failed())?;
+            if let Some(parent) = dir.parent() {
+                files.sync_dir(parent).map_err(|_| write_failed())?;
+            }
+        }
+    }
+    let outputs: [(&str, Vec<u8>); 6] = [
+        (ITEMS, items_bytes(board, zone)?),
+        (ARCHIVE, archive_bytes(board, zone)?),
+        (NOTES, notes_bytes(&board.notes)?),
+        (SUBSCRIPTIONS, subscriptions_bytes(&board.subscriptions)?),
+        (COLORSCHEMES, colorschemes_bytes(&board.palette)?),
+        (CONFIG, export_config_bytes(board)),
+    ];
+    for (name, bytes) in &outputs {
+        replace(files, target, name, bytes)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "local_tests.rs"]
 mod tests;

@@ -57,6 +57,8 @@ pub(crate) struct Flow {
     /// The sealed genesis snapshot, for a genesis board that is not empty.
     genesis_blob: Option<GenesisBlob>,
     source: Kind,
+    /// The import report of a folder source (§18.1 step 2).
+    report: Option<taskdeck_core::legacy::ImportReport>,
 }
 
 /// Which of §18.1's sources a flow creates from: what step 10 does after
@@ -184,12 +186,18 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
     // device's file layer), or the engine's confirmed board unchanged.
     let sm = CoreMachine::new();
     let empty = sm.canonical_bytes(&BoardData::empty());
-    let genesis = match request.source {
-        CreateSource::Empty => empty.clone(),
-        CreateSource::ThisFolder => ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::ThisFolder, reply })??,
-        CreateSource::Folder(p) => ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::Folder(p), reply })??,
+    let (genesis, report) = match request.source {
+        CreateSource::Empty => (empty.clone(), None),
+        CreateSource::ThisFolder => {
+            let (b, r) = ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::ThisFolder, reply })??;
+            (b, Some(r))
+        }
+        CreateSource::Folder(p) => {
+            let (b, r) = ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::Folder(p), reply })??;
+            (b, Some(r))
+        }
         CreateSource::CurrentBoard => match view.confirmed_state() {
-            Some((bytes, _)) => bytes.to_vec(),
+            Some((bytes, _)) => (bytes.to_vec(), None),
             None => return Err(err("device/wrong_mode")),
         },
     };
@@ -271,6 +279,7 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
         recovery: rp,
         genesis_blob,
         source: kind,
+        report,
     })
 }
 
@@ -279,7 +288,10 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
 /// plain files read with its own `userconfig.toml` (DEV-CREATE-007), and
 /// `legacy::import` (`core.md` §15); a failure is `device/legacy_unreadable`
 /// with the report's kind and ids. The genesis board's canonical bytes.
-pub(crate) fn genesis_board(rt: &Runtime, source: &SourceArg) -> Result<Vec<u8>, DeviceError> {
+pub(crate) fn genesis_board(
+    rt: &Runtime,
+    source: &SourceArg,
+) -> Result<(Vec<u8>, taskdeck_core::legacy::ImportReport), DeviceError> {
     let dir = match source {
         SourceArg::ThisFolder => rt.data_dir.clone(),
         SourceArg::Folder(p) => {
@@ -289,15 +301,23 @@ pub(crate) fn genesis_board(rt: &Runtime, source: &SourceArg) -> Result<Vec<u8>,
             p.clone()
         }
     };
-    import_bytes(&*rt.files, &dir)
+    import_with_report(&*rt.files, &dir)
 }
 
 /// The canonical bytes of `legacy::import` of a folder's plain files.
 pub(crate) fn import_bytes(files: &dyn crate::FileLayer, dir: &std::path::Path) -> Result<Vec<u8>, DeviceError> {
+    import_with_report(files, dir).map(|(b, _)| b)
+}
+
+/// `import_bytes` with the import's report (`core.md` §15.4).
+pub(crate) fn import_with_report(
+    files: &dyn crate::FileLayer,
+    dir: &std::path::Path,
+) -> Result<(Vec<u8>, taskdeck_core::legacy::ImportReport), DeviceError> {
     let legacy = crate::local::read_folder(files, dir)?;
     let (board, report) = taskdeck_core::legacy::import(&legacy);
     match board {
-        Some(b) => Ok(b.to_canonical_bytes()),
+        Some(b) => Ok((b.to_canonical_bytes(), report)),
         None => {
             let f = report.failure.as_ref();
             Err(crate::local::unreadable_error(f.map(|f| f.kind), f.map_or(&[][..], |f| &f.ids[..])))
@@ -393,6 +413,11 @@ fn close_old_board(inner: &crate::Inner, host: &str, door: [u8; 5]) -> Result<()
 }
 
 impl Flow {
+    /// §18.1, §18.2: the import report of a folder source.
+    pub(crate) fn import_report(&self) -> Option<&taskdeck_core::legacy::ImportReport> {
+        self.report.as_ref()
+    }
+
     /// §17.10 `CreateFlow::sheet`.
     pub(crate) fn sheet(&self) -> SheetData {
         let date = chrono::DateTime::from_timestamp_millis(self.at_ms).map_or_else(
