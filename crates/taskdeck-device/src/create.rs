@@ -141,8 +141,10 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
         return Err(err("device/wrong_mode"));
     }
     if !matches!(request.source, CreateSource::Empty) {
-        // Finding f1-5: only an empty board can be created today.
-        return Err(err("device/legacy_unreadable"));
+        // Finding f1-5: a genesis snapshot of a non-empty board cannot be
+        // sealed as `seal.md` stands, so only an empty board can be created
+        // (finding f4-10: a code of its own, not `legacy_unreadable`).
+        return Err(err("device/needs_genesis_snapshot"));
     }
     let host = relay_host(&request.relay_host)?;
     let secret = request.create_secret;
@@ -432,8 +434,8 @@ pub(crate) fn activate(rt: &mut Runtime, token: RelayToken) -> Result<(), Device
 /// Persisting a join (§18.3), on the sync thread, after the machine's
 /// `Joined`: `L_d`, the identity directory with `history.tdk` before
 /// `bootstrap.tdk` (DEV-PAIR-006), `active.tds`, and the reopen with
-/// `Bootstrap::Join`. The plain files of a local-only board are not set
-/// aside yet (§18.4 is not built).
+/// `Bootstrap::Join`; before `active.tds`, the plain files that hold data
+/// are set aside (§18.4, DEV-PAIR-004).
 pub(crate) fn persist_join(
     rt: &mut Runtime,
     device_no: u16,
@@ -471,6 +473,9 @@ pub(crate) fn persist_join(
     let new = NewIdentity { descriptor, identity: &identity, settings, bootstrap: &bootstrap, genesis_blob: None, history: &history };
     let store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
     drop(store);
+    // §18.4: a local board is never overwritten; a failed move leaves the
+    // new directory inactive (ignored by `open`) and the join not activated.
+    crate::local::set_aside(&*rt.files, &rt.data_dir, rt.wall_ms(), rt.zone.zone())?;
     store::activate(&*rt.files, &rt.data_dir, &board, &dev)?;
     rt.reopen()
 }

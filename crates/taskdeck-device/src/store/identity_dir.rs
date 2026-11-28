@@ -50,6 +50,7 @@ const NOTICES: &str = "notices.tdk";
 const META: &str = "meta.tdk";
 const MARKER: &str = "marker.tdk";
 const HISTORY: &str = "history.tdk";
+const DRAFT: &str = "draft.tdk";
 
 /// `base-<seq>.tdk`, the seq zero-padded to 20 digits (device.md §6.1).
 pub fn base_name(seq: u64) -> String {
@@ -180,6 +181,8 @@ pub struct Opened {
     /// The plaintext of `identity.tdk` (kind 7, SEAL-FILE-004).
     pub identity: Zeroizing<Vec<u8>>,
     pub warnings: Vec<OpenWarning>,
+    /// `draft.tdk`, when present (device.md §6.4.13, §17.6).
+    pub draft: Option<codec::StoredDraft>,
 }
 
 impl Opened {
@@ -312,6 +315,25 @@ impl IdentityStore {
         let b = self.settings.to_bytes()?;
         self.replace_sealed(DEVICE, 12, &[&b[..]])?;
         Ok(())
+    }
+
+    /// Writes `draft.tdk` (device.md §6.4.13, §17.6) by the replace
+    /// procedure.
+    pub fn write_draft(&mut self, draft: &codec::StoredDraft) -> Result<(), DeviceError> {
+        if self.failed {
+            return Err(err(WRITE_FAILED));
+        }
+        let b = Zeroizing::new(codec::encode_draft(draft)?);
+        self.replace_sealed(DRAFT, 15, &[&b[..]]).map(|_| ())
+    }
+
+    /// Removes `draft.tdk` (device.md §17.6): the draft's entry was applied
+    /// or the user discarded it.
+    pub fn remove_draft(&mut self) -> Result<(), DeviceError> {
+        if self.failed {
+            return Err(err(WRITE_FAILED));
+        }
+        self.remove(DRAFT)
     }
 
     // ------------------------------------------------------------ Persist (§7.3)
@@ -813,6 +835,16 @@ impl IdentityStore {
             Err(_) => return Err(corrupt(11)),
         }
 
+        // draft.tdk (kind 15, §6.4.13): one that does not open is set aside.
+        let draft = match rd.replace_file(DRAFT, 15).and_then(|b| b.map(|b| codec::decode_draft(&b)).transpose()) {
+            Ok(d) => d,
+            Err(e) if e.code == WRITE_FAILED => return Err(e),
+            Err(_) => {
+                rd.quarantine(DRAFT, 15)?;
+                None
+            }
+        };
+
         let mut session = [0u8; 16];
         OsEntropy.fill(&mut session).map_err(|_| err(WRITE_FAILED))?;
         let loaded = Loaded {
@@ -845,7 +877,7 @@ impl IdentityStore {
             settings,
             outbox_minter,
         };
-        Ok(Opened { store, loaded, history, identity, warnings: rd.warnings })
+        Ok(Opened { store, loaded, history, identity, warnings: rd.warnings, draft })
     }
 }
 

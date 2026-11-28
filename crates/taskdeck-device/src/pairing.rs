@@ -207,25 +207,89 @@ fn code_of(r: &Result<Resp, Fail>) -> &'static str {
 
 /// A relay code as a `&'static str`: the codes a pairing can meet.
 fn intern(c: &str) -> &'static str {
-    const KNOWN: &[&str] = &[
-        "relay/no_ticket",
-        "relay/slot_empty",
-        "relay/slot_order",
-        "relay/tries",
-        "relay/bad_slot",
-        "relay/ticket_cap",
-        "relay/ticket_exists",
-        "relay/forbidden",
+    RELAY_CODES.iter().find(|k| **k == c).copied().unwrap_or("device/relay_refused")
+}
+
+/// Every code of `relay.md` §19, in its order: each passes through to
+/// `Aborted { code }`; any other code is `device/relay_refused` (§18.3, §21).
+const RELAY_CODES: &[&str] = &[
+        "relay/not_found",
+        "relay/bad_query",
+        "relay/unexpected_body",
+        "relay/length_required",
+        "relay/too_large",
+        "relay/bad_body",
+        "relay/bad_upgrade",
         "relay/unauthorized",
-        "relay/no_blob",
-        "relay/blob_incomplete",
-        "relay/bad_blob",
-        "relay/fenced",
+        "relay/forbidden",
+        "relay/create_disabled",
+        "relay/bad_proof",
+        "relay/slow",
+        "relay/object_unavailable",
+        "relay/misconfigured",
+        "relay/no_push",
         "relay/no_board",
+        "relay/seeding",
+        "relay/fenced",
+        "relay/exists",
         "relay/revoked",
         "relay/token_stale",
-    ];
-    KNOWN.iter().find(|k| **k == c).copied().unwrap_or("device/relay_refused")
+        "relay/gen_exhausted",
+        "relay/bad_genesis",
+        "relay/no_nonce",
+        "relay/bad_gen",
+        "relay/bad_login_sig",
+        "relay/bad_admin_sig",
+        "relay/not_signer",
+        "relay/bad_args",
+        "relay/bad_batch",
+        "relay/bad_frame",
+        "relay/wrong_board",
+        "relay/unknown_author",
+        "relay/not_author",
+        "relay/bad_signature",
+        "relay/budget",
+        "relay/conflict",
+        "relay/gap",
+        "relay/duplicate_key",
+        "relay/device_cap",
+        "relay/frame_mismatch",
+        "relay/target",
+        "relay/last_device",
+        "relay/home_gen",
+        "relay/not_next",
+        "relay/chain_mismatch",
+        "relay/no_snapshot",
+        "relay/too_recent",
+        "relay/delete_budget",
+        "relay/stale_epoch",
+        "relay/bad_blob",
+        "relay/blob_exists",
+        "relay/blob_quota",
+        "relay/no_blob",
+        "relay/blob_incomplete",
+        "relay/part_conflict",
+        "relay/bad_slot",
+        "relay/ticket_exists",
+        "relay/ticket_cap",
+        "relay/no_ticket",
+        "relay/tries",
+        "relay/slot_order",
+        "relay/slot_empty",
+        "relay/bad_message",
+        "relay/storage_refused",
+        "relay/address",
+];
+
+/// A blob meta, log or frame read that failed (§18.3 "Refusals and lost
+/// answers"): a `200` that does not parse or holds nothing is
+/// `seal/bundle_invalid`; a refusal or a lost answer is the relay's code or
+/// `device/relay_unreachable`, as `code_of` gives it.
+fn read_failed(r: &Result<Resp, Fail>) -> &'static str {
+    match r {
+        Ok(resp) if resp.status == 200 => "seal/bundle_invalid",
+        _ => code_of(r),
+    }
 }
 
 fn is_empty_slot(r: &Result<Resp, Fail>) -> bool {
@@ -833,7 +897,7 @@ impl Runtime {
                     .and_then(crate::net::parse_blob_meta)
                     .is_some_and(|m| m.id == n.blob && m.parts == n.parts_n && m.complete);
                 if !ok {
-                    return self.n_abort(if p.result.is_ok() { "seal/bundle_invalid" } else { code_of(&p.result) });
+                    return self.n_abort(read_failed(&p.result));
                 }
                 if n.parts_n == 0 {
                     return self.n_abort("seal/bundle_invalid");
@@ -859,7 +923,7 @@ impl Runtime {
             What::Log => {
                 let page = ok_body(&p.result).and_then(wire::parse_page);
                 let Some(page) = page else {
-                    return self.n_abort(if p.result.is_ok() { "seal/bundle_invalid" } else { code_of(&p.result) });
+                    return self.n_abort(read_failed(&p.result));
                 };
                 for e in page.entries {
                     n.log.push((e.seq, e.frame));
@@ -877,7 +941,7 @@ impl Runtime {
             What::Frame(t) => {
                 let page = ok_body(&p.result).and_then(wire::parse_page);
                 let Some(e) = page.and_then(|pg| pg.entries.into_iter().next()) else {
-                    return self.n_abort("seal/bundle_invalid");
+                    return self.n_abort(read_failed(&p.result));
                 };
                 n.frames.push((e.seq, e.frame));
                 let next = n.frames_wanted.iter().copied().find(|s| *s > t);
@@ -948,5 +1012,35 @@ mod tests {
         assert!(sas_digits("1234567").is_none());
         assert!(sas_digits("12345\u{0663}").is_none(), "an Arabic-Indic digit is not ASCII");
         assert!(sas_digits("12a456").is_none());
+    }
+
+    fn resp(status: u16, body: &str) -> Result<Resp, Fail> {
+        Ok(Resp { status, relay: true, json: true, body: body.as_bytes().to_vec() })
+    }
+
+    /// §18.3, §21: every code of `relay.md` §19 passes through;
+    /// `device/relay_refused` only for a code outside it.
+    #[test]
+    fn every_relay_code_passes_through() {
+        for c in RELAY_CODES {
+            assert_eq!(intern(c), *c);
+        }
+        assert_eq!(intern("relay/gap"), "relay/gap");
+        assert_eq!(intern("relay/made_up"), "device/relay_refused");
+        assert_eq!(intern("seal/whatever"), "device/relay_refused");
+        assert_eq!(RELAY_CODES.len(), 66, "the catalogue of relay.md §19");
+    }
+
+    /// §18.3 "Refusals and lost answers": a read's refusal or lost answer is
+    /// the relay's code or `device/relay_unreachable`; `seal/bundle_invalid`
+    /// only for a `200` that does not parse or holds nothing.
+    #[test]
+    fn a_failed_read_names_the_relays_code() {
+        assert_eq!(read_failed(&resp(404, r#"{"error":"relay/no_board"}"#)), "relay/no_board");
+        assert_eq!(read_failed(&resp(403, r#"{"error":"relay/forbidden"}"#)), "relay/forbidden");
+        assert_eq!(read_failed(&Err(Fail::Unreachable)), "device/relay_unreachable");
+        assert_eq!(read_failed(&resp(200, "not json")), "seal/bundle_invalid");
+        assert_eq!(read_failed(&resp(200, r#"{"entries":[]}"#)), "seal/bundle_invalid");
+        assert_eq!(read_failed(&resp(500, "<html>")), "device/bad_answer");
     }
 }

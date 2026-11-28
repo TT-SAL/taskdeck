@@ -37,14 +37,11 @@ fn real_now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
-/// Starts a device and puts its manual clock beside the standby's: the
-/// engine's clock guard blocks composing above an hour of skew
-/// (`engine.md` §27.2), and the standby runs on the real clock, while
-/// `--clock manual` starts at 2026-01-05 (device.md §19.1; finding f3-*).
+/// Starts a device. Its manual clock starts at the host's clock, beside
+/// the standby's (device.md §19.1): the engine's clock guard blocks
+/// composing above an hour of skew (`engine.md` §27.2).
 fn start(dir: &std::path::Path, name: &str) -> Ctl {
-    let mut c = Ctl::start_in(dir, name);
-    c.clock_set(real_now_ms());
-    c
+    Ctl::start_in(dir, name)
 }
 
 /// Restarts a device on the same folders, its clock set again, never back.

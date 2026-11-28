@@ -26,8 +26,8 @@ use crate::{
 /// Lines are at most 16,777,216 bytes (§19.2).
 const LINE_MAX: usize = 16_777_216;
 const CTL_REQUEST: &str = "device/ctl_request";
-/// The manual clock starts at 2026-01-05T12:00:00Z (§19.1).
-pub const MANUAL_START_MS: i64 = 1_767_614_400_000;
+/// `--clock manual:<ms>` takes an integer within ±(2^53 − 1) (§19.1).
+const MANUAL_MAX: i64 = (1 << 53) - 1;
 const MAX_INT: u64 = (1 << 53) - 1;
 
 /// The manual clock of `--clock manual` (§19.1): moved only by `clock`.
@@ -80,6 +80,9 @@ pub struct RunOptions {
     pub name: String,
     pub zone: ZoneSource,
     pub manual: bool,
+    /// `--clock manual:<ms>`: where the manual wall clock starts; `None`
+    /// starts it at the host's clock when `run` starts (§19.1).
+    pub manual_start: Option<i64>,
     pub build_id: String,
 }
 
@@ -92,6 +95,7 @@ pub fn parse_run(args: &[String]) -> Result<RunOptions, String> {
         name: "devicectl".into(),
         zone: ZoneSource::Table(taskdeck_core::time::TableZone { initial: 0, transitions: Vec::new() }),
         manual: true,
+        manual_start: None,
         build_id: "devicectl".into(),
     };
     let (mut data, mut keys) = (None, None);
@@ -127,10 +131,14 @@ pub fn parse_run(args: &[String]) -> Result<RunOptions, String> {
                 }
             }
             "--clock" => {
-                o.manual = match val()?.as_str() {
-                    "manual" => true,
-                    "system" => false,
-                    v => return Err(format!("unknown clock {v}")),
+                let v = val()?;
+                (o.manual, o.manual_start) = match v.as_str() {
+                    "manual" => (true, None),
+                    "system" => (false, None),
+                    v => match v.strip_prefix("manual:").map(str::parse::<i64>) {
+                        Some(Ok(ms)) if (-MANUAL_MAX..=MANUAL_MAX).contains(&ms) => (true, Some(ms)),
+                        _ => return Err(format!("unknown clock {v}")),
+                    },
                 }
             }
             "--trust-pem" | "--crash-at" => return Err(format!("{a} is not built yet")),
@@ -160,7 +168,10 @@ impl Out {
 /// `run` (§19.1): opens the facade, then answers requests until `shutdown`,
 /// `kill` or the end of the input. Returns the exit code.
 pub fn run(o: RunOptions) -> i32 {
-    let clock = Arc::new(ManualClock::new(MANUAL_START_MS));
+    let host_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let clock = Arc::new(ManualClock::new(o.manual_start.unwrap_or(host_ms)));
     let options = OpenOptions {
         data_dir: o.data,
         platform: o.platform,
@@ -309,9 +320,6 @@ impl Args {
 
 /// The commands of §19.2's table this build does not answer yet.
 const NOT_BUILT: &[&str] = &[
-    "snapshot",
-    "submit_named",
-    "release_hold",
     "notices",
     "dismiss_notice",
     "ack_banner",
@@ -401,6 +409,29 @@ impl Ctl {
                     return bad();
                 }
                 answer(self.device.submit_json(&intent.to_string()).map(|s| obj(submitted_json(&s))))
+            }
+            "submit_named" => {
+                let Some(intent) = a.value("intent").filter(Value::is_object) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                let r = taskdeck_core::intent::parse_intent(&intent.to_string())
+                    .map_err(|e| DeviceError { code: e.code, status: Some(e.status), message: Some(e.message) })
+                    .and_then(|i| self.device.submit_named(i));
+                answer(r.map(|s| obj(submitted_json(&s))))
+            }
+            "release_hold" if empty(&a) => answer(self.device.release_hold().map(|()| Map::new())),
+            "snapshot" => {
+                let from = a.string("from").and_then(|t| chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").ok());
+                let days = a.u53("days").and_then(|d| u32::try_from(d).ok());
+                let (Some(from), Some(days)) = (from, days) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                let now = taskdeck_core::time::Instant::from_at_ms(self.device.inner.clock.wall_ms())
+                    .unwrap_or(taskdeck_core::time::Instant::MIN);
+                let snapshot = self.device.view().answer_snapshot(from, days, now);
+                answer(Ok(obj(json!({"snapshot": snapshot}))))
             }
             "create" => {
                 let (Some(relay), Some(secret), Some(source), Some(name)) =
@@ -667,8 +698,11 @@ pub fn main() -> i32 {
 mod tests {
     use super::*;
 
+    /// 2026-01-05T12:00:00Z.
+    const START_MS: i64 = 1_767_614_400_000;
+
     fn device(dir: &std::path::Path) -> Ctl {
-        let clock = Arc::new(ManualClock::new(MANUAL_START_MS));
+        let clock = Arc::new(ManualClock::new(START_MS));
         let (d, _) = Device::open(OpenOptions {
             data_dir: dir.join("data"),
             platform: Platform::Linux,
@@ -731,7 +765,7 @@ mod tests {
             assert!(w[k].is_u64(), "{k} in {w}");
         }
         let c1 = answer(&mut c, r#"{"id":4,"cmd":"clock","advance_ms":1000}"#);
-        assert_eq!(c1, json!({"id": 4, "ok": true, "wall_ms": MANUAL_START_MS + 1000}));
+        assert_eq!(c1, json!({"id": 4, "ok": true, "wall_ms": START_MS + 1000}));
         let s = answer(&mut c, r#"{"id":5,"cmd":"status"}"#);
         assert_eq!((s["mode"].as_str(), s["pairing"]["state"].as_str()), (Some("local_only"), Some("idle")));
         let b = answer(&mut c, r#"{"id":6,"cmd":"board"}"#);
@@ -740,5 +774,45 @@ mod tests {
         assert_eq!(j["error"], json!("relay/address"));
         let d = answer(&mut c, r#"{"id":9,"cmd":"shutdown"}"#);
         assert_eq!(d, json!({"id": 9, "ok": true}));
+    }
+
+    /// §19.1: `--clock manual` starts at the host's clock, `manual:<ms>` at
+    /// `<ms>` within ±(2^53 − 1); anything else is an argument error.
+    #[test]
+    fn the_manual_clock_starts_at_the_host_or_the_given_ms() {
+        let args = |c: &str| -> Vec<String> {
+            ["--data", "d", "--keys", "k", "--clock", c].iter().map(|s| s.to_string()).collect()
+        };
+        let o = parse_run(&args("manual")).expect("manual");
+        assert!(o.manual && o.manual_start.is_none());
+        let o = parse_run(&args("manual:-5")).expect("manual:-5");
+        assert_eq!((o.manual, o.manual_start), (true, Some(-5)));
+        let o = parse_run(&args("manual:9007199254740991")).expect("the largest");
+        assert_eq!(o.manual_start, Some(9_007_199_254_740_991));
+        assert!(parse_run(&args("manual:9007199254740992")).is_err());
+        assert!(parse_run(&args("manual:1.5")).is_err());
+        assert!(parse_run(&args("manual:")).is_err());
+        let o = parse_run(&args("system")).expect("system");
+        assert!(!o.manual);
+    }
+
+    /// §19.2 `snapshot`: `view().answer_snapshot` of the local-only board.
+    #[test]
+    fn snapshot_answers_the_page_json() {
+        let t = tempfile::tempdir().expect("tmp");
+        let mut c = device(t.path());
+        let s = answer(&mut c, r#"{"id":2,"cmd":"snapshot","from":"2026-01-05","days":2}"#);
+        assert_eq!(s["ok"], json!(true), "{s}");
+        assert_eq!(s["snapshot"]["days"].as_array().map(Vec::len), Some(2), "{s}");
+        assert_eq!(s["snapshot"]["version"], json!(0));
+        let bad = answer(&mut c, r#"{"id":3,"cmd":"snapshot","from":"5 Jan","days":2}"#);
+        assert_eq!(bad["error"], json!("device/ctl_request"));
+        let q = answer(&mut c, r#"{"id":4,"cmd":"submit_named","intent":{"op":"quick_add","name":"x"}}"#);
+        assert_eq!(q["ok"], json!(true), "{q}");
+        let r = answer(&mut c, r#"{"id":5,"cmd":"release_hold"}"#);
+        assert_eq!(r, json!({"id": 5, "ok": true}));
+        let s = answer(&mut c, r#"{"id":6,"cmd":"snapshot","from":"2026-01-05","days":1}"#);
+        assert_eq!(s["snapshot"]["version"], json!(1), "{s}");
+        assert!(c.device.shutdown().is_ok());
     }
 }

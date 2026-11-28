@@ -13,7 +13,6 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use taskdeck_core::board::BoardData;
 use taskdeck_core::command::LogCommand;
 use taskdeck_core::compile::{CompileCtx, compile};
 use taskdeck_core::ids::IdMinter;
@@ -98,11 +97,15 @@ impl Clock {
     }
 }
 
+/// The waker of `set_waker` (device.md §17.3).
+pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
+
 /// What the facade and the sync thread share (device.md §4.4, §17.3).
 pub(crate) struct Shared {
     pub(crate) published: Mutex<Arc<Published>>,
     pub(crate) changes: Mutex<Changes>,
     pub(crate) changed: Condvar,
+    pub(crate) waker: Mutex<Option<Waker>>,
 }
 
 impl Shared {
@@ -117,6 +120,15 @@ impl Shared {
         match self.changes.lock() {
             Ok(g) => *g,
             Err(p) => *p.into_inner(),
+        }
+    }
+
+    /// The waker, cloned out of its lock so that it is called with no lock
+    /// held (DEV-NOTIFY-002).
+    fn waker(&self) -> Option<Waker> {
+        match self.waker.lock() {
+            Ok(g) => g.clone(),
+            Err(p) => p.into_inner().clone(),
         }
     }
 }
@@ -178,12 +190,33 @@ impl Net {
 /// A facade request (device.md §4.5): a one-shot reply channel each.
 pub(crate) enum Call {
     Submit { intent: Box<Intent>, hold: bool, reply: Sender<Result<Submitted, DeviceError>> },
+    ReleaseHold { reply: Sender<Result<(), DeviceError>> },
+    /// The notes draft (§17.6).
+    Draft(crate::draft::DraftCall),
+    /// `set_weather_place`, `set_reminder_leads` (§16, §17.12).
+    Settings { change: SettingsChange, reply: Sender<Result<(), DeviceError>> },
     Shutdown { reply: Sender<Result<(), DeviceError>> },
     /// §18.1 step 7: the inactive identity directory.
     CreatePersist { new: Box<crate::create::Persist>, reply: Sender<Result<(), DeviceError>> },
     /// §18.1 steps 9 and 10: the token, the activation, the reopen.
     CreateActivate { token: RelayToken, reply: Sender<Result<(), DeviceError>> },
     Pair(crate::pairing::PairCall),
+}
+
+/// A change of the per-device settings (§16).
+pub(crate) enum SettingsChange {
+    WeatherPlace(crate::WeatherSource, Option<taskdeck_core::board::Home>),
+    ReminderLeads(taskdeck_core::reminders::ReminderDefaults),
+}
+
+/// Where a submit's answer goes.
+pub(crate) type Responder = Box<dyn FnOnce(Result<Submitted, DeviceError>) + Send>;
+
+/// A responder that sends on a channel.
+pub(crate) fn responder(tx: Sender<Result<Submitted, DeviceError>>) -> Responder {
+    Box::new(move |r| {
+        let _ = tx.send(r);
+    })
 }
 
 /// One input of the sync thread's channel.
@@ -195,7 +228,7 @@ pub(crate) enum Msg {
 
 /// An answer the engine owes a waiting `submit`.
 struct Waiting {
-    reply: Sender<Result<Submitted, DeviceError>>,
+    reply: Responder,
     compiled: taskdeck_core::compile::Reply,
 }
 
@@ -213,12 +246,13 @@ pub(crate) struct Synced {
 
 /// What the loop changed since the last publish.
 #[derive(Default)]
-struct Dirty {
-    view: bool,
-    status: bool,
-    notices: bool,
-    banners: bool,
-    pairing: bool,
+pub(crate) struct Dirty {
+    pub(crate) view: bool,
+    pub(crate) status: bool,
+    pub(crate) notices: bool,
+    pub(crate) banners: bool,
+    pub(crate) pairing: bool,
+    pub(crate) overlay: bool,
 }
 
 /// How the sync thread starts.
@@ -231,8 +265,9 @@ pub(crate) struct Start {
     pub(crate) data_dir: PathBuf,
     pub(crate) key_store: Arc<dyn KeyStore>,
     pub(crate) build_id: String,
-    pub(crate) zone: DeviceZone,
+    pub(crate) zone: Arc<DeviceZone>,
     pub(crate) default_name: String,
+    pub(crate) desktop: bool,
     pub(crate) opened: Option<Box<Opened>>,
     pub(crate) mode: Mode,
     pub(crate) identities: Vec<StoredIdentity>,
@@ -249,12 +284,17 @@ pub(crate) struct Runtime {
     pub(crate) data_dir: PathBuf,
     pub(crate) key_store: Arc<dyn KeyStore>,
     build_id: String,
-    zone: DeviceZone,
+    pub(crate) zone: Arc<DeviceZone>,
     pub(crate) default_name: String,
+    pub(crate) desktop: bool,
     local: VecDeque<Event<LogCommand>>,
     calls: VecDeque<Call>,
     events: VecDeque<Msg>,
     pub(crate) synced: Option<Box<Synced>>,
+    /// Local-only mode: the board over the plain files (§9).
+    pub(crate) plain: Option<Box<crate::local::LocalBoard>>,
+    /// The notes draft (§17.6).
+    pub(crate) draft: Option<crate::draft::DraftState>,
     pub(crate) pending_create: Option<IdentityStore>,
     pub(crate) pair: Pairing,
     pub(crate) mode: Mode,
@@ -263,7 +303,7 @@ pub(crate) struct Runtime {
     tick_at: Option<u64>,
     exiting: Option<(Sender<Result<(), DeviceError>>, std::time::Instant)>,
     exit: bool,
-    dirty: Dirty,
+    pub(crate) dirty: Dirty,
     last_vv: u64,
     last_status: Option<Status>,
     next_ticket: u64,
@@ -295,10 +335,18 @@ pub(crate) fn err(code: &'static str) -> DeviceError {
     DeviceError { code, status: None, message: None }
 }
 
+/// What the sync thread reports to `open` (§17.2): the local-only import
+/// report and the warnings of local-only loading.
+pub(crate) struct Init {
+    pub(crate) import: Option<taskdeck_core::legacy::ImportReport>,
+    pub(crate) warnings: Vec<crate::OpenWarning>,
+}
+
 impl Runtime {
     /// Builds the runtime and, in synced mode, the engine; then hands
-    /// `Start` to it (§8.1).
-    pub(crate) fn new(s: Start) -> Result<Runtime, DeviceError> {
+    /// `Start` to it (§8.1). In local-only mode it loads the plain files
+    /// (§9.2).
+    pub(crate) fn new(s: Start) -> Result<(Runtime, Init), DeviceError> {
         let mut rt = Runtime {
             shared: s.shared,
             rx: s.rx,
@@ -310,10 +358,13 @@ impl Runtime {
             build_id: s.build_id,
             zone: s.zone,
             default_name: s.default_name,
+            desktop: s.desktop,
             local: VecDeque::new(),
             calls: VecDeque::new(),
             events: VecDeque::new(),
             synced: None,
+            plain: None,
+            draft: None,
             pending_create: None,
             pair: Pairing::Idle,
             mode: s.mode,
@@ -331,11 +382,19 @@ impl Runtime {
             cloud: s.cloud,
             deferred: Vec::new(),
         };
+        let mut init = Init { import: None, warnings: Vec::new() };
         if let Some(o) = s.opened {
             rt.start_synced(*o)?;
+        } else if rt.mode == Mode::LocalOnly {
+            let now = rt.clock.wall_ms();
+            let l = crate::local::open(rt.files.clone(), &rt.data_dir, now, rt.zone.zone(), &rt.default_name)?;
+            rt.plain = Some(Box::new(l.board));
+            init.import = Some(l.report);
+            init.warnings = l.warnings;
+            rt.dirty.overlay = true;
         }
         rt.publish();
-        Ok(rt)
+        Ok((rt, init))
     }
 
     pub(crate) fn ticket(&mut self) -> u64 {
@@ -361,7 +420,7 @@ impl Runtime {
         };
         let tokens = opened.store.settings().tokens.clone();
         let minter = opened.store.minter();
-        let Opened { store, loaded, .. } = opened;
+        let Opened { store, loaded, draft, .. } = opened;
         let engine = Engine::new(CoreMachine::new(), sealer, Config {});
         self.relay_address =
             relay.as_ref().map(|r| crate::net::wire::address_text(&r.host, &board, &r.door));
@@ -373,7 +432,11 @@ impl Runtime {
         self.identities = store::identities(&*self.files, &self.data_dir);
         self.dirty.view = true;
         self.dirty.status = true;
+        self.dirty.overlay = true;
+        self.plain = None;
+        self.draft = None;
         self.feed(Event::Start(loaded));
+        self.restore_draft(draft);
         Ok(())
     }
 
@@ -412,15 +475,22 @@ impl Runtime {
             self.feed(Event::Tick);
         } else if self.pairing_due() {
             self.pairing_tick();
+        } else if self.draft_due() {
+            self.flush_due_draft();
         } else {
             self.wait();
             return;
         }
         self.check_exit();
         self.pair_progress();
-        self.publish();
+        self.check_draft();
+        let published = self.publish();
         for reply in self.deferred.drain(..) {
             reply();
+        }
+        // DEV-NOTIFY-002: after the publish, with no lock held, once per turn.
+        if published && let Some(w) = self.shared.waker() {
+            w();
         }
     }
 
@@ -435,6 +505,9 @@ impl Runtime {
         let now = self.clock.mono_ms();
         let mut until: Option<u64> = self.tick_at;
         if let Some(p) = self.pair.next_due() {
+            until = Some(until.map_or(p, |t| t.min(p)));
+        }
+        if let Some(p) = self.draft_next_due() {
             until = Some(until.map_or(p, |t| t.min(p)));
         }
         let mut d = until.map_or(Duration::from_millis(1_000), |t| Duration::from_millis(t.saturating_sub(now).min(1_000)));
@@ -507,15 +580,22 @@ impl Runtime {
     fn notify(&mut self, n: Notification) {
         match n {
             Notification::Enqueued { ticket, entry_id, provisional_seq } => {
+                if let Some(e) = entry_id {
+                    self.draft_enqueued(ticket, e);
+                }
                 let Some(s) = self.synced.as_mut() else { return };
                 if let Some(w) = s.waiting.remove(&ticket) {
                     let view_version = s.engine.view_version();
-                    self.deferred.push(later(w.reply, Ok(Submitted { reply: w.compiled, entry_id, provisional_seq, view_version })));
+                    let r = Ok(Submitted { reply: w.compiled, entry_id, provisional_seq, view_version });
+                    let f = w.reply;
+                    self.deferred.push(Box::new(move || f(r)));
                 }
             }
             Notification::EnqueueRefused { ticket, code } => {
+                self.draft_refused(ticket);
                 if let Some(w) = self.synced.as_mut().and_then(|s| s.waiting.remove(&ticket)) {
-                    self.deferred.push(later(w.reply, Err(err(code))));
+                    let f = w.reply;
+                    self.deferred.push(Box::new(move || f(Err(err(code)))));
                 }
             }
             Notification::ViewChanged { .. } => self.dirty.view = true,
@@ -568,11 +648,17 @@ impl Runtime {
             return;
         }
         match c {
-            Call::Submit { intent, hold, reply } => {
-                let r = self.submit(&intent, hold, reply);
-                if let Err((e, reply)) = r {
-                    let _ = reply.send(Err(e));
+            Call::Submit { intent, hold, reply } => self.submit(&intent, hold, false, responder(reply)),
+            Call::ReleaseHold { reply } => {
+                if self.synced.is_some() {
+                    self.feed(Event::ReleaseHold);
                 }
+                self.deferred.push(later(reply, Ok(())));
+            }
+            Call::Draft(d) => self.draft_call(d),
+            Call::Settings { change, reply } => {
+                let r = self.change_settings(change);
+                self.deferred.push(later(reply, r));
             }
             Call::Shutdown { reply } => self.begin_exit(Some(reply)),
             Call::CreatePersist { new, reply } => {
@@ -587,21 +673,44 @@ impl Runtime {
         }
     }
 
-    /// `submit` in synced mode (§17.4, DEV-FACADE-001): compile against the
-    /// engine's pending view with the device zone, clock and minter, and
-    /// `Enqueue` in the same turn; the reply waits for `Enqueued`.
+    /// `submit` (§17.4): in synced mode compile against the engine's
+    /// pending view with the device zone, clock and minter, and `Enqueue` in
+    /// the same turn (DEV-FACADE-001), the reply waiting for `Enqueued`; a
+    /// `set_notes` becomes the notes draft first (DEV-FACADE-008). In
+    /// local-only mode §9.3. `from_draft` marks a flush of the draft.
+    pub(crate) fn submit(&mut self, intent: &Intent, hold: bool, from_draft: bool, reply: Responder) {
+        if self.plain.is_some() {
+            self.submit_local(intent, from_draft, reply);
+            return;
+        }
+        let ticket = self.ticket();
+        match self.compile_synced(intent, hold, from_draft, ticket) {
+            Ok(Some(enqueue)) => {
+                if let Some(s) = self.synced.as_mut() {
+                    s.waiting.insert(ticket, Waiting { reply, compiled: enqueue.1 });
+                }
+                self.feed(enqueue.0);
+            }
+            Ok(None) => {}
+            Err(r) => self.deferred.push(Box::new(move || reply(r))),
+        }
+    }
+
+    /// The synced half of `submit`: the `Enqueue` and the compiled reply,
+    /// or the answer to give at once (`Err`: a refusal, or a success with no
+    /// command).
     #[allow(clippy::type_complexity)]
-    fn submit(
+    fn compile_synced(
         &mut self,
         intent: &Intent,
         hold: bool,
-        reply: Sender<Result<Submitted, DeviceError>>,
-    ) -> Result<(), (DeviceError, Sender<Result<Submitted, DeviceError>>)> {
+        from_draft: bool,
+        ticket: u64,
+    ) -> Result<Option<(Event<LogCommand>, taskdeck_core::compile::Reply)>, Result<Submitted, DeviceError>> {
         let wall = self.clock.wall_ms();
-        let ticket = self.ticket();
-        let Some(s) = self.synced.as_mut() else { return Err((err("device/wrong_mode"), reply)) };
-        let Some(device_no) = s.engine.device_no() else { return Err((err("engine/not_joined"), reply)) };
-        let Some(now) = Instant::from_at_ms(wall) else { return Err((err("device/record_range"), reply)) };
+        let s = self.synced.as_mut().ok_or(Err(err("device/wrong_mode")))?;
+        let device_no = s.engine.device_no().ok_or(Err(err("engine/not_joined")))?;
+        let now = Instant::from_at_ms(wall).ok_or(Err(err("device/record_range")))?;
         let mut minter = match s.minter {
             Some(m) if m.device_no == device_no => m,
             _ => IdMinter::new(device_no),
@@ -614,19 +723,84 @@ impl Runtime {
         let compiled = match compiled {
             Ok(c) => c,
             Err(e) => {
-                let de = DeviceError { code: e.code, status: Some(e.status), message: Some(e.message) };
-                return Err((de, reply));
+                if from_draft && e.code == "core/notes_stale" {
+                    self.draft_stale();
+                }
+                return Err(Err(DeviceError { code: e.code, status: Some(e.status), message: Some(e.message) }));
             }
         };
         let Some(command) = compiled.command else {
             let view_version = s.engine.view_version();
-            self.deferred.push(later(reply, Ok(Submitted { reply: compiled.reply, entry_id: None, provisional_seq: None, view_version })));
-            return Ok(());
+            return Err(Ok(Submitted { reply: compiled.reply, entry_id: None, provisional_seq: None, view_version }));
         };
+        if let LogCommand::SetNotes { text, base } = &command {
+            // DEV-FACADE-008: the draft, durable, before the Enqueue.
+            self.draft_from_submit(text, *base, wall, ticket).map_err(Err)?;
+        }
+        let s = self.synced.as_mut().ok_or(Err(err("device/wrong_mode")))?;
         s.minter = Some(minter);
         let origin_state = CoreMachine::origin_state(&minter);
-        s.waiting.insert(ticket, Waiting { reply, compiled: compiled.reply });
-        self.feed(Event::Enqueue { ticket, command, at_ms: wall, origin_state, hold });
+        Ok(Some((Event::Enqueue { ticket, command, at_ms: wall, origin_state, hold }, compiled.reply)))
+    }
+
+    /// `submit` in local-only mode (§9.3): the reply after the writes.
+    fn submit_local(&mut self, intent: &Intent, from_draft: bool, reply: Responder) {
+        let wall = self.clock.wall_ms();
+        let Some(p) = self.plain.as_mut() else { return };
+        let overlay_before = p.overlay.digest();
+        let status_before = p.overlay.status.len();
+        let r = p.submit(intent, self.zone.zone(), wall);
+        let view_version = p.version();
+        if matches!(r, Ok((_, true))) {
+            self.dirty.view = true;
+            if p.overlay.digest() != overlay_before || p.overlay.status.len() != status_before {
+                self.dirty.overlay = true;
+            }
+        }
+        if from_draft {
+            self.draft_local_done(r.is_ok());
+        }
+        let r = r.map(|(reply, _)| Submitted { reply, entry_id: None, provisional_seq: None, view_version });
+        self.deferred.push(Box::new(move || reply(r)));
+    }
+
+    /// `set_weather_place`, `set_reminder_leads` (§16, §17.12): `device.tdk`
+    /// in synced mode, `device.json` in local-only mode.
+    fn change_settings(&mut self, change: SettingsChange) -> Result<(), DeviceError> {
+        use serde_json::{Value, json};
+        let mut settings = match (&self.synced, &self.plain) {
+            (Some(s), _) => s.store.settings().clone(),
+            (None, Some(p)) => p.settings.clone(),
+            _ => return Err(err("device/wrong_mode")),
+        };
+        match change {
+            SettingsChange::WeatherPlace(crate::WeatherSource::Home, _) => {
+                settings.other.remove("weather_source");
+                settings.other.remove("own_place");
+            }
+            SettingsChange::WeatherPlace(crate::WeatherSource::Own, place) => {
+                let place = place
+                    .filter(|h| (-9_000..=9_000).contains(&h.lat) && (-18_000..=18_000).contains(&h.lon))
+                    .ok_or_else(|| err("device/bad_place"))?;
+                settings.other.insert("weather_source".into(), Value::String("own".into()));
+                settings.other.insert("own_place".into(), json!({"lat": place.lat, "lon": place.lon}));
+            }
+            SettingsChange::ReminderLeads(l) => {
+                let clamp = |m: u32| m.min(1_440);
+                let (event, block, due) = (clamp(l.event_lead_minutes), clamp(l.block_lead_minutes), clamp(l.due_lead_minutes));
+                if (event, block, due) == (10, 0, 0) {
+                    settings.other.remove("reminders");
+                } else {
+                    settings.other.insert("reminders".into(), json!({"block": block, "due": due, "event": event}));
+                }
+            }
+        }
+        match (self.synced.as_mut(), self.plain.as_mut()) {
+            (Some(s), _) => s.store.write_settings(settings)?,
+            (None, Some(p)) => p.write_settings(settings)?,
+            _ => return Err(err("device/wrong_mode")),
+        }
+        self.dirty.view = true;
         Ok(())
     }
 
@@ -637,8 +811,11 @@ impl Runtime {
         let reply = reply.unwrap_or(tx);
         self.exiting = Some((reply, std::time::Instant::now()));
         self.pair.cancel_all();
+        // §17.2: the notes draft is flushed before the engine's shutdown.
+        self.flush_draft_at_exit();
         if self.synced.is_some() {
-            self.feed(Event::Shutdown);
+            // Behind the flush's `Persisted`, which the local queue holds.
+            self.local.push_back(Event::Shutdown);
         } else {
             self.exit_now(Ok(()));
         }
@@ -673,8 +850,9 @@ impl Runtime {
     }
 
     /// Publishes a new view when the turn changed what it shows, and raises
-    /// the counters (DEV-THREAD-007, DEV-NOTIFY-001).
-    pub(crate) fn publish(&mut self) {
+    /// the counters (DEV-THREAD-007, DEV-NOTIFY-001). Returns whether it
+    /// published.
+    pub(crate) fn publish(&mut self) -> bool {
         let status = self.synced.as_ref().map(|s| s.engine.status());
         if let Some(s) = self.synced.as_ref()
             && s.engine.view_version() != self.last_vv {
@@ -684,36 +862,54 @@ impl Runtime {
             self.dirty.status = true;
         }
         let d = std::mem::take(&mut self.dirty);
-        if !(d.view || d.status || d.notices || d.banners || d.pairing) {
-            return;
+        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay) {
+            return false;
         }
         let sm = CoreMachine::new();
-        let (board, version, confirmed) = match self.synced.as_ref() {
-            Some(s) => {
+        let old = self.shared.view();
+        let mut p = Published::empty(self.mode, self.zone.clone());
+        match (self.synced.as_ref(), self.plain.as_ref()) {
+            (Some(s), _) => {
                 let (c, _) = s.engine.confirmed();
                 let bytes = sm.canonical_bytes(c);
                 let hash = taskdeck_sync::state_hash(1, &sm.board_hash(c), &s.engine.membership_bytes());
-                (Arc::new(s.engine.view().clone()), s.engine.view_version(), Some((bytes, hash)))
+                p.board = if d.view || old.version != s.engine.view_version() || old.mode != Mode::Synced {
+                    Arc::new(s.engine.view().clone())
+                } else {
+                    old.board.clone()
+                };
+                p.version = s.engine.view_version();
+                p.confirmed = Some((bytes, hash));
+                p.pending = s.engine.pending();
+                p.notices = if d.notices || old.mode != Mode::Synced || d.view {
+                    crate::draft::notice_views(&s.engine.notices())
+                } else {
+                    old.notices.clone()
+                };
+                crate::draft::settings_into(&mut p, s.store.settings());
+                p.device_name = s.store.settings().device_name.clone();
             }
-            None => (Arc::new(BoardData::empty()), 0, None),
-        };
-        self.last_vv = version;
+            (None, Some(l)) => {
+                p.board = if d.view || old.mode != Mode::LocalOnly { Arc::new(l.board.clone()) } else { old.board.clone() };
+                p.version = l.version();
+                p.overlay = if d.overlay || old.mode != Mode::LocalOnly { Arc::new(l.overlay.clone()) } else { old.overlay.clone() };
+                crate::draft::settings_into(&mut p, &l.settings);
+                p.device_name = l.settings.device_name.clone();
+            }
+            (None, None) => {
+                p.device_name = self.default_name.clone();
+            }
+        }
+        if self.pending_create.is_some() && self.synced.is_none() {
+            p.device_name = self.default_name.clone();
+        }
+        self.last_vv = p.version;
         self.last_status.clone_from(&status);
-        let device_name = match (&self.synced, &self.pending_create) {
-            (Some(s), _) => s.store.settings().device_name.clone(),
-            _ => self.default_name.clone(),
-        };
-        let p = Published {
-            board,
-            version,
-            status,
-            mode: self.mode,
-            confirmed,
-            pairing: self.pair.state(),
-            relay_address: self.relay_address.clone(),
-            device_name,
-            identities: self.identities.clone(),
-        };
+        p.status = status;
+        p.pairing = self.pair.state();
+        p.relay_address = self.relay_address.clone();
+        p.identities = self.identities.clone();
+        (p.draft, p.merge) = crate::draft::published(self.draft.as_ref(), &p.board);
         match self.shared.published.lock() {
             Ok(mut g) => *g = Arc::new(p),
             Err(poisoned) => *poisoned.into_inner() = Arc::new(p),
@@ -738,8 +934,12 @@ impl Runtime {
         if d.pairing {
             c.pairing += 1;
         }
+        if d.overlay {
+            c.overlay += 1;
+        }
         drop(c);
         self.shared.changed.notify_all();
+        true
     }
 
     pub(crate) fn wall_ms(&self) -> i64 {
@@ -765,6 +965,10 @@ fn refuse(c: Call, e: DeviceError) {
         Call::Submit { reply, .. } => {
             let _ = reply.send(Err(e));
         }
+        Call::ReleaseHold { reply } | Call::Settings { reply, .. } => {
+            let _ = reply.send(Err(e));
+        }
+        Call::Draft(d) => d.refuse(e),
         Call::Shutdown { reply } | Call::CreatePersist { reply, .. } | Call::CreateActivate { reply, .. } => {
             let _ = reply.send(Err(e));
         }

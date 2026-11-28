@@ -85,6 +85,21 @@ pub fn take_lock(data_dir: &Path) -> Lock {
     }
 }
 
+/// Whether another process holds a folder's `.lock` (DEV-LOCK-004):
+/// `try_lock` on the existing file, released at once. A missing `.lock` is
+/// held by no one, and nothing is created (`import_check` writes nothing).
+pub fn lock_held_elsewhere(folder: &Path) -> bool {
+    let path = folder.join(".lock");
+    if !path.exists() {
+        return false;
+    }
+    let Ok(f) = std::fs::OpenOptions::new().read(true).open(&path) else { return false };
+    let held = matches!(f.try_lock_shared(), Err(TryLockError::WouldBlock));
+    // Dropping the handle releases a lock taken here.
+    drop(f);
+    held
+}
+
 /// The names of §5.3 rule 1, compared ignoring ASCII case.
 const CLOUD_NAMES: &[&str] = &[
     "OneDrive",

@@ -41,11 +41,11 @@ mod settings;
 mod tests;
 
 pub use codec::{
-    ACTIVE_MAGIC, PENDING_MAGIC, StoreDescriptor, decode_active, decode_checkpoint, decode_log_page, encode_active,
+    ACTIVE_MAGIC, PENDING_MAGIC, StoreDescriptor, StoredDraft, decode_active, decode_checkpoint, decode_log_page, encode_active,
     encode_checkpoint, encode_log_page,
 };
 pub use folder::{
-    FolderState, IdentityName, Lock, activate, create_identity, identities, identity_dir, is_cloud_folder, open_folder,
+    FolderState, IdentityName, Lock, activate, lock_held_elsewhere, create_identity, identities, identity_dir, is_cloud_folder, open_folder,
     read_active, read_pending, read_store_descriptor, sync_dir, take_lock, write_pending,
 };
 pub use identity_dir::{IdentityStore, NewIdentity, Opened, base_name, segment_name};
@@ -87,6 +87,18 @@ pub fn read_identity_dir(
         .map(|b| taskdeck_seal::HistoryRecord::from_bytes(b).map_err(|_| codec::fmt()))
         .collect::<Result<Vec<_>, _>>()?;
     Ok((o.loaded, history))
+}
+
+/// The replace procedure of plain bytes (device.md §7.2): a temporary
+/// file, `sync`, `rename`, `sync_dir`; also today's atomic saves of the
+/// plain files (§9.3).
+pub(crate) fn replace_plain(
+    files: &dyn super::FileLayer,
+    dir: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), super::DeviceError> {
+    identity_dir::replace_raw(files, dir, name, bytes)
 }
 
 /// Writes the legacy files of a board (device.md §9.3, §18.7).
