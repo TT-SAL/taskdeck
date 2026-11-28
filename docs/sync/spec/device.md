@@ -160,7 +160,7 @@ The lock file is never written and stays empty. The facade holds the file, and s
 - **DEV-LOCK-001** (device) `open` MUST take the exclusive lock of §5.2 on `taskdeck_data/.lock` before it reads or writes any other file of the data folder, and MUST hold it until `shutdown` returns.
 - **DEV-LOCK-002** (device) `open` in synced mode, `begin_create` and `join` MUST refuse with `device/folder_locked` when the lock is contended and with `device/folder_unlockable` when it cannot be taken, and MUST NOT then read or write any file of `sync/` (SYNC.md §4.3 rule 6).
 - **DEV-LOCK-003** (device) `open` in local-only mode MUST proceed when the lock is contended or unsupported, and MUST report the matching warning.
-- **DEV-LOCK-004** (device) `import_check` and `begin_create` from a folder MUST refuse with `device/folder_locked` a source folder whose `.lock` another process holds (SYNC.md §9 step 4), testing it with `try_lock` and releasing it at once when it was free.
+- **DEV-LOCK-004** (device) `import_check` and `begin_create` from a folder MUST refuse with `device/folder_locked` a source folder whose `.lock` another process holds (SYNC.md §9 step 4), testing it by opening an existing `.lock` read-only and calling `try_lock_shared`, released at once when it succeeds, and treating a missing `.lock`, or one that does not open, as free without creating it.
 
 ### 5.3 Cloud-synced folders
 
@@ -506,15 +506,15 @@ A torn or bad tail on an append file is the write of a crash that did not reach 
 |---|---|
 | `store.tds`, `identity.tdk`, `device.tdk`, `checkpoint.tdk` (or `bootstrap.tdk` when there is no checkpoint), a log segment above the checkpoint's seq, `outbox.tdo`, `meta.tdk`, `history.tdk`, `unsent.tdk` | `open` fails with `device/store_corrupt` naming the kind; nothing is written; the facade offers `join` as a new device (§18.4), keeping the old directory |
 | a base, or a log segment wholly at or below the checkpoint's seq | the file is renamed to `<name>.corrupt-<YYYYMMDD-HHMMSS>` and left out of `Loaded`; reported as `quarantined { kind }` |
-| `hashes.tdk`, `notices.tdk`, `marker.tdk` | renamed as above and treated as empty; reported |
-| `overlay.tdk`, `feed-*.tdk`, `picture.tdk`, `own-picture.tdk`, `weather.tdk`, `draft.tdk` | removed and treated as absent; reported |
+| `hashes.tdk`, `notices.tdk`, `marker.tdk`, `draft.tdk` | renamed as above and treated as empty (`draft.tdk`: no draft); reported |
+| `overlay.tdk`, `feed-*.tdk`, `picture.tdk`, `own-picture.tdk`, `weather.tdk` | removed and treated as absent; reported |
 
 `checkpoint.tdk` and `meta.tdk` may be absent only while `bootstrap.tdk` exists or before the first checkpoint of a new identity; otherwise their absence is `device/store_corrupt`. The other files, when absent:
 
 - `device.tdk` and `identity.tdk` (both written when the identity is created): `device/store_corrupt` naming the kind;
 - `bootstrap.tdk` while `checkpoint.tdk` is absent too: `device/store_corrupt` naming kind 17;
 - an append file (`hashes.tdk`, `outbox.tdo`, `notices.tdk`, `history.tdk`, a log segment): empty, since the append procedure creates it with its first record (§7.2);
-- `marker.tdk`, `unsent.tdk` and the files of the last row of the table above: absent, as their rows in §6.1 allow.
+- `marker.tdk`, `unsent.tdk`, `draft.tdk` and the files of the last row of the table above: absent, as their rows in §6.1 allow.
 
 `bootstrap.tdk` is read only when `checkpoint.tdk` is absent. One left beside a checkpoint (a crash between the checkpoint's rename and the bootstrap's removal, §7.3) is not read, not reported when damaged, and is removed by the next `WriteCheckpoint`; `open` does not remove it.
 
@@ -637,27 +637,32 @@ The sync thread holds the board as a `BoardData` and a local counter `local_seq`
 
 At `open`, in order:
 
-1. Read the plain files as `LegacyFolder` (`core.md` §15.2): `read_at_startup.json`, `archived.jsonl`, `notepad_text.json`, `subscriptions.json`, `colorschemes.json`, and `LegacyConfig` from `userconfig.toml` with today's parser (read only, never normalised here).
+1. Read the plain files as `LegacyFolder` (`core.md` §15.2): `read_at_startup.json`, `archived.jsonl`, `notepad_text.json`, `subscriptions.json`, `colorschemes.json`, and `LegacyConfig` from `userconfig.toml` with the reader of "`userconfig.toml`" below (read only, never normalised here).
 2. Run `taskdeck_core::legacy::import`. On a failure:
-   - `items_unreadable`: rename `read_at_startup.json` to `read_at_startup.json.corrupt-<YYYYMMDD-HHMMSS>` (today's `quarantine_corrupt_file`, tasks.rs:705-723), report it, and import again without it;
-   - `notes_unreadable`: rename `notepad_text.json` likewise, report it, import again without it;
-   - `subscriptions_unreadable`: leave the file in place (as today, board.rs:597-610), report it, import again without it, and mark subscriptions **frozen**: the subscription intents are refused with `device/subscriptions_frozen` and `subscriptions.json` is never written, until the next `open`;
-   - any other failure (`too_large`, `id_range`, `instant_range`, `field_range`, `cap`, `invariant`): `open` fails with `device/legacy_unreadable` and the import report, whose failure names its kind and the ids involved, and writes nothing. The desktop shows the report, so that the user can repair those items in today's build, which still opens the folder (§26 open question 23).
+   - `items_unreadable`: rename `read_at_startup.json` to `read_at_startup.json.corrupt-<YYYYMMDD-HHMMSS>` (today's `quarantine_corrupt_file`, tasks.rs:705-723, the stamp in the device's zone), report it as `OpenWarning::Quarantined { kind: 0, file: "read_at_startup.json" }` (a plain file has no sealed kind, and no sealed kind is 0), and import again without it;
+   - `notes_unreadable`: rename `notepad_text.json` likewise, report it as `Quarantined { kind: 0, file: "notepad_text.json" }`, import again without it;
+   - `subscriptions_unreadable`: leave the file in place (as today, board.rs:597-610), report it as `OpenWarning::SubscriptionsFrozen`, import again without it, and mark subscriptions **frozen**: the subscription intents are refused with `device/subscriptions_frozen` and `subscriptions.json` is never written, until the next `open`;
+   - any other failure (`too_large`, `id_range`, `instant_range`, `field_range`, `cap`, `invariant`): `open` fails with `device/legacy_unreadable` and writes nothing. A failed import's report holds only its `failure` (`core.md` §15.4), and `DeviceError` carries it in `message`: the kind's name as written in this list, then, when the failure lists ids, `": "` and the ids in decimal in the report's order, separated by `,` with no space (`"id_range: 1099511627776"`, `"cap"`). `import_check` and §18.1 step 2 answer a failure the same way. The desktop shows the kind and the ids, so that the user can repair those items in today's build, which still opens the folder (§26 open question 23).
 3. Read `subscribed_cache.json` as today (`read_overlay`, subscriptions.rs:511-518): unreadable means an empty overlay.
-4. The import's renumberings, warnings and quarantines go into the open report (§17.2); the report holds kinds, ids and counts only (CORE-IMP-003).
+4. The import's report goes into `OpenReport.import`, and the quarantines and the freeze of step 2 into `OpenReport.warnings` (§17.2); they hold kinds, ids and counts only (CORE-IMP-003).
 
 Ids minted in local-only mode use `device_no` 1: the compile step runs with `CompileCtx.device_no = 1` and an `IdMinter` for 1, and `apply` with `Ctx { seq: local_seq + 1, device_no: 1, at: now, based_on: local_seq }`, after which `local_seq` is raised by one. These ids are `2^40 + n`, below 2^53, which today's files hold as plain integers; the import keeps them on the next `open` and at "Create board from this folder" (`core.md` §15.3 step 9.4) and sets the mark of `device_no` 1 to the largest of them (step 14), so the genesis device, which is `device_no` 1 (`seal.md` §13.7), never mints one of them again. Stamps, `notes_rev` and marks are not stored in today's files and are rebuilt at each `open` by the import; block ids are renumbered by it (`core.md` §15.3 step 10), which no caller observes across an `open`. Because the marks are rebuilt from the files, an item or subscription number that was the highest one and has since been forgotten (`forget`, `forget_archived`, `remove_subscription`) may be minted again after a later `open`; nothing in the board refers to it then.
 
+**`userconfig.toml`.** The device has no TOML library (DEV-GEN-011), so it reads and writes only the two keys of `LegacyConfig`, in the line shape today's writers (`toml_edit`, initialization.rs:387-420) produce: top-level `key = value` lines.
+
+- **Reading.** A file that is missing, over 1,048,576 bytes or not UTF-8 gives neither key. Otherwise the lines are read in order, each trimmed, until the first that starts with `[` (a table: the keys after it are not top-level). A line is split at its first `=`; the key, trimmed, is compared exactly; the value is trimmed and, unless it starts with a quote, cut at its first `#`. `coordinates`: the value without its leading and trailing `[` and `]`, split at `,`, must give exactly two numbers that parse as finite `f32` (today's type), widened to `f64`. `selected_colorscheme_id`: the value must parse as decimal `u32`, clamped to 200,000. When a key occurs on several such lines, the last one counts. A value in any other shape (a multi-line array, an inline table, a quoted key) gives no value for that key.
+- **Writing** (§9.3 step 6). The line is `coordinates = [<a>, <b>]` with `a = lat / 100` and `b = lon / 100` computed in `f64`, each in Rust's shortest round-trip form with `.0` appended when it has neither `.` nor an exponent (`52.52`, `13.41`, `0.0`); today's reader reads them back as the same hundredths. Every other byte of the file is kept: the first top-level `coordinates` line is replaced by it and any later top-level `coordinates` line is dropped; with none, the line is inserted before the first table, or appended at the end (after a `0x0A` when the file does not end with one). A missing file is created holding that line alone (today's `write_config_value` fails on a missing file; today's desktop always has one). A file over 1,048,576 bytes, not UTF-8 or unreadable is `device/write_failed`, and the file is written by the replace procedure of today's atomic saves (temporary file, `sync_all`, rename, directory sync).
+
 ### 9.3 Writing: the local Store
 
-A local-only `submit` runs, on the sync thread: parse (or take) the intent; `compile` against the board with the device's zone and the overlay; `apply` to a clone of the board under `catch_unwind`; on success write the plain files from the change set; then replace the board with the clone and publish. The write order is today's (R1 §3, board.rs:1475-1487, 1261-1315; `core.md` §8.3):
+A local-only `submit` runs, on the sync thread: parse (or take) the intent; `compile` against the board with the device's zone and the overlay; `apply` to a clone of the board under `catch_unwind` (a panic caught there is `engine/trial_panic`, the code a synced `submit` gets for the same fault, §17.4, with the board and the files unchanged); on success write the plain files from the change set; then replace the board with the clone and publish. The write order is today's (R1 §3, board.rs:1475-1487, 1261-1315; `core.md` §8.3):
 
 1. `archive_inserted` (complete, delete): append each inserted row as one JSON line to `archived.jsonl` (`archive::append`: serialise, append, `sync_all`).
-2. `archive_removed` (restore, forget archived): rewrite `archived.jsonl` whole (`ArchiveLog::rewrite`: unreadable lines first, verbatim, each followed by `0x0A`, then every row oldest first in the archive order, one JSON line each; temporary file, `sync_all`, rename, directory sync).
+2. `archive_removed` (restore, forget archived): rewrite `archived.jsonl` whole (`ArchiveLog::rewrite`: unreadable lines first, verbatim, each followed by `0x0A`, then every row oldest first in the archive order of `core.md` §6.12, one JSON line each; temporary file, `sync_all`, rename, directory sync). Rows that tie on `archived_at` therefore follow their ids, and may come in another order than today's build wrote them in (its order in memory, which is the file's). Both builds read either order: today's build reads the lines as they come, and the import puts the rows in the archive order (`core.md` §15.3 step 14), so for the files this mode writes (which hold no temporary id for step 9.2 to renumber) the items, rows, notes, subscriptions and home it gives do not depend on the order of the lines (DEV-LOCAL-003). Only the block sids, which the import numbers in file line order (step 10) and no caller observes across an `open` (§9.2), and through them the order of rows that tie on both `archived_at` and id (pre-id rows, id 0) and the genesis bytes of `import_check`, follow the order of the lines.
 3. `items`: rewrite `read_at_startup.json` (`oversafe_activesave`: pretty JSON array of today's `Active`, in ascending id).
 4. `notes`: rewrite `notepad_text.json` (pretty JSON string).
 5. `subscriptions`: rewrite `subscriptions.json` (pretty JSON array of today's `Subscription`), unless frozen.
-6. `settings`, when the clone's `home` differs from the board's `home` before the apply: write `coordinates = [lat / 100, lon / 100]` to `userconfig.toml` with today's single-key writer (`write_config_value`). A palette change writes nothing: in local-only mode the palette comes from `colorschemes.json` and `selected_colorscheme_id`, which `desktop` manages as today. `set_picture` is refused before compile with `device/needs_sync`.
+6. `settings`, when the clone's `home` differs from the board's `home` before the apply: write `coordinates = [lat / 100, lon / 100]` to `userconfig.toml` with the single-key writer of §9.2 ("`userconfig.toml`"), which keeps every other line. A palette change writes nothing: in local-only mode the palette comes from `colorschemes.json` and `selected_colorscheme_id`, which `desktop` manages as today. `set_picture` is refused before compile with `device/needs_sync`.
 7. `overlay_forget`: drop those subscriptions' events and statuses from the overlay and rewrite `subscribed_cache.json` (compact JSON) when the overlay changed.
 
 If a write fails, the board is not replaced, the files written so far stay as they are (as today: an archive row appended before the items rewrite failed is found again by the next `open`'s import as a row, so the item shows as completed), and `submit` returns `device/write_failed`.
@@ -1260,7 +1265,7 @@ The time zone is not a setting: the desktop uses the operating system's zone at 
 | `read_token` | `{"epoch": int[1..4294967295], "token": string}` | optional | `token` ASCII, 1 to 512 bytes (`seal.md` §6.7) | §15.4 |
 | `status` | array of `{"bytes": u53, "files": u53, "last_attempt_ms": u53, "last_error": string, "last_good_ms": u53, "path": string}` | default `[]` | one per destination, same order; `last_error` absent when none | §15.6 |
 
-The plain `device.json` never holds `tokens`, `backup` or `minter`; a local-only device has none of them.
+The plain `device.json` never holds `tokens`, `backup` or `minter`; a local-only device has none of them. A `device.json` that is missing, over 1,048,576 bytes, does not parse as this record, or holds `tokens`, `backup` or `minter` is read as the defaults with `device_name` the open's `default_device_name` (§17.2); the next write writes the whole record, `device_name` included, in the canonical encoding, by the replace procedure of today's atomic saves.
 
 - **DEV-SET-001** (device) The device MUST keep its per-device settings only in the record of §16, sealed in `device.tdk` in synced mode, and MUST NOT write `tokens`, `backup` or `minter` to the plain `device.json`.
 - **DEV-SET-002** (device) The device MUST take its time zone only from the operating system (desktops) or the `TableZone` the shell handed it (Android), and MUST NOT store a zone.
@@ -1292,7 +1297,7 @@ pub enum Platform { Windows, MacOs, Linux, Android { api: u32 } }
 
 | Call | Screens | Returns | Errors | Auth | Blocks | Platforms |
 |---|---|---|---|---|---|---|
-| `Device::open(options)` | D, A, T | `(Device, OpenReport)`: the mode, warnings (`folder_locked`, `folder_unlockable`, `torn_tail`, `bad_tail`, `quarantined`, import warnings and quarantines), the local-only import report, the identity (board, dev, relay address, device name) or the `KeyLost` identity, a pending create (§18.1) | `folder_in_use`, `folder_locked` and `folder_unlockable` (synced), `cloud_folder`, `store_descriptor`, `store_corrupt`, `write_failed` (a write of §7.4 failed), `keystore_unavailable`, `keystore_failed`, `legacy_unreadable` | — | long: reads every file; at most 150 ms for a checkpoint of the 10,000-row board plus 1 ms per log entry above it, on the reference hardware | all |
+| `Device::open(options)` | D, A, T | `(Device, OpenReport)`: the mode, warnings (`folder_locked`, `folder_unlockable`, `torn_tail`, `bad_tail`, `quarantined`, a plain file's quarantine as `quarantined` with `kind` 0, and `subscriptions_frozen`, §9.2 step 2), the local-only import report with its renumberings and warnings (`OpenReport.import`), the identity (board, dev, relay address, device name) or the `KeyLost` identity, a pending create (§18.1) | `folder_in_use`, `folder_locked` and `folder_unlockable` (synced), `cloud_folder`, `store_descriptor`, `store_corrupt`, `write_failed` (a write of §7.4 failed), `keystore_unavailable`, `keystore_failed`, `legacy_unreadable` (the import's failure in `message`, §9.2 step 2) | — | long: reads every file; at most 150 ms for a checkpoint of the 10,000-row board plus 1 ms per log entry above it, on the reference hardware | all |
 | `mode()` | D, A | `Mode` | — | — | read | all |
 | `shutdown()` | D, A, T | `()` once the engine reported `ReadyToExit` (final checkpoint, outbox and meta durable, ENG-CKPT-002), the notes draft was flushed (§17.6), `device.tdk` was written, and every thread was joined | — | — | long: at most 10,000 ms, after which the threads are left to the process exit and `device/shutdown_timeout` is returned | all |
 | `identities()` | D, A | `Vec<StoredIdentity>`: one entry per identity directory under `sync/` whose `store.tds` is valid, except the one `pending.tds` names, from its `store.tds` (§6.2), with `active` true for the one `active.tds` names; read at `open` and after every call that adds or removes a directory, published with the view, a change raising `Changes.status` | — | — | read | all |
@@ -1300,7 +1305,7 @@ pub enum Platform { Windows, MacOs, Linux, Android { api: u32 } }
 
 `shutdown` replaces today's `exiting` handler steps (`flush_pending_saves`, `shutdown_sync`, digest §10). A process killed instead loses nothing durable (§7.6).
 
-The active identity changes inside the running facade: `CreateFlow::finish` and `resume_create` (§18.1 step 10), the activation of a `join` or `re_pair` (§18.3, §18.4), the activation of `reset_trust` (§18.6), and `forget_identity` of the active identity in `KeyLost` mode (§17.2) "reopen" the facade only in this sense. The caller keeps its `Device` and learns of the change through `mode()`, `status()` and the change counters.
+The active identity changes inside the running facade: `CreateFlow::finish` and `resume_create` (§18.1 step 10), the activation of a `join` or `re_pair` (§18.3, §18.4), the activation of `reset_trust` (§18.6), and `forget_identity` of the active identity in `KeyLost` mode (§17.2) "reopen" the facade only in this sense. The caller keeps its `Device` and learns of the change through `mode()`, `status()` and the change counters. No `OpenReport` follows such a change; a join's set-aside folder is reported as §18.4 says.
 
 - **DEV-FACADE-009** (device) When a call of §17.2's list activates another identity or deactivates the active one, the facade MUST keep every existing `Device` handle valid, MUST make `mode()` and `DeviceStatus.mode` report the new mode from the loop turn that activates it, and MUST raise `Changes.status` and `Changes.view` in that loop turn.
 
@@ -1354,11 +1359,12 @@ A `submit` in synced mode runs on the sync thread, with no other engine input in
 | `Published` method | Wraps (`core.md` §14) | Screens |
 |---|---|---|
 | `board()` | the pending `BoardData` | D |
-| `version()` | `view_version` (synced) or the local-only counter, raised on every change | D, A |
+| `zone()` | the device's current zone; the screen calls the functions of `core.md` §14.2 that take a zone and have no method here (`archive::group_by_month(rows, zone)`, the `planner::…` functions other than `placements_for`) itself, with it | D, A |
+| `version()` | `view_version` (synced) or, in local-only mode, `local_seq − 1` (§9.1): 0 at each `open`, raised by one per applied command; a command that changes nothing (`Compiled.command` none) raises nothing | D, A |
 | `ranked_ids(now)`, `shuffle_seed(now)` | `read::ranked_ids`, `read::shuffle_seed` | D, A |
 | `behind_minutes(day, now)`, `next_free_start(day)`, `reflow_inputs(day)` | `read::…` | D |
-| `placements_for(item, day)` and the other planner functions that take a day | `planner::placements_for` with the published board's live item of id `item` and the device zone (an empty result when no live item has that id); the others `planner::…` | D |
-| `archive_newest_first()`, `archive_by_day(from, days)`, `group_by_month(rows)` | `read::…`, `archive::…` | D, A |
+| `placements_for(item, day)` | `planner::placements_for` with the published board's live item of id `item` and the device zone (an empty result when no live item has that id) | D |
+| `archive_newest_first()`, `archive_by_day(from, days)` | `read::…`, `archive::…` | D, A |
 | `snapshot(from, days, now, ranked)` and `answer_snapshot(…)` | `snapshot::snapshot` with this view's overlay, `version`, `look` and `dials`: `look` is `Some(Look { id, aspect: 720.0 / 1560.0, top: format!("#{:02x}{:02x}{:02x}", top[0], top[1], top[2]) })`, `id` and `top` those of the `PictureView` that `picture()` returns (the phone's own picture while it has one, §14.3, else the shared one), and `None` when `picture()` returns `None`; `dials` is `Dials { blur, light }` from `device.tdk`'s `look` (§16) | A |
 | `reminders(from, until)` | `reminders::reminders` with the leads of `device.tdk` | A |
 | `overlay()`, `weather()`, `picture()` | the per-device overlay, the latest report with its `fetched_ms` and the `WeatherSource` it was fetched for (`weather.tdk`'s `source`, §6.4.12, or the in-memory round's in local-only mode), the processed picture (`look` bytes, `id`, `top`): the phone's own picture while it has one (§14.3), else the shared one | D, A |
@@ -1378,12 +1384,23 @@ The notepad edits a draft, not `board.notes` (SYNC.md §4.6). The facade holds t
 |---|---|---|---|---|
 | `notes_draft()` | D, A | `Option<Draft { text, base_rev, edited_ms }>` | — | read |
 | `set_notes_draft(text)` | D, A | `()`: replaces the draft (starting it at the current `notes_rev` when there was none) | `core/notes_long` (after detab) | short |
-| `flush_notes_draft()` | D, A | `Submitted`: submits `set_notes { text, base: base_rev }` now | as `submit` | short |
+| `flush_notes_draft()` | D, A | `Option<Submitted>`: submits `set_notes { text, base: base_rev }` now (in local-only mode with `base` the board's current `notes_rev`); `None`, submitting nothing, when there is no draft, the draft has no unflushed change, or the merge is open (DEV-FACADE-006) | as `submit` | short |
 | `notes_merge()` | D, A | `Option<NotesMerge { mine, theirs, base_rev, current_rev }>`: present while the newest refusal of this device's `set_notes` is `core/notes_stale` and the draft is unsaved | — | read |
 | `resolve_notes(text)` | D, A | `Submitted`: submits `set_notes { text, base: current notes_rev }` and replaces the draft | as `submit` | short |
 | `discard_notes_draft()` | D, A | `()` | — | short |
 
 **Saving.** A draft is flushed 30,000 ms after its first unflushed change (so typing produces at most one save per 30 s), on `flush_notes_draft` (the app calls it when the notepad loses focus), and at `shutdown`. The draft stays until its `set_notes` entry is applied to the confirmed state; then `draft.tdk` is removed. A refusal with `core/notes_stale` (another device saved first, `core.md` §10.5) keeps the draft and opens the merge view; it neither duplicates nor loses text (SYNC.md §12). `draft.tdk` is written at each flush and at each refusal, so a draft survives a restart. In local-only mode there is no conflict; the draft is saved on the same schedule.
+
+**Other outcomes of a flush (synced).** A flush that the compile step refuses with `core/notes_stale` opens the merge, as a refusal does, and writes `draft.tdk`. A flushed draft whose entry is refused with any other code ends that flush: the draft is kept, `draft.tdk` is written, and it is not flushed again until its next change. A flush the engine answers with `EnqueueRefused` keeps the draft as unflushed, and it is flushed again 30,000 ms later.
+
+**Local-only mode.** A flush submits `set_notes` with `base` the board's current `notes_rev`, so it is never refused with `core/notes_stale`. The draft ends once `notepad_text.json` is written (§9.3), unless it changed meanwhile; a flush whose write fails keeps it unflushed, to be flushed again 30,000 ms later. No `draft.tdk` is written in local-only mode: a crash loses at most the last 30 s of typing, as today.
+
+**At a synced `open`.** A `draft.tdk` that opens (§7.4) gives the draft, in the first of these cases that holds:
+
+1. its text equals the confirmed board's notes: its entry was applied; `draft.tdk` is removed and there is no draft;
+2. a mark of this device's `set_notes` is pending (`Engine::pending()`, the newest such mark): the draft is flushed and follows that entry, as after a flush;
+3. the newest refusal of this device's `set_notes` among the notices is `core/notes_stale`: the merge is open;
+4. otherwise the draft has an unflushed change from the `open`, and is flushed 30,000 ms later.
 
 **A `set_notes` from `submit`.** In synced mode, a `set_notes` that reaches `submit`, `submit_named` or `submit_json` (the phone page's notes sheet sends it as a verb, `bridge.md` §6.3) is a flush: once the compile step has succeeded and before the `Enqueue`, the facade sets its draft to the compiled command's text, with `base_rev` the `base` the intent carried (the pending view's `notes_rev` when it carried none) and `edited_ms` the compile step's `now`, and writes `draft.tdk`. The draft then has no unflushed change, and it is kept, offered in `notes_merge` and removed exactly as a flushed draft is.
 
@@ -1456,7 +1473,7 @@ These are flows (§18). Their calls:
 
 | Call | Screens | Returns | Errors | Auth | Blocks | Platforms |
 |---|---|---|---|---|---|---|
-| `begin_create(request)` | D | `CreateFlow` (§18.1) | `no_keystore`, `folder_locked`, `cloud_folder`, `relay/address`, `device/insecure_url`, `device/create_secret`, `legacy_unreadable`, `folder_locked` (source); for `door` (step 3), the `relay/*` codes of `door` and `device/create_failed` | auth | long: imports the source | desktops |
+| `begin_create(request)` | D | `CreateFlow` (§18.1) | `no_keystore`, `folder_locked`, `cloud_folder`, `relay/address`, `device/insecure_url`, `device/create_secret`, `legacy_unreadable`, `folder_locked` (source), `needs_genesis_snapshot` (temporary, §21); for `door` (step 3), the `relay/*` codes of `door` and `device/create_failed` | auth | long: imports the source | desktops |
 | `CreateFlow::sheet()` | D | `SheetData`: the seed's 14 groups (zeroizing), the relay address, the recovery key fingerprint, the release-signing key fingerprint, the date | — | — | read | desktops |
 | `CreateFlow::confirm_sheet(typed)` | D | `()` | `seal/sheet_*` codes, `device/sheet_mismatch`, `device/sheet_test_failed` | — | short | desktops |
 | `CreateFlow::finish()` | D | `CreatedBoard { address }`; the facade reopens in synced mode | `relay/*` codes of `create`, `device/create_failed` | — | long: at most 120,000 ms | desktops |
@@ -1511,7 +1528,7 @@ The recovery sheet's data exists only inside a `CreateFlow` or `RecoveryChangeFl
 
 `begin_create(CreateRequest { relay_host, create_secret, source, device_name })`, with `source` one of `Empty` (`BoardData::empty()`), `ThisFolder` (the plain files of this data folder), `Folder(path)` (another folder's plain files) or `CurrentBoard` (reset trust, §18.6). In order; each failure leaves the data folder as it was:
 
-1. **Checks.** A desktop; a key store; the lock `Held`; the cloud check (§5.3); mode `LocalOnly` or `KeyLost` (or `Synced` for `CurrentBoard`); `relay_host`, after the normalisation of `relay.md` §5.4 step 4 (letters to lowercase, a trailing `:443` removed), a host of `seal.md` §5.4 (at most 255 bytes, `:port` included), else `relay/address`; the normalised host is the one stored and used; a leading `https://` is removed first, and any other `scheme://` is `device/insecure_url` (with `test-trust`, §11.1 item 1 allows `http://` for a loopback host); `create_secret` 64 lowercase hex characters, held zeroizing, else `device/create_secret`, before any request.
+1. **Checks.** A desktop; mode `LocalOnly` or `KeyLost` (or `Synced` for `CurrentBoard`); until fit f1-5 is decided, the source `Empty`, else `device/needs_genesis_snapshot` (§21); a key store; the lock `Held`; the cloud check (§5.3); `relay_host`, after the normalisation of `relay.md` §5.4 step 4 (letters to lowercase, a trailing `:443` removed), a host of `seal.md` §5.4 (at most 255 bytes, `:port` included), else `relay/address`; the normalised host is the one stored and used; a leading `https://` is removed first, and any other `scheme://` is `device/insecure_url` (with `test-trust`, §11.1 item 1 allows `http://` for a loopback host); `create_secret` 64 lowercase hex characters, held zeroizing, else `device/create_secret`, before any request.
 2. **Genesis board.** `ThisFolder` or `Folder`: the source's `.lock` is free (DEV-LOCK-004), its files are read, and `legacy::import` runs (`core.md` §15); a failure is `device/legacy_unreadable` with the report. `CurrentBoard`: the engine's confirmed board bytes, unchanged.
 3. **Door.** `GET /v1/b/<board>/door` needs the board id, so the keys come first: draw the recovery seed (`RecoverySeed::generate`), the salt, this device's keys, `L_d`, and `R_1`; compute `board_id` (`seal.md` §6.2) and `dev_R`; then ask the relay for the door with the create secret (`relay.md` §10.9). The relay address is `relay_host` and Crockford of `board_id ‖ door`.
 4. **Genesis frame.** When the genesis board is not `BoardData::empty()`, seal its genesis snapshot at `S = 1` (`seal.md` §20, purpose 3) and keep its sealed bytes; they are never sealed again. Build seq 1 with the sealer adapter: the `Genesis` item (`seal.md` §12.2) naming the first device, epoch 1 with its wraps and commitment, rules version 1, the state hash of the genesis board and `M_1`, and the genesis snapshot's blob id when there is one; signed by the recovery identity with `ctr = 1`.
@@ -1533,12 +1550,12 @@ A crash between steps 7 and 10 leaves `pending.tds`: the next `open` opens the o
 
 `source = ThisFolder` (SYNC.md §9 step 6). After step 10 has written `active.tds`, the plain files are moved, untouched, into `taskdeck_data/pre-sync-<YYYYMMDD-HHMMSS>/` (local time): `read_at_startup.json`, `archived.jsonl`, `notepad_text.json`, `subscriptions.json`, `subscribed_cache.json`, `device.json` and `feeds/`, each by one `rename`, then `sync_dir`; `userconfig.toml` and `colorschemes.json` are copied there (they stay in use by the desktop), so an old build opening `pre-sync-…` finds a complete folder (SYNC.md §9 step 8). On a rename failure every earlier rename is undone in reverse order and the facade reports `device/set_aside_failed`; the board is created and active, and the plain files are no longer read (the mode is synced). Deleting the phone token is `desktop`'s (SYNC.md §9 step 6).
 
-The first board created from a legacy folder takes its palette from the scheme that `selected_colorscheme_id` of that folder's `userconfig.toml` names in its `colorschemes.json`, and its home place from that file's `coordinates` (SYNC.md §9 step 6). In §18.1 step 2 the device reads `LegacyConfig` from the source folder's own `userconfig.toml` (this data folder's for `ThisFolder`, the named folder's for `Folder(path)`) with today's parser (initialization.rs:243-362, `core.md` §15.2), reading only and writing nothing to it; `import_check` reads it the same way.
+The first board created from a legacy folder takes its palette from the scheme that `selected_colorscheme_id` of that folder's `userconfig.toml` names in its `colorschemes.json`, and its home place from that file's `coordinates` (SYNC.md §9 step 6). In §18.1 step 2 the device reads `LegacyConfig` from the source folder's own `userconfig.toml` (this data folder's for `ThisFolder`, the named folder's for `Folder(path)`) with the reader of §9.2 ("`userconfig.toml`"; `core.md` §15.2), reading only and writing nothing to it; `import_check` reads it the same way.
 
 `import_check(folder)` (§17.12) is the dry run: the same steps 1 and 2 with nothing written, the report and the SHA-256 of the genesis bytes, which must repeat on a second run (SYNC.md §9 step 4).
 
 - **DEV-CREATE-004** (device) After creating a board from this folder, the device MUST move the plain files of §18.2 into `pre-sync-<stamp>/` unchanged, and MUST undo every move when one fails.
-- **DEV-CREATE-007** (device) For `ThisFolder`, `Folder(path)` and `import_check`, the device MUST fill `LegacyFolder.config` from the `userconfig.toml` of the source folder itself, with today's parser and its clamp, and MUST NOT take `coordinates` or `selected_colorscheme_id` from any other file or folder.
+- **DEV-CREATE-007** (device) For `ThisFolder`, `Folder(path)` and `import_check`, the device MUST fill `LegacyFolder.config` from the `userconfig.toml` of the source folder itself, with the reader of §9.2 ("`userconfig.toml`") and its clamp, and MUST NOT take `coordinates` or `selected_colorscheme_id` from any other file or folder.
 
 ### 18.3 Pairing
 
@@ -1593,7 +1610,7 @@ The machine aborts 600,000 ms after its start (SEAL-PAIR-013). A device that cra
 
 `re_pair(address, code, device_name)` for an identity that is revoked and not reinstated (a reinstated identity resumes on its own, ruling S24), crash-halted beyond repair, under the commitment halt, stranded, or whose board was closed (`engine.md` §24.5): first `User(ExportUnsent)`; the `Notify(Unsent { commands, from_device_no, origin_state })` is written to `unsent.tdk` in the **old** identity directory (kind 18: `from_device_no u16 ‖ vb32(origin_state) ‖ n u32 ‖ n × vb32(command payload)`), so it survives a restart; then `join` as above. When the new engine has joined (ENG-BOOT-003), the runtime sends `Resubmit { ticket, commands, from_device_no, origin_state }` (each command parsed with `parse_command`), with `origin_state` the **new** identity's current minter (the `origin_state` of its newest `cmd` outbox record, else `IdMinter::new` for its own `device_no` in the adapter's encoding), never the old identity's from `unsent.tdk`, which is kept but not used (`engine.md` §24.5, `core.md` §7.5); it returns the `ResubmitReport`, and from then on the facade's minter is the `origin_state` of the newest resubmitted record; `unsent.tdk` is removed after the report is durable. The old identity directory stays until `forget_identity`.
 
-**Set-aside.** Before a join makes a new identity active, the plain files that hold data (any of `read_at_startup.json`, `archived.jsonl`, `notepad_text.json`, `subscriptions.json` whose content is not empty after trimming White_Space and not `[]` or `""`, today's rule, sync.rs:243-290) are moved to `local-<YYYYMMDD-HHMMSS>/` with `subscribed_cache.json`, `device.json` and `feeds/`, undoing every move on a failure (`device/set_aside_failed`, and the join is not activated). The open report of the synced mode names the folder, so the user knows their local board was kept.
+**Set-aside.** Before a join makes a new identity active, the plain files that hold data (any of `read_at_startup.json`, `archived.jsonl`, `notepad_text.json`, `subscriptions.json` whose content is not empty after trimming White_Space and not `[]` or `""`, today's rule, sync.rs:243-290) are moved to `local-<YYYYMMDD-HHMMSS>/` with `subscribed_cache.json`, `device.json` and `feeds/`, undoing every move on a failure (`device/set_aside_failed`, and the join is not activated). The user is told the folder's name (`OpenWarning::SetAside`), so they know their local board was kept; since the join activates inside the running facade (§17.2) and no open report follows it, the facade carries the name until the user has seen it. The folder is `local-<YYYYMMDD-HHMMSS>/` in local time, the moves are made before `active.tds` is replaced, and on a failure the join's identity directory is left inactive (§18.3).
 
 - **DEV-PAIR-004** (device) A join MUST move every plain file that holds data out of the data folder's top level before it makes the new identity active, and MUST NOT make it active when the move failed.
 - **DEV-PAIR-005** (device) Re-pairing MUST make the old identity's unsent commands durable in `unsent.tdk` before it starts the join, and MUST resubmit them only after the new identity has joined.
@@ -1642,10 +1659,16 @@ Request: `{"id": u53, "cmd": string, ...arguments}`. Answer: `{"id": u53, "ok": 
 | `cmd` | Arguments | Facade call | Result |
 |---|---|---|---|
 | `status` | | `status()` | `DeviceStatus` (§17.8) |
-| `snapshot` | `from` date, `days` | `view().answer_snapshot` | `{"snapshot": …}` |
+| `snapshot` | `from` date (`YYYY-MM-DD`), `days` | `view().answer_snapshot(from, days, now)`, `now` the device clock | `{"snapshot": …}` |
 | `board` | | `view().confirmed_state()` | `{"canonical": hex, "state_hash": hex32}`: the confirmed board's canonical bytes and the state hash of it and `M_B` (`engine.md` §18.3); `device/needs_sync` in local-only mode |
 | `submit`, `submit_named` | `intent`: the intent JSON (`core.md` §12.2) | `submit_json` | `Submitted` (§17.4) |
 | `release_hold` | | `release_hold` | |
+| `notes_draft` | | `notes_draft` | `{"draft": null}`, or `{"draft": {"text": …, "base_rev": …, "edited_ms": …}}` (`Draft`, §17.6) |
+| `set_notes_draft` | `text` | `set_notes_draft` | |
+| `flush_notes_draft` | | `flush_notes_draft` | `{"submitted": null}`, or `{"submitted": …}` holding the `Submitted` (§17.4) |
+| `notes_merge` | | `notes_merge` | `{"merge": null}`, or `{"merge": {"mine": …, "theirs": …, "base_rev": …, "current_rev": …}}` (`NotesMerge`, §17.6) |
+| `resolve_notes` | `text` | `resolve_notes` | `Submitted` (§17.4) |
+| `discard_notes_draft` | | `discard_notes_draft` | |
 | `notices`, `dismiss_notice` | `seq`, `index` (dismiss) | | `{"notices": […]}`, each a `NoticeView` (`notices`) |
 | `ack_banner`, `dismiss_alarm` | `id` | | |
 | `confirm_clock`, `confirm_rejoin`, `use_this_copy`, `ack_continuity`, `ack_restored_copy`, `ack_based_on_unchecked` | | | |
@@ -1806,6 +1829,7 @@ Codes the device returns from facade calls, puts in the open report, in statuses
 | `device/sheet_test_failed` | the test backup did not open | §18.1 | report the bug; do not finish |
 | `device/create_secret` | a create secret that is not 64 lowercase hex characters | §18.1 step 1 | retype it |
 | `device/create_failed` | the relay refused `door` or `create` with a code those routes do not name, gave no answer, or answered a body that does not parse; or the genesis snapshot kept for it is damaged | §18.1 | show the relay code; for a damaged snapshot, abandon the create and start again |
+| `device/needs_genesis_snapshot` | temporary: this version cannot seal the genesis snapshot of a board that is not empty (`docs/sync/status/device/fit.md` f1-5); removed when f1-5 is decided | §18.1 step 1: `begin_create` or `reset_trust` with a source other than `Empty`, after the platform and mode checks and before the others and any request | create an empty board; keep the plain files in local-only mode |
 | `device/pair_state` | a pairing call out of order | §17.10 | follow the screen |
 | `device/sas_format` | `join_sas` was given text that is not six ASCII digits once spaces and hyphens are removed; no attempt is counted | §18.3 | retype the digits |
 | `device/set_aside_failed` | moving the plain files failed | §18.2, §18.4 | show it; for a join, nothing was activated |
@@ -1959,7 +1983,9 @@ pub struct IdentityInfo { pub board_id: [u8; 16], pub dev: [u8; 16], pub device_
 pub struct StoredIdentity { pub board_id: [u8; 16], pub dev: [u8; 16], pub key_store: u8, pub created_ms: i64,
                             pub active: bool }                                  // §17.2, from store.tds
 pub enum OpenWarning { FolderLocked, FolderUnlockable, TornTail { kind: u8 }, BadTail { kind: u8 },
-                       Quarantined { kind: u8, file: String }, SetAside { folder: String }, PendingCreate }
+                       Quarantined { kind: u8, file: String },   // kind 0: a plain file (§9.2 step 2)
+                       SetAside { folder: String },   // §18.4: a join's set-aside folder, until the user has seen it
+                       PendingCreate, SubscriptionsFrozen }   // SubscriptionsFrozen: §9.2 step 2
 pub struct OpenReport { pub mode: Mode, pub warnings: Vec<OpenWarning>,
                         pub import: Option<taskdeck_core::legacy::ImportReport>, pub identity: Option<IdentityInfo> }
 pub struct DeviceError { pub code: &'static str, pub status: Option<u16>, pub message: Option<String> }
