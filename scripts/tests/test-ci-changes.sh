@@ -61,12 +61,13 @@ paths "root and foundation: build.rs (check-build-date.sh checks it)" "root foun
 paths "root: the release-panic check (desktop runs it on every OS)" "root foundation" scripts/check-release-panic.sh
 paths "root: the panic probe" "root foundation" crates/panic-probe/src/main.rs
 paths "root: the panic probe's manifest" "root supply foundation" crates/panic-probe/Cargo.toml
+paths "root: the desktop's headless flows (a root test target)" "root foundation" tests/desktop/headless_flows.rs
 
 echo "-- supply"
 paths "supply: deny.toml" "supply" deny.toml
 paths "supply: .cargo/audit.toml" "supply" .cargo/audit.toml
-paths "supply: a member's Cargo.toml" "supply foundation core device recovery android" crates/taskdeck-core/Cargo.toml
-paths "supply: a Cargo.toml outside crates/" "supply device relay android" relay/Cargo.toml
+paths "supply: a member's Cargo.toml" "root supply foundation core device recovery android" crates/taskdeck-core/Cargo.toml
+paths "supply: a Cargo.toml outside crates/" "root supply foundation device relay android" relay/Cargo.toml
 paths "supply: scripts/supply-chain.sh" "supply foundation" scripts/supply-chain.sh
 paths "supply: scripts/cooldown.sh" "supply foundation" scripts/cooldown.sh
 paths "supply: scripts/cooldown.py" "supply foundation" scripts/cooldown.py
@@ -77,11 +78,11 @@ paths "foundation: a spec" "foundation" docs/sync/spec/core.md
 # The foundation job's spec lint checks the requirement map against both.
 paths "foundation: SYNC.md (spec lint reads it)" "foundation" SYNC.md
 paths "foundation: SYNC_PLAN.md (spec lint reads it)" "foundation" SYNC_PLAN.md
-paths "foundation: fixtures also mean core" "foundation core device recovery android" fixtures/boards/small.json
+paths "foundation: fixtures also mean core" "root foundation core device recovery android" fixtures/boards/small.json
 paths "foundation only: the fixture generator's code" "foundation" fixtures/generator/src/main.rs
 paths "foundation only: the fixture generator's case variant" "foundation" Fixtures/Generator/src/main.rs
 paths "foundation and supply: the fixture generator's manifest" "supply foundation" fixtures/generator/Cargo.toml
-paths "the generator's code next to fixture data marks core again" "foundation core device recovery android" \
+paths "the generator's code next to fixture data marks core again" "root foundation core device recovery android" \
     fixtures/generator/src/main.rs fixtures/snapshots/x.json
 # Whatever marks root marks foundation: the generator links the root package,
 # and the foundation job checks the fixtures against what it writes.
@@ -95,15 +96,18 @@ paths "shared: crates/.clippy.toml" "$ALL" crates/.clippy.toml
 paths "shared: any file directly under crates/" "$ALL" crates/rustfmt.toml
 
 echo "-- one path per stage area, with what builds on it"
-paths "core" "foundation core device recovery android" crates/taskdeck-core/src/lib.rs
-paths "seal" "foundation seal device recovery android" crates/taskdeck-seal/src/lib.rs
-paths "seal: vectors also mean relay" "seal device recovery relay android" docs/sync/vectors/frame.json
-paths "engine, and the recovery tool whose device links it" "foundation engine device recovery android" crates/taskdeck-sync/src/lib.rs
-paths "device, and the recovery tool that links it" "foundation device recovery android" crates/taskdeck-device/src/lib.rs
-paths "device: e2e tests, the source of the crate's test target e2e (as the crate)" "foundation device recovery android" tests/e2e/pairing.rs
-paths "recovery: backup, and the device that links it" "foundation device recovery android" crates/taskdeck-backup/src/lib.rs
-paths "recovery: recover, and the device" "foundation device recovery android" crates/taskdeck-recover/src/main.rs
-paths "relay, and the device whose e2e tests use it" "device relay android" relay/relay-core.js
+paths "core" "root foundation core device recovery android" crates/taskdeck-core/src/lib.rs
+paths "seal" "root foundation seal device recovery android" crates/taskdeck-seal/src/lib.rs
+paths "seal: vectors also mean relay" "root foundation seal device recovery relay android" docs/sync/vectors/frame.json
+paths "engine, and the recovery tool whose device links it" "root foundation engine device recovery android" crates/taskdeck-sync/src/lib.rs
+paths "device, and the recovery tool that links it" "root foundation device recovery android" crates/taskdeck-device/src/lib.rs
+paths "device: e2e tests, the source of the crate's test target e2e (as the crate)" "root foundation device recovery android" tests/e2e/pairing.rs
+paths "recovery: backup, and the device that links it" "root foundation device recovery android" crates/taskdeck-backup/src/lib.rs
+paths "recovery: recover, and the device" "root foundation device recovery android" crates/taskdeck-recover/src/main.rs
+paths "relay, and the device whose e2e tests use it" "root foundation device relay android" relay/relay-core.js
+# The desktop app links the device runtime: device marks root, and root then
+# marks foundation (the order of the propagation in changes.sh).
+paths "device marks root, which marks foundation" "root foundation device recovery android" crates/taskdeck-device/src/local.rs
 paths "android" "android" android/app/build.gradle
 paths "android: the JNI crate" "foundation android" crates/taskdeck-android/src/lib.rs
 paths "android: the check its hook runs" "foundation android" scripts/check-android-targets.sh
@@ -240,7 +244,7 @@ mkdir -p "$REPO/relay" && echo x >"$REPO/relay/x.js"
 g add -A && g commit -qm feature
 g checkout -q day-planner
 g merge -q --no-ff -m merge feature
-git_case "pull request: the merge commit's changes against its base" "device relay android" CI_EVENT=pull_request
+git_case "pull request: the merge commit's changes against its base" "root foundation device relay android" CI_EVENT=pull_request
 verdict "pull request: wide" "$(value_of wide "$LAST")" "true"
 g checkout -q feature
 git_case "pull request: a HEAD with one parent means everything" "$ALL" CI_EVENT=pull_request

@@ -1,6 +1,6 @@
 # Gate of stage desktop (SYNC_PLAN.md §6.9). Format: scripts/gates/README.md.
 run | lib-tests        | "every remaining UI test green": the root package's library tests with the window, here on Linux (§6.9 gate) | cargo test --locked --lib
-run | headless-flows   | "a headless test drives create, pair, edit, revoke and recover through the same code paths the settings screens call" (§6.9 gate) | cargo test --locked -p task_deck --test headless_flows
+run | headless-flows   | "a headless test drives create, pair, edit, revoke and recover through the same code paths the settings screens call" (§6.9 gate) | cargo test --locked -p task_deck --features test-trust --test headless_flows
 run | import-check     | "the import check passes on every legacy fixture and its report contains no board text" (§6.9 gate) | cargo test --locked -p task_deck --test import_check
 run | removed-modules  | "no reference to the removed modules remains": taskdeck-server, phone.rs, phone.html, phone_sw.js, sync.rs, tiny_http, qrcode, the fixture generator (§6.9 gate, item 5) | bash scripts/gate-lib.sh removed-modules
 ci  | ui-three-os      | "every remaining UI test green on Windows, macOS and Linux" (§6.9 gate) | desktop (windows-latest, macos-latest, ubuntu-latest)

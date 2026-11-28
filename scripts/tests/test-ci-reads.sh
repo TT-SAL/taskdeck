@@ -33,16 +33,19 @@ echo "-- reads changes.sh would miss"
 BAD="$TMP/bad"
 mkdir -p "$BAD/src" "$BAD/crates/taskdeck-device/src" "$BAD/crates/taskdeck-core/src" \
     "$BAD/docs/sync/status" "$BAD/deploy" "$BAD/crates/taskdeck-seal/src" "$BAD/relay/src"
+# The root package's dependencies point at crates/probe-*: a crate no rule
+# names marks only foundation, while every real workspace crate under crates/
+# now reaches root through device (the desktop app links the device runtime).
 cat >"$BAD/Cargo.toml" <<'EOF'
 [workspace.dependencies]
 serde = "1"
-taskdeck-core = { path = "crates/taskdeck-core" }
-taskdeck-sync = { path = "crates/taskdeck-sync" }
+taskdeck-core = { path = "crates/probe-core" }
+taskdeck-sync = { path = "crates/probe-sync" }
 taskdeck-recover = { features = [
     "x",
-], path = 'crates/taskdeck-recover' }
+], path = 'crates/probe-recover' }
 [workspace.dependencies.taskdeck-seal]
-path = "crates/taskdeck-seal"
+path = "crates/probe-seal"
 [workspace.dependencies."relay"]
 path = "relay"
 [package]
@@ -53,10 +56,10 @@ name = "app"
 path = "src/main.rs"
 [dependencies]
 serde.workspace = true
-taskdeck-device = { path = "crates/taskdeck-device" }
+taskdeck-device = { path = "crates/probe-device" }
 taskdeck-core.workspace = true
 taskdeck-seal = { workspace = true, features = [] }
-taskdeck-backup = { path = 'crates/taskdeck-backup' }
+taskdeck-backup = { path = 'crates/probe-backup' }
 taskdeck-sync = { features = [
     "x",
 ], workspace = true }
@@ -125,20 +128,21 @@ printf 'mod a /* ; */ {\n#[path = "a/m.rs"]\npub mod m; }\n' >"$BAD/src/inline2.
 ln -s ../docs/sync/status/x.rs "$BAD/src/sym.rs"
 ln -s ../docs/sync/status "$BAD/src/assets"
 touch_in "$BAD" crates/taskdeck-{device,core,seal,backup,sync,recover,android}/src/lib.rs relay/src/lib.rs \
+    crates/probe-{device,core,seal,backup,sync,recover}/src/lib.rs \
     docs/sync/research/{dotted,lit,cont,unix,windows}/src/lib.rs docs/sync/research/lib.rs docs/sync/runbooks/t.rs \
     deploy/build.rs deploy/b.rs docs/sync/status/{a.rs,d.txt,e.txt,f.rs,g.txt,ja.txt,jb.txt,jc.txt,inc.txt,x.rs}
 tree "$BAD"
 expect "a tree with missed reads fails" 1 bash "$READS" "$BAD"
 output_has "the root package's path dependency on a crate that does not mark root" \
-    "Cargo.toml depends on crates/taskdeck-device: a change to crates/taskdeck-device/src/lib.rs does not mark root"
+    "Cargo.toml depends on crates/probe-device: a change to crates/probe-device/src/lib.rs does not mark root"
 output_lacks "a path dependency whose crate marks the reader's areas passes" "depends on ../taskdeck-core"
 output_lacks "a path outside a dependencies table is not a dependency" "depends on src/main.rs"
 output_has "a dependency inherited from [workspace.dependencies] with name.workspace" \
-    "Cargo.toml depends on crates/taskdeck-core (workspace): a change to crates/taskdeck-core/src/lib.rs does not mark root"
+    "Cargo.toml depends on crates/probe-core (workspace): a change to crates/probe-core/src/lib.rs does not mark root"
 output_has "a dependency inherited from [workspace.dependencies] with { workspace = true }" \
-    "Cargo.toml depends on crates/taskdeck-seal (workspace): a change to crates/taskdeck-seal/src/lib.rs does not mark root"
+    "Cargo.toml depends on crates/probe-seal (workspace): a change to crates/probe-seal/src/lib.rs does not mark root"
 output_has "a dependency table inherited from a [workspace.dependencies] table" \
-    "crates/taskdeck-device/Cargo.toml depends on relay (workspace): a change to relay/src/lib.rs does not mark foundation"
+    "crates/taskdeck-device/Cargo.toml depends on relay (workspace): a change to relay/src/lib.rs does not mark recovery"
 output_lacks "a registry dependency inherited from the workspace is not a read" "depends on serde"
 output_has "a [lib] path into a path that needs no CI" \
     "crates/taskdeck-device/Cargo.toml builds ../../docs/sync/research/lib.rs: a change to docs/sync/research/lib.rs does not mark"
@@ -149,11 +153,11 @@ output_has "include_str! into a path that needs no CI" \
 output_has "#[path] into a path that needs no CI" "src/main.rs reads ../deploy/b.rs: a change to deploy/b.rs does not mark root"
 output_has "a read through env! cannot be checked" "cannot be checked: env!"
 output_has "a path dependency written as a TOML literal string" \
-    "Cargo.toml depends on crates/taskdeck-backup: a change to crates/taskdeck-backup/src/lib.rs does not mark root"
+    "Cargo.toml depends on crates/probe-backup: a change to crates/probe-backup/src/lib.rs does not mark root"
 output_has "workspace = true after a multi-line array in its inline table" \
-    "Cargo.toml depends on crates/taskdeck-sync (workspace): a change to crates/taskdeck-sync/src/lib.rs does not mark root"
+    "Cargo.toml depends on crates/probe-sync (workspace): a change to crates/probe-sync/src/lib.rs does not mark root"
 output_has "a [workspace.dependencies] path after a multi-line array, inherited under a quoted key" \
-    "Cargo.toml depends on crates/taskdeck-recover (workspace): a change to crates/taskdeck-recover/src/lib.rs does not mark root"
+    "Cargo.toml depends on crates/probe-recover (workspace): a change to crates/probe-recover/src/lib.rs does not mark root"
 output_has "a path written as a multi-line TOML string" \
     "Cargo.toml depends on crates/taskdeck-android: a change to crates/taskdeck-android/src/lib.rs does not mark root"
 output_has "a path written as a multi-line literal TOML string" \

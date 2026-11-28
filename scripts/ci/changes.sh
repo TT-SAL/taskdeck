@@ -108,9 +108,10 @@ classify() {
     # root: what the root package compiles, embeds (include_bytes!, include_str!,
     # egui::include_image!, resources.rc) or reads in its tests.
     # Also the release-panic check and its probe: the desktop job runs that
-    # check on every OS.
+    # check on every OS. And tests/desktop/, the root package's own test
+    # targets (`[[test]] path`, the headless flows).
     case "$p" in
-        src/* | build.rs | resources.rc | icon.ico | icon.png | noback.png | 1920px-Blue_Marble_2002.png \
+        src/* | tests/desktop/* | build.rs | resources.rc | icon.ico | icon.png | noback.png | 1920px-Blue_Marble_2002.png \
             | fonts/* | images/* | weather_svgs_2/* \
             | scripts/check-release-panic.sh | crates/panic-probe/*) mark root ;;
     esac
@@ -276,19 +277,21 @@ main() {
     if [[ -n "$EVERYTHING" ]]; then
         for a in "${AREAS[@]}"; do ON[$a]=true; done
     else
-        # The fixture generator links the root package, and the foundation job
-        # checks the committed fixtures against what it writes.
-        if [[ ${ON[root]} == true ]]; then ON[foundation]=true; fi
         # What builds on what (SYNC_PLAN.md §4), in this order: recovery reads
         # core's board and seal's files; the device runtime links core, seal,
         # the engine and the backup crate, and its end-to-end tests run against
-        # the relay; the phone links the device runtime.
+        # the relay; the phone and the desktop app (the root package) link the
+        # device runtime.
         if [[ ${ON[core]} == true || ${ON[seal]} == true ]]; then ON[recovery]=true; fi
         local d
         for d in core seal engine relay recovery; do
             if [[ ${ON[$d]} == true ]]; then ON[device]=true; fi
         done
-        if [[ ${ON[device]} == true ]]; then ON[android]=true; fi
+        if [[ ${ON[device]} == true ]]; then ON[android]=true; ON[root]=true; fi
+        # Last, after root may have been set above: the fixture generator links
+        # the root package, and the foundation job checks the committed
+        # fixtures against what it writes.
+        if [[ ${ON[root]} == true ]]; then ON[foundation]=true; fi
     fi
 
     local oses="$LINUX_OS"

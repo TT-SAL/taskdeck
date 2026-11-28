@@ -17,6 +17,8 @@ pub mod paths;
 pub mod planner;
 pub mod phone;
 pub mod board;
+// The board on the device runtime, and the display mirror the window reads.
+pub mod deck;
 pub mod ics;
 pub mod subscriptions;
 pub mod sync;

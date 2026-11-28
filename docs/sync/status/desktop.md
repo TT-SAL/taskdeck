@@ -1,0 +1,135 @@
+# Stage `desktop`: status
+
+**State: in progress** (wave 3). Not final. Lead: the session on branch
+`claude/great-sagan-uqm3xf`, started 2026-11-28 after "device: facade" (TT-SAL/taskdeck#47)
+merged and while stage `device` is stopped after its milestone (`docs/sync/status/device.md`).
+This file is the stage's memory: rewritten as things change, not appended to.
+
+## How this stage is run (the owner's decisions of 2026-11-28)
+
+These override SYNC_PLAN.md where they differ; everything else of plan §3 holds.
+
+**Goal:** the desktop app complete on the new runtime, prototype grade, as fast as possible.
+Hardening comes in a later stage.
+
+1. **Do properly** anything costly to reverse: file and wire formats, keys and secrets (plan §3.4),
+   APIs added, the import of today's files. DOCUMENTATION.md §14 stays off-limits.
+2. **Everything else: build until it works end to end.** The agents' check is one headless test per
+   major flow (create, pair, edit, revoke) through the code paths the screens call, against
+   `relay/standby.js`. No separate verify, security or exit-review agents, no clause-coverage
+   chasing, no new checker scripts, no budgets.
+3. **Order:** task 1 (`TaskApp` on the facade; with no sync configured the app behaves as today),
+   then tasks 2 and 3, wired to whatever the facade offers, adding each call as `device` merges it;
+   task 4 once "Create board from this folder" works; task 5 (removing the old code) last. Until
+   `device`'s fetchers exist, today's fetch threads keep feeding calendars, weather and the
+   background picture.
+4. **A small change needed in `device`'s paths:** its own pull request, noted in both status files.
+   Anything larger: listed here ("Needed from other stages") and told to the owner.
+5. **Specs:** findings are logged in `docs/sync/status/desktop/notes.md`; spec text is changed only
+   for a format, protocol, crypto rule or cross-crate API.
+6. **One pull request per milestone**; a small CI or shared-file change may ride in the pull request
+   that needs it; merge when `gate` is green.
+7. **Agents:** one builder per milestone (`opus`, `high`), a continuation agent only if it stops;
+   `sonnet` (`high`) for mechanical work; never `max`.
+8. **Budget: 4 million agent tokens**, booked by the ledger method of `docs/sync/status/device.md`
+   (decision L5 there: per workflow, the higher of the workflow's own report and the sum over its
+   agents' transcripts of input, cache writes and output). At 3 million the owner is told where the
+   stage is; at 4 million it stops and reports what works, what does not, and what it cost.
+
+The lead may open pull requests from its branch into `day-planner` and merge them itself once CI is
+green. It asks the owner only about what plan §3.5 lists; otherwise it decides, records the decision
+here, and keeps going.
+
+## The plan of work
+
+Briefs: `docs/sync/status/desktop/briefs/` (rules common to all in its `README.md`). One writer at a
+time (plan §6.9: the stage is serial).
+
+| Milestone | Plan §6.9 | Agent | What | Pull request |
+|---|---|---|---|---|
+| M1 | task 1 | B1 (`opus`, `high`; B1b only if B1 stops) | `TaskApp` on the facade in local-only mode; the windowless glue the screens call; the headless `edit` flow; CI and manifest changes it needs | "desktop: the app on the facade" |
+| M2 | task 2 | B2 | Settings → SYNC, part one; `device`'s small additions (revoke, the acknowledgements) first, as a pull request of their own; the headless `create`, `pair`, `edit`, `revoke` flows against the standby | "desktop: SYNC settings, part one" |
+| M3 | task 3 (and 4) | B3 | what the facade offers of part two by then; task 4 once "Create board from this folder" works | one per milestone |
+| M5 | task 5 | B5 (`sonnet`, `high`) | removing the replaced code, as far as its replacement exists | "desktop: the old code removed" |
+
+## Decisions (with reasons)
+
+- **D1. `TaskApp` reads a display mirror built from `Published`.** The UI keeps today's display
+  types (`board::Board` as a read-side container, `tasks::Active`, `archive::ArchiveLog`), rebuilt
+  from `Device::view()` whenever the view's version moves; every change goes through
+  `Device::submit`, and the old `Board::apply` and its saves are never called by the desktop again
+  (the facade writes the plain files, `device.md` §9.3). Reason: the shortest route that leaves
+  DOCUMENTATION.md §14 untouched (widgets, scoring shuffle, planner, render loop); `Board::replace`
+  already exists for the old client's replica. The mirror is the UI's own copy, so ordering it is
+  the UI's display order and never reorders replicated data (SYNC.md §4.5, CORE-READ-006).
+- **D2. The windowless glue is a module of its own** (`src/deck.rs` or as the builder names it):
+  opening the device, the mirror, intents, the notes draft, shutdown, and later the SYNC flows.
+  DOCUMENTATION.md §14.2 gives what has no window in it its own module; new screens stay in
+  `ui.rs`. The headless tests drive this module, so they run the code paths the screens call.
+- **D3. Feature `test-trust` on the root package** forwards to `taskdeck-device/test-trust`; the
+  headless tests require it; release builds never enable it (plan §3.4). The root does not take
+  `test-trust` through a dev-dependency, because `OpenOptions` gains fields under that feature and
+  the root's code must see the same configuration the device crate is built with.
+- **D4. The desktop stops being a client of `taskdeck-server` at task 1.** With the facade owning
+  the board, keeping `sync.rs`'s client in `TaskApp` until task 5 would mean two board models in the
+  UI for a mode the owner's migration source does not use (plan §2: one standalone desktop folder).
+  A configured `server_url` is left in `userconfig.toml` and gives a startup note; the folder opens
+  as its own board through the facade (as today when no server is set). The `taskdeck-server`
+  binary and the phone view served by the desktop keep working until task 5.
+- **D5. Fetchers.** Until `device`'s fetchers exist (plan §6.7 task 6), today's weather thread,
+  calendars thread (`subscriptions::Feeds`) and background picture keep running: the UI keeps the
+  fetched overlay in its mirror and writes `subscribed_cache.json` as today. The facade's own overlay
+  is the one it read at `open`, which its compile step uses (`reflow` anchors): a calendar event
+  fetched after the start is not an anchor until the next start (notes.md).
+
+## Needed from other stages
+
+- **`device`, small (pull requests of this stage, in `device`'s paths):** none yet. Planned for M2:
+  `revoke`, `wait_op`, `ops`, and the acknowledgements of §17.7 (`ack_banner`, `dismiss_notice`,
+  `confirm_clock`, `confirm_rejoin`, `dismiss_alarm`, the `ack_*` calls) as engine inputs.
+- **`device`, larger (for the owner):** the platform key stores (DPAPI, the Keychain; plan §6.7
+  task 5): without them a release build on Windows or macOS cannot create or join a board, and
+  Linux release builds have none by design (`device.md` §12.2); the fetchers (task 6); blobs and
+  the shared picture (task 7); the operations (task 8: restore, purge, move, skip, adopt, rules
+  override); backups (task 11); "Create board from this folder", which waits on fit f1-5 (a genesis
+  snapshot of a non-empty board, `seal`'s format).
+
+## Token ledger
+
+| Workflow | Agents | Report | Transcripts | Booked | Running total |
+|---|---|---|---|---|---|
+| W1 (wf_8a89f9a6-845): B1 alone (no continuation needed) | 1 | 0.32 M | 1.01 M (cache writes 0.94 M) | 1.01 M | **1.01 M** |
+
+## Workflows
+
+| Run | Workflow | State | Result |
+|---|---|---|---|
+| wf_8a89f9a6-845 | W1: B1, brief `m1-app-on-facade.md` | done (39 min, 112 tool uses; B1b not needed) | f67038e: `src/deck.rs` (the device opened with the platform's key store, `NoKeyStore` on Linux release builds, a `FileKeyStore` beside the data folder under `test-trust`; the display mirror, rebuilt when the view's version moves, the archive only when its fingerprint moves; `Command` to `Intent` with session index to sid; `Reply` and `DeviceError` back; the notes draft; `select_palette`, `set_home`; the overlay adopted and `subscribed_cache.json` written as today; the phone's queries from the mirror; `shutdown`); `TaskApp` on it (`apply`, `apply_named` with `release_hold` for the planner's creates, `after_board_change`, `follow_device` on the facade's waker; the notepad on the draft, flushed at focus loss; the palette and the forecast's place from the board; `Device::shutdown` on every exit path; no `claim_data_dir`; a failed open leaves an empty board refusing edits; `server_url` gives a note and no client); events ordered by (deadline, id, first session) on the mirror (CORE-READ-006). Tests: the headless `edit_in_local_only_mode` (fixture `small` copied, a dozen edits through `Deck`, shut down, today's `Board::open` reads them back, a reopen gives the same mirror) and four unit tests of the mappings. CI: `device` marks `root`, `tests/desktop/**` marks `root`, `root` then marks `foundation`; the desktop job runs the headless flows on the three systems; the gate row takes `--features test-trust`. Findings b1-1 to b1-5 |
+
+## Pull requests
+
+| Pull request | What | On day-planner |
+|---|---|---|
+| TT-SAL/taskdeck#50 | M1: the app on the facade (task 1), with its CI rules | open |
+
+## Gate
+
+`scripts/gates/desktop.gate`. What the lead runs for each pull request: the CI jobs it triggers,
+read by the lead; `cargo test --locked --lib` and `cargo clippy --locked --lib --all-targets` of the
+root package; the headless flows (`cargo test --locked -p task_deck --features test-trust --test
+headless_flows`); and `scripts/ci/stage.sh device` when `device`'s paths change.
+
+## Open questions for the owner
+
+None yet.
+
+## Commands
+
+- The app's library tests: `cargo test --locked --lib` (with the window) and `cargo test --locked
+  --no-default-features --lib`
+- The headless flows: `cargo test --locked -p task_deck --features test-trust --test headless_flows`
+  (needs Node 22 for the standby relay)
+- The clause index: `python3 docs/sync/status/foundation/tools/clause-index.py docs/sync/spec <file
+  outside the repository>`
+- Tokens of a finished workflow: `python3 docs/sync/status/foundation/tools/tokens.py
+  <transcript dir>/journal.jsonl`

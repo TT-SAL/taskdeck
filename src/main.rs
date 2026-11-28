@@ -3,7 +3,7 @@
 use mimalloc::MiMalloc;
 use std::sync::Arc;
 
-use task_deck::{board::Board, color, initialization::{self, App, Config, get_check_and_set_config}, paths::{self, AppDirs}, phone, subscriptions, sync, tasks, ui::{TaskApp, TaskAppConfig}, weather::get_weather};
+use task_deck::{color, deck::{self, Deck}, initialization::{self, App, Config, get_check_and_set_config}, paths::AppDirs, phone, subscriptions, sync, tasks, ui::{TaskApp, TaskAppConfig}, weather::get_weather};
 use winit::event_loop::{ControlFlow, EventLoop};
 
 #[global_allocator]
@@ -29,20 +29,11 @@ async fn run() {
     // which differs per platform — see `paths`).
     let dirs = AppDirs::resolve();
 
-    // Held for the whole of `run`, which is the whole of the program: the
-    // kernel drops it when this process does. See `paths::claim_data_dir` for
-    // why a second instance is warned rather than turned away.
-    let _data_claim = paths::claim_data_dir(&dirs.data);
-
     let Config { start_in_fullscreen, coordinates, background, enable_fps_counter, window_size_startup, calendar_weeks_to_show, selected_monitor_name, mut selected_colorscheme_id, three_day_weather, background_image_tint_percent, background_blur_percent, background_light_percent, ui_scale_percent, phone_server_enabled, phone_server_port, mut phone_token, phone_bind_address, phone_public_url: _, frame_cap_fps, server_url, server_token } = get_check_and_set_config(&dirs.config_file());
 
     // Collected non-fatal startup recovery messages (e.g. quarantined corrupt
     // files), surfaced in the error window once the UI is up.
     let mut startup_errors: Vec<String> = Vec::new();
-
-    if _data_claim.is_contended() {
-        startup_errors.push(_data_claim.warning());
-    }
 
     // The phone view's token is minted once and then kept: it is the secret in
     // the link on the phone, and a link that changed at every start would be
@@ -70,148 +61,6 @@ async fn run() {
             let _ = proxy.send_event(());
         })
     };
-
-    // The board: the live set, the archive and the notepad. With a server
-    // configured it is the server's board, fetched now and kept as a replica
-    // (`sync.rs`); if the server cannot be reached the last replica saved
-    // here is used and edits queue until it can. Without one, it is this
-    // machine's own, as it always was. A corrupt active set is quarantined
-    // rather than aborting the boot either way (`Board::open`).
-    let mut sync_handle = None;
-    let board = if server_url.is_empty() {
-        // A folder that was a server's replica is its own board again: the
-        // marker goes, and an outbox of edits meant for that server is set
-        // aside — so a later return to the server starts with a first
-        // contact's set-aside rather than writing over what was done here.
-        match sync::forget_replica(&dirs.data) {
-            Ok(Some(note)) => startup_errors.push(note),
-            Ok(None) => {}
-            Err(why) => startup_errors.push(format!("Could not close this folder's replica state:\n{why}")),
-        }
-        let (mut board, problems) = Board::open(dirs.data.clone());
-        startup_errors.extend(problems);
-        board.seed_version(clock_version());
-        // Items created while this folder was a replica, never confirmed by
-        // the server, become this board's own (`adopt_temporaries`).
-        if let Err(error) = board.adopt_temporaries() {
-            startup_errors.push(error.message);
-        }
-        board
-    } else {
-        match sync::Remote::new(&server_url, &server_token, sync::STARTUP_TIMEOUT) {
-            Err(why) => {
-                startup_errors.push(format!("The server setting is not usable, so this copy runs on its own:\n{why}"));
-                let (mut board, problems) = Board::open(dirs.data.clone());
-                startup_errors.extend(problems);
-                // A board of its own, like every other branch here: its
-                // version has to start past whatever a phone already
-                // remembers, or the phone keeps its stale copy of the day.
-                board.seed_version(clock_version());
-                board
-            }
-            Ok(remote) => {
-                // Is this folder already this server's replica, or a board
-                // of its own that has never met the server?
-                let replica_already = sync::is_replica_of(&dirs.data, remote.base());
-                match remote.board() {
-                    Ok(state) => {
-                        let mut safe_to_replace = true;
-                        if !replica_already {
-                            // A board that lived here is set aside, dated — never
-                            // written over by the server's. This is the moment a
-                            // calendar would otherwise be lost.
-                            match sync::set_aside_local_board(&dirs.data) {
-                                Ok(Some(note)) => startup_errors.push(note),
-                                Ok(None) => {}
-                                Err(why) => {
-                                    // Half a set-aside is the one state that loses
-                                    // a board: nothing is marked and nothing is
-                                    // written over; this copy runs on its own files.
-                                    startup_errors.push(format!(
-                                        "Could not set the local board aside, so this copy runs on its own board and the server was not used:\n{why}"
-                                    ));
-                                    safe_to_replace = false;
-                                }
-                            }
-                            if safe_to_replace
-                                && let Err(why) = sync::mark_replica_of(&dirs.data, remote.base())
-                            {
-                                startup_errors.push(format!("Could not mark this folder as the server's replica:\n{why}"));
-                            }
-                        }
-                        if !safe_to_replace {
-                            let (mut board, problems) = Board::open(dirs.data.clone());
-                            startup_errors.extend(problems);
-                            board.seed_version(clock_version());
-                            board
-                        } else {
-                        let mut board = Board::from_parts(state.items, state.notes, dirs.data.clone());
-                        board.archive.replace_with(state.archive);
-                        // The calendars and what they said come down with the
-                        // board: a client never fetches for itself (§23), and
-                        // without this it would show none until the first
-                        // board arrives, which can be minutes.
-                        board.adopt_from_server(state.subscriptions, state.overlay);
-                        // This copy's own phone page watches this board's version;
-                        // it starts at the clock here too, so a page that saw the
-                        // last run's numbers is not told the world went backwards.
-                        board.seed_version(clock_version());
-                        if let Err(why) = board.save_all() {
-                            startup_errors.push(format!("Could not keep a local copy of the server's board:\n{why}"));
-                        }
-                        let (outbox, problem) = sync::Outbox::open(&dirs.data);
-                        startup_errors.extend(problem);
-                        // Anything created here before the server confirms it
-                        // wears an id the server never issues — and never one
-                        // the outbox still names from the last run.
-                        board.number_from(outbox.highest_temporary_id().map_or(sync::CLIENT_ID_FLOOR, |id| id + 1));
-                        sync_handle = Some(sync::start(remote, outbox, Arc::clone(&wake), state.version, true));
-                        board
-                        }
-                    }
-                    Err(why) if replica_already => {
-                        // Out of touch, but this folder is the server's replica:
-                        // use the last board seen and queue what happens.
-                        startup_errors.push(format!(
-                            "The server at {} could not be reached, so this is the last board seen from it; changes made now are sent when it is back.\n{why}",
-                            remote.base()
-                        ));
-                        let (mut board, problems) = Board::open(dirs.data.clone());
-                        startup_errors.extend(problems);
-                        board.seed_version(clock_version());
-                        let (outbox, problem) = sync::Outbox::open(&dirs.data);
-                        startup_errors.extend(problem);
-                        board.number_from(outbox.highest_temporary_id().map_or(sync::CLIENT_ID_FLOOR, |id| id + 1));
-                        sync_handle = Some(sync::start(remote, outbox, Arc::clone(&wake), 0, false));
-                        board
-                    }
-                    Err(why) => {
-                        // A first contact that failed: this folder's board is
-                        // still its own, and treating it as a replica now would
-                        // have the server's board overwrite it at the next
-                        // successful start. Run on it, and try the server again
-                        // next time.
-                        startup_errors.push(format!(
-                            "The server at {} could not be reached for a first connection, so this copy runs on its own board for now. Start TaskDeck again when the server is up.\n{why}",
-                            remote.base()
-                        ));
-                        let (mut board, problems) = Board::open(dirs.data.clone());
-                        startup_errors.extend(problems);
-                        board.seed_version(clock_version());
-                        board
-                    }
-                }
-            }
-        }
-    };
-
-    // Whichever process owns the board fetches for it (§23). A client's
-    // overlay arrives with the board it is a replica of, and a second fetcher
-    // would be this machine asking a stranger's server for the same file on
-    // the same timer as the server that already has it.
-    let calendars = sync_handle.is_none().then(|| {
-        subscriptions::start(board.subscriptions().to_vec(), board.overlay().clone(), Arc::clone(&wake))
-    });
 
     let background_options = dirs.background_options();
 
@@ -255,6 +104,41 @@ async fn run() {
         selected_colorscheme_id = 0;
     }
 
+    // The board: the data folder opened through the device runtime (stage
+    // desktop, decision D1). With no sync configured it is local-only mode:
+    // the core over today's plain files, which the facade reads and writes
+    // in today's formats (device.md §9). Opened after the colour schemes are
+    // settled, since the board's palette is read from them. The facade takes
+    // the folder's lock itself; a second TaskDeck on it is warned about, as
+    // before.
+    //
+    // This copy is no longer a client of a `taskdeck-server` (decision D4):
+    // a configured server is said once, and the folder opens as its own board.
+    if !server_url.is_empty() {
+        startup_errors.push(format!(
+            "This TaskDeck no longer keeps a copy of the board at {server_url}: the server setting is ignored, and this folder opens as its own board."
+        ));
+    }
+    // A folder that was a server's replica is its own board again, as when
+    // no server was set: the marker goes, and an outbox of edits meant for
+    // that server is set aside.
+    match sync::forget_replica(&dirs.data) {
+        Ok(Some(note)) => startup_errors.push(note),
+        Ok(None) => {}
+        Err(why) => startup_errors.push(format!("Could not close this folder's replica state:\n{why}")),
+    }
+    let (board, problems) = Deck::open(deck::options(&dirs.data));
+    startup_errors.extend(problems);
+    if let Some(device) = board.device() {
+        device.set_waker(Arc::clone(&wake));
+    }
+    // The home place is a board setting; the forecast follows it.
+    let coordinates = board.home().unwrap_or(coordinates);
+
+    // Today's calendars thread keeps fetching until the device's fetcher
+    // exists (decision D5).
+    let calendars = Some(subscriptions::start(board.subscriptions().to_vec(), board.overlay().clone(), Arc::clone(&wake)));
+
     let setup_config = TaskAppConfig {
         colorschemes,
         selected_colorscheme_id,
@@ -287,7 +171,6 @@ async fn run() {
         phone_rx,
         event_proxy: proxy,
         frame_cap_fps,
-        sync: sync_handle,
         server_url,
         server_token,
     };
@@ -300,10 +183,4 @@ async fn run() {
     let mut app = App::new(task_app, window_size_startup, selected_monitor_name);
 
     event_loop.run_app(&mut app).expect("Failed to run app");
-}
-/// A version number no client has seen before: milliseconds on the clock.
-/// A board's counter starts here rather than at zero, so a restart of the
-/// process that serves it never hands out a number a client already holds.
-fn clock_version() -> u64 {
-    chrono::Utc::now().timestamp_millis().max(0) as u64
 }
