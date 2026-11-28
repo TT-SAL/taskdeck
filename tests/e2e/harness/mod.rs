@@ -11,7 +11,7 @@ mod http;
 mod node;
 mod standby;
 
-pub use ctl::{Board, Ctl, CtlError, CtlOptions, PairStart, Sheet, Source};
+pub use ctl::{Board, Ctl, CtlError, CtlOptions, PairStart, Sheet, Source, redact};
 pub use http::{HttpReply, http_get, http_request};
 pub use node::find_node;
 pub use standby::Standby;

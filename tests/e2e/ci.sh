@@ -22,7 +22,11 @@ fi
 echo "node $(node --version 2>&1)"
 
 echo "::group::device e2e: the suite"
-cargo test --locked -p taskdeck-device --features test-trust --test e2e
+# One test at a time: each test starts its own standby relays and several
+# devicectl processes, and wire::compaction_duty drives more than 16,384
+# entries; run beside the others on four cores it lost the race for CPU and
+# timed out (2026-11-28), alone and in a serial run every test passes.
+cargo test --locked -p taskdeck-device --features test-trust --test e2e -- --test-threads=1
 status=$?
 echo "::endgroup::"
 if [[ "$status" -ne 0 ]]; then

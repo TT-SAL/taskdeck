@@ -24,6 +24,7 @@ workspace member of its own, no dependency of its own.
 | `harness/node.rs` | `find_node`: Node 22 or later (`TD_NODE`, then `PATH`, then the runner's tool cache) |
 | `first_sync.rs` | the milestone "device: first sync": `one_device_round_trip` and `first_sync` (two devices pair, edit both ways, restart) |
 | `operations.rs` | workflow W3: `revoke_with_three_devices` (the first epoch rotation with the real seal), `restore_to_a_point`, `re_pair_after_revoke` |
+| `wire.rs` | workflow W5, the wire check: `snapshot_duty`, `compaction_duty` (a year and 16,384 entries; several minutes), `purge_history`, `move_board` (two standbys, the move code, `follow_address`), `close_board_alone`, `reset_trust_whole` |
 | `smoke.rs` | tests of the harness itself: the standby alone, and `Ctl` against a stand-in |
 | `stand_in_device.mjs` | the stand-in device of `smoke.rs` (a few commands of the protocol; not a model of the device) |
 | `ci.sh` | the CI entry |
@@ -77,6 +78,11 @@ fn one_device_round_trip() {
   the host of a relay address (relay.md §5.4); `create_secret()` is what `create` takes. The standby is a
   plain-HTTP server with no push: devices poll `hello` and `read`. It is stopped when the `Standby` drops, so a
   scenario that stops it for an outage test drops it (or calls `stop()`) while the devices live on.
+- **The relay's clock.** `Standby::advance_clock(ms)` moves the standby's clock (its `at` columns, budgets' days, age
+  checks; the launcher passes `startStandby` a `now` that adds an offset kept in a file), `now_ms()` reads it, and
+  `query(board, sql)` reads a board's tables read only. `wire::drive` moves the relay and every device together and
+  `wire::align` brings the devices to the relay's time with `clock_advance` (a wall jump without `mono_ms` drifts, and
+  the engine asks to confirm a clock past five minutes of drift or an hour of skew, finding f7-1).
 - **Requests.** The typed helpers are thin wrappers of §19.2's table: `status`, `board`, `submit`, `create`,
   `sheet`, `confirm_sheet`, `finish_create`, `pair_start`, `pair_status`, `pair_confirm`, `pair_cancel`, `join`,
   `join_sas`, `wait`, `clock_advance`, `clock_set`, `shutdown`, `kill`. Any other command is

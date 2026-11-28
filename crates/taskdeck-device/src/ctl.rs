@@ -478,10 +478,38 @@ impl Ctl {
                     None => answer(Err(crate::derr("device/pair_state"))),
                 }
             }
-            "finish_create" if empty(&a) => match self.flow.take() {
-                Some(f) => answer(f.finish().map(|c| obj(json!({"address": c.address})))),
-                None => answer(Err(crate::derr("device/pair_state"))),
-            },
+            "finish_create" => {
+                // Beyond §19.2 (finding f7-4): `clock_step_ms` runs the manual
+                // clock while the flow waits (by that many ms every 20 ms of
+                // real time), so that the close of reset trust (§18.6), which
+                // waits on the engine's polls, can end inside one request.
+                let step = a.u53("clock_step_ms");
+                if !a.done() || step.is_some_and(|s| s == 0 || s > 60_000) {
+                    return bad();
+                }
+                let Some(f) = self.flow.take() else { return answer(Err(crate::derr("device/pair_state"))) };
+                let runner = match (step, self.clock.clone()) {
+                    (Some(step), Some(clock)) => {
+                        let stop = Arc::new(AtomicBool::new(false));
+                        let flag = Arc::clone(&stop);
+                        let h = std::thread::spawn(move || {
+                            while !flag.load(Ordering::Relaxed) {
+                                clock.advance(step);
+                                std::thread::sleep(std::time::Duration::from_millis(20));
+                            }
+                        });
+                        Some((stop, h))
+                    }
+                    (Some(_), None) => return bad(),
+                    _ => None,
+                };
+                let r = f.finish();
+                if let Some((stop, h)) = runner {
+                    stop.store(true, Ordering::Relaxed);
+                    let _ = h.join();
+                }
+                answer(r.map(|c| obj(json!({"address": c.address}))))
+            }
             "pair_start" if empty(&a) => answer(self.device.pair_start().map(|s| {
                 // Test only: the code leaves the device here (DEV-CTL-002).
                 obj(json!({"code": s.code_display.as_str(), "address": s.address_display}))
@@ -651,6 +679,14 @@ impl Ctl {
                     return bad();
                 }
                 answer(self.device.follow_address(&address, &code).map(ticket))
+            }
+            // Beyond §19.2's table (finding f7-4): `CloseBoard` alone.
+            "close_board" => {
+                let Some(address) = a.string("address") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.close_board(&address).map(ticket))
             }
             "wait_op" => {
                 let (Some(t), Some(timeout)) = (a.u53("ticket"), a.u53("timeout_ms")) else { return bad() };

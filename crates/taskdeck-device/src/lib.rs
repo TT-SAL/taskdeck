@@ -721,6 +721,16 @@ impl Device {
         self.op(taskdeck_sync::Operation::FollowAddress { host, door, code: code.to_string() }, None)
     }
 
+    /// Test only (feature `test-trust`): `Op(CloseBoard)` alone, naming the
+    /// relay and door of `address` (`engine.md` §28.7), as reset trust sends
+    /// it between steps 9 and 10 of §18.1; the result is a ticket. The end-to-
+    /// end suite drives the close without the flow around it (finding f7-4).
+    #[cfg(feature = "test-trust")]
+    pub fn close_board(&self, address: &str) -> Result<u64, DeviceError> {
+        let (host, _board, door) = net::wire::parse_address(address).map_err(derr)?;
+        self.op(taskdeck_sync::Operation::CloseBoard { host, door }, None)
+    }
+
     /// Waits for an operation (device.md §17.8).
     pub fn wait_op(&self, ticket: u64, timeout_ms: u32) -> Option<Result<(), &'static str>> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(u64::from(timeout_ms.min(60_000)));
