@@ -112,8 +112,19 @@ one again.
 
 ## Changes by the device session
 
-None yet. The device session notes here each pull request of its own that changes
-`crates/taskdeck-sync/` while the stage is paused.
+The device session notes here each pull request of its own that changes
+`crates/taskdeck-sync/` while the stage is paused. **Up to 2026-11-28 there is none**: the device
+session's milestone ("device: first sync" and "device: facade", `docs/sync/status/device.md`) ran
+the engine on the real `core` and `seal` in process and end to end, two devices through the
+standby, and met no engine fault. What it brought back for this stage:
+- spec changes that touch `engine.md` (TT-SAL/taskdeck#44): §5.1's `reset` row (it may also fail
+  with `core/cap`) and `rebind` row (an origin state that is not its own is an error); §6.1's
+  `classify` contract names a receipt's `author`, `ctr` and `frame_hash` where seal's `Receipt`
+  lacks them;
+- `seal.md` SEAL-FRAME-005 narrowed to the engine's re-sealing (#44; device decision L7);
+- the device's adapters and runtime are the references for how the real parts meet the traits:
+  `crates/taskdeck-device/src/adapt/` (`CoreMachine`, `SealSealer`), `src/runtime.rs`; the seal
+  API gaps the adapter works around are listed in `device.md` ("Open, for the rest of the stage").
 
 ## Open, and lows
 
