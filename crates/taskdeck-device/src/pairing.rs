@@ -618,9 +618,9 @@ impl Runtime {
                 ExistingEffect::Abort { code } => {
                     e.polling = false;
                     e.code = None;
-                    e.state = PairState::Aborted { code: code.code() };
+                    e.state = PairState::Aborted { code };
                     if let Some(r) = e.start_reply.take() {
-                        self.deferred.push(later(r, Err(err(code.code()))));
+                        self.deferred.push(later(r, Err(err(code))));
                     }
                     self.mark_pairing();
                 }
@@ -661,15 +661,17 @@ impl Runtime {
         self.e_effects(fx);
     }
 
-    /// `PairFailed` (decision 1): the pairing shows aborted with the
-    /// engine's code, also after the machine reached `Done`.
+    /// `PairFailed` (device.md §8.4, decision 1): a machine that has not
+    /// ended is fed `RegisterFailed` with the engine's code (seal.md §17.10,
+    /// fit f3-10); the pairing shows aborted with that code, also after the
+    /// machine reached `Done`.
     pub(crate) fn pair_failed(&mut self, ticket: u64, code: &'static str) {
         let Pairing::E(e) = &mut self.pair else { return };
         if e.ticket != ticket {
             return;
         }
         if !ended(&e.state) {
-            let fx = e.m.on(ExistingEvent::Cancel, &mut OsEntropy);
+            let fx = e.m.on(ExistingEvent::RegisterFailed { code }, &mut OsEntropy);
             self.e_effects(fx);
         }
         if let Pairing::E(e) = &mut self.pair {
