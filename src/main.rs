@@ -12,6 +12,17 @@ static GLOBAL: MiMalloc = MiMalloc;
 fn main() {
     #[cfg(not(debug_assertions))]
     task_deck::panic_abort::abort_on_panic();
+    // `TaskDeck --import-check <folder>` (SYNC.md §9 step 4): no window; the
+    // report and the genesis hash printed, exit 0, or 1 with the failure.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(task_deck::import_check::FLAG) {
+        let (code, text) = task_deck::import_check::run_args(&args[1..]);
+        use std::io::Write as _;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(text.as_bytes());
+        let _ = out.flush();
+        std::process::exit(code);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         pollster::block_on(run());

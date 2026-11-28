@@ -5,7 +5,8 @@
 //!
 //! The `edit` flow in local-only mode (plan §6.9 task 1), then `create`,
 //! `pair`, `edit` and `revoke` against the standby relay (task 2), through
-//! `task_deck::deck_sync`, the SYNC section's windowless flows.
+//! `task_deck::deck_sync`, the SYNC section's windowless flows; restore
+//! (task 3); "Create board from this folder" and "Export legacy" (task 4).
 
 mod standby;
 
@@ -373,13 +374,23 @@ fn row<'a>(s: &'a DeviceStatus, name: &str) -> Option<&'a taskdeck_sync::DeviceR
 /// host, its create secret and this device's name; the sheet read through
 /// the flow and typed back; `finish`; synced (device.md §18.1).
 fn create(root: &Path, standby: &Standby) -> Node {
+    create_with(root, standby, |_| {})
+}
+
+/// `create`, the flow's import report checked by `report` first: Create's
+/// source is this folder exactly when the folder holds a board (the screen's
+/// default, `device.md` §18.2).
+fn create_with(root: &Path, standby: &Standby, report: impl FnOnce(Option<&taskdeck_core::legacy::ImportReport>)) -> Node {
     let mut a = Node::open(root, "desk", real_now_ms());
     assert_eq!(a.device().mode(), Mode::LocalOnly);
-    a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk");
+    let from_folder = deck_sync::folder_holds_board(a.device());
+    a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk", from_folder);
     let mut flow = match a.flows.wait(Duration::from_secs(60)) {
         Some(Done::CreateBegun(Ok(flow))) => flow,
         other => panic!("begin_create: {other:?}"),
     };
+    assert_eq!(flow.import_report().is_some(), from_folder);
+    report(flow.import_report());
     let sheet = flow.sheet();
     assert!(sheet.relay_address.starts_with("127.0.0.1:"), "the sheet names the relay: {}", sheet.relay_address);
     deck_sync::confirm_sheet(&mut flow, Zeroizing::new(sheet.seed_groups.to_string())).expect("the sheet retyped");
@@ -448,6 +459,100 @@ fn create_a_board_on_the_standby() {
     let again = a.device().identities().iter().find(|i| i.active).map(|i| i.board_id);
     assert_eq!(again, Some(board), "the same board");
     assert!(after.head.seq >= before.head.seq);
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// create from this folder (`device.md` §18.1, §18.2; SYNC.md §9 step 6): a
+/// copy of `fixtures/legacy-main/small` (a folder of the older `main` build)
+/// is A's data folder; Create defaults to it, the report shows its counts
+/// before the sheet, the board is created with the imported items, the
+/// plain files are set aside untouched in `pre-sync-*`, the phone view's
+/// key is deleted, and B pairs and holds the imported items.
+#[test]
+fn create_from_this_folder() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let legacy = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/legacy-main/small");
+    let data = root.path().join("desk").join("taskdeck_data");
+    std::fs::create_dir_all(&data).expect("the data folder");
+    for entry in std::fs::read_dir(&legacy).expect("read the fixture") {
+        let entry = entry.expect("a fixture entry");
+        std::fs::copy(entry.path(), data.join(entry.file_name())).expect("copy a fixture file");
+    }
+    let token = "0123456789abcdef0123456789abcdef";
+    task_deck::initialization::write_config_value(&data.join("userconfig.toml"), "phone_token", token).expect("a phone token");
+    let mut imported = 0;
+    let mut a = create_with(root.path(), &standby, |r| {
+        let r = r.expect("an import report");
+        imported = r.items_task + r.items_event + r.items_routine;
+        let line = task_deck::import_check::summary(r);
+        assert!(line.starts_with(&format!("{} tasks, {} events", r.items_task, r.items_event)), "{line}");
+    });
+    assert_eq!(imported, 19, "MIGRATION.json: today's open of legacy-main/small gives 19 items");
+    // After `finish`: where the files went, and the phone token deleted.
+    let (folder, deleted) = deck_sync::after_create_from_folder(a.deck.data_dir());
+    deleted.expect("the phone token deleted");
+    let folder = folder.expect("a pre-sync folder");
+    assert!(folder.starts_with("pre-sync-"), "{folder}");
+    let aside = data.join(&folder);
+    for name in ["read_at_startup.json", "archived.jsonl", "notepad_text.json"] {
+        assert_eq!(std::fs::read(aside.join(name)).ok(), std::fs::read(legacy.join(name)).ok(), "{name} moved untouched");
+        assert!(!data.join(name).exists(), "{name} no longer in the data folder");
+    }
+    assert!(aside.join("userconfig.toml").exists() && aside.join("colorschemes.json").exists(), "copied for an old build");
+    let config = std::fs::read_to_string(data.join("userconfig.toml")).expect("the config");
+    assert!(!config.contains(token), "the phone token is deleted: {config}");
+    assert_eq!(a.device().mode(), Mode::Synced);
+    a.deck.refresh();
+    let names = |deck: &Deck| {
+        let mut v: Vec<String> = deck.items.iter().map(|i| i.name.clone()).collect();
+        v.sort();
+        v
+    };
+    let mine = names(&a.deck);
+    assert_eq!(mine.len(), 19, "the imported items");
+    let mut b = Node::open(root.path(), "laptop", real_now_ms());
+    pair(&mut a, &mut b, "laptop");
+    b.deck.refresh();
+    assert_eq!(names(&b.deck), mine, "B holds the imported items");
+    a.deck.shutdown().expect("A shuts down");
+    b.deck.shutdown().expect("B shuts down");
+}
+
+/// export legacy (`device.md` §18.7, DEV-EXPORT-001): the synced board, with
+/// an item and notes made after the create, exported through the SYNC
+/// section's worker into a new folder; today's `Board::open` reads it back
+/// with the same items and notes.
+#[test]
+fn export_legacy_from_a_synced_board() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = create(root.path(), &standby);
+    a.add("Exported item");
+    a.deck.set_notes_draft("Exported notes.".into()).expect("a draft");
+    a.deck.flush_notes_draft().expect("the draft flushed");
+    settle(&mut [&mut a], 30_000, "the edits confirmed", |n| synced(&n[0].status()));
+    a.deck.refresh();
+    let mirrored = picture(a.deck.board());
+    let target = root.path().join("exported").join("taskdeck_data");
+    // A relative folder is refused, and nothing is written.
+    a.flows.export_legacy(a.device(), "relative/folder");
+    match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::Exported { result: Err(e), .. }) => assert_eq!(e.code, "device/export_target"),
+        other => panic!("export_legacy: {other:?}"),
+    }
+    a.flows.export_legacy(a.device(), &target.to_string_lossy());
+    match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::Exported { target: t, result: Ok(()) }) => assert_eq!(t, target),
+        other => panic!("export_legacy: {other:?}"),
+    }
+    let (mut legacy, problems) = Board::open(target.clone());
+    assert!(problems.is_empty(), "{problems:?}");
+    legacy.load_archive().expect("the archive reads");
+    let read_back = picture(&legacy);
+    assert_eq!(read_back.items, mirrored.items, "the same items");
+    assert_eq!(read_back.notes, "Exported notes.");
+    assert_eq!(read_back, mirrored);
     a.deck.shutdown().expect("a clean shutdown");
 }
 

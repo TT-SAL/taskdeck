@@ -1460,12 +1460,20 @@ struct SyncUi {
     follow_code: zeroize::Zeroizing<String>,
     /// The part-two rows are shown (the section stays short otherwise).
     more: bool,
+    /// "Start with an empty board instead": Create does not import this
+    /// folder although it holds a board (`device.md` §18.2).
+    create_empty: bool,
+    /// The create in progress imports this folder (`CreateSource::ThisFolder`).
+    from_folder: bool,
+    /// "Export legacy": the folder typed (`device.md` §18.7).
+    export_target: String,
 }
 
 /// An "auth" call of Settings → SYNC waiting for device authentication.
 #[derive(Clone)]
 enum SyncPending {
     Create,
+    CreateFromFolder,
     Pair,
     Revoke { dev: [u8; 16], replace: bool, name: String },
     Forget { board: [u8; 16], dev: [u8; 16] },
@@ -1482,6 +1490,9 @@ impl SyncPending {
     fn question(&self) -> String {
         match self {
             SyncPending::Create => "Create a new board on this relay?".into(),
+            SyncPending::CreateFromFolder => {
+                "Create a board from this folder on this relay? Its files are then moved aside, untouched.".into()
+            }
             SyncPending::Pair => "Pair a new device with this board?".into(),
             SyncPending::Revoke { name, replace: false, .. } => format!("Revoke '{name}'? It will no longer read or change the board."),
             SyncPending::Revoke { name, replace: true, .. } => {
@@ -3800,13 +3811,47 @@ impl TaskApp {
                 }
                 deck_sync::Done::CreateBegun(Err(e)) => self.sync_ui.message = Some(sync_error("The board was not created", &e)),
                 deck_sync::Done::Created(Ok(created)) => {
-                    self.sync_ui.message = Some(if std::mem::take(&mut self.sync_ui.resetting) {
+                    let mut message = if std::mem::take(&mut self.sync_ui.resetting) {
                         format!("Trust was reset: the new board is at {}. Pair the other devices with it again.", created.address)
                     } else {
                         format!("The board was created at {}. This computer now syncs it.", created.address)
-                    });
+                    };
+                    if std::mem::take(&mut self.sync_ui.from_folder) {
+                        // SYNC.md §9 step 6: the plain files are set aside, and
+                        // the phone view's key goes (a new one is minted).
+                        let (folder, token) = deck_sync::after_create_from_folder(self.board.data_dir());
+                        match folder {
+                            Some(folder) => message.push_str(&format!(
+                                " This folder's files were moved aside, untouched, into {folder}; an old TaskDeck can open that folder."
+                            )),
+                            None => message.push_str(" This folder's files could not be found moved aside."),
+                        }
+                        match token {
+                            Ok(()) => {
+                                self.renew_phone_token();
+                                message.push_str(" The phone view's old link no longer works.");
+                            }
+                            Err(why) => message.push_str(&format!(" {why}")),
+                        }
+                    }
+                    self.sync_ui.message = Some(message);
+                }
+                deck_sync::Done::Exported { target, result: Ok(()) } => {
+                    self.sync_ui.message = Some(format!(
+                        "The board was exported to {}: today's files, which an old TaskDeck opens.",
+                        target.display()
+                    ));
+                }
+                deck_sync::Done::Exported { result: Err(e), .. } => {
+                    let line = if e.code == "device/export_target" {
+                        "Not exported: type the full path of a new or empty folder outside TaskDeck's data folder".to_string()
+                    } else {
+                        sync_error("The board was not exported", &e)
+                    };
+                    self.sync_ui.message = Some(line);
                 }
                 deck_sync::Done::Created(Err(e)) => {
+                    self.sync_ui.from_folder = false;
                     let what = if std::mem::take(&mut self.sync_ui.resetting) { "Trust was not reset" } else { "The board was not created" };
                     self.sync_ui.message = Some(sync_error(what, &e));
                 }
@@ -3884,10 +3929,12 @@ impl TaskApp {
         let Some(device) = self.board.device().cloned() else { return };
         self.sync_ui.message = None;
         match pending {
-            SyncPending::Create => {
+            SyncPending::Create | SyncPending::CreateFromFolder => {
+                let from_folder = matches!(pending, SyncPending::CreateFromFolder);
+                self.sync_ui.from_folder = from_folder;
                 let secret = std::mem::replace(&mut self.sync_ui.create_secret, zeroize::Zeroizing::new(String::new()));
-                self.sync_flows.begin_create(&device, &self.sync_ui.relay_host, secret, &self.sync_ui.device_name);
-                self.sync_ui.busy = Some("Creating the board…");
+                self.sync_flows.begin_create(&device, &self.sync_ui.relay_host, secret, &self.sync_ui.device_name, from_folder);
+                self.sync_ui.busy = Some(if from_folder { "Reading this folder and creating the board…" } else { "Creating the board…" });
             }
             SyncPending::Pair => {
                 self.sync_flows.pair_start(&device);
@@ -3987,6 +4034,29 @@ impl TaskApp {
                     self.sync_old_identity(ui, &device);
                 }
             }
+            if status.mode != taskdeck_device::Mode::KeyLost {
+                self.sync_export_legacy(ui, &device);
+            }
+        });
+    }
+
+    /// "Export legacy" (device.md §18.7): the board as today's files in a
+    /// new or empty folder, typed (no folder dialog: no new dependency), on a
+    /// worker thread.
+    fn sync_export_legacy(&mut self, ui: &mut Ui, device: &taskdeck_device::Device) {
+        settings_row(ui, "Export legacy", |ui| settings_note(ui, "today's files of the board, for an old TaskDeck"));
+        settings_row(ui, "Folder", |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.sync_ui.export_target)
+                    .hint_text("full path of a new or empty folder")
+                    .desired_width(SETTINGS_CONTROL_WIDTH * 1.4),
+            );
+            let ready = self.sync_ui.busy.is_none() && !self.sync_ui.export_target.trim().is_empty();
+            if ui.add_enabled(ready, Button::new(RichText::new("Export").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                self.sync_ui.message = None;
+                self.sync_flows.export_legacy(device, &self.sync_ui.export_target);
+                self.sync_ui.busy = Some("Exporting the board…");
+            }
         });
     }
 
@@ -4016,12 +4086,22 @@ impl TaskApp {
             settings_row(ui, "This device", |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.sync_ui.device_name).desired_width(SETTINGS_CONTROL_WIDTH));
             });
+            // "Create board from this folder" is the default when the folder
+            // holds a board (device.md §18.2); the import runs first and its
+            // counts show before the recovery sheet.
+            let holds = deck_sync::folder_holds_board(device);
+            let from_folder = holds && !self.sync_ui.create_empty;
             settings_row(ui, "", |ui| {
                 let ready = self.sync_ui.busy.is_none() && !self.sync_ui.relay_host.trim().is_empty() && !self.sync_ui.create_secret.trim().is_empty();
-                if ui.add_enabled(ready, Button::new(RichText::new("Create board").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
-                    self.sync_ask(SyncPending::Create);
+                let label = if from_folder { "Create board from this folder" } else { "Create board" };
+                if ui.add_enabled(ready, Button::new(RichText::new(label).size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                    self.sync_ask(if from_folder { SyncPending::CreateFromFolder } else { SyncPending::Create });
                 }
-                settings_note(ui, "the board starts empty; \"Create board from this folder\" comes later");
+                if holds {
+                    ui.checkbox(&mut self.sync_ui.create_empty, "start empty instead");
+                } else {
+                    settings_note(ui, "the board starts empty");
+                }
             });
             settings_row(ui, "Join a board", |ui| settings_note(ui, "the address and code another device shows"));
             settings_row(ui, "Address", |ui| {
@@ -4522,6 +4602,12 @@ impl TaskApp {
         let title = if self.sync_ui.resetting { "Recovery sheet of the new board" } else { "Recovery sheet" };
         ui.label(RichText::new(title).size(22.0));
         ui.add_space(8.0);
+        // The import report of "Create board from this folder", counts only
+        // (device.md §18.1, §18.2; CORE-IMP-003).
+        if let Some(summary) = deck_sync::import_summary(flow) {
+            ui.label(format!("The new board starts with this folder's board: {summary}."));
+            ui.add_space(8.0);
+        }
         ui.label("Print it twice or write it down, and keep the copies apart. It is the only way back to the board if every device is lost.");
         ui.add_space(16.0);
         // Not selectable: the seed never reaches the clipboard (SYNC.md §5.5).
