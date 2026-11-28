@@ -1162,7 +1162,7 @@ pub struct LegacyFolder {
 pub struct LegacyConfig { pub coordinates: Option<[f64; 2]>, pub selected_colorscheme_id: Option<u32> }
 ```
 
-The caller fills `LegacyConfig` with today's `initialization` parser (initialization.rs:243-362): `coordinates` when the key holds two finite numbers, `selected_colorscheme_id` when it parses, clamped to 0 to 200,000 as today. Each byte input is at most 268,435,456 bytes (256 MiB). Today's files and the `main` build's are read by the same parsers: the `main` build's `Active` (`id`, `importance`, `time_importance`, `name`, `created`, `deadline`, `is_event`) and `InActive` (no `time_importance`, `sessions`, `duration_minutes`, `recurrence` or `outcome`) are subsets of today's shapes that today's `serde` defaults complete (origin/main:src/tasks.rs).
+The caller fills `LegacyConfig` with today's `initialization` parser (initialization.rs:243-362): `coordinates` when the key holds two finite numbers, `selected_colorscheme_id` when it parses, clamped to 0 to 200,000 as today. The device, which has no TOML library, reads the two keys from the line shape today's writers produce (`device.md` §9.2, "`userconfig.toml`"). Each byte input is at most 268,435,456 bytes (256 MiB). Today's files and the `main` build's are read by the same parsers: the `main` build's `Active` (`id`, `importance`, `time_importance`, `name`, `created`, `deadline`, `is_event`) and `InActive` (no `time_importance`, `sessions`, `duration_minutes`, `recurrence` or `outcome`) are subsets of today's shapes that today's `serde` defaults complete (origin/main:src/tasks.rs).
 
 ### 15.3 Steps
 
