@@ -68,6 +68,8 @@ const _: () = {
 };
 
 mod create;
+mod draft;
+mod local;
 /// `taskdeck-devicectl`'s protocol (device.md §19); test-only.
 #[cfg(feature = "test-trust")]
 #[doc(hidden)]
@@ -184,6 +186,10 @@ pub enum OpenWarning {
     Quarantined { kind: u8, file: String },
     SetAside { folder: String },
     PendingCreate,
+    /// Local-only mode: `subscriptions.json` was unreadable; the
+    /// subscription intents are refused until the next `open` (§9.2 step 2;
+    /// finding f4-3).
+    SubscriptionsFrozen,
 }
 
 /// What `open` found (device.md §17.2).
@@ -288,16 +294,17 @@ impl Device {
         if let Some(w) = lock.warning() {
             warnings.push(w);
         }
-        let zone = match zone {
+        let zone = std::sync::Arc::new(match zone {
             ZoneSource::System => runtime::DeviceZone::Local(taskdeck_core::time::ChronoZone(chrono::Local)),
             ZoneSource::Table(t) => runtime::DeviceZone::Table(t),
-        };
+        });
         let (tx, rx) = std::sync::mpsc::channel();
         let net = std::sync::Arc::new(runtime::Net::new(tx.clone(), clock.clone()));
         let shared = std::sync::Arc::new(runtime::Shared {
-            published: std::sync::Mutex::new(std::sync::Arc::new(Published::empty(mode))),
+            published: std::sync::Mutex::new(std::sync::Arc::new(Published::empty(mode, zone.clone()))),
             changes: std::sync::Mutex::new(Changes::default()),
             changed: std::sync::Condvar::new(),
+            waker: std::sync::Mutex::new(None),
         });
         let identities = store::identities(&*files, &data_dir);
         let start = runtime::Start {
@@ -311,6 +318,7 @@ impl Device {
             build_id,
             zone,
             default_name: default_device_name,
+            desktop,
             opened,
             mode,
             identities,
@@ -319,8 +327,8 @@ impl Device {
         };
         let (init_tx, init_rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new().name("taskdeck-sync".into()).spawn(move || match runtime::Runtime::new(start) {
-            Ok(rt) => {
-                let _ = init_tx.send(Ok(()));
+            Ok((rt, init)) => {
+                let _ = init_tx.send(Ok(init));
                 rt.run();
             }
             Err(e) => {
@@ -334,8 +342,8 @@ impl Device {
                 return Err(derr("device/write_failed"));
             }
         };
-        match init_rx.recv() {
-            Ok(Ok(())) => {}
+        let init = match init_rx.recv() {
+            Ok(Ok(init)) => init,
             Ok(Err(e)) => {
                 let _ = join.join();
                 net.stop();
@@ -348,7 +356,8 @@ impl Device {
                 release(&folder);
                 return Err(derr("device/store_corrupt"));
             }
-        }
+        };
+        warnings.extend(init.warnings);
         let inner = Inner {
             shared,
             tx: std::sync::Mutex::new(Some(tx)),
@@ -360,7 +369,7 @@ impl Device {
             folder,
         };
         let device = Device { inner: std::sync::Arc::new(inner) };
-        Ok((device, OpenReport { mode, warnings, import: None, identity }))
+        Ok((device, OpenReport { mode, warnings, import: init.import, identity }))
     }
 
     /// The current mode (device.md §17.2).
@@ -400,16 +409,22 @@ impl Device {
         unimplemented!()
     }
 
-    /// The identities of `store.tds` (device.md §17.2).
+    /// The identities of `store.tds` (device.md §17.2), from the published
+    /// view.
     pub fn identities(&self) -> Vec<StoredIdentity> {
-        unimplemented!()
+        self.view().identities.clone()
     }
 
     // ---------- change notification (§17.3)
 
-    /// Sets the waker the runtime calls on a change (device.md §17.3).
+    /// Sets the waker the runtime calls on a change (device.md §17.3): on
+    /// the sync thread, after a publish, at most once per loop turn, with no
+    /// lock held (DEV-NOTIFY-002).
     pub fn set_waker(&self, waker: std::sync::Arc<dyn Fn() + Send + Sync>) {
-        unimplemented!()
+        match self.inner.shared.waker.lock() {
+            Ok(mut g) => *g = Some(waker),
+            Err(p) => *p.into_inner() = Some(waker),
+        }
     }
 
     /// The change counters (device.md §17.3).
@@ -450,14 +465,16 @@ impl Device {
         runtime::ask(&self.inner.tx, |reply| runtime::Call::Submit { intent: Box::new(intent), hold: false, reply })?
     }
 
-    /// Submits a named intent, held for coalescing (device.md §17.4).
+    /// Submits a create the screen will follow with the name the user is
+    /// typing (device.md §17.4): `Enqueue.hold = true` (`engine.md` §9.3). In
+    /// local-only mode there is nothing to hold: it is `submit`.
     pub fn submit_named(&self, intent: taskdeck_core::intent::Intent) -> Result<Submitted, DeviceError> {
-        unimplemented!()
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Submit { intent: Box::new(intent), hold: true, reply })?
     }
 
-    /// Releases the held intent (device.md §17.4).
+    /// Releases the naming hold (device.md §17.4): `ReleaseHold`.
     pub fn release_hold(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::ReleaseHold { reply })?
     }
 
     /// Submits an intent given as JSON (device.md §17.4): `parse_intent`
@@ -503,34 +520,40 @@ impl Device {
 
     // ---------- notes (§17.6)
 
-    /// The notes draft (device.md §17.6).
+    /// The notes draft (device.md §17.6), from the published view.
     pub fn notes_draft(&self) -> Option<Draft> {
-        unimplemented!()
+        self.view().draft.clone()
     }
 
-    /// Replaces the notes draft (device.md §17.6).
+    /// Replaces the notes draft, starting it at the current `notes_rev` when
+    /// there was none (device.md §17.6); `core/notes_long` after detab.
     pub fn set_notes_draft(&self, text: String) -> Result<(), DeviceError> {
-        unimplemented!()
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Draft(draft::DraftCall::Set { text, reply }))?
     }
 
-    /// Submits the notes draft (device.md §17.6).
+    /// Submits the notes draft now (device.md §17.6): `set_notes { text,
+    /// base: base_rev }`. `None` when there is no unflushed change, or while
+    /// the merge is open (DEV-FACADE-006).
     pub fn flush_notes_draft(&self) -> Result<Option<Submitted>, DeviceError> {
-        unimplemented!()
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Draft(draft::DraftCall::Flush { reply }))?
     }
 
-    /// The pending notes merge (device.md §17.6).
+    /// The pending notes merge (device.md §17.6), from the published view:
+    /// present while the newest refusal of this device's `set_notes` is
+    /// `core/notes_stale` and the draft is unsaved.
     pub fn notes_merge(&self) -> Option<NotesMerge> {
-        unimplemented!()
+        self.view().merge.clone()
     }
 
-    /// Resolves the notes merge (device.md §17.6).
+    /// Resolves the notes merge (device.md §17.6): `set_notes { text, base:
+    /// current notes_rev }`, and the draft replaced.
     pub fn resolve_notes(&self, text: String) -> Result<Submitted, DeviceError> {
-        unimplemented!()
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Draft(draft::DraftCall::Resolve { text, reply }))?
     }
 
-    /// Discards the notes draft (device.md §17.6).
+    /// Discards the notes draft (device.md §17.6); `draft.tdk` is removed.
     pub fn discard_notes_draft(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Draft(draft::DraftCall::Discard { reply }))?
     }
 
     // ---------- notices, banners, alarms, halted view (§17.7)
@@ -813,23 +836,35 @@ impl Device {
         unimplemented!()
     }
 
-    /// The weather place (device.md §17.12, §16).
+    /// The weather place (device.md §17.12, §16): `weather_source` and
+    /// `own_place` of `device.tdk` (or `device.json`), from the published view.
     pub fn weather_place(&self) -> (WeatherSource, Option<taskdeck_core::board::Home>) {
-        unimplemented!()
+        self.view().weather_place
     }
 
-    /// Sets the weather place (device.md §17.12, §16).
+    /// Sets the weather place (device.md §17.12, §16); Android only. The
+    /// weather fetcher is not built: nothing is fetched yet.
     pub fn set_weather_place(
         &self,
         source: WeatherSource,
         own_place: Option<taskdeck_core::board::Home>,
     ) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.android_only()?;
+        let change = runtime::SettingsChange::WeatherPlace(source, own_place);
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Settings { change, reply })?
     }
 
-    /// Sets the reminder leads (device.md §17.12, §16).
+    /// Sets the reminder leads (device.md §17.12, §16); Android only. Each
+    /// lead above 1,440 minutes is stored as 1,440 (`core.md` §14.5).
     pub fn set_reminder_leads(&self, leads: taskdeck_core::reminders::ReminderDefaults) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.android_only()?;
+        let change = runtime::SettingsChange::ReminderLeads(leads);
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Settings { change, reply })?
+    }
+
+    /// A call offered on Android only (device.md §17.1).
+    fn android_only(&self) -> Result<(), DeviceError> {
+        if self.inner.android_api.is_some() { Ok(()) } else { Err(derr("device/not_on_this_platform")) }
     }
 
     /// Writes the board as the legacy files (device.md §17.12, §18.7).
@@ -838,9 +873,26 @@ impl Device {
     }
 }
 
-/// Checks a folder for import (device.md §17.10, §18.2).
+/// Checks a folder for import (device.md §17.12, §18.2): the source's
+/// `.lock` free (DEV-LOCK-004), its plain files read with its own
+/// `userconfig.toml` (DEV-CREATE-007), `legacy::import`, and SHA-256 of the
+/// genesis board's canonical bytes. Writes nothing.
 pub fn import_check(folder: &std::path::Path) -> Result<ImportCheck, DeviceError> {
-    unimplemented!()
+    if store::lock_held_elsewhere(folder) {
+        return Err(derr("device/folder_locked"));
+    }
+    let files = OsFiles;
+    let legacy = local::read_folder(&files, folder)?;
+    let (board, report) = taskdeck_core::legacy::import(&legacy);
+    let Some(board) = board else {
+        let f = report.failure.as_ref();
+        return Err(local::unreadable_error(f.map(|f| f.kind), f.map_or(&[][..], |f| &f.ids[..])));
+    };
+    use sha2::Digest as _;
+    let bytes = board.to_canonical_bytes();
+    let digest = sha2::Sha256::digest(&bytes);
+    let genesis_sha256 = digest.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(ImportCheck { report, genesis_sha256 })
 }
 
 /// The result of `import_check` (device.md §17.10).
@@ -888,10 +940,26 @@ pub struct Published {
     pub(crate) relay_address: Option<String>,
     pub(crate) device_name: String,
     pub(crate) identities: Vec<StoredIdentity>,
+    /// The device's current zone (§16, §17.5).
+    pub(crate) zone: std::sync::Arc<runtime::DeviceZone>,
+    /// The per-device overlay: today's cache in local-only mode, the sealed
+    /// store's in synced mode (§17.5).
+    pub(crate) overlay: std::sync::Arc<taskdeck_core::overlay::Overlay>,
+    pub(crate) overlay_fetched: Vec<(u64, i64)>,
+    pub(crate) pending: Vec<taskdeck_sync::PendingMark>,
+    pub(crate) notices: Vec<NoticeView>,
+    /// `device.tdk`'s `look` (§16), the snapshot's dials.
+    pub(crate) dials: taskdeck_core::snapshot::Dials,
+    /// `device.tdk`'s `reminders` (§16).
+    pub(crate) leads: taskdeck_core::reminders::ReminderDefaults,
+    /// `device.tdk`'s `weather_source` and `own_place` (§16).
+    pub(crate) weather_place: (WeatherSource, Option<taskdeck_core::board::Home>),
+    pub(crate) draft: Option<Draft>,
+    pub(crate) merge: Option<NotesMerge>,
 }
 
 impl Published {
-    pub(crate) fn empty(mode: Mode) -> Published {
+    pub(crate) fn empty(mode: Mode, zone: std::sync::Arc<runtime::DeviceZone>) -> Published {
         Published {
             board: std::sync::Arc::new(taskdeck_core::board::BoardData::empty()),
             version: 0,
@@ -902,6 +970,16 @@ impl Published {
             relay_address: None,
             device_name: String::new(),
             identities: Vec::new(),
+            zone,
+            overlay: std::sync::Arc::new(taskdeck_core::overlay::Overlay::default()),
+            overlay_fetched: Vec::new(),
+            pending: Vec::new(),
+            notices: Vec::new(),
+            dials: taskdeck_core::snapshot::Dials { blur: 11, light: 39 },
+            leads: taskdeck_core::reminders::ReminderDefaults::default(),
+            weather_place: (WeatherSource::Home, None),
+            draft: None,
+            merge: None,
         }
     }
 
@@ -911,71 +989,106 @@ impl Published {
         self.confirmed.as_ref().map(|(b, h)| (&b[..], *h))
     }
 
-    /// The board (device.md §17.5): the engine's pending view.
+    /// The board (device.md §17.5): the engine's pending view in synced
+    /// mode, the local board in local-only mode.
     pub fn board(&self) -> &taskdeck_core::board::BoardData {
         &self.board
     }
 
-    /// The view's version (device.md §17.5).
+    /// The view's version (device.md §17.5): `view_version` (synced) or the
+    /// local-only counter.
     pub fn version(&self) -> u64 {
         self.version
     }
 
     /// The zone the view was built with (device.md §17.5).
     pub fn zone(&self) -> &dyn taskdeck_core::time::Zone {
-        unimplemented!()
+        self.zone.zone()
     }
 
-    /// The ranked item ids (device.md §17.5).
+    /// The ranked item ids (device.md §17.5): `read::ranked_ids`.
     pub fn ranked_ids(&self, now: taskdeck_core::time::Instant) -> Vec<u64> {
-        unimplemented!()
+        taskdeck_core::read::ranked_ids(&self.board, now, self.zone())
     }
 
-    /// The shuffle seed (device.md §17.5).
+    /// The shuffle seed (device.md §17.5): `read::shuffle_seed`.
     pub fn shuffle_seed(&self, now: taskdeck_core::time::Instant) -> u64 {
-        unimplemented!()
+        taskdeck_core::read::shuffle_seed(now, self.zone())
     }
 
-    /// The minutes behind on a day (device.md §17.5).
+    /// The minutes behind on a day (device.md §17.5): `read::behind_minutes`.
     pub fn behind_minutes(&self, day: chrono::NaiveDate, now: taskdeck_core::time::Instant) -> i32 {
-        unimplemented!()
+        taskdeck_core::read::behind_minutes(&self.board, day, now, self.zone())
     }
 
-    /// The next free start on a day (device.md §17.5).
+    /// The next free start on a day (device.md §17.5): `read::next_free_start`.
     pub fn next_free_start(&self, day: chrono::NaiveDate) -> i32 {
-        unimplemented!()
+        taskdeck_core::read::next_free_start(&self.board, day, self.zone())
     }
 
-    /// The inputs of a reflow on a day (device.md §17.5).
+    /// The inputs of a reflow on a day (device.md §17.5):
+    /// `read::reflow_inputs` with this view's overlay.
     #[allow(clippy::type_complexity)] // the spec's signature (device.md §25)
     pub fn reflow_inputs(
         &self,
         day: chrono::NaiveDate,
     ) -> (Vec<taskdeck_core::planner::Flowable<(u64, u64)>>, Vec<(i32, i32)>) {
-        unimplemented!()
+        taskdeck_core::read::reflow_inputs(&self.board, &self.overlay, day, self.zone())
     }
 
-    /// An item's placements on a day; empty when it is not live (device.md §17.5).
+    /// An item's placements on a day; empty when it is not live (device.md
+    /// §17.5): `planner::placements_for`.
     pub fn placements_for(&self, item: u64, day: chrono::NaiveDate) -> Vec<taskdeck_core::planner::DayPlacement> {
-        unimplemented!()
+        match self.board.item(item) {
+            Some(i) => taskdeck_core::planner::placements_for(i, day, self.zone()),
+            None => Vec::new(),
+        }
     }
 
-    /// The archive, newest first (device.md §17.5).
+    /// The archive, newest first (device.md §17.5): `read::archive_newest_first`.
     pub fn archive_newest_first(&self) -> Vec<&taskdeck_core::board::ArchiveRow> {
-        unimplemented!()
+        taskdeck_core::read::archive_newest_first(&self.board).collect()
     }
 
-    /// The archive by day (device.md §17.5).
+    /// The archive by day (device.md §17.5): `read::archive_by_day`.
     #[allow(clippy::type_complexity)] // the spec's signature (device.md §25)
     pub fn archive_by_day(
         &self,
         from: chrono::NaiveDate,
         days: u32,
     ) -> Vec<Vec<(&taskdeck_core::board::ArchiveRow, &taskdeck_core::board::RowBlock)>> {
-        unimplemented!()
+        taskdeck_core::read::archive_by_day(&self.board, from, days, self.zone())
     }
 
-    /// A snapshot of days (device.md §17.5).
+    /// The snapshot's input over this view (device.md §17.5): its overlay,
+    /// `version`, `look` (none while there is no picture) and `dials`.
+    fn snapshot_input(
+        &self,
+        from: chrono::NaiveDate,
+        days: u32,
+        now: taskdeck_core::time::Instant,
+        ranked: Option<Vec<u64>>,
+    ) -> taskdeck_core::snapshot::SnapshotInput<'_, dyn taskdeck_core::time::Zone + '_> {
+        let look = self.picture().map(|p| taskdeck_core::snapshot::Look {
+            id: p.id,
+            aspect: 720.0 / 1560.0,
+            top: format!("#{:02x}{:02x}{:02x}", p.top[0], p.top[1], p.top[2]),
+        });
+        taskdeck_core::snapshot::SnapshotInput {
+            board: &self.board,
+            overlay: &self.overlay,
+            zone: self.zone(),
+            now,
+            from,
+            days,
+            version: self.version,
+            ranked,
+            look,
+            dials: taskdeck_core::snapshot::Dials { blur: self.dials.blur, light: self.dials.light },
+        }
+    }
+
+    /// A snapshot of days (device.md §17.5): `snapshot::snapshot`.
     pub fn snapshot(
         &self,
         from: chrono::NaiveDate,
@@ -983,56 +1096,62 @@ impl Published {
         now: taskdeck_core::time::Instant,
         ranked: Option<Vec<u64>>,
     ) -> taskdeck_core::snapshot::Snapshot {
-        unimplemented!()
+        taskdeck_core::snapshot::snapshot(&self.snapshot_input(from, days, now, ranked))
     }
 
-    /// A snapshot as the page's answer JSON (device.md §17.5).
+    /// A snapshot as the page's answer JSON (device.md §17.5):
+    /// `snapshot::answer_snapshot`.
     pub fn answer_snapshot(
         &self,
         from: chrono::NaiveDate,
         days: u32,
         now: taskdeck_core::time::Instant,
     ) -> serde_json::Value {
-        unimplemented!()
+        taskdeck_core::snapshot::answer_snapshot(&self.snapshot_input(from, days, now, None))
     }
 
-    /// The reminders in a window (device.md §17.5).
+    /// The reminders in a window (device.md §17.5): `reminders::reminders`
+    /// with the leads of `device.tdk`.
     pub fn reminders(
         &self,
         from: taskdeck_core::time::Instant,
         until: taskdeck_core::time::Instant,
     ) -> Vec<taskdeck_core::reminders::Reminder> {
-        unimplemented!()
+        taskdeck_core::reminders::reminders(&self.board, from, until, &self.leads)
     }
 
     /// The overlay (device.md §17.5).
     pub fn overlay(&self) -> &taskdeck_core::overlay::Overlay {
-        unimplemented!()
+        &self.overlay
     }
 
-    /// The weather: the report, when it was fetched and its place (device.md §17.5).
+    /// The weather: the report, when it was fetched and its place (device.md
+    /// §17.5). `None` until the weather fetcher is built.
     pub fn weather(&self) -> Option<(&taskdeck_core::weather::Report, i64, WeatherSource)> {
-        unimplemented!()
+        None
     }
 
     /// Each subscription's last good fetch, ascending id (device.md §25, §13.1.2 step 8).
     pub fn overlay_fetched(&self) -> &[(u64, i64)] {
-        unimplemented!()
+        &self.overlay_fetched
     }
 
-    /// The picture shown (device.md §17.5, §14.2).
+    /// The picture shown (device.md §17.5, §14.2). `None` until the
+    /// picture's processing is built.
     pub fn picture(&self) -> Option<PictureView> {
-        unimplemented!()
+        None
     }
 
-    /// The pending marks (device.md §17.5).
+    /// The pending marks (device.md §17.5): `Engine::pending()`; empty in
+    /// local-only mode.
     pub fn pending_marks(&self) -> &[taskdeck_sync::PendingMark] {
-        unimplemented!()
+        &self.pending
     }
 
-    /// The notices (device.md §17.7).
+    /// The notices (device.md §17.5, §17.7): `Engine::notices()`, decoded;
+    /// empty in local-only mode.
     pub fn notices(&self) -> &[NoticeView] {
-        unimplemented!()
+        &self.notices
     }
 }
 
@@ -1045,6 +1164,7 @@ pub struct PictureView {
 }
 
 /// A notice as the facade shows it, engine.md's `NoticeEntry` (device.md §17.7).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoticeView {
     pub seq: u64,
     pub index: u32,
@@ -1053,6 +1173,7 @@ pub struct NoticeView {
 }
 
 /// A notice or a refusal (device.md §17.7).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoticeRecord {
     Notice(taskdeck_core::apply::Notice),
     Refusal(taskdeck_core::apply::RefusalRecord),
@@ -1080,6 +1201,7 @@ pub enum PictureStatus {
 }
 
 /// The notes draft (device.md §17.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
     pub text: String,
     pub base_rev: u64,
@@ -1087,6 +1209,7 @@ pub struct Draft {
 }
 
 /// A notes merge to resolve (device.md §17.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotesMerge {
     pub mine: String,
     pub theirs: String,
@@ -1123,6 +1246,7 @@ pub struct BackgroundOutcome {
 }
 
 /// The place the weather is for (device.md §16, §13.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WeatherSource {
     Home,
     Own,

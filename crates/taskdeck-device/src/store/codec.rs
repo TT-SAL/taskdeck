@@ -373,6 +373,37 @@ pub(crate) fn decode_marker(bytes: &[u8]) -> Result<Marker, DeviceError> {
     Ok(m)
 }
 
+// ---------------------------------------------------------------- kind 15
+
+/// The draft's text is at most 1,048,576 bytes (device.md §6.4.13).
+pub(crate) const DRAFT_TEXT_MAX: usize = 1_048_576;
+
+/// The notes draft (device.md §6.4.13): `base_rev u64 ‖ edited_ms i64 ‖
+/// vb32(text)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredDraft {
+    pub base_rev: u64,
+    pub edited_ms: i64,
+    pub text: String,
+}
+
+pub(crate) fn encode_draft(d: &StoredDraft) -> Result<Vec<u8>, DeviceError> {
+    let mut out = Vec::with_capacity(20 + d.text.len());
+    out.extend_from_slice(&d.base_rev.to_be_bytes());
+    out.extend_from_slice(&d.edited_ms.to_be_bytes());
+    put_vb32(&mut out, d.text.as_bytes(), DRAFT_TEXT_MAX)?;
+    Ok(out)
+}
+
+pub(crate) fn decode_draft(bytes: &[u8]) -> Result<StoredDraft, DeviceError> {
+    let mut c = Cur(bytes);
+    let base_rev = c.u64()?;
+    let edited_ms = c.i64()?;
+    let text = std::str::from_utf8(c.vb32(DRAFT_TEXT_MAX)?).map_err(|_| fmt())?.to_string();
+    c.end()?;
+    Ok(StoredDraft { base_rev, edited_ms, text })
+}
+
 // ---------------------------------------------------------------- kind 17
 
 fn put_target(out: &mut Vec<u8>, t: &RelayTarget) -> Result<(), DeviceError> {

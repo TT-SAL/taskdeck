@@ -16,7 +16,7 @@ const SETTLE: Duration = Duration::from_secs(60);
 
 /// Advances the clock by `step_ms` and waits for a change, until `done`
 /// accepts the device's status and its confirmed board's text.
-fn settle(dev: &mut Ctl, step_ms: u64, what: &str, mut done: impl FnMut(&Value, &str) -> bool) -> Value {
+pub(crate) fn settle(dev: &mut Ctl, step_ms: u64, what: &str, mut done: impl FnMut(&Value, &str) -> bool) -> Value {
     let end = Instant::now() + SETTLE;
     let mut since = 0;
     loop {
@@ -37,18 +37,15 @@ fn real_now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
-/// Starts a device and puts its manual clock beside the standby's: the
-/// engine's clock guard blocks composing above an hour of skew
-/// (`engine.md` §27.2), and the standby runs on the real clock, while
-/// `--clock manual` starts at 2026-01-05 (device.md §19.1; finding f3-*).
-fn start(dir: &std::path::Path, name: &str) -> Ctl {
-    let mut c = Ctl::start_in(dir, name);
-    c.clock_set(real_now_ms());
-    c
+/// Starts a device. Its manual clock starts at the host's clock, beside
+/// the standby's (device.md §19.1): the engine's clock guard blocks
+/// composing above an hour of skew (`engine.md` §27.2).
+pub(crate) fn start(dir: &std::path::Path, name: &str) -> Ctl {
+    Ctl::start_in(dir, name)
 }
 
 /// Restarts a device on the same folders, its clock set again, never back.
-fn restart(c: &mut Ctl, last_wall: i64) {
+pub(crate) fn restart(c: &mut Ctl, last_wall: i64) {
     c.restart();
     c.clock_set(real_now_ms().max(last_wall));
 }
@@ -59,7 +56,7 @@ fn engine(s: &Value) -> &Value {
 
 /// Live, nothing queued, the board at the relay head `head` (or any head
 /// when `None`), no halt and no stop.
-fn synced(s: &Value, head: Option<u64>) -> bool {
+pub(crate) fn synced(s: &Value, head: Option<u64>) -> bool {
     let e = engine(s);
     e["session"] == json!("live")
         && e["queued"] == json!(0)
@@ -69,12 +66,12 @@ fn synced(s: &Value, head: Option<u64>) -> bool {
         && head.is_none_or(|h| e["head"]["seq"] == json!(h))
 }
 
-fn head(s: &Value) -> u64 {
+pub(crate) fn head(s: &Value) -> u64 {
     engine(s)["head"]["seq"].as_u64().expect("a head")
 }
 
 /// Creates a board on `standby` from an empty board and returns its address.
-fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> String {
+pub(crate) fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> String {
     dev.create(standby.url(), standby.create_secret(), Source::Empty, name);
     let sheet = dev.sheet();
     dev.confirm_sheet(&sheet.sheet);
@@ -139,14 +136,14 @@ fn one_device_round_trip() {
 }
 
 /// The board's canonical bytes (hex) as text.
-fn text(hex: &str) -> String {
+pub(crate) fn text(hex: &str) -> String {
     let b: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex")).collect();
     String::from_utf8(b).expect("canonical JSON")
 }
 
 /// Advances both devices' clocks by `step_ms` and waits a little, until
 /// `done` accepts both statuses and confirmed boards.
-fn settle_both(
+pub(crate) fn settle_both(
     a: &mut Ctl,
     b: &mut Ctl,
     step_ms: u64,
@@ -175,12 +172,12 @@ fn settle_both(
     }
 }
 
-fn pairing(s: &Value) -> &str {
+pub(crate) fn pairing(s: &Value) -> &str {
     s["pairing"]["state"].as_str().unwrap_or("")
 }
 
 /// Both devices synced at one head with the same confirmed state.
-fn converged(sa: &Value, sb: &Value) -> bool {
+pub(crate) fn converged(sa: &Value, sb: &Value) -> bool {
     synced(sa, None) && synced(sb, None) && head(sa) == head(sb)
 }
 

@@ -1,6 +1,8 @@
 # Stage `device`: status
 
-**State: in progress, milestone 1 of 2 ("device: first sync").** Not final. Lead: the session on
+**State: in progress.** Not final. Milestone part 1, "device: first sync", is done and merged
+(TT-SAL/taskdeck#45, with its spec changes #44 and #46); part 2, "device: facade", is in progress
+(workflow W2). Lead: the session on
 branch `claude/optimistic-lovelace-6z2f55`. Started 2026-11-28 while stage `engine` is paused before
 its exit (its code is merged, its session paused; `docs/sync/status/engine.md`). This file is the
 stage's memory: rewritten as things change, not appended to.
@@ -65,7 +67,7 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 |---|---|---|---|
 | W1a | H ∥ (F1 → F2) | H: the end-to-end harness and a standby smoke test (`tests/e2e/`). F1: the adapters `StateMachine` over core and `Sealer` over seal, with an in-process engine test. F2: the sealed store, the key stores of `test-trust`, `Loaded` at open | the work; one spec change for what it found |
 | W1b | F3 (a continuation agent F3b only if F3 does not finish) | one builder, brief `f3-first-sync.md`: transport, runtime, the facade's subset, creating a board, `taskdeck-devicectl`, one device end to end through the standby (part A); pairing (both roles, the snapshot blob it needs) and the first-sync test in CI (part B). One agent rather than two, because each agent's start costs about 83,000 tokens and a second would read the whole runtime again | "device: first sync"; one spec change |
-| W2 | to plan after W1b | the facade for `desktop`: local-only mode, the read queries | "device: facade"; one spec change |
+| W2 | F4 (a continuation F4b only if F4 does not finish) | brief `f4-facade.md`: local-only mode over today's plain files (§9.1 to §9.3), the `Published` read queries (§17.5), the notes draft (§17.6), the facade calls `desktop`'s first task makes, devicectl's `snapshot`, and W1b's two code follow-ups | "device: facade"; one spec change |
 
 ## Decisions (with reasons)
 
@@ -114,12 +116,21 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 The full list, with evidence, is `docs/sync/status/device/fit.md` (written by the agents as they
 meet each case). The lead's judgement, workflow by workflow:
 
-**W1b (13: f3-1 to f3-13):** judged with workflow W1b-spec (running). The two that weigh most:
-f3-1 (`taskdeck-devicectl`'s manual clock starts at 2026-01-05 while the standby runs on the real
-clock, so the engine's clock guard refuses composing until a test moves the clock; the tests set it
-to the real time now) and f3-9 (the six open points of the pairing runtime that `seal` left,
-decided as the code does them). One misfit with seal's API: `ExistingEvent::RegisterFailed` takes a
-`SealError` where the engine reports a code (f3-10).
+**W2 (18: f4-1 to f4-18):** judged with workflow W2-spec (running). The two that weigh most:
+f4-1 (`device.md` §9.2 reads `userconfig.toml` "with today's parser", but DEV-GEN-011 lists no TOML
+crate: the device reads its two keys line by line and rewrites the one key it writes; `toml` is in
+`Cargo.lock` and so pre-approved, but adding it changes `Cargo.lock` and DEV-GEN-011) and f4-11
+(archive rows with equal `archived_at` are written in core's order, not today's file order).
+
+**W1b (13: f3-1 to f3-13): 11 spec, 1 crate, 1 none, none for the owner** (TT-SAL/taskdeck#46).
+
+| Fit | Verdict | What |
+|---|---|---|
+| f3-1 | spec | `device.md` §19.1: `taskdeck-devicectl`'s manual clock starts at the host's clock, or at `--clock manual:<ms>` (it started at 2026-01-05 while the standby runs on the real clock, so the engine's clock guard refused composing); the code change is W2's |
+| f3-9 | spec | the six open points of the pairing runtime that `seal` left (`CHANGES.md`, 2026-11-23) decided as the code does them: §8.4, §18.3 (both tables redone), §26 item 8 |
+| f3-2, f3-3, f3-4, f3-5, f3-7, f3-8, f3-11, f3-12, f3-13 | spec | loopback `http` follows from the host (§11.1); devicectl `board` answers the confirmed state (`Published::confirmed_state()`); `taskdeck-https` starts at the first request in any mode and hands tokens over before use; a write's reply after the turn's publish (DEV-THREAD-007 gains this, nothing loosened); `pair_start`'s checks; `status().pairing`'s phases; what a join writes; four new codes (§21) |
+| f3-6 | none | the milestone's shortcuts (no socket, fixed retry, no budget, no `MissedRoots`, no blob resume, partial admin operations and devicectl): later work against the spec as written |
+| f3-10 | crate | `seal`: `ExistingEvent::RegisterFailed` should carry a code, not a `SealError`, so the engine's `PairFailed` code can reach the machine (now: cancel, then show the engine's code) |
 
 **W1a (31): 21 spec, 6 crate, 4 none, none for the owner.** The spec change is one pull request
 (`spec/w1a`, after the W1a work).
@@ -144,6 +155,11 @@ decided as the code does them). One misfit with seal's API: `ExistingEvent::Regi
 | W1a (wf_94e3dd4d-937): H 0.18 M (sonnet), F1 0.46 M, F2 0.44 M | 3 | 0.89 M | 1.09 M | 1.09 M | 1.26 M |
 | W1a-spec (wf_8d2bf413-830): S1 | 1 | 0.22 M | 0.27 M | 0.27 M | 1.53 M |
 | W1b (wf_13a69fd0-1d0): F3 alone (no continuation needed) | 1 | 0.52 M | 0.72 M | 0.72 M | 2.25 M |
+| W1b-spec (wf_73ca5bc4-3cf): S2 | 1 | 0.23 M | 0.27 M | 0.27 M | 2.52 M |
+| W2 (wf_8f4b8538-7f1): F4 alone (no continuation needed) | 1 | 0.44 M | 0.58 M | 0.58 M | **3.10 M** |
+
+**3 million passed with W2** (3.10 M at its integration, 2026-11-28); the owner was told then, as
+decision 7 asks.
 
 Each agent costs about 83,000 tokens of cache writes before it does anything (its system prompt and
 tool definitions), so the stage uses few, larger agents.
@@ -153,9 +169,18 @@ tool definitions), so the stage uses few, larger agents.
 | Run | Workflow | State | Result |
 |---|---|---|---|
 | wf_90de5f43-084 | W1a, first launch | stopped by the lead at once | nothing kept (H moved to `sonnet`) |
+| wf_8f4b8538-7f1 | W2: F4, brief `f4-facade.md` | done, integrated (28 min, 124 tool uses; F4b not needed) | 086106d, 0b14ef8: local-only mode (`src/local.rs`: §9.2 loading through `legacy::import` with the quarantines, frozen subscriptions and `device/legacy_unreadable`; §9.3 writing in today's formats and order, a failed write leaving the board unchanged; an empty folder opens empty), every `Published` query of §25 wrapping its core function with the device's zone, `zone()`, `pending_marks()` and `notices()` from the engine; the notes draft (`src/draft.rs`, the six calls, the 30 s flush, the flush at `shutdown`, `draft.tdk`, DEV-FACADE-008, the merge after `core/notes_stale`); `set_waker`, `submit_named`, `release_hold`, `identities()`, the weather place and reminder leads, `import_check`; a join sets the plain files aside; devicectl `snapshot`, `submit_named`, `release_hold`, six draft commands, the manual clock at the host's clock; W1b's two pairing follow-ups. Tests: today's files reproduced for the `empty`, `small` and `archive-10k` fixtures; the §9.3 order by a recording file layer; each query against core under two zones; the snapshot JSON against the 16 `small` fixtures; a two-device e2e test of the synced draft. 18 findings (f4-1 to f4-18) |
+| wf_73ca5bc4-3cf | W1b-spec: S2, brief `w1b-spec.md` | done (10 min, 77 tool uses) | the 13 findings judged (11 spec, 1 crate, 1 none); one commit on `spec/w1b` (`device.md`, `CHANGES.md`); `spec-lint` ok; reviewed by the lead in full; two small code follow-ups handed to W2 |
 | wf_13a69fd0-1d0 | W1b: F3, brief `f3-first-sync.md` | done, integrated (37 min, 138 tool uses; F3b not needed) | part A (2fa2ab2): the sync thread and its loop (`src/runtime.rs`), the transport on `taskdeck-https` (`src/net/`: ureq, no proxy, no redirects, the §10.2 headers, login, `caps`, `hello`, `read`, `append`, `register`, `revoke`, blobs; answers parsed strictly, classified as §10.6 says; tokens typed and durable before use), the facade's open, shutdown, changes, `wait_for_change`, `submit`, `submit_json`, `view`, `status`, creating a board (`src/create.rs`), devicectl's protocol (`src/ctl.rs`); `one_device_round_trip` passes. Part B (348860c): both pairing roles on the sync thread (`src/pairing.rs`), `SealSealer::join_identity` checking each bundle root against its commitment, the join persisted and started with `Bootstrap::Join`; `first_sync` passes. W1a's follow-ups done (DEV-FILE-012, f2-6, DEV-CTL-003/004 cited). 13 findings (f3-1 to f3-13) |
 | wf_8d2bf413-830 | W1a-spec: S1, brief `w1a-spec.md` | done (8 min, 61 tool uses) | the 31 findings judged (21 spec, 6 crate, 4 none, none for the owner); one commit on the local branch `spec/w1a` (`device.md`, `engine.md`, `seal.md`, `CHANGES.md`); `spec-lint` ok. Reviewed by the lead in full |
 | wf_94e3dd4d-937 | W1a: H ∥ (F1 → F2), briefs `h-harness.md`, `f1-adapters.md`, `f2-store.md` | done, integrated (43 min, 201 tool uses) | H: the harness (`tests/e2e/harness/`: `Standby`, `Ctl` with typed helpers, Node 22 lookup), the standby smoke test and seven tests of the harness against a Node stand-in device, `tests/e2e/ci.sh`. F1: `CoreMachine`, `SealSealer`, `SealMembership` (`src/adapt/`), the engine in process on them from genesis through an edit, a restart and a second edit, 33 tests. F2: the sealed store (`src/store/`: file layer, data folder and lock, the §6.4 encodings, record JSON, `IdentityStore` with `persist`, `read_log`, `read_base`, `open` with torn and bad tails), `FileKeyStore` and `MemoryKeyStore`, 17 tests and F1's flow from disk. 31 findings (`fit.md` h-1 to h-3, f1-1 to f1-15, f2-1 to f2-13) |
+
+**The lead's gate run of W2** (2026-11-28): `scripts/ci/stage.sh device` passes (79 unit tests;
+the e2e suite's 11, the synced notes draft among them), the `test-trust` build (86 tests, clippy),
+and the e2e suite twice more. Nothing outside `device`'s paths changed; no `unsafe` beyond
+`platform::windows`; no ignored test; `unimplemented!()` 81 left. The lead read the
+`userconfig.toml` writer (f4-1): it replaces only the top-level `coordinates` line and keeps every
+other line, so today's app keeps its configuration.
 
 **The lead's gate run of W1b** (2026-11-28): `scripts/ci/stage.sh device` passes (61 unit tests;
 the e2e suite's 10 tests, `one_device_round_trip` and `first_sync` among them), the `test-trust`
@@ -183,8 +208,37 @@ job is its compile check (no Windows target in the container).
 | TT-SAL/taskdeck#41 | W1a: adapters, store, harness | closed: its `changes` job failed (`reads.sh`: a change under `tests/e2e/` did not mark the areas a change to the crate marks); its work follows in a new pull request after #42 |
 | TT-SAL/taskdeck#43 | W1a: adapters, store, harness (the work of #41, after #42) | 93ce6ef |
 | TT-SAL/taskdeck#44 | spec: W1a's 31 findings (device, engine, seal; SEAL-FRAME-005 flagged, L7) | 6b870c6 |
-| TT-SAL/taskdeck#45 | W1b: the first sync (runtime, transport, create, pairing, devicectl, the two e2e tests) | |
+| TT-SAL/taskdeck#45 | W1b: the first sync (runtime, transport, create, pairing, devicectl, the two e2e tests); CI green on the three systems, `first_sync` passing in CI's Linux job (Node 24) | 86ce75d |
+| TT-SAL/taskdeck#47 | W2: the facade for `desktop` (local-only mode, the read queries, the notes draft) | |
+| TT-SAL/taskdeck#46 | spec: W1b's 13 findings (`device.md`; the pairing runtime's six open points answered) | f495c82 |
 | TT-SAL/taskdeck#42 | ci: `tests/e2e/*` marks every area a change to the device crate marks (foundation's paths, a pull request of its own; noted in `foundation.md`); CI green on every job, the engine's 50 seeds included | 4c14329 |
+
+## For `desktop` and `android`: what the facade offers now
+
+After TT-SAL/taskdeck#47, in local-only and synced mode:
+- **Open and life:** `Device::open` (with the import report and warnings), `mode`, `shutdown`
+  (it flushes the notes draft), `identities`.
+- **Changes:** `set_waker`, `changes`, `wait_for_change`.
+- **Edits:** `submit`, `submit_named`, `release_hold`, `submit_json`.
+- **Reads:** `view()` and every `Published` method of §25, and `zone()` (other core queries take
+  `view.zone()`); `status()` (partly: no socket, budget, weather, picture or backups yet).
+- **Notes:** the six notes-draft calls.
+- **Boards and devices:** `begin_create` with an empty board; `pair_start`, `pair_confirm`,
+  `pair_cancel`, `join`, `join_sas`; `import_check`.
+- **Settings:** `weather_place`; `set_weather_place` and `set_reminder_leads` (Android only).
+
+Not yet (still `unimplemented!()` or stubbed), with the device task that brings each:
+- "Create board from this folder" and `CurrentBoard` (`device/needs_genesis_snapshot` until fit
+  f1-5 is decided in seal, then the create task);
+- `forget_identity`, `resume_create`, `abandon_create`, `re_pair`, `reset_trust` (the flows);
+- `dismiss_notice`, `ack_banner`, `dismiss_alarm`, `confirm_clock`, `confirm_rejoin`, `ack_*`,
+  `use_this_copy`, `adopt`, `skip` (notices and alarms);
+- `revoke`, restore, purge, `rules_override`, move, `wait_op`, `ops` (operations, plan §6.7 task 8);
+- the recovery-key change and every backup call (task 11);
+- the shared and own picture, `set_look_dials` (blobs, task 7);
+- `set_foreground`, `notify_resume`, `background_sync`, `set_zone` (platform events);
+- ICS and weather fetching (task 6): `weather()` and `picture()` are `None`, the synced overlay is
+  empty; `export_legacy`.
 
 ## Gate
 
