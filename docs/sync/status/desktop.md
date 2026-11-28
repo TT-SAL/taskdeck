@@ -98,16 +98,19 @@ time (plan §6.9: the stage is serial).
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
+| W1 (wf_8a89f9a6-845): B1 alone (no continuation needed) | 1 | 0.32 M | 1.01 M (cache writes 0.94 M) | 1.01 M | **1.01 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_8a89f9a6-845 | W1: B1, brief `m1-app-on-facade.md` | done (39 min, 112 tool uses; B1b not needed) | f67038e: `src/deck.rs` (the device opened with the platform's key store, `NoKeyStore` on Linux release builds, a `FileKeyStore` beside the data folder under `test-trust`; the display mirror, rebuilt when the view's version moves, the archive only when its fingerprint moves; `Command` to `Intent` with session index to sid; `Reply` and `DeviceError` back; the notes draft; `select_palette`, `set_home`; the overlay adopted and `subscribed_cache.json` written as today; the phone's queries from the mirror; `shutdown`); `TaskApp` on it (`apply`, `apply_named` with `release_hold` for the planner's creates, `after_board_change`, `follow_device` on the facade's waker; the notepad on the draft, flushed at focus loss; the palette and the forecast's place from the board; `Device::shutdown` on every exit path; no `claim_data_dir`; a failed open leaves an empty board refusing edits; `server_url` gives a note and no client); events ordered by (deadline, id, first session) on the mirror (CORE-READ-006). Tests: the headless `edit_in_local_only_mode` (fixture `small` copied, a dozen edits through `Deck`, shut down, today's `Board::open` reads them back, a reopen gives the same mirror) and four unit tests of the mappings. CI: `device` marks `root`, `tests/desktop/**` marks `root`, `root` then marks `foundation`; the desktop job runs the headless flows on the three systems; the gate row takes `--features test-trust`. Findings b1-1 to b1-5 |
 
 ## Pull requests
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#50 | M1: the app on the facade (task 1), with its CI rules | open |
 
 ## Gate
 
