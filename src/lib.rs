@@ -22,6 +22,8 @@ pub mod deck;
 // Settings → SYNC without a window: the flows the screens and the headless
 // tests call (create, join, pair, revoke, the notices and banners).
 pub mod deck_sync;
+// `TaskDeck --import-check <folder>`: the import's dry run, with no window.
+pub mod import_check;
 // Device authentication and capture exclusion, on the systems that have them.
 #[cfg(any(windows, target_os = "macos"))]
 pub mod platform_auth;

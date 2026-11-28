@@ -109,6 +109,13 @@ name = "headless_flows"
 path = "tests/desktop/headless_flows.rs"
 required-features = ["test-trust"]
 
+# `TaskDeck --import-check` on every legacy fixture (stage desktop, task 4):
+# it runs the binary, which needs the window feature to be built.
+[[test]]
+name = "import_check"
+path = "tests/desktop/import_check.rs"
+required-features = ["desk"]
+
 # `desk` is the window: egui, wgpu, winit and the allocator that only `main.rs`
 # installs. It is on by default, so an ordinary `cargo build` is unchanged.
 #

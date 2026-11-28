@@ -165,3 +165,45 @@ Entry shape:
 - Says / does: `device` has not merged an end-to-end run of these against the standby as passing
 - Done here: each is a `SyncFlows` call (`purge`, `move_board`, `follow_address`, `reset_trust` then `finish_create`) behind its screen; no headless test of them yet
 - Proposed fix: none; add one headless test each once `device`'s W5 merges them as passing
+
+## b4-1. `CreateFlow::import_report` was `unimplemented!()`; built with `export_legacy`
+- Kind: device-gap
+- Where: `device.md` §17.10, §18.1 step 2, §18.2; `CreateFlow::import_report`; `create::begin`
+- Says / does: the Create sheet shows the import report before the sheet; the facade computed it in `import_bytes` and dropped it, and the accessor panicked
+- Done here: in part A's `device` commit: `Call::GenesisBoard` answers the bytes and the report, `create::Flow` keeps it, `CreateFlow::import_report` returns it (`None` for `Empty` and `CurrentBoard`). The desktop shows `import_check::summary` (counts only) above the sheet
+- Proposed fix: none further; `device`'s session should know it changed with `export_legacy` (both in `crates/taskdeck-device/`)
+
+## b4-2. `MIGRATION.json` does not say which folders the import refuses
+- Kind: spec-unclear
+- Where: brief "each passes or fails as its `MIGRATION.json` says"; `fixtures/README.md` "`MIGRATION.json`"; `core.md` §15.3
+- Says / does: `MIGRATION.json` records today's `Board::open` of each folder, which opens all of them (`problems: 0`); the import refuses `legacy-main/dst-edges` and `boards/dst-edges` (`instant_range`), `legacy-main/id-limits` and `boards/id-limits` (`id_range`), `legacy-main/unreadable` and `boards/unreadable` (`field_range`), `legacy-other/empty` (`notes_unreadable`), as `core`'s tests assert (`counts_match_today_s_open_of_the_legacy_folders`, `snapshot_fixtures.rs`)
+- Done here: `tests/desktop/import_check.rs` checks that `MIGRATION.json` lists every folder of its set and takes the verdicts from `core`'s test (the table `REFUSED`, with the kinds). So the owner's migration source must not be one of those shapes, or SYNC.md §9 step 4 stops there
+- Proposed fix: none for the desktop; whether the owner's real folder imports is known only by running `TaskDeck --import-check` on it
+
+## b4-3. `finish` does not name the `pre-sync-<stamp>/` folder
+- Kind: device-gap
+- Where: `device.md` §18.2; `CreatedBoard { address }`; `local::set_aside_pre_sync` returns the name and `create::activate` drops it
+- Says / does: the desktop is to say where the plain files went; the facade does not tell it (as b2-3 for a join)
+- Done here: `deck_sync::after_create_from_folder` takes the newest `pre-sync-*` folder of the data folder
+- Proposed fix: device: `CreatedBoard.set_aside: Option<String>`
+
+## b4-4. The phone token is deleted in the data folder only, not in the `pre-sync-*` copy
+- Kind: spec-unclear
+- Where: SYNC.md §9 step 6 ("deletes their phone token"); `device.md` §18.2 (`userconfig.toml` copied, the files moved "untouched")
+- Says / does: the token sits in `userconfig.toml`, which the facade copies into `pre-sync-*` and keeps in the data folder
+- Done here: after a create from this folder, `phone_token = ""` is written to the data folder's `userconfig.toml` and the running app mints a new key (the old links stop working); the copy in `pre-sync-*` is left untouched, so an old build opened on it for a rollback (§9 step 8) serves the old link again
+- Proposed fix: none unless the owner wants the copy's token cleared too (it would no longer be untouched)
+
+## b4-5. `--import-check` prints nothing visible from a Windows release build
+- Kind: decision
+- Where: `src/main.rs` (`windows_subsystem = "windows"` in release builds on Windows)
+- Says / does: a GUI-subsystem program has no console; the report goes to stdout, which is lost unless redirected (`TaskDeck --import-check <folder> > report.txt`); the exit code still says pass (0) or fail (1)
+- Done here: the flag is read before any window or folder is touched; writes to a missing stdout are ignored
+- Proposed fix: none for the prototype; attach to the parent console (`AttachConsole`) at hardening
+
+## b4-6. "Create board from this folder" needs the folder to hold a board
+- Kind: decision
+- Where: `device.md` §18.2 ("the default source of Create when the folder holds a board")
+- Says / does: the spec does not define "holds a board"
+- Done here: `deck_sync::folder_holds_board`: local-only mode and the published board has any item, archive row or line, notes or subscription; the screen offers "start empty instead"
+- Proposed fix: none

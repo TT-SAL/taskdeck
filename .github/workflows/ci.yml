@@ -122,6 +122,9 @@ jobs:
       - name: The desktop's local-only headless flow
         if: matrix.os != 'ubuntu-latest'
         run: cargo test --locked -p task_deck --features test-trust --test headless_flows -- local_only
+      # `TaskDeck --import-check` on every legacy fixture (gate row import-check).
+      - name: The import check on every legacy fixture
+        run: cargo test --locked -p task_deck --test import_check
       - name: Release builds unwind on panic
         shell: bash
         run: bash scripts/check-release-panic.sh

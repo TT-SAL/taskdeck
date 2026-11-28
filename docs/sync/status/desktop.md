@@ -96,8 +96,8 @@ time (plan §6.9: the stage is serial).
 
 ## Needed from other stages
 
-- **`device`, small (pull requests of this stage, in `device`'s paths):** "device: export_legacy and
-  `CreateFlow::import_report` (stage desktop)" (B4's part A, 16f0651 after #56): `Device::export_legacy`
+- **`device`, small (pull requests of this stage, in `device`'s paths):** TT-SAL/taskdeck#58, "device:
+  export_legacy and `CreateFlow::import_report` (stage desktop)" (B4's part A, merged as 88b646a): `Device::export_legacy`
   (`device.md` §18.7, DEV-EXPORT-001) on the sync thread from the pending view, in local-only and
   synced mode, with `local.rs`'s writers; devicectl's `export_legacy` row; `CreateFlow::import_report`
   (the flow keeps the import's report). Noted in `device.md`, "Changes by the desktop session".
@@ -134,7 +134,8 @@ time (plan §6.9: the stage is serial).
 
 | Pull request | What | On day-planner |
 |---|---|---|
-| (next) | `device`'s paths: `export_legacy` and `CreateFlow::import_report` (B4's part A) | open |
+| (next) | M4: the import (task 4): `--import-check`, "Create board from this folder", "Export legacy" | open |
+| TT-SAL/taskdeck#58 | `device`'s paths: `export_legacy` and `CreateFlow::import_report` (B4's part A), noted in `device.md`; CI green (the `device`, desktop and foundation jobs; core, seal, engine, relay and supply skipped as the rules say) | 88b646a |
 | TT-SAL/taskdeck#55 | M3: Settings → SYNC, part two (task 3), with the platform key stores in release builds; CI green on all 29 jobs (the print code's first compile on Windows and macOS) | 5a7607d |
 | TT-SAL/taskdeck#54 | M2: Settings → SYNC, part one (task 2), with `day-planner` (#53) merged in; CI green on all 29 jobs (the synced flows on Linux, the local-only flow on Windows and macOS; `src/platform_auth.rs` compiled on both) | ab1f373 |
 | TT-SAL/taskdeck#50 | M1: the app on the facade (task 1), with its CI rules (`device` marks `root`, `tests/desktop/**` marks `root`, the desktop job runs the headless flows); CI green on all 29 jobs, the headless flow on the three systems | 2ae6f22 |

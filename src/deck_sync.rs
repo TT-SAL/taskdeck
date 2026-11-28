@@ -112,6 +112,8 @@ pub enum Done {
     Revoked { dev: [u8; 16], replace: bool, result: Result<(), DeviceError> },
     /// `forget_identity` answered.
     Forgotten(Result<(), DeviceError>),
+    /// "Export legacy" (`device.md` §18.7) answered, for the folder typed.
+    Exported { target: std::path::PathBuf, result: Result<(), DeviceError> },
     /// `reset_trust` answered: the flow holds the new board's recovery sheet
     /// (§18.6); it ends with [`SyncFlows::finish_create`] like a create.
     ResetBegun(Result<CreateFlow, DeviceError>),
@@ -196,6 +198,7 @@ impl std::fmt::Debug for Done {
             Done::PairShown(r) => write!(f, "PairShown({:?})", code(r.as_ref().map(|_| ()))),
             Done::Revoked { replace, result, .. } => write!(f, "Revoked(replace {replace}, {:?})", code(result.as_ref().copied())),
             Done::Forgotten(r) => write!(f, "Forgotten({:?})", code(r.as_ref().copied())),
+            Done::Exported { result, .. } => write!(f, "Exported({:?})", code(result.as_ref().copied())),
             Done::ResetBegun(r) => write!(f, "ResetBegun({:?})", code(r.as_ref().map(|_| ()))),
             Done::OpEnded { op, result } => write!(f, "OpEnded({op:?}, {:?})", code(result.as_ref().copied())),
         }
@@ -244,14 +247,24 @@ impl SyncFlows {
     }
 
     /// "Create a board" (`device.md` §18.1 steps 1 to 4): device
-    /// authentication, then `begin_create` with an empty board (task 4 adds
-    /// "from this folder"). [`Done::CreateBegun`] carries the flow.
-    pub fn begin_create(&self, device: &Device, relay_host: &str, create_secret: Zeroizing<String>, device_name: &str) {
+    /// authentication, then `begin_create`, from this folder's plain files
+    /// when `from_this_folder` ("Create board from this folder", §18.2: the
+    /// default when [`folder_holds_board`]), else with an empty board.
+    /// [`Done::CreateBegun`] carries the flow; its `import_report` is what
+    /// the screen shows before the sheet ([`import_summary`]).
+    pub fn begin_create(
+        &self,
+        device: &Device,
+        relay_host: &str,
+        create_secret: Zeroizing<String>,
+        device_name: &str,
+        from_this_folder: bool,
+    ) {
         let (device, verifier) = (device.clone(), self.verifier.clone());
         let request = CreateRequest {
             relay_host: relay_host.trim().to_string(),
             create_secret: Zeroizing::new(create_secret.trim().to_string()),
-            source: CreateSource::Empty,
+            source: if from_this_folder { CreateSource::ThisFolder } else { CreateSource::Empty },
             device_name: crate::deck::device_name_from(device_name),
         };
         drop(create_secret);
@@ -283,6 +296,17 @@ impl SyncFlows {
                 .and_then(|()| device.revoke(dev, replace))
                 .and_then(|ticket| wait_for_op(&device, ticket));
             Done::Revoked { dev, replace, result }
+        });
+    }
+
+    /// "Export legacy" (§18.7): `export_legacy` (long) on a worker thread
+    /// into the folder typed, which must be absolute and new or empty.
+    pub fn export_legacy(&self, device: &Device, target: &str) {
+        let device = device.clone();
+        let target = std::path::PathBuf::from(target.trim());
+        self.spawn(move || {
+            let result = device.export_legacy(&target);
+            Done::Exported { target, result }
         });
     }
 
@@ -466,16 +490,56 @@ pub fn enter_move_code(device: &Device, code: Zeroizing<String>) -> Result<(), D
     device.enter_move_code(code.trim())
 }
 
+/// Whether "Create board from this folder" is the default source of Create
+/// (`device.md` §18.2): local-only mode and the folder's board holds
+/// anything (items, archive rows or lines, notes or subscriptions).
+pub fn folder_holds_board(device: &Device) -> bool {
+    let view = device.view();
+    let b = view.board();
+    device.mode() == Mode::LocalOnly
+        && !(b.items.is_empty()
+            && b.archive.is_empty()
+            && b.unreadable.is_empty()
+            && b.notes.is_empty()
+            && b.subscriptions.is_empty())
+}
+
+/// What the Create sheet shows of a flow's import report before the
+/// recovery sheet: counts only (CORE-IMP-003), or `None` for an empty board.
+pub fn import_summary(flow: &CreateFlow) -> Option<String> {
+    flow.import_report().map(crate::import_check::summary)
+}
+
+/// After a board was created from this folder (`device.md` §18.2, SYNC.md
+/// §9 step 6): the folder the facade set the plain files aside in
+/// (`pre-sync-<stamp>`; it does not return the name, notes.md b4-3, so the
+/// newest such folder), and the phone view's token deleted from
+/// `userconfig.toml` ("Deleting the phone token is `desktop`'s"): every
+/// link made with it stops working, and the next start mints a new one.
+/// The error is the line to show when the token could not be deleted.
+pub fn after_create_from_folder(data_dir: &std::path::Path) -> (Option<String>, Result<(), String>) {
+    let folder = newest_folder(data_dir, "pre-sync-");
+    let token = crate::initialization::write_config_value(&data_dir.join("userconfig.toml"), "phone_token", String::new())
+        .map_err(|e| format!("The phone view's key could not be deleted: {e}"));
+    (folder, token)
+}
+
 /// The folder a join set the plain files aside in (`local-<stamp>`,
 /// `device.md` §18.4): the facade does not report its name after a join
 /// (notes.md b2-3), so the newest such folder in the data folder.
 pub fn set_aside_folder(data_dir: &std::path::Path) -> Option<String> {
+    newest_folder(data_dir, "local-")
+}
+
+/// The newest folder of `data_dir` whose name starts with `prefix` (the
+/// stamps sort by time).
+fn newest_folder(data_dir: &std::path::Path, prefix: &str) -> Option<String> {
     let mut found: Vec<String> = std::fs::read_dir(data_dir)
         .ok()?
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.starts_with("local-"))
+        .filter(|n| n.starts_with(prefix))
         .collect();
     found.sort();
     found.pop()
