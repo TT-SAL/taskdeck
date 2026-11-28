@@ -1,6 +1,7 @@
 # Stage `device`: status
 
-**State: stopped after the milestone, as the owner's decision 8 asks.** Not final. Both parts of
+**State: in progress again** (the owner's go-ahead of 2026-11-28, below): the rest of the facade,
+prototype grade. Not final. Until then it had stopped after the milestone, as decision 8 asked. Both parts of
 the milestone are merged: "device: first sync" (TT-SAL/taskdeck#45, with its spec changes #44 and
 #46) and "device: facade" (TT-SAL/taskdeck#47, with #48). The rest of the stage has not started.
 Plan §1.2 starts wave 3 when "device: facade" is merged: `desktop` and `release` can start, and
@@ -55,6 +56,25 @@ usable on the lowest levels). The lead sets model and effort on every agent: the
 store, runtime, pairing, facade) and spec drafting on `opus` at `high`; the end-to-end harness, a
 mechanical task with a full brief, on `sonnet` at `high`; none of this milestone's agents on `max`.
 
+**The owner, 2026-11-28, after the milestone: how the rest of the stage is run** (it overrides
+decisions 2 to 6 above where they differ; the budget of decision 7 stands, 5 million in all):
+- The goal is the full product by the shortest path: get every part working end to end, then
+  harden once, at the end, on the whole system.
+- **Done properly, once:** wire and on-disk formats, the crypto's composition and key handling
+  (plan §3.4), the APIs between crates, the import of today's files.
+- **Everything else prototype grade:** build until it works end to end; one end-to-end test per
+  major flow is the agents' own check; unit tests where they come naturally.
+- **Not until a final hardening stage:** verify, security and exit-review agents, clause coverage,
+  the crash, hostile-relay, fuzz and simulator suites, budgets, seed chasing, new checker scripts.
+- **Specs:** findings go to `fit.md`; spec text changes only for a format, protocol, crypto rule
+  or cross-crate API; the rest is consolidated once at the end.
+- **Pull requests:** one per milestone; a small CI or shared-file change may ride in the pull
+  request that needs it; merge on a green `gate`.
+- **Agents:** one builder per milestone (`opus`, `high`), a continuation agent only if it stops;
+  `sonnet` (`high`) for mechanical work; never `max`.
+- `desktop` runs in parallel from 2026-11-28 (its own session); its small changes in `device`'s
+  paths arrive through pull requests of their own, so each workflow here merges `day-planner` first.
+
 The lead may open pull requests from its branch into `day-planner` and merge them itself once CI is
 green. It asks the owner only about what plan §3.5 lists; otherwise it decides, records the decision
 here, and keeps going.
@@ -69,6 +89,7 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 |---|---|---|---|
 | W1a | H ∥ (F1 → F2) | H: the end-to-end harness and a standby smoke test (`tests/e2e/`). F1: the adapters `StateMachine` over core and `Sealer` over seal, with an in-process engine test. F2: the sealed store, the key stores of `test-trust`, `Loaded` at open | the work; one spec change for what it found |
 | W1b | F3 (a continuation agent F3b only if F3 does not finish) | one builder, brief `f3-first-sync.md`: transport, runtime, the facade's subset, creating a board, `taskdeck-devicectl`, one device end to end through the standby (part A); pairing (both roles, the snapshot blob it needs) and the first-sync test in CI (part B). One agent rather than two, because each agent's start costs about 83,000 tokens and a second would read the whole runtime again | "device: first sync"; one spec change |
+| W3 | F5 (a continuation F5b only if needed) | brief `f5-operations.md`: every operation (revoke and replace, restore, purge, rules override, move), the transport's admin operations, the user actions on notices, banners and alarms, the platform events, the identity flows; an end-to-end test of revoke with three devices (the first real epoch rotation) | "device: operations" |
 | W2 | F4 (a continuation F4b only if F4 does not finish) | brief `f4-facade.md`: local-only mode over today's plain files (§9.1 to §9.3), the `Published` read queries (§17.5), the notes draft (§17.6), the facade calls `desktop`'s first task makes, devicectl's `snapshot`, and W1b's two code follow-ups | "device: facade"; one spec change |
 
 ## Decisions (with reasons)
