@@ -17,12 +17,19 @@ beside M1's local edit flow).
 
 ## Before you start
 
-Part A of this milestone is merged (or about to be): B2a added to the facade `revoke`, `wait_op`,
-`ops` and the user actions of §17.7 (`ack_banner`, `dismiss_notice`, `dismiss_alarm`,
-`confirm_clock`, `confirm_rejoin`, `ack_continuity`, `ack_restored_copy`, `ack_based_on_unchecked`,
-`use_this_copy`), with devicectl rows and an end-to-end revoke test (`docs/sync/status/desktop.md`,
-"Pull requests", and B2a's notes there). Call only what `grep -n 'unimplemented!()'
-crates/taskdeck-device/src/lib.rs` shows built; you do not change `device`'s paths.
+The facade calls are `device`'s: its session merged "device: operations" (TT-SAL/taskdeck#51), so
+`revoke` (with `replace`), `wait_op`, `ops`, the user actions of §17.7 (`ack_banner`,
+`dismiss_notice`, `dismiss_alarm`, `confirm_clock`, `confirm_rejoin`, the `ack_*` calls,
+`use_this_copy`), `forget_identity`, `re_pair`, `resume_create`, `abandon_create` and the platform
+events of §17.9 are built; read `docs/sync/status/device.md`, "For `desktop` and `android`: what
+the facade offers now", and its "Shortcuts". Call only what `grep -n 'unimplemented!()'
+crates/taskdeck-device/src/lib.rs` shows built; you do not change `device`'s paths (a call you
+need that is missing: notes.md, and say so in `not_done`). What B2a learned building the same
+calls (notes.md b2a-1 to b2a-3): the device that revokes gets no banner of its own revocation (show
+it from `status().engine.devices[i].status`); the revoked device ends with the stop `Revoked` in
+`status().engine.stops`; `status().engine.banners` lists only banners not yet acknowledged;
+`revoke` can be refused at its start with any of `engine/revoke_target`, `engine/op_busy`,
+`engine/not_eligible`, `engine/halted`, `engine/clock_unconfirmed` (no ticket then).
 
 B1's hand-off (M1, `src/deck.rs`):
 - The headless tests open a `Deck` with `deck::options(&dir)`; under `test-trust` it uses a
@@ -81,8 +88,9 @@ What the section shows depends on `mode()` and `status()`:
   `status().engine.clock` warns or blocks ("Confirm the clock" → `confirm_clock`); what blocks a
   rules upgrade (`status().engine.rules.versions[i].blockers`, by device name); the Rejoin line and
   "Rebuild" of DEV-FACADE-011.
-- **KeyLost:** the old identity (`OpenReport.identity`, `identities()`) and "Join a board" to pair
-  this machine again.
+- **KeyLost, revoked, or stopped for good:** the old identity (`OpenReport.identity`,
+  `identities()`), "Pair this machine again" (`re_pair`, which also resubmits its unsent edits,
+  §18.4) and, after device authentication, "Forget the old identity" (`forget_identity`).
 
 Marks of edits that will be refused (`view().pending_marks()`) are the phone's (A-07); on the desktop
 they are not required in this task.

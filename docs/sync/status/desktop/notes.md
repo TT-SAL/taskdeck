@@ -66,3 +66,26 @@ Entry shape:
 - Done here: `deck::board_error`: `core/gone` 410, other `core/*` 409, `device/write_failed` 500,
   `device/legacy_unreadable` 503, with fixed texts
 - Proposed fix: none
+
+## b2a-1. devicectl's `ack_banner` and `dismiss_alarm` cannot take an argument named `id`
+- Kind: spec-wrong
+- Where: `device.md` §19.2, the row `ack_banner`, `dismiss_alarm` (argument `id`); DEV-CTL-004
+- Says / does: the argument `id` is also the request's own member, which the strict parser refuses
+  to read twice, so the row as written cannot be sent
+- Done here: nothing (B2a's devicectl took `banner_id` and `alarm_id`; its commit was dropped, D6)
+- Proposed fix: for `device`: name the arguments `banner_id` and `alarm_id` (a protocol, so the spec)
+
+## b2a-2. `revoke`'s refusals at the start are more than §17.8 lists
+- Kind: spec-unclear
+- Where: `device.md` §17.8 (`engine/revoke_target`, `engine/op_busy`); `engine.md` §28
+- Says / does: the engine can also refuse an operation at its start with `engine/not_eligible`,
+  `engine/halted` or `engine/clock_unconfirmed`; the screens show any refusal by its code
+- Proposed fix: for `device`: list them in the row
+
+## b2a-3. The revoking device gets no banner of its own revocation
+- Kind: decision
+- Where: `engine.md` §14.2, ENG-BANNER-001 (a banner on every device except the entry's author)
+- Says / does: the desktop that revokes shows the result from `status().engine.devices[i].status`,
+  not from a banner; the revoked device ends with the stop `Revoked` (B2a's test: the relay's
+  `403 relay/revoked` reached it before the revoking entry)
+- Proposed fix: none

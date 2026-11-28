@@ -82,35 +82,48 @@ time (plan §6.9: the stage is serial).
   is the one it read at `open`, which its compile step uses (`reflow` anchors): a calendar event
   fetched after the start is not an anchor until the next start (notes.md).
 
+- **D6. B2a's commit is dropped; every workflow first reads what `day-planner` gained.** `device`
+  resumed in its own session on 2026-11-28 (its status file: the owner's go-ahead, "desktop runs in
+  parallel") and merged "device: operations" (TT-SAL/taskdeck#51) at 20:23 UTC with every call
+  B2a then built (launched 20:51 UTC, without that check: the lead's mistake, plan §3.2 "stay
+  current"). B2a's 0.29 M is booked as spent. From now on the lead fetches `day-planner` and reads
+  its new commits and `device.md` "For `desktop` and `android`" before each workflow, and a call
+  the facade lacks is first looked for there.
+- **D7. Spec findings that only `device` can settle stay in notes.md**, for `device`'s session to
+  take up, unless they block a desktop flow (then a small pull request in its paths, as the owner's
+  decision 4 says).
+
 ## Needed from other stages
 
-- **`device`, small (pull requests of this stage, in `device`'s paths):** none yet. Planned for M2:
-  `revoke`, `wait_op`, `ops`, and the acknowledgements of §17.7 (`ack_banner`, `dismiss_notice`,
-  `confirm_clock`, `confirm_rejoin`, `dismiss_alarm`, the `ack_*` calls) as engine inputs.
-- **`device`, larger (for the owner):** the platform key stores (DPAPI, the Keychain; plan §6.7
-  task 5): without them a release build on Windows or macOS cannot create or join a board, and
-  Linux release builds have none by design (`device.md` §12.2); the fetchers (task 6); blobs and
-  the shared picture (task 7); the operations (task 8: restore, purge, move, skip, adopt, rules
-  override); backups (task 11); "Create board from this folder", which waits on fit f1-5 (a genesis
-  snapshot of a non-empty board, `seal`'s format).
+- **`device`, small (pull requests of this stage, in `device`'s paths):** none so far.
+- **From `device`'s own session (running in parallel since 2026-11-28):** it merged the operations,
+  the user actions, the platform events and the identity flows (TT-SAL/taskdeck#51), and `seal`'s
+  genesis snapshot of an imported board with `RegisterFailed { code }` (TT-SAL/taskdeck#52, fit f1-5
+  and f3-10). Still to come from it, by its status: "Create board from this folder" and
+  `reset_trust` in the device crate (on #52), the platform key stores (task 5: without them a
+  release build on Windows or macOS cannot create or join a board; Linux release builds have none
+  by design, `device.md` §12.2), the fetchers (task 6), blobs and the shared picture (task 7), the
+  recovery-key change and backups (task 11).
 
 ## Token ledger
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
-| W1 (wf_8a89f9a6-845): B1 alone (no continuation needed) | 1 | 0.32 M | 1.01 M (cache writes 0.94 M) | 1.01 M | **1.01 M** |
+| W1 (wf_8a89f9a6-845): B1 alone (no continuation needed) | 1 | 0.32 M | 1.01 M (cache writes 0.94 M) | 1.01 M | 1.01 M |
+| W2a (wf_4c7c4770-934): B2a, the facade's operations in `device`'s paths; **discarded** (decision D6) | 1 | 0.24 M | 0.29 M | 0.29 M | **1.30 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_4c7c4770-934 | W2a: B2a, brief `m2a-device-calls.md`, in a worktree | done (12 min, 75 tool uses), **not used** | 6207dbf on the worktree branch: `revoke`, `wait_op`, `ops` and the user actions of §17.7 with devicectl rows and an e2e revoke test, green. `device`'s own W3 (TT-SAL/taskdeck#51, merged 20:23 UTC, before this workflow started) had built the same calls and more, so the commit conflicts with it and is dropped (D6). Its findings that still hold went to notes.md (b2a-1 to b2a-3) |
 | wf_8a89f9a6-845 | W1: B1, brief `m1-app-on-facade.md` | done (39 min, 112 tool uses; B1b not needed) | f67038e: `src/deck.rs` (the device opened with the platform's key store, `NoKeyStore` on Linux release builds, a `FileKeyStore` beside the data folder under `test-trust`; the display mirror, rebuilt when the view's version moves, the archive only when its fingerprint moves; `Command` to `Intent` with session index to sid; `Reply` and `DeviceError` back; the notes draft; `select_palette`, `set_home`; the overlay adopted and `subscribed_cache.json` written as today; the phone's queries from the mirror; `shutdown`); `TaskApp` on it (`apply`, `apply_named` with `release_hold` for the planner's creates, `after_board_change`, `follow_device` on the facade's waker; the notepad on the draft, flushed at focus loss; the palette and the forecast's place from the board; `Device::shutdown` on every exit path; no `claim_data_dir`; a failed open leaves an empty board refusing edits; `server_url` gives a note and no client); events ordered by (deadline, id, first session) on the mirror (CORE-READ-006). Tests: the headless `edit_in_local_only_mode` (fixture `small` copied, a dozen edits through `Deck`, shut down, today's `Board::open` reads them back, a reopen gives the same mirror) and four unit tests of the mappings. CI: `device` marks `root`, `tests/desktop/**` marks `root`, `root` then marks `foundation`; the desktop job runs the headless flows on the three systems; the gate row takes `--features test-trust`. Findings b1-1 to b1-5 |
 
 ## Pull requests
 
 | Pull request | What | On day-planner |
 |---|---|---|
-| TT-SAL/taskdeck#50 | M1: the app on the facade (task 1), with its CI rules | open |
+| TT-SAL/taskdeck#50 | M1: the app on the facade (task 1), with its CI rules (`device` marks `root`, `tests/desktop/**` marks `root`, the desktop job runs the headless flows); CI green on all 29 jobs, the headless flow on the three systems | 2ae6f22 |
 
 ## Gate
 
