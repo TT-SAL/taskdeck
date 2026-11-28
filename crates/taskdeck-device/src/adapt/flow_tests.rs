@@ -681,7 +681,7 @@ fn flow(on_disk: bool) {
     let sm = CoreMachine::new();
     let genesis_board = BoardData::empty();
     let at0: i64 = 1_700_000_000_000;
-    let (sealer, frame_1) = SealSealer::create(GenesisInput {
+    let (sealer, frame_1, _) = SealSealer::create(GenesisInput {
         recovery: &recovery,
         salt,
         keys,
@@ -689,6 +689,7 @@ fn flow(on_disk: bool) {
         device_name: "Desk",
         at_ms: at0,
         board_hash: sm.board_hash(&genesis_board),
+        board: None,
     })
     .expect("the genesis frame");
     let h = seal::frame_header(&frame_1).expect("a header");

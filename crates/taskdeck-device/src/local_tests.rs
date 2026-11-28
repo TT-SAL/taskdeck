@@ -770,6 +770,29 @@ fn a_join_sets_aside_the_plain_files_dev_pair_004() {
     assert!(holds_data(b"[{}]") && !holds_data(b" [] \n") && !holds_data(b"\"\"") && !holds_data(b""));
 }
 
+/// "Create board from this folder" (§18.2, DEV-CREATE-004): every plain
+/// file moved, untouched, into `pre-sync-<stamp>/` (local time), and
+/// `userconfig.toml` and `colorschemes.json` copied there and kept in place,
+/// so an old build opening the folder finds it complete.
+#[test]
+fn a_create_from_this_folder_sets_the_plain_files_aside_dev_create_004() {
+    let (_t, data) = copy_of("boards/small");
+    let before: Vec<(String, Vec<u8>)> = names(&data)
+        .into_iter()
+        .filter(|n| data.join(n).is_file())
+        .map(|n| (n.clone(), std::fs::read(data.join(&n)).expect("read")))
+        .collect();
+    let name = set_aside_pre_sync(&OsFiles, &data, NOW_MS, &berlin()).expect("moved");
+    assert_eq!(name, "pre-sync-20261020-101500");
+    let left = names(&data);
+    for (f, bytes) in &before {
+        assert_eq!(&std::fs::read(data.join(&name).join(f)).expect("set aside"), bytes, "{f} unchanged");
+        let kept = f == CONFIG || f == COLORSCHEMES;
+        assert_eq!(left.contains(f), kept, "{f}: {left:?}");
+    }
+    assert!(before.iter().any(|(f, _)| f == ITEMS), "the fixture has plain files");
+}
+
 // ---------------------------------------------------------------- the notes draft (local-only)
 
 /// DEV-FACADE-005 in local-only mode: the draft is saved 30,000 ms after

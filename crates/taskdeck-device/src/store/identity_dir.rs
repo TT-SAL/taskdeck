@@ -198,6 +198,16 @@ impl Opened {
 
 impl IdentityStore {
     /// The identity directory.
+    /// `genesis.tdb` (device.md §6.1, §18.1 step 7), or `None` when there is
+    /// none; read whole for `resume_create`'s check and upload.
+    pub fn read_genesis_blob(&self) -> Result<Option<Vec<u8>>, DeviceError> {
+        let p = self.dir.join(GENESIS);
+        if !self.files.exists(&p) {
+            return Ok(None);
+        }
+        self.files.read(&p).map(Some).map_err(io)
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }

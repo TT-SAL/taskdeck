@@ -11,7 +11,7 @@ mod seal_sealer;
 
 pub use core_machine::CoreMachine;
 pub use membership::SealMembership;
-pub use seal_sealer::{GenesisInput, SealSealer};
+pub use seal_sealer::{GenesisBlob, GenesisInput, SealSealer};
 
 #[cfg(test)]
 mod flow_tests;

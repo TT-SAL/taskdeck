@@ -601,3 +601,91 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Done here: `ReplaceReady` raises `Changes.status` only (the screen learns it from `wait_op` of the revoke); the other two are ignored until backups and blobs exist.
 - Proposed fix: §17.8: `DeviceStatus.replace_ready: Vec<Dev>` until the next `pair_start`.
 - Evidence: `runtime.rs`
+
+## f6-1. Decision (f1-5): the genesis snapshot has a genesis form, opened against the accepted record of seq 1
+- Kind: decision
+- Where: seal.md §12.2 `snapshot`, §20.4 "The genesis snapshot", §20.5 "Opening the genesis snapshot", SEAL-BLOB-006, SEAL-BLOB-011, §26; `crates/taskdeck-seal/src/blob.rs` (`seal_genesis_snapshot`, `open_genesis_snapshot`)
+- Says / does: the W1a proposal (a zero chain and an empty history, filled from `frame_1`) checked and taken. Sound: the signed Genesis item fixes the blob's SHA-256 (every sealed byte) and its state hash fixes board and `M_1`; `M_1` holds no frame hash, so it is computable before seq 1. Made explicit by purpose, not by `S`: a pairing snapshot at `S = 1` (a pairing right after the create) keeps the full form, so the genesis form has its own sealer and opener and each opener refuses the other form. The opener takes `record_1` (`HistoryRecord::from_accepted` of the accepted seq 1), verifies it by §21.6's projection first, takes every expected value from its Genesis item, and fills `C_1` from `record_1.frame_hash`.
+- Done here: seal commit c6a4ea2 (code, unit tests `blob::tests::a_genesis_snapshot_is_filled_from_seq_1_seal_blob_011`, `genesis_snapshot_refusals_seal_blob_011`, 7 vectors appended to `seal-blob.json`, spec text, one CHANGES.md row); the device seals it in `SealSealer::create` (`GenesisInput.board`).
+- Proposed fix: none (in the seal commit).
+- Evidence: `cargo test --locked -p taskdeck-seal --features test-entropy` (vectors included); `adapt::seal_sealer::tests::an_imported_board_has_a_genesis_snapshot_seal_blob_011`
+
+## f6-2. A genesis board whose rules version is not 1
+- Kind: spec-silent
+- Where: device.md §18.1 step 2, §18.6; seal.md §12.2 (`rules` is 1); engine.md ENG-BOOT-004
+- Says / does: seq 1 fixes rules 1 and the engine refuses a genesis board with other rules (`engine/bad_genesis`), but only at `Start`, after the relay holds the board. Reset trust of a board that went through a `RulesUpgrade` would create a board that cannot start.
+- Done here: `create::begin` refuses a genesis board with `rules != 1` with `engine/bad_genesis` before any request (today's builds support rules 1 only, so it is not reached).
+- Proposed fix: §18.1 step 2 states the check; or, later, `Genesis.rules` takes the board's version.
+- Evidence: `create.rs` (`begin`); not driven by a test
+
+## f6-3. Decision: the genesis upload resends the whole blob
+- Kind: decision
+- Where: device.md §18.1 step 9 ("resuming from `blob-meta` as DEV-NET-010 states"); relay.md §10.7 "Repeat"; `create::upload_genesis`
+- Says / does: the create flow uploads on the caller's thread through `Job::Raw` with the board's first token (the transport's blob path needs an active identity).
+- Done here: `blob-begin` (a repeat is answered as the first), then every part; a part already stored with the same bytes is answered 200, so a retry or `resume_create` sends the whole blob again instead of reading `blob-meta` first. Correct, at most 64 MiB more on a retry.
+- Proposed fix: none for now (prototype grade); `blob-meta` first when uploads are hardened.
+- Evidence: `genesis::a_board_created_from_this_folder_pairs` (the upload is accepted, `finish_create` returns)
+
+## f6-4. `resume_create` does not know the source of the create
+- Kind: spec-silent
+- Where: device.md §18.1 ("`resume_create(create_secret)` runs steps 8 to 10"), §18.2, §18.6; `flows::Runtime::resume_prepare`
+- Says / does: step 10 depends on the source (`ThisFolder` sets the plain files aside; `CurrentBoard` closes the old board first), but nothing durable records it.
+- Done here: the plain files are set aside when the genesis board is not empty and this folder's plain files still import to it byte for byte; `resume_create` in synced mode stays `device/wrong_mode`, so a pending reset trust can only be abandoned.
+- Proposed fix: §18.1 step 7: `pending.tds` (or `device.tdk`) records the source kind; §18.6 states the resume of a reset trust (close, then activate).
+- Evidence: `flows.rs` (`resume_prepare`); not driven by a test
+
+## f6-5. The brief names an `ld.wrap` file for DPAPI; §12.3 names `%LOCALAPPDATA%\TaskDeck\keys\<board hex>-<dev hex>.ldk`
+- Kind: spec-unclear
+- Where: device.md §12.3, DEV-KEY-003 (never in the data folder); §12.5 (`ld.wrap` is Android's, in the identity directory); the brief of f6
+- Says / does: an `ld.wrap` in the identity directory would put the DPAPI blob in the data folder, which DEV-KEY-003 forbids.
+- Done here: the spec is followed: `platform::dpapi` writes `%LOCALAPPDATA%\TaskDeck\keys\<board hex>-<dev hex>.ldk` by the replace procedure (`MoveFileExW`), `%LOCALAPPDATA%` empty or relative is `Unavailable`.
+- Proposed fix: none (the brief's wording).
+- Evidence: `platform.rs` (`dpapi`)
+
+## f6-6. DEV-GEN-001's list of calls does not admit reading DPAPI's output buffer
+- Kind: spec-unclear
+- Where: device.md DEV-GEN-001 ("every `unsafe` block … call only `CryptProtectData`, `CryptUnprotectData`, `LocalFree` and `MoveFileExW`"), §12.3 ("output buffers are copied into a `Zeroizing` value, overwritten with zeros, and freed with `LocalFree`")
+- Says / does: copying and zeroing the `CRYPT_INTEGER_BLOB` DPAPI returns needs `std::slice::from_raw_parts_mut`, an `unsafe` call of `std`, not of the `windows` crate.
+- Done here: one `unsafe` block of its own in `platform::windows::take`, with its `// SAFETY:` comment; every other block calls only the four functions.
+- Proposed fix: DEV-GEN-001: "… and `std::slice::from_raw_parts_mut` over a buffer one of them returned".
+- Evidence: `platform.rs` (`windows::take`); `cargo clippy --target x86_64-pc-windows-msvc` (below)
+
+## f6-7. The Keychain tests use a temporary keychain object, not a temporary default keychain
+- Kind: decision
+- Where: device.md §12.4 ("CI tests run against a temporary keychain made the default for the test process"); `security-framework` 3.7.0
+- Says / does: `security-framework` wraps no `SecKeychainSetDefault`, so a test cannot make its keychain the default without `unsafe` FFI (denied outside `platform::windows`) or a `security default-keychain` call that changes the runner user's default.
+- Done here: `platform::keychain` takes the `SecKeychain` to use: `KeychainKeyStore` passes `SecKeychain::default()` (the login keychain), the test a keychain it creates in a temporary directory (`CreateOptions`, unlocked); the same calls (`set_generic_password`, `find_generic_password`, `SecKeychainItem::delete`) either way. Codes: `errSecItemNotFound` (-25300) `NotFound`; `errSecInteractionNotAllowed` (-25308), `errSecAuthFailed` (-25293) `Unavailable`; other `Failed`; data of other than 32 bytes `CannotUnwrap`.
+- Proposed fix: §12.4: "CI tests run the store's calls against a temporary keychain".
+- Evidence: `platform::keychain::tests::the_keychain_store_round_trips_in_a_temporary_keychain_dev_key_004` (runs on the macOS runner only)
+
+## f6-8. Reset trust is built but did not run end to end in the harness
+- Kind: misfit
+- Where: device.md §18.6, DEV-CREATE-006; `create::Flow::finish` (`close_old_board`), engine.md §28.7 `CloseBoard` (by the `fence` admin operation, ENG-OPS-010)
+- Says / does: `finish_create` after `reset_trust` waits for the old board's `CloseBoard` (at most 600,000 ms). In a harness test (desk: empty board, one edit, `reset_trust` on the same standby) `finish_create` did not answer within the harness's 30 s; the new identity stayed pending (`pending.tds` present). devicectl answers one request at a time, so the test cannot advance the manual clock while `finish_create` waits; whether the op waits on the clock or the `fence` admin path fails against the standby (it had not met a real relay, status file) was not found.
+- Done here: the flow is built as §18.6 states (new seed, keys and board id, the confirmed board unchanged as the genesis with its snapshot, the close before step 10); the test is kept out of the suite.
+- Proposed fix: none to the spec; the next task drives `CloseBoard` alone (`ops`/`wait_op` in devicectl) against the standby, then the flow.
+- Evidence: scratch test `$TD_SCRATCH/f6/reset_trust_e2e.rs` (appended to `tests/e2e/genesis.rs`: "no answer to `finish_create` in time")
+
+## f6-9. Local-only edits between `begin_create(ThisFolder)` and the activation
+- Kind: spec-silent
+- Where: device.md §18.1 steps 2 and 10, §18.2
+- Says / does: the import is taken at `begin_create`; until step 10 the facade stays in local-only mode and takes edits, which go to the plain files that step 10 then sets aside: they are kept in `pre-sync-…/` but are not in the new board.
+- Done here: nothing (the screens hold edits during the flow).
+- Proposed fix: §18.1: `begin_create` with `ThisFolder` refuses local-only submits until the flow ends (`device/create_in_progress`), or step 10 compares the files with the import.
+- Evidence: none (by reading)
+
+## f6-10. Part A's seal commit alone does not build `taskdeck-device`
+- Kind: misfit
+- Where: seal.md §26 `ExistingEffect::Abort { code: &'static str }`; `crates/taskdeck-device/src/pairing.rs`
+- Says / does: E's `Abort` now carries the code as text, which the pairing runtime called `.code()` on.
+- Done here: the device commit right after it (2d557ce, `pairing.rs` only: `Abort`'s code taken as is, `PairFailed` feeds `RegisterFailed { code }`) makes the workspace build again.
+- Proposed fix: the seal pull request carries 2d557ce with c6a4ea2.
+- Evidence: `cargo clippy --locked -p taskdeck-device --all-targets` at c6a4ea2 fails at `pairing.rs` (`code.code()` on `&str`)
+
+## f6-11. Decision: which modes each create source starts from
+- Kind: decision
+- Where: device.md §18.1 step 1 ("mode `LocalOnly` or `KeyLost` (or `Synced` for `CurrentBoard`)"), §18.6
+- Says / does: read as: `CurrentBoard` only from `Synced` (it needs the engine's confirmed board), every other source only from `LocalOnly` or `KeyLost`.
+- Done here: `create::begin` answers `device/wrong_mode` otherwise; `reset_trust` is `begin_create` with the source forced to `CurrentBoard`; the identity directory is persisted beside the running synced identity, which stays active until step 10.
+- Proposed fix: §18.1 step 1 says "only" for each.
+- Evidence: `ctl::tests` (`reset_trust` in local-only mode is `device/wrong_mode`)

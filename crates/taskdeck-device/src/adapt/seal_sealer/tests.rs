@@ -36,7 +36,7 @@ fn new_board() -> Board {
     let root = EpochRoot::generate(&mut OsEntropy).expect("root");
     let root1 = *root.to_bytes();
     let sm = CoreMachine::new();
-    let (s, f1) = SealSealer::create(GenesisInput {
+    let (s, f1, _) = SealSealer::create(GenesisInput {
         recovery: &recovery,
         salt,
         keys: DeviceKeys::generate(&mut OsEntropy).expect("keys"),
@@ -44,6 +44,7 @@ fn new_board() -> Board {
         device_name: "Desk",
         at_ms: T0,
         board_hash: sm.board_hash(&taskdeck_core::board::BoardData::empty()),
+        board: None,
     })
     .expect("genesis");
     let zero = s.membership_zero();
@@ -232,6 +233,66 @@ fn the_genesis_state_hash_covers_the_m1_classify_produces() {
     let board_hash = CoreMachine::new().board_hash(&taskdeck_core::board::BoardData::empty());
     assert_eq!(g.state_hash, taskdeck_sync::state_hash(1, &board_hash, b.m.bytes()));
     assert_eq!(r.membership.to_canonical_bytes(), b.m.bytes());
+}
+
+/// The genesis snapshot of an imported board (device.md §18.1 step 4,
+/// seal.md §20.4, fit f1-5): the Genesis item names the sealed blob, and
+/// seal's reader opens it against the record of the accepted seq 1, giving
+/// the imported board, `M_1` and the item's state hash; the sealer finds the
+/// same reference again from `frame_1` (`resume_create`).
+#[test]
+fn an_imported_board_has_a_genesis_snapshot_seal_blob_011() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/legacy-main/small");
+    let board = crate::create::import_bytes(&crate::OsFiles, &dir).expect("the fixture imports");
+    let data = taskdeck_core::board::BoardData::from_canonical_bytes(&board).expect("canonical");
+    let recovery = RecoverySeed::generate(&mut OsEntropy).expect("seed").keys();
+    let mut salt = [0u8; 16];
+    OsEntropy.fill(&mut salt).expect("entropy");
+    let root = EpochRoot::generate(&mut OsEntropy).expect("root");
+    let root1 = *root.to_bytes();
+    let (s, f1, blob) = SealSealer::create(GenesisInput {
+        recovery: &recovery,
+        salt,
+        keys: DeviceKeys::generate(&mut OsEntropy).expect("keys"),
+        root1: root,
+        device_name: "Desk",
+        at_ms: T0,
+        board_hash: CoreMachine::new().board_hash(&data),
+        board: Some(&board),
+    })
+    .expect("genesis");
+    let blob = blob.expect("a genesis snapshot");
+    let board_id = seal::BoardId(s.board_id());
+    let zero = Membership::from_canonical_bytes(&Fields::default().encode().expect("M_0")).expect("M_0");
+    let anchor = GenesisAnchor { rsign_pk: recovery.public().sign_pk, salt, root1: EpochRoot::from_bytes(root1) };
+    let none_root = |_: u32| None;
+    let none_chain = |_: u64| None;
+    let none = |_: u64| -> Option<&[u8]> { None };
+    let input = seal::ReceiptInput {
+        seq: 1,
+        frame: &f1,
+        prev_chain: seal::chain_zero(&board_id),
+        membership: &zero,
+        roots: &none_root,
+        chain_at: &none_chain,
+        retained_from: 1,
+        own: None,
+        supported_rules: &[1],
+        genesis: Some(&anchor),
+        skip_targets: &none,
+    };
+    let r = seal::classify(&input).expect("classifies");
+    let opened = r.opened.as_ref().expect("opened");
+    let rec = seal::HistoryRecord::from_accepted(1, &f1, opened).expect("a record");
+    let Some(seal::CtlItem::Genesis(g)) = opened.items.as_ref().and_then(|v| v.first()) else { panic!("a Genesis item") };
+    assert_eq!(g.snapshot.as_ref(), Some(&blob.reference), "the item names the sealed blob");
+    let key = seal::derive_epoch_key(&EpochRoot::from_bytes(root1), &board_id, 1, seal::KeyKind::Snap);
+    let body = seal::open_genesis_snapshot(&seal::split_parts(&blob.bytes), &rec, &key, &board_id).expect("opens");
+    assert_eq!(body.board, board, "the imported board");
+    assert_eq!(body.membership, r.membership.to_canonical_bytes(), "M_1");
+    assert_eq!(body.state_hash, g.state_hash);
+    assert_eq!(body.chain, seal::chain_step(&seal::chain_zero(&board_id), 1, &f1), "C_1");
+    assert_eq!(s.genesis_snapshot_ref(&f1), Some(blob.reference));
 }
 
 fn seal_read_genesis(b: &Board) -> seal::Receipt {

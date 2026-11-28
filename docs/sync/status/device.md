@@ -90,6 +90,7 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 | W1a | H ∥ (F1 → F2) | H: the end-to-end harness and a standby smoke test (`tests/e2e/`). F1: the adapters `StateMachine` over core and `Sealer` over seal, with an in-process engine test. F2: the sealed store, the key stores of `test-trust`, `Loaded` at open | the work; one spec change for what it found |
 | W1b | F3 (a continuation agent F3b only if F3 does not finish) | one builder, brief `f3-first-sync.md`: transport, runtime, the facade's subset, creating a board, `taskdeck-devicectl`, one device end to end through the standby (part A); pairing (both roles, the snapshot blob it needs) and the first-sync test in CI (part B). One agent rather than two, because each agent's start costs about 83,000 tokens and a second would read the whole runtime again | "device: first sync"; one spec change |
 | W3 | F5 (a continuation F5b only if needed) | brief `f5-operations.md`: every operation (revoke and replace, restore, purge, rules override, move), the transport's admin operations, the user actions on notices, banners and alarms, the platform events, the identity flows; an end-to-end test of revoke with three devices (the first real epoch rotation) | "device: operations" |
+| W4 | F6 (a continuation F6b only if needed) | brief `f6-genesis-keystores.md`: seal's genesis snapshot of a non-empty board (fit f1-5, a format: spec, code, vectors) and `RegisterFailed { code }` (f3-10), in `seal`'s paths and a pull request of their own; then "Create board from this folder" and `reset_trust`; then the DPAPI and Keychain key stores | the seal change; "device: genesis and key stores" |
 | W2 | F4 (a continuation F4b only if F4 does not finish) | brief `f4-facade.md`: local-only mode over today's plain files (§9.1 to §9.3), the `Published` read queries (§17.5), the notes draft (§17.6), the facade calls `desktop`'s first task makes, devicectl's `snapshot`, and W1b's two code follow-ups | "device: facade"; one spec change |
 
 ## Decisions (with reasons)
@@ -129,6 +130,13 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
   simulator run; SYNC.md §4.3 rule 2 (a retry gets the same bytes) is unchanged. The lead reads this
   as a contradiction between two specs put right, not a MUST weakened; **flagged to the owner**,
   who may reverse it.
+- **L8. DEV-GEN-001's list read as the calls whose output an `unsafe` block may also read** (W4, f6-6):
+  the clause lets `unsafe` call only `CryptProtectData`, `CryptUnprotectData`, `LocalFree` and
+  `MoveFileExW`, but DPAPI's output (a pointer and a length) cannot be copied out and zeroed
+  without `std::slice::from_raw_parts_mut` over the buffer `CryptProtectData` or
+  `CryptUnprotectData` returned. The code does that, in `platform::windows`, with a `// SAFETY:`
+  comment. The lead reads the clause as incomplete, not broken (its aim, `unsafe` confined to those
+  four calls, holds); the text gets the case at the consolidation. **Flagged to the owner** with L7.
 - **L5. Tokens are booked as `seal` books them**: per workflow, the workflow's own report and the
   sum over its agents' transcripts of input, cache writes and output
   (`docs/sync/status/foundation/tools/tokens.py <journal.jsonl>`, its `in+cw+out`); the higher is
@@ -138,6 +146,14 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 
 The full list, with evidence, is `docs/sync/status/device/fit.md` (written by the agents as they
 meet each case). The lead's judgement, workflow by workflow:
+
+**W4 (11: f6-1 to f6-11).** The format change (f6-1, the genesis form) went with its spec text and
+vectors in TT-SAL/taskdeck#52. Spec text due at the consolidation: a genesis board whose rules
+version is not 1 is refused with `engine/bad_genesis` (f6-2); where `resume_create` finds the
+create's source (f6-4); local-only edits made while a create from this folder runs (f6-9: they go to
+the files set aside; refuse them or compare at step 10); the Keychain tests' temporary keychain
+(f6-7); `CurrentBoard` only from synced mode, the other sources only from local-only or `KeyLost`
+(f6-11). **DEV-GEN-001 (f6-6, decision L8).**
 
 **W3 (13: f5-1 to f5-13), under the owner's model: no spec change now.** None changes a format,
 protocol or crypto rule. Spec text due at the consolidation: §19.2's `ack_banner` and
@@ -195,6 +211,7 @@ rebind, which the runtime now recomputes itself (f5-7).
 
 | W2-spec (wf_87d86263-ec5): S3 | 1 | 0.21 M | 0.25 M | 0.25 M | **3.35 M** |
 | W3 (wf_3a77ac5c-b6d): F5 alone (no continuation needed; no spec drafter, per the owner's model) | 1 | 0.36 M | 0.46 M | 0.46 M | **3.81 M** |
+| W4 (wf_bb6e90cd-22c): F6 alone (no continuation needed) | 1 | 0.44 M | 0.57 M | 0.57 M | **4.38 M** |
 
 **3 million passed with W2** (3.10 M at its integration, 2026-11-28); the owner was told then, as
 decision 7 asks.
@@ -207,6 +224,7 @@ tool definitions), so the stage uses few, larger agents.
 | Run | Workflow | State | Result |
 |---|---|---|---|
 | wf_90de5f43-084 | W1a, first launch | stopped by the lead at once | nothing kept (H moved to `sonnet`) |
+| wf_bb6e90cd-22c | W4: F6, brief `f6-genesis-keystores.md` | done (32 min, 183 tool uses; F6b not needed) | c6a4ea2 + 2d557ce (seal, TT-SAL/taskdeck#52): the genesis form of a snapshot (zero chain, no history, opened against the accepted record of seq 1; its own sealer and opener; `seal.md` §12.2, §20.4, §20.5, §26, SEAL-BLOB-006, new SEAL-BLOB-011; seven vectors), `RegisterFailed` and `Abort` with the engine's code. 1620822 (device): `begin_create` from every source (`ThisFolder`, `Folder`, `CurrentBoard`), the genesis snapshot sealed, kept in `genesis.tdb` and uploaded, the plain files set aside (§18.2), `resume_create` uploading it, `reset_trust` built; `DpapiKeyStore` and `KeychainKeyStore` and `platform_key_store()`. End to end: `genesis::a_board_created_from_this_folder_pairs` (a desk creates from a copy of `fixtures/legacy-main/small`, a laptop pairs, the genesis hash equals `import_check`'s). The key stores were only type-checked here (cross-target clippy with stub headers); CI's Windows and macOS jobs are their first run. 11 findings (f6-1 to f6-11) |
 | wf_3a77ac5c-b6d | W3: F5, brief `f5-operations.md` | done (16 min, 103 tool uses; F5b not needed) | e512abd, f6a6859: every operation of §17.8 through the facade (`revoke` with and without replace, `restore_targets`, `restore_to`, `purge_preview`, `purge`, `rules_override`, the move and `follow_address`, `wait_op`, `ops`); the transport's eleven admin requests the engine emits (`register`, by seq, `recovery_register` by seq, `revoke`, `fence`, `door`, `seed`, `seed-tail`, `compact`, `restore_tail`, `purge`), so `device/not_built` is gone; the eleven user actions of §17.7; the platform events; `forget_identity`, `resume_create`, `abandon_create`, `re_pair` with its resubmit (`reset_trust` refused with `device/needs_genesis_snapshot`); devicectl's commands for all of them. End to end: **`revoke_with_three_devices`** (the first epoch rotation with the real seal and core: no fault met), `restore_to_a_point`, `re_pair_after_revoke`. 13 findings (f5-1 to f5-13) |
 | wf_87d86263-ec5 | W2-spec: S3, brief `w2-spec.md` | done (9 min, 69 tool uses) | the 18 findings judged (15 spec, 3 none); one commit on `spec/w2` (`device.md`, one sentence of `core.md`, `CHANGES.md`); reviewed by the lead in full, who changed f4-14's text (below) |
 | wf_8f4b8538-7f1 | W2: F4, brief `f4-facade.md` | done, integrated (28 min, 124 tool uses; F4b not needed) | 086106d, 0b14ef8: local-only mode (`src/local.rs`: §9.2 loading through `legacy::import` with the quarantines, frozen subscriptions and `device/legacy_unreadable`; §9.3 writing in today's formats and order, a failed write leaving the board unchanged; an empty folder opens empty), every `Published` query of §25 wrapping its core function with the device's zone, `zone()`, `pending_marks()` and `notices()` from the engine; the notes draft (`src/draft.rs`, the six calls, the 30 s flush, the flush at `shutdown`, `draft.tdk`, DEV-FACADE-008, the merge after `core/notes_stale`); `set_waker`, `submit_named`, `release_hold`, `identities()`, the weather place and reminder leads, `import_check`; a join sets the plain files aside; devicectl `snapshot`, `submit_named`, `release_hold`, six draft commands, the manual clock at the host's clock; W1b's two pairing follow-ups. Tests: today's files reproduced for the `empty`, `small` and `archive-10k` fixtures; the §9.3 order by a recording file layer; each query against core under two zones; the snapshot JSON against the 16 `small` fixtures; a two-device e2e test of the synced draft. 18 findings (f4-1 to f4-18) |
@@ -249,6 +267,8 @@ job is its compile check (no Windows target in the container).
 | TT-SAL/taskdeck#43 | W1a: adapters, store, harness (the work of #41, after #42) | 93ce6ef |
 | TT-SAL/taskdeck#44 | spec: W1a's 31 findings (device, engine, seal; SEAL-FRAME-005 flagged, L7) | 6b870c6 |
 | TT-SAL/taskdeck#45 | W1b: the first sync (runtime, transport, create, pairing, devicectl, the two e2e tests); CI green on the three systems, `first_sync` passing in CI's Linux job (Node 24) | 86ce75d |
+| TT-SAL/taskdeck#52 | seal: the genesis snapshot of an imported board (f1-5), `RegisterFailed` with the engine's code (f3-10), with the two lines of `pairing.rs` the API change needs (f6-10) | 7945ee6 |
+| TT-SAL/taskdeck#51 | W3: operations, the transport's admin requests, user actions, platform events, identity flows; `revoke_with_three_devices` | 2912baf |
 | TT-SAL/taskdeck#47 | W2: the facade for `desktop` (local-only mode, the read queries, the notes draft); its merge unblocks wave 3 | fe6a3f5 |
 | TT-SAL/taskdeck#48 | spec: W2's 18 findings (`device.md`, `core.md` §15.2) | 8c9d59b |
 | TT-SAL/taskdeck#46 | spec: W1b's 13 findings (`device.md`; the pairing runtime's six open points answered) | f495c82 |
@@ -264,8 +284,12 @@ After W3 ("device: operations"), in local-only and synced mode:
 - **Reads:** `view()` and every `Published` method of §25, `zone()`; `status()`, with the engine's
   `Status` in `status().engine` (devices, banners, stops, alarms, operations, last synced, session).
 - **Notes:** the six notes-draft calls.
-- **Boards and devices:** `begin_create` (empty board), `resume_create`, `abandon_create`;
-  `pair_start`, `pair_confirm`, `pair_cancel`, `join`, `join_sas`, `re_pair`; `import_check`.
+- **Boards and devices:** `begin_create` from every source (`Empty`, `ThisFolder`, `Folder(path)`,
+  and `CurrentBoard` in synced mode), `resume_create`, `abandon_create`, `reset_trust` (built, not
+  yet run end to end: fit f6-8); `pair_start`, `pair_confirm`, `pair_cancel`, `join`, `join_sas`,
+  `re_pair`; `import_check` (its SHA-256 is the genesis board's).
+- **Key stores:** `platform_key_store()`: DPAPI on Windows, the login Keychain on macOS, none
+  elsewhere (`test-trust` builds may use `FileKeyStore`).
 - **Operations:** `revoke` (with or without replace), `restore_targets`, `restore_to`,
   `purge_preview`, `purge`, `rules_override`, `move_board`, `move_status`, `enter_move_code`,
   `follow_address`, `wait_op`, `ops`.
@@ -276,19 +300,17 @@ After W3 ("device: operations"), in local-only and synced mode:
 - **Settings:** `weather_place`; `set_weather_place`, `set_reminder_leads` (Android only).
 
 End to end on the real core, seal and standby: create, pair, edit both ways, restart, revoke with
-three devices, restore to a point, re-pair after a revoke, the synced notes draft. Not yet end to
+three devices, restore to a point, re-pair after a revoke, the synced notes draft, a board created
+from a legacy folder and paired. Not yet end to
 end: purge, move, `follow_address`, compaction, `resume_create`, the user actions; the relay's
 answers to `fence`, `seed`, `seed-tail`, `compact`, `restore_tail`, `purge` have not met a real
 relay yet.
 
 Not yet, with the device task that brings each:
-- "Create board from this folder", `CurrentBoard` and `reset_trust` (`device/needs_genesis_snapshot`
-  until fit f1-5 is decided in seal);
 - the recovery-key change and every backup call (task 11, after `recovery`);
 - the shared and own picture, `set_look_dials` (blobs, task 7);
 - ICS and weather fetching (task 6): `weather()` and `picture()` are `None`, the synced overlay is
   empty; `export_legacy`;
-- the platform key stores (task 5): only `test-trust` builds can create or pair.
 
 Shortcuts: no socket (HTTPS polling, every 30 s while `Live`); a fixed 1 s retry; no request
 budget; a re-pair's pending resubmit is held in memory only (a restart between the join and the
@@ -299,14 +321,18 @@ engine adds banners on the other devices).
 
 None of these blocks what is merged; each is listed with the fit entry that has its evidence.
 
-- **f1-5, the first to settle:** a genesis snapshot of a non-empty board is circular as `seal.md`
-  stands, so only an empty board can be created (`device/needs_genesis_snapshot`). The proposed
-  rule is seal's (§20.4, §20.5, SEAL-BLOB-006, `blob.rs`, a vector). `desktop`'s "Create board from
-  this folder" needs it.
+- **f1-5 is settled** (TT-SAL/taskdeck#52) and "Create board from this folder" works. Left from W4:
+  `reset_trust` not yet run end to end (f6-8: `finish_create` waiting for `CloseBoard` did not
+  answer within 30 s under the manual clock; drive `CloseBoard` alone against the standby first);
+  local-only edits while a create from this folder runs (f6-9); `resume_create` and the create's
+  source (f6-4); the genesis upload resends the whole blob on a retry (f6-3); nothing in the device
+  reads a genesis snapshot yet (`open_genesis_snapshot` is for `recovery`'s replay from seq 1).
+- **The platform key stores** have run only in CI's Windows and macOS jobs (TT-SAL/taskdeck#53's run
+  is their first).
 - **Seal's API** gives the adapter less than the traits need; each workaround is honest and tested:
   `Membership` not `Clone` and without field accessors (f1-1), no opener for one own frame
-  (f1-3), no `genesis_membership` (f1-4), no inflated length from `seal_snapshot` (f1-10),
-  `ExistingEvent::RegisterFailed` taking a `SealError` where the engine reports a code (f3-10).
+  (f1-3), no `genesis_membership` (f1-4), no inflated length from `seal_snapshot` (f1-10)
+  (`RegisterFailed` with a code, f3-10, is done: #52).
 - **The relay's standby:** `startStandby` could take its bound port into its origin (h-1); the
   harness reserves a port and retries meanwhile.
 - **The device crate:** the shortcuts of f3-6 (no socket, a fixed 1 s retry instead of the §10.7
@@ -318,7 +344,8 @@ None of these blocks what is merged; each is listed with the fit entry that has 
   `unimplemented!()` of the facade methods no task has built ("For `desktop` and `android`").
 - **The gate file:** `scripts/gates/device.gate`'s row `e2e` needs `--features test-trust`
   (decision L2), in a pull request of its own when the stage's gate is first run.
-- **For the owner:** SEAL-FRAME-005 was narrowed to the engine's re-sealing (decision L7).
+- **For the owner:** SEAL-FRAME-005 was narrowed to the engine's re-sealing (decision L7); DEV-GEN-001
+  read as also letting `unsafe` read the output of the calls it names (decision L8).
 - **Engine:** nothing. The real core and seal met no engine fault in this milestone; no change to
   `crates/taskdeck-sync/` was made, so no simulator seed was run for this stage (#42, which touched
   every area, ran the engine job with its 50 default seeds, green).
