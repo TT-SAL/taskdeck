@@ -414,7 +414,7 @@ impl Runtime {
 
     /// `join` (§18.3, N): the address and the code were checked by the facade
     /// before any request (DEV-PAIR-003); then `CodeEntered`.
-    fn join(&mut self, host: String, board: [u8; 16], door: [u8; 5], code: Zeroizing<String>, name: String, reply: Sender<Result<(), DeviceError>>) {
+    pub(crate) fn join(&mut self, host: String, board: [u8; 16], door: [u8; 5], code: Zeroizing<String>, name: String, reply: Sender<Result<(), DeviceError>>) {
         if self.synced.is_some() || self.pending_create.is_some() {
             self.deferred.push(later(reply, Err(err("device/wrong_mode"))));
             return;

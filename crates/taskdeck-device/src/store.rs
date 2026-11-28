@@ -48,8 +48,14 @@ pub use folder::{
     FolderState, IdentityName, Lock, activate, lock_held_elsewhere, create_identity, identities, identity_dir, is_cloud_folder, open_folder,
     read_active, read_pending, read_store_descriptor, sync_dir, take_lock, write_pending,
 };
-pub use identity_dir::{IdentityStore, NewIdentity, Opened, base_name, segment_name};
+pub use identity_dir::{IdentityStore, NewIdentity, Opened, UNSENT_TDK, base_name, segment_name};
 pub use settings::{DeviceSettings, RelayToken};
+
+/// `sync/active.tds`, `sync/pending.tds` and an identity's `store.tds`
+/// (device.md §6.1, §6.2).
+pub const ACTIVE_TDS_NAME: &str = "active.tds";
+pub const PENDING_TDS_NAME: &str = "pending.tds";
+pub const STORE_TDS_NAME: &str = "store.tds";
 
 /// Encodes a value as record JSON (device.md §6.5): the canonical encoding
 /// (`core.md` §4.2) of its `serde` value. The engine's records have no

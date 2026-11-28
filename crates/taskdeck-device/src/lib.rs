@@ -74,7 +74,9 @@ mod local;
 #[cfg(feature = "test-trust")]
 #[doc(hidden)]
 pub mod ctl;
+mod flows;
 mod net;
+mod ops;
 mod pairing;
 mod platform;
 pub mod recovery_online;
@@ -305,6 +307,7 @@ impl Device {
             changes: std::sync::Mutex::new(Changes::default()),
             changed: std::sync::Condvar::new(),
             waker: std::sync::Mutex::new(None),
+            ops_done: std::sync::Mutex::new(std::collections::BTreeMap::new()),
         });
         let identities = store::identities(&*files, &data_dir);
         let start = runtime::Start {
@@ -395,6 +398,26 @@ impl Device {
         r
     }
 
+    /// A desktop-only call (DEV-FACADE-007).
+    fn desktop_only(&self) -> Result<(), DeviceError> {
+        if self.inner.desktop { Ok(()) } else { Err(derr("device/not_on_this_platform")) }
+    }
+
+    /// `Op(..)` on the sync thread: the ticket, or the engine's refusal.
+    fn op(&self, op: taskdeck_sync::Operation, secret: Option<ops::MoveSecret>) -> Result<u64, DeviceError> {
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Op { op, secret, reply })?
+    }
+
+    /// `User(..)` on the sync thread.
+    fn user(&self, action: taskdeck_sync::UserAction) -> Result<(), DeviceError> {
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::User { action, reply })?
+    }
+
+    /// A platform event on the sync thread (§17.9).
+    fn platform(&self, event: ops::PlatformEvent) -> Result<(), DeviceError> {
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Platform { event, reply })?
+    }
+
     /// The pairing calls are offered on desktops and from Android API 30
     /// (DEV-FACADE-007).
     fn api30(&self) -> Result<(), DeviceError> {
@@ -406,7 +429,8 @@ impl Device {
 
     /// Removes an inactive identity (device.md §17.2).
     pub fn forget_identity(&self, board: [u8; 16], dev: [u8; 16]) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.api30()?;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Identity(flows::IdentityCall::Forget { board, dev, reply }))?
     }
 
     /// The identities of `store.tds` (device.md §17.2), from the published
@@ -560,141 +584,221 @@ impl Device {
 
     /// Dismisses a notice (device.md §17.7).
     pub fn dismiss_notice(&self, seq: u64, index: u32) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::DismissNotice { seq, index })
     }
 
     /// Acknowledges a banner (device.md §17.7).
     pub fn ack_banner(&self, id: (u64, u8)) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::AckBanner { id })
     }
 
     /// Dismisses an alarm (device.md §17.7).
     pub fn dismiss_alarm(&self, id: u64) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::DismissAlarm { id })
     }
 
     /// Confirms the clock (device.md §17.7).
     pub fn confirm_clock(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::ConfirmClock)
     }
 
     /// Confirms a rejoin (device.md §17.7).
     pub fn confirm_rejoin(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::ConfirmRejoin)
     }
 
     /// Acknowledges a continuity warning (device.md §17.7).
     pub fn ack_continuity(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::AckContinuity)
     }
 
     /// Acknowledges a restored copy (device.md §17.7).
     pub fn ack_restored_copy(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::AckRestoredCopy)
     }
 
     /// Acknowledges a base that was not checked (device.md §17.7).
     pub fn ack_based_on_unchecked(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::AckBasedOnUnchecked)
     }
 
     /// Keeps this copy in the halted view (device.md §17.7).
     pub fn use_this_copy(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.api30()?;
+        self.user(taskdeck_sync::UserAction::UseThisCopy)
     }
 
     /// Adopts a device; the result is a ticket (device.md §17.7).
     pub fn adopt(&self, dev: [u8; 16], typed_fp: &str) -> Result<u64, DeviceError> {
-        unimplemented!()
+        self.api30()?;
+        self.op(taskdeck_sync::Operation::Adopt { dev, typed_fp: typed_fp.to_string() }, None)
     }
 
     /// Skips an entry; the result is a ticket (device.md §17.7).
     pub fn skip(&self, seq: u64) -> Result<u64, DeviceError> {
-        unimplemented!()
+        self.api30()?;
+        self.op(taskdeck_sync::Operation::Skip { seq }, None)
     }
 
     // ---------- devices and operations (§17.8)
 
     /// Revokes a device; the result is a ticket (device.md §17.8).
     pub fn revoke(&self, dev: [u8; 16], replace: bool) -> Result<u64, DeviceError> {
-        unimplemented!()
+        self.api30()?;
+        self.op(taskdeck_sync::Operation::Revoke { dev, replace }, None)
     }
 
     /// The restore targets `(seq, ms)` (device.md §17.8).
     pub fn restore_targets(&self) -> Vec<(u64, i64)> {
-        unimplemented!()
+        if !self.inner.desktop {
+            return Vec::new();
+        }
+        self.view().restore_targets.clone()
     }
 
     /// Restores to a target; the result is a ticket (device.md §17.8).
     pub fn restore_to(&self, seq: u64) -> Result<u64, DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        self.op(taskdeck_sync::Operation::RestoreTo { seq }, None)
     }
 
     /// What a purge would reach (device.md §17.8).
     pub fn purge_preview(&self) -> Result<PurgePreview, DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        let v = self.view();
+        if v.mode != Mode::Synced {
+            return Err(derr("device/wrong_mode"));
+        }
+        v.purge_preview.map(|(reach_seq, reach_ms)| PurgePreview { reach_seq, reach_ms }).map_err(derr)
     }
 
     /// Purges; the result is a ticket (device.md §17.8).
     pub fn purge(&self) -> Result<u64, DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        self.op(taskdeck_sync::Operation::Purge, None)
     }
 
     /// Overrides the rules version; the result is a ticket (device.md §17.8).
     pub fn rules_override(&self, version: u32) -> Result<u64, DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        self.op(taskdeck_sync::Operation::RulesOverride { version }, None)
     }
 
     /// Moves the board to another relay; the result is a ticket (device.md §17.8).
     pub fn move_board(&self, host: &str, create_secret: zeroize::Zeroizing<String>) -> Result<u64, DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        let host = create::relay_host(host).map_err(|e| if e.code == "device/insecure_url" { e } else { derr("relay/address") })?;
+        if create_secret.len() != 64 || !create_secret.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(derr("device/create_secret"));
+        }
+        let secret = ops::MoveSecret { host: host.clone(), secret: create_secret };
+        self.op(taskdeck_sync::Operation::Move { host }, Some(secret))
     }
 
     /// The state of a move (device.md §17.8).
     pub fn move_status(&self) -> MoveStatus {
-        unimplemented!()
+        let v = self.view();
+        MoveStatus {
+            code: v.move_code.clone(),
+            carried_through: v.move_report.map(|r| r.0),
+            old_relay_answered: v.move_report.map(|r| r.1),
+        }
     }
 
     /// Enters a move code (device.md §17.8).
     pub fn enter_move_code(&self, text: &str) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.user(taskdeck_sync::UserAction::MoveCode { text: text.to_string() })
     }
 
     /// Follows a moved board; the result is a ticket (device.md §17.8).
     pub fn follow_address(&self, address: &str, code: &str) -> Result<u64, DeviceError> {
-        unimplemented!()
+        let (host, board, door) = net::wire::parse_address(address).map_err(derr)?;
+        let v = self.view();
+        let own = v.identities.iter().find(|i| i.active).map(|i| i.board_id);
+        if v.mode == Mode::Synced && own.is_some_and(|b| b != board) {
+            return Err(derr("relay/address"));
+        }
+        self.op(taskdeck_sync::Operation::FollowAddress { host, door, code: code.to_string() }, None)
     }
 
     /// Waits for an operation (device.md §17.8).
     pub fn wait_op(&self, ticket: u64, timeout_ms: u32) -> Option<Result<(), &'static str>> {
-        unimplemented!()
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(u64::from(timeout_ms.min(60_000)));
+        let shared = &self.inner.shared;
+        let mut g = match shared.changes.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        loop {
+            // Read under `changes`: the sync thread writes the result before
+            // the publish that notifies `changed` under that lock.
+            if let Some(r) = shared.op_result(ticket) {
+                return Some(r);
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            g = match shared.changed.wait_timeout(g, left) {
+                Ok((g, _)) => g,
+                Err(p) => p.into_inner().0,
+            };
+        }
     }
 
     /// The running operations (device.md §17.8).
     pub fn ops(&self) -> Vec<OpView> {
-        unimplemented!()
+        let v = self.view();
+        let Some(st) = v.status.as_ref() else { return Vec::new() };
+        st.ops
+            .iter()
+            .map(|o| OpView { ticket: o.ticket, kind: ops::op_kind(&o.kind), stage: o.stage, started_ms: o.started_ms })
+            .collect()
     }
 
     // ---------- platform (§17.9)
 
     /// Reports whether the UI is visible (device.md §17.9).
     pub fn set_foreground(&self, visible: bool) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.platform(ops::PlatformEvent::Foreground(visible))
     }
 
     /// Reports a resume (device.md §17.9).
     pub fn notify_resume(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.platform(ops::PlatformEvent::Resume)
     }
 
     /// Syncs within a budget (device.md §17.9).
     pub fn background_sync(&self, budget_ms: u32) -> Result<BackgroundOutcome, DeviceError> {
-        unimplemented!()
+        let budget = std::time::Duration::from_millis(u64::from(budget_ms.min(600_000)));
+        let deadline = std::time::Instant::now() + budget;
+        self.notify_resume()?;
+        let outcome = |s: &Option<taskdeck_sync::Status>| match s {
+            Some(st) => BackgroundOutcome {
+                synced: st.session == taskdeck_sync::SessionState::Live && st.queued == 0 && st.board_seq == st.head.seq,
+                queued: st.queued,
+                head: st.head.seq,
+            },
+            None => BackgroundOutcome { synced: false, queued: 0, head: 0 },
+        };
+        loop {
+            let since = self.changes().any;
+            let v = self.view();
+            if v.mode != Mode::Synced {
+                return Err(derr("device/wrong_mode"));
+            }
+            let o = outcome(&v.status);
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if o.synced || left.is_zero() {
+                return Ok(o);
+            }
+            self.wait_for_change(since, u32::try_from(left.as_millis()).unwrap_or(u32::MAX).min(1_000));
+        }
     }
 
     /// Replaces the zone (device.md §17.9).
     pub fn set_zone(&self, zone: taskdeck_core::time::TableZone) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.platform(ops::PlatformEvent::Zone(zone))
     }
 
     // ---------- flows (§17.10, §18)
@@ -707,17 +811,35 @@ impl Device {
 
     /// Resumes a pending create (device.md §17.10, §18.1).
     pub fn resume_create(&self, create_secret: zeroize::Zeroizing<String>) -> Result<CreatedBoard, DeviceError> {
-        unimplemented!()
+        if !self.inner.desktop {
+            return Err(derr("device/not_on_this_platform"));
+        }
+        if create_secret.len() != 64 || !create_secret.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(derr("device/create_secret"));
+        }
+        let r = runtime::ask(&self.inner.tx, |reply| runtime::Call::Identity(flows::IdentityCall::ResumePrepare { reply }))??;
+        let token = create::post_create(&self.inner, &r.host, &r.board, &r.door, &create_secret, &r.body)?;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateActivate { token, reply })??;
+        Ok(CreatedBoard { address: net::wire::address_text(&r.host, &r.board, &r.door) })
     }
 
     /// Abandons a pending create (device.md §17.10, §18.1).
     pub fn abandon_create(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        if !self.inner.desktop {
+            return Err(derr("device/not_on_this_platform"));
+        }
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Identity(flows::IdentityCall::Abandon { reply }))?
     }
 
     /// Resets trust (device.md §17.10, §18.6).
     pub fn reset_trust(&self, request: CreateRequest) -> Result<CreateFlow, DeviceError> {
-        unimplemented!()
+        if !self.inner.desktop {
+            return Err(derr("device/not_on_this_platform"));
+        }
+        // Fit f1-5: a genesis snapshot of a non-empty board cannot be sealed
+        // yet, and reset trust carries the current board (§18.6).
+        let _ = request;
+        Err(derr("device/needs_genesis_snapshot"))
     }
 
     /// Starts pairing a new device (device.md §17.10, §18.3); returns once
@@ -759,7 +881,12 @@ impl Device {
 
     /// Pairs this device again (device.md §17.10, §18.4).
     pub fn re_pair(&self, address: &str, code: zeroize::Zeroizing<String>, device_name: &str) -> Result<(), DeviceError> {
-        unimplemented!()
+        let (host, board, door) = net::wire::parse_address(address).map_err(derr)?;
+        taskdeck_seal::pair::parse_code(&code).map_err(|e| derr(e.code()))?;
+        let name = device_name.to_string();
+        runtime::ask(&self.inner.tx, |reply| {
+            runtime::Call::Identity(flows::IdentityCall::RePair { host, board, door, code, name, reply })
+        })?
     }
 
     /// Begins the recovery-key change (device.md §17.10, §18.5).
@@ -956,6 +1083,13 @@ pub struct Published {
     pub(crate) weather_place: (WeatherSource, Option<taskdeck_core::board::Home>),
     pub(crate) draft: Option<Draft>,
     pub(crate) merge: Option<NotesMerge>,
+    /// `Engine::purge_preview()` (§17.8).
+    pub(crate) purge_preview: Result<(u64, i64), &'static str>,
+    /// `Engine::restore_targets()` (§17.8).
+    pub(crate) restore_targets: Vec<(u64, i64)>,
+    /// The latest `Notify(MoveCode)` and `Notify(MoveReport)` (§17.8).
+    pub(crate) move_code: Option<String>,
+    pub(crate) move_report: Option<(u64, bool)>,
 }
 
 impl Published {
@@ -980,6 +1114,10 @@ impl Published {
             weather_place: (WeatherSource::Home, None),
             draft: None,
             merge: None,
+            purge_preview: Err("device/wrong_mode"),
+            restore_targets: Vec::new(),
+            move_code: None,
+            move_report: None,
         }
     }
 

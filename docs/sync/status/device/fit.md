@@ -497,3 +497,107 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Done here: a missing `.lock` is held by no one (nothing created); an existing one is opened read-only and `try_lock_shared` is tried and released at once. A source folder open in this same process is refused too.
 - Proposed fix: DEV-LOCK-004: "a missing `.lock` is free; nothing is created".
 - Evidence: `local::tests::import_check_reports_and_writes_nothing`
+
+## f5-1. §19.2's `ack_banner` and `dismiss_alarm` take an argument named `id`, which is the request's own (spec text: protocol)
+- Kind: spec-wrong
+- Where: device.md §19.2 (the rows `ack_banner`, `dismiss_alarm`); `ctl::Ctl::command`
+- Says / does: the request is `{"id": u53, "cmd": …, ...arguments}` and these rows name their argument `id`: a request would need the key twice, which strict parsing refuses (README §5.3).
+- Done here: `ack_banner` takes `banner_id` (`[seq, item]`, the `Banner.id` pair) and `dismiss_alarm` takes `alarm_id`.
+- Proposed fix: §19.2: "`ack_banner` | `banner_id` `[seq, item]`; `dismiss_alarm` | `alarm_id`".
+- Evidence: `operations::revoke_with_three_devices` (the laptop acknowledges its `DeviceRevoked` banner)
+
+## f5-2. Tickets must stay unique across a restart, and the spec does not say how
+- Kind: spec-silent
+- Where: device.md §17.8 (`wait_op`, a ticket), `engine.md` ENG-OPS-003, §28.4 "After a `Start`"; `runtime::Runtime::start_synced`
+- Says / does: an operation's record and a pairing's `Register` record keep the ticket they were given and report under it after a `Start`; the runtime's counter restarted at 1, so a new call could reuse an old ticket.
+- Done here: after every `Start` the counter is raised to at least the wall clock in ms (below 2^53) and above every ticket of `status().ops`.
+- Proposed fix: device.md §17.8: "tickets are unique within a data folder: the runtime starts its counter above the clock in ms and above every resumed operation's ticket".
+- Evidence: `operations::revoke_with_three_devices` (tickets near 1.79e12)
+
+## f5-3. An operation's refusal before it starts comes back as an `OpDone`, and the facade returns it
+- Kind: decision
+- Where: device.md §17.7, §17.8 (the Errors column: `engine/op_busy`, `engine/revoke_target`, …); `engine.md` §28 (`on_op` refuses with `OpDone { Err }`); `ops::Runtime::op_call`
+- Says / does: the table lists the refusals as the call's errors; the engine has no refusal other than an `OpDone` with `Err` in the same `handle` call.
+- Done here: the call feeds `Op` and, when an `OpDone` for its ticket came in that `handle` call with `Err`, returns that code (`engine/restore_target` as `device/restore_target`); otherwise the ticket. Every `OpDone` is kept by ticket for `wait_op` for the life of the process; `wait_op` of a ticket nobody reported waits to its timeout.
+- Proposed fix: none (device.md §17.8 could say "an `OpDone` of the same `handle` call is the call's error").
+- Evidence: `operations::revoke_with_three_devices` (a second `revoke` is `engine/op_busy`)
+
+## f5-4. `reinstate`, `mint_read_token` and `revoke_read_token` are not built in the transport: the engine never emits them
+- Kind: decision
+- Where: brief f5 item 1; `engine.md` §11.7 (`AdminRequest` has no `Reinstate`: "reinstate (§12.5) is the recovery tool's"); `net::Worker::admin`
+- Says / does: the brief asks for every admin operation the engine can emit, naming `reinstate`; the engine's `AdminRequest` holds `Register`, `RegisterSeq`, `RecoveryRegisterSeq`, `Revoke`, `Fence`, `Door`, `Seed`, `SeedTail`, `Compact`, `RestoreTail`, `Purge`.
+- Done here: those eleven are built (relay.md §12.1 envelope, seal.md §16.2 arguments, each answer parsed strictly); `device/not_built` is gone. `reinstate` and the backup-read tokens wait for the recovery tool and backups.
+- Proposed fix: none.
+- Evidence: `cargo test -p taskdeck-device --features test-trust --test e2e revoke_with_three_devices` (`revoke`); the others have no end-to-end test yet
+
+## f5-5. A move's requests to the new relay fail as refusals, not as a disconnect of the session
+- Kind: spec-silent
+- Where: device.md §10.5, §10.6; `engine.md` §28.3 stages 1, 3, 4; `net::Worker::admin` (`other_relay`)
+- Says / does: §10.6 maps an unreachable relay to `Disconnected`, which ends the session; `Door`, `Seed` and `SeedTail` go to the new relay while the session is on the old one.
+- Done here: an outcome of those three other than an answer is an `AdminResult` refusal (`device/relay_unreachable`, `device/bad_answer`, `device/insecure_url`, or the relay's refusal), so the session on the old relay goes on and the engine's move logic sees a refusal. A `Door` or `Seed` with no create secret held for that host is `device/create_secret`. The `seed` answer's token is made durable for the new host (generation 1) before the `AdminOk` (DEV-LOGIN-001); `seed-tail` and the session there use it.
+- Proposed fix: device.md §10.6: "a request of a move to its new relay is never a `Disconnected`: an outcome other than an answer is an `AdminResult` refusal with `device/relay_unreachable`".
+- Evidence: none end to end yet (no second standby in a test)
+
+## f5-6. The file layer cannot remove a directory, which `forget_identity` and `abandon_create` need (spec text: cross-crate API)
+- Kind: misfit
+- Where: device.md §7.1 (`FileLayer`), §17.2 `forget_identity` ("then the directory"), §18.1 `abandon_create`; `flows::remove_identity_dir`
+- Says / does: §17.2 removes every file, `store.tds` last, then the directory, then syncs `sync/`; `FileLayer` has `create_dir` and no `remove_dir`.
+- Done here: files through `FileLayer::remove`, the directories through `std::fs::remove_dir` (so a `CrashFiles` cannot cut there).
+- Proposed fix: `FileLayer::remove_dir(&Path)` in device.md §7.1, a write boundary of §7.6.
+- Evidence: `operations::re_pair_after_revoke` (the old identity forgotten after the re-pair)
+
+## f5-7. Re-pair: who may, what happens to the old engine, and the minter after the resubmit (spec text: cross-crate API)
+- Kind: misfit
+- Where: device.md §18.4; `engine.md` §24.5, §30.3 `ResubmitReport`; `flows::Runtime::re_pair`, `ops::Runtime::check_resubmit`
+- Says / does: §18.4 says the facade's minter is "the `origin_state` of the newest resubmitted record" after the report; neither `ResubmitReport` nor any accessor gives it. §18.4 does not say how the old engine stops before `join`, or what a failed join leaves.
+- Done here: `re_pair` needs a stop or a halt in `status()` (else `engine/not_eligible`); `User(ExportUnsent)`; its `Unsent` is written to `unsent.tdk` (kind 18) of the old directory in the same `handle` call; the old engine is set down (its state is durable) and the join runs as `join`. An aborted join reopens the old identity, which is still active. Once the new engine has a `device_no`, the runtime makes the same `StateMachine::rebind` the engine makes, takes the minter from its `origin_after`, and sends `Resubmit`; `unsent.tdk` goes after the report. The pending resubmit is held in memory only: a restart between the join and the report leaves `unsent.tdk` unsent (a shortcut).
+- Proposed fix: engine: `ResubmitReport { …, origin_state: Vec<u8> }`, the origin state after the rebind; device.md §18.4: the re-pair's preconditions and "an aborted join leaves the old identity active".
+- Evidence: `operations::re_pair_after_revoke` (an edit queued while revoked reaches the desk after the re-pair)
+
+## f5-8. The user actions in local-only mode, and an `enter_move_code` without its result
+- Kind: decision
+- Where: device.md §17.7, §17.8 (`enter_move_code`); `ops::Runtime::user_call`
+- Says / does: the Errors column of §17.7 is empty; ENG-MOVE-008 promises a `MoveCodeResult` in the same `handle` call.
+- Done here: outside synced mode every user action and operation is `device/wrong_mode`; an `enter_move_code` that met no `MoveCodeResult` (which the engine never does) is `engine/move_no_fence`.
+- Proposed fix: none.
+- Evidence: `ops.rs`
+
+## f5-9. The platform events without a socket
+- Kind: decision
+- Where: device.md §17.9, §10.7, §10.9; `ops::Runtime::platform_call`, `Device::background_sync`
+- Says / does: `set_foreground` and `background_sync` are about the socket and the Android background run, neither built.
+- Done here: `notify_resume` clears the transport's one-second retry delay once (`Job::Resume`) and makes the engine's next tick due now; `set_foreground(true)` after `false` does the same; `background_sync` resumes, then waits on the change counters until the status is synced (live, nothing queued, the board at the head) or the budget (at most 600,000 ms) ends, on every platform (devicectl runs it on Linux); `set_zone` replaces the zone and republishes.
+- Proposed fix: none now; the socket task settles §10.9.
+- Evidence: `ops.rs`
+
+## f5-10. `follow_address` names a board id the spec does not check
+- Kind: spec-silent
+- Where: device.md §17.8 `follow_address`; `Device::follow_address`
+- Says / does: `parseAddress` gives host, board id and door; `Op(FollowAddress { host, door, code })` carries no board id.
+- Done here: in synced mode an address naming another board is `relay/address`.
+- Proposed fix: §17.8: "an address of another board is `relay/address`".
+- Evidence: `lib.rs`
+
+## f5-11. devicectl: commands and status fields beyond §19.2
+- Kind: decision
+- Where: device.md §19.2, §6.5; `ctl.rs`
+- Says / does: §19.2 has no row for `ops()`, `identities()` or `forget_identity`; `status`'s mapping of `Status` is partial (f3-*).
+- Done here: `ops`, `identities` and `forget_identity` (`board`, `dev` hex) are commands; `status` adds the stops' actions, banners (`id`, `kind`, `seq`, `acked`), operations, warnings, the move in progress and each device row's `status`; `notices` gives each record's debug text, not its JSON (a shortcut); `move_status` gives the move code (test only, as `pair_start`'s code).
+- Proposed fix: §19.2 rows for `ops`, `identities`, `forget_identity`.
+- Evidence: `operations::revoke_with_three_devices`
+
+## f5-12. `resume_create` rebuilds the `create` body from the pending identity
+- Kind: decision
+- Where: device.md §18.1 ("`resume_create(create_secret)` runs steps 8 to 10"); `flows::Runtime::resume_prepare`, `SealSealer::anchor_public`
+- Says / does: step 8's body needs `rsign_pk`, the salt, the device's keys and seq 1; after a restart only the identity directory holds them.
+- Done here: the pending directory is opened with its key-store entry; seq 1 and the relay from `bootstrap.tdk`, `rsign_pk` and the salt from the genesis anchor in `identity.tdk`, the keys from the sealer; then steps 8 to 10 as `finish`. No `genesis.tdb` exists (only empty boards, f1-5), so its SHA-256 check is not reached.
+- Proposed fix: none.
+- Evidence: none end to end yet
+
+## f5-13. `ReplaceReady`, `PurgeBackups` and `ReuploadPicture` have nowhere to go
+- Kind: spec-silent
+- Where: device.md §17.8 (`revoke(dev, replace)`), §17.11; `engine.md` §28.2 step 4, §28.5 step 3; `runtime::Runtime::notify`
+- Says / does: `DeviceStatus` has no field that tells the screen a replaced device may now be paired again; backups and the picture are not built.
+- Done here: `ReplaceReady` raises `Changes.status` only (the screen learns it from `wait_op` of the revoke); the other two are ignored until backups and blobs exist.
+- Proposed fix: §17.8: `DeviceStatus.replace_ready: Vec<Dev>` until the next `pair_start`.
+- Evidence: `runtime.rs`

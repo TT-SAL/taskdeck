@@ -23,6 +23,7 @@ workspace member of its own, no dependency of its own.
 | `harness/http.rs` | `http_get`, `http_request`: a minimal client over `TcpStream` (the base of the hostile proxy) |
 | `harness/node.rs` | `find_node`: Node 22 or later (`TD_NODE`, then `PATH`, then the runner's tool cache) |
 | `first_sync.rs` | the milestone "device: first sync": `one_device_round_trip` and `first_sync` (two devices pair, edit both ways, restart) |
+| `operations.rs` | workflow W3: `revoke_with_three_devices` (the first epoch rotation with the real seal), `restore_to_a_point`, `re_pair_after_revoke` |
 | `smoke.rs` | tests of the harness itself: the standby alone, and `Ctl` against a stand-in |
 | `stand_in_device.mjs` | the stand-in device of `smoke.rs` (a few commands of the protocol; not a model of the device) |
 | `ci.sh` | the CI entry |

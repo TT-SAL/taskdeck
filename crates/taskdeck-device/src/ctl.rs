@@ -2,12 +2,11 @@
 //! it shares the strict JSON parser and is tested here; the binary only
 //! calls `main`. Built only with `test-trust` (DEV-CTL-001).
 //!
-//! Commands built: `status`, `board`, `submit`, `create`, `sheet`,
-//! `confirm_sheet`, `finish_create`, `pair_start`, `pair_status`,
-//! `pair_confirm`, `pair_cancel`, `join`, `join_sas`, `wait`, `clock`,
-//! `shutdown`, `kill`. Every other command of the table is answered with its
-//! id and `device/ctl_request` until its facade call exists (a shortcut,
-//! `fit.md`).
+//! Commands built: every row of §19.2's table except the recovery-key
+//! change, backups, the picture, `fetch_now` and `export_legacy`, which are
+//! answered with their id and `device/ctl_request` until their facade calls
+//! exist (a shortcut, `fit.md`); beyond the table, the notes draft's calls,
+//! `ops`, `identities` and `forget_identity`.
 
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
@@ -320,45 +319,15 @@ impl Args {
 
 /// The commands of §19.2's table this build does not answer yet.
 const NOT_BUILT: &[&str] = &[
-    "notices",
-    "dismiss_notice",
-    "ack_banner",
-    "dismiss_alarm",
-    "confirm_clock",
-    "confirm_rejoin",
-    "use_this_copy",
-    "ack_continuity",
-    "ack_restored_copy",
-    "ack_based_on_unchecked",
-    "adopt",
-    "skip",
-    "restore_to",
-    "restore_targets",
-    "purge_preview",
-    "purge",
-    "revoke",
-    "rules_override",
-    "move_board",
-    "move_status",
-    "enter_move_code",
-    "follow_address",
-    "wait_op",
-    "resume_create",
-    "abandon_create",
-    "re_pair",
     "begin_recovery_change",
     "finish_recovery_change",
     "confirm_current_sheet",
-    "reset_trust",
     "backup_now",
     "backup_status",
     "pin_fp",
     "set_destinations",
     "delete_backups_before",
     "set_picture",
-    "set_foreground",
-    "resume",
-    "background_sync",
     "fetch_now",
     "export_legacy",
 ];
@@ -567,11 +536,242 @@ impl Ctl {
                 Ok(()) => Step::Exit(ok(id, Map::new()), 0),
                 Err(e) => Step::Exit(device_error(id, &e), 1),
             },
+            // ---- notices, banners, alarms, the halted view (§17.7)
+            "notices" if empty(&a) => {
+                let v = self.device.view();
+                let n: Vec<Value> = v.notices().iter().map(notice_json).collect();
+                answer(Ok(obj(json!({"notices": n}))))
+            }
+            "dismiss_notice" => {
+                let (Some(seq), Some(index)) = (a.u53("seq"), a.u53("index").and_then(|i| u32::try_from(i).ok())) else {
+                    return bad();
+                };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.dismiss_notice(seq, index).map(|()| Map::new()))
+            }
+            "ack_banner" => {
+                // A banner's id is `(seq, item)`: `[seq, item]`, as `banner_id`:
+                // §19.2's `id` is the request's own (finding f5-*).
+                let id = a.value("banner_id").and_then(|v| {
+                    let arr = v.as_array()?;
+                    let seq = arr.first()?.as_u64().filter(|n| *n <= MAX_INT)?;
+                    let item = u8::try_from(arr.get(1)?.as_u64()?).ok()?;
+                    (arr.len() == 2).then_some((seq, item))
+                });
+                let Some(id) = id else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.ack_banner(id).map(|()| Map::new()))
+            }
+            "dismiss_alarm" => {
+                let Some(id) = a.u53("alarm_id") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.dismiss_alarm(id).map(|()| Map::new()))
+            }
+            "confirm_clock" if empty(&a) => answer(self.device.confirm_clock().map(|()| Map::new())),
+            "confirm_rejoin" if empty(&a) => answer(self.device.confirm_rejoin().map(|()| Map::new())),
+            "use_this_copy" if empty(&a) => answer(self.device.use_this_copy().map(|()| Map::new())),
+            "ack_continuity" if empty(&a) => answer(self.device.ack_continuity().map(|()| Map::new())),
+            "ack_restored_copy" if empty(&a) => answer(self.device.ack_restored_copy().map(|()| Map::new())),
+            "ack_based_on_unchecked" if empty(&a) => answer(self.device.ack_based_on_unchecked().map(|()| Map::new())),
+            "adopt" => {
+                let (Some(dev), Some(fp)) = (a.string("dev").and_then(|d| strict_json::hex_exact::<16>(&d)), a.string("fp")) else {
+                    return bad();
+                };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.adopt(dev, &fp).map(ticket))
+            }
+            "skip" | "restore_to" => {
+                let Some(seq) = a.u53("seq") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                let r = if cmd == "skip" { self.device.skip(seq) } else { self.device.restore_to(seq) };
+                answer(r.map(ticket))
+            }
+            // ---- operations (§17.8)
+            "restore_targets" if empty(&a) => {
+                let t: Vec<Value> = self.device.restore_targets().iter().map(|(s, t)| json!([s, t])).collect();
+                answer(Ok(obj(json!({"targets": t}))))
+            }
+            "purge_preview" if empty(&a) => answer(
+                self.device.purge_preview().map(|p| obj(json!({"reach_seq": p.reach_seq, "reach_ms": p.reach_ms}))),
+            ),
+            "purge" if empty(&a) => answer(self.device.purge().map(ticket)),
+            "revoke" => {
+                let dev = a.string("dev").and_then(|d| strict_json::hex_exact::<16>(&d));
+                let replace = match a.value("replace") {
+                    Some(Value::Bool(b)) => Some(b),
+                    _ => None,
+                };
+                let (Some(dev), Some(replace)) = (dev, replace) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.revoke(dev, replace).map(ticket))
+            }
+            "rules_override" => {
+                let Some(version) = a.u53("version").and_then(|v| u32::try_from(v).ok()) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.rules_override(version).map(ticket))
+            }
+            "move_board" => {
+                let (Some(host), Some(secret)) = (a.string("host"), a.string("create_secret")) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.move_board(&host, Zeroizing::new(secret)).map(ticket))
+            }
+            "move_status" if empty(&a) => {
+                let m = self.device.move_status();
+                // Test only: the move code leaves the device here (as a pairing code does).
+                answer(Ok(obj(json!({
+                    "code": m.code, "carried_through": m.carried_through, "old_relay_answered": m.old_relay_answered,
+                }))))
+            }
+            "enter_move_code" => {
+                let Some(text) = a.string("text") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.enter_move_code(&text).map(|()| Map::new()))
+            }
+            "follow_address" => {
+                let (Some(address), Some(code)) = (a.string("address"), a.string("code")) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.follow_address(&address, &code).map(ticket))
+            }
+            "wait_op" => {
+                let (Some(t), Some(timeout)) = (a.u53("ticket"), a.u53("timeout_ms")) else { return bad() };
+                if !a.done() || timeout > 60_000 {
+                    return bad();
+                }
+                match self.device.wait_op(t, timeout as u32) {
+                    Some(Ok(())) => answer(Ok(obj(json!({"done": true})))),
+                    None => answer(Ok(obj(json!({"done": false})))),
+                    Some(Err(code)) => answer(Err(crate::derr(code))),
+                }
+            }
+            // Beyond §19.2's table (finding f5-*): the running operations and
+            // the identity list of §17.2, and `forget_identity`.
+            "ops" if empty(&a) => {
+                let o: Vec<Value> = self
+                    .device
+                    .ops()
+                    .iter()
+                    .map(|o| json!({"ticket": o.ticket, "kind": o.kind, "stage": o.stage, "started_ms": o.started_ms}))
+                    .collect();
+                answer(Ok(obj(json!({"ops": o}))))
+            }
+            "identities" if empty(&a) => {
+                let ids: Vec<Value> = self
+                    .device
+                    .identities()
+                    .iter()
+                    .map(|i| json!({"board": hex(&i.board_id), "dev": hex(&i.dev), "key_store": i.key_store, "created_ms": i.created_ms, "active": i.active}))
+                    .collect();
+                answer(Ok(obj(json!({"identities": ids}))))
+            }
+            "forget_identity" => {
+                let board = a.string("board").and_then(|d| strict_json::hex_exact::<16>(&d));
+                let dev = a.string("dev").and_then(|d| strict_json::hex_exact::<16>(&d));
+                let (Some(board), Some(dev)) = (board, dev) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.forget_identity(board, dev).map(|()| Map::new()))
+            }
+            // ---- flows (§17.10)
+            "resume_create" => {
+                let Some(secret) = a.string("create_secret") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.resume_create(Zeroizing::new(secret)).map(|c| obj(json!({"address": c.address}))))
+            }
+            "abandon_create" if empty(&a) => answer(self.device.abandon_create().map(|()| Map::new())),
+            "re_pair" => {
+                let (Some(address), Some(code), Some(name)) = (a.string("address"), a.string("code"), a.string("name"))
+                else {
+                    return bad();
+                };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.re_pair(&address, Zeroizing::new(code), &name).map(|()| Map::new()))
+            }
+            "reset_trust" => {
+                let (Some(relay), Some(secret), Some(name)) = (a.string("relay"), a.string("create_secret"), a.string("name"))
+                else {
+                    return bad();
+                };
+                if !a.done() {
+                    return bad();
+                }
+                let request = CreateRequest {
+                    relay_host: relay,
+                    create_secret: Zeroizing::new(secret),
+                    source: CreateSource::CurrentBoard,
+                    device_name: name,
+                };
+                match self.device.reset_trust(request) {
+                    Ok(f) => {
+                        self.flow = Some(f);
+                        answer(Ok(Map::new()))
+                    }
+                    Err(e) => answer(Err(e)),
+                }
+            }
+            // ---- platform events (§17.9)
+            "set_foreground" => {
+                let Some(Value::Bool(visible)) = a.value("visible") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.set_foreground(visible).map(|()| Map::new()))
+            }
+            "resume" if empty(&a) => answer(self.device.notify_resume().map(|()| Map::new())),
+            "background_sync" => {
+                let Some(budget) = a.u53("budget_ms").filter(|b| *b <= 600_000) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(
+                    self.device
+                        .background_sync(budget as u32)
+                        .map(|o| obj(json!({"synced": o.synced, "queued": o.queued, "head": o.head}))),
+                )
+            }
             "kill" => Step::Kill,
             c if NOT_BUILT.contains(&c) => bad(),
             _ => bad(),
         }
     }
+}
+
+fn ticket(t: u64) -> Map<String, Value> {
+    obj(json!({"ticket": t}))
+}
+
+/// A `NoticeView` (§17.5) by §6.5's mapping, its record as the core's JSON
+/// where it has one, else its debug form (a shortcut, finding f5-*).
+fn notice_json(n: &crate::NoticeView) -> Value {
+    let (kind, record) = match &n.record {
+        crate::NoticeRecord::Notice(r) => ("notice", format!("{r:?}")),
+        crate::NoticeRecord::Refusal(r) => ("refusal", format!("{r:?}")),
+    };
+    json!({"seq": n.seq, "index": n.index, "dismissed": n.dismissed, "kind": kind, "record": record})
 }
 
 fn changes_json(c: &crate::Changes) -> Value {
@@ -684,10 +884,31 @@ fn status_json(s: &DeviceStatus) -> Value {
             Value::Array(
                 e.devices
                     .iter()
-                    .map(|d| json!({"dev": hex(&d.dev), "name": d.name, "device_no": d.device_no, "is_self": d.is_self, "last_beat_ms": d.last_beat_ms}))
+                    .map(|d| json!({"dev": hex(&d.dev), "name": d.name, "device_no": d.device_no, "is_self": d.is_self, "last_beat_ms": d.last_beat_ms, "status": format!("{:?}", d.status).to_lowercase()}))
                     .collect(),
             ),
         );
+        o.insert(
+            "stop_actions".into(),
+            json!(e.stops.iter().map(|x| format!("{:?}", x.action)).collect::<Vec<_>>()),
+        );
+        o.insert(
+            "banners".into(),
+            Value::Array(
+                e.banners
+                    .iter()
+                    .map(|b| json!({"id": [b.id.0, b.id.1], "kind": format!("{:?}", b.kind), "seq": b.seq, "acked": b.acked}))
+                    .collect(),
+            ),
+        );
+        o.insert(
+            "ops".into(),
+            Value::Array(e.ops.iter().map(|x| json!({"ticket": x.ticket, "kind": x.kind, "stage": x.stage})).collect()),
+        );
+        o.insert("warnings".into(), json!(e.warnings.iter().map(|w| format!("{w:?}")).collect::<Vec<_>>()));
+        if let Some(m) = &e.moving {
+            o.insert("moving".into(), json!({"host": m.host, "home_gen": m.home_gen, "fence_seq": m.fence_seq}));
+        }
         o.insert("notices_unread".into(), json!(e.notices_unread));
         o.insert("refusals_unread".into(), json!(e.refusals_unread));
         m.insert("engine".into(), Value::Object(o));
@@ -844,6 +1065,56 @@ mod tests {
         assert_eq!(r, json!({"id": 5, "ok": true}));
         let s = answer(&mut c, r#"{"id":6,"cmd":"snapshot","from":"2026-01-05","days":1}"#);
         assert_eq!(s["snapshot"]["version"], json!(1), "{s}");
+        assert!(c.device.shutdown().is_ok());
+    }
+
+    /// The commands of W3 (§19.2, finding f5-1): their arguments checked,
+    /// and in local-only mode the facade's refusals.
+    #[test]
+    fn operation_commands_in_local_only_mode() {
+        let t = tempfile::tempdir().expect("tmp");
+        let mut c = device(t.path());
+        let dev = "00112233445566778899aabbccddeeff";
+        let r = answer(&mut c, &format!(r#"{{"id":1,"cmd":"revoke","dev":"{dev}","replace":false}}"#));
+        assert_eq!(r["error"], json!("device/wrong_mode"), "{r}");
+        let r = answer(&mut c, r#"{"id":2,"cmd":"revoke","dev":"00","replace":false}"#);
+        assert_eq!(r["error"], json!("device/ctl_request"), "a dev of 16 bytes");
+        let r = answer(&mut c, r#"{"id":3,"cmd":"ack_banner","banner_id":[5,0]}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"), "{r}");
+        let r = answer(&mut c, r#"{"id":4,"cmd":"ack_banner","banner_id":[5,256]}"#);
+        assert_eq!(r["error"], json!("device/ctl_request"), "an item index is a u8");
+        let r = answer(&mut c, r#"{"id":5,"cmd":"dismiss_alarm","alarm_id":3}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"));
+        let r = answer(&mut c, r#"{"id":6,"cmd":"restore_targets"}"#);
+        assert_eq!(r, json!({"id": 6, "ok": true, "targets": []}));
+        let r = answer(&mut c, r#"{"id":7,"cmd":"wait_op","ticket":9,"timeout_ms":0}"#);
+        assert_eq!(r, json!({"id": 7, "ok": true, "done": false}), "an unknown ticket waits to its timeout");
+        let r = answer(&mut c, r#"{"id":8,"cmd":"wait_op","ticket":9,"timeout_ms":60001}"#);
+        assert_eq!(r["error"], json!("device/ctl_request"));
+        let r = answer(&mut c, r#"{"id":9,"cmd":"move_board","host":"relay.example","create_secret":"ab"}"#);
+        assert_eq!(r["error"], json!("device/create_secret"));
+        let r = answer(&mut c, r#"{"id":10,"cmd":"move_board","host":"ftp://relay.example","create_secret":"ab"}"#);
+        assert_eq!(r["error"], json!("device/insecure_url"));
+        let r = answer(&mut c, r#"{"id":11,"cmd":"purge_preview"}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"));
+        let r = answer(&mut c, r#"{"id":12,"cmd":"ops"}"#);
+        assert_eq!(r, json!({"id": 12, "ok": true, "ops": []}));
+        let r = answer(&mut c, r#"{"id":13,"cmd":"abandon_create"}"#);
+        assert_eq!(r, json!({"id": 13, "ok": true}), "nothing pending: nothing to do");
+        let r = answer(&mut c, &format!(r#"{{"id":14,"cmd":"forget_identity","board":"{dev}","dev":"{dev}"}}"#));
+        assert_eq!(r, json!({"id": 14, "ok": true}), "an identity that is not there");
+        let r = answer(&mut c, r#"{"id":15,"cmd":"set_foreground","visible":false}"#);
+        assert_eq!(r, json!({"id": 15, "ok": true}));
+        let r = answer(&mut c, r#"{"id":16,"cmd":"resume"}"#);
+        assert_eq!(r, json!({"id": 16, "ok": true}));
+        let r = answer(&mut c, r#"{"id":17,"cmd":"background_sync","budget_ms":0}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"));
+        let r = answer(&mut c, r#"{"id":18,"cmd":"reset_trust","relay":"relay.example","create_secret":"ab","name":"n"}"#);
+        assert_eq!(r["error"], json!("device/needs_genesis_snapshot"), "fit f1-5");
+        let r = answer(&mut c, r#"{"id":19,"cmd":"enter_move_code","text":"x"}"#);
+        assert_eq!(r["error"], json!("device/wrong_mode"));
+        let r = answer(&mut c, r#"{"id":20,"cmd":"move_status"}"#);
+        assert_eq!(r, json!({"id": 20, "ok": true, "code": null, "carried_through": null, "old_relay_answered": null}));
         assert!(c.device.shutdown().is_ok());
     }
 }

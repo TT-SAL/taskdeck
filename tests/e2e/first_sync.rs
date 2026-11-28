@@ -80,7 +80,7 @@ pub(crate) fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> String {
     address
 }
 
-fn add(name: &str) -> Value {
+pub(crate) fn add(name: &str) -> Value {
     json!({"op": "add", "name": name})
 }
 

@@ -1,6 +1,7 @@
 # Stage `device`: status
 
-**State: stopped after the milestone, as the owner's decision 8 asks.** Not final. Both parts of
+**State: in progress again** (the owner's go-ahead of 2026-11-28, below): the rest of the facade,
+prototype grade. Not final. Until then it had stopped after the milestone, as decision 8 asked. Both parts of
 the milestone are merged: "device: first sync" (TT-SAL/taskdeck#45, with its spec changes #44 and
 #46) and "device: facade" (TT-SAL/taskdeck#47, with #48). The rest of the stage has not started.
 Plan §1.2 starts wave 3 when "device: facade" is merged: `desktop` and `release` can start, and
@@ -55,6 +56,25 @@ usable on the lowest levels). The lead sets model and effort on every agent: the
 store, runtime, pairing, facade) and spec drafting on `opus` at `high`; the end-to-end harness, a
 mechanical task with a full brief, on `sonnet` at `high`; none of this milestone's agents on `max`.
 
+**The owner, 2026-11-28, after the milestone: how the rest of the stage is run** (it overrides
+decisions 2 to 6 above where they differ; the budget of decision 7 stands, 5 million in all):
+- The goal is the full product by the shortest path: get every part working end to end, then
+  harden once, at the end, on the whole system.
+- **Done properly, once:** wire and on-disk formats, the crypto's composition and key handling
+  (plan §3.4), the APIs between crates, the import of today's files.
+- **Everything else prototype grade:** build until it works end to end; one end-to-end test per
+  major flow is the agents' own check; unit tests where they come naturally.
+- **Not until a final hardening stage:** verify, security and exit-review agents, clause coverage,
+  the crash, hostile-relay, fuzz and simulator suites, budgets, seed chasing, new checker scripts.
+- **Specs:** findings go to `fit.md`; spec text changes only for a format, protocol, crypto rule
+  or cross-crate API; the rest is consolidated once at the end.
+- **Pull requests:** one per milestone; a small CI or shared-file change may ride in the pull
+  request that needs it; merge on a green `gate`.
+- **Agents:** one builder per milestone (`opus`, `high`), a continuation agent only if it stops;
+  `sonnet` (`high`) for mechanical work; never `max`.
+- `desktop` runs in parallel from 2026-11-28 (its own session); its small changes in `device`'s
+  paths arrive through pull requests of their own, so each workflow here merges `day-planner` first.
+
 The lead may open pull requests from its branch into `day-planner` and merge them itself once CI is
 green. It asks the owner only about what plan §3.5 lists; otherwise it decides, records the decision
 here, and keeps going.
@@ -69,6 +89,7 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 |---|---|---|---|
 | W1a | H ∥ (F1 → F2) | H: the end-to-end harness and a standby smoke test (`tests/e2e/`). F1: the adapters `StateMachine` over core and `Sealer` over seal, with an in-process engine test. F2: the sealed store, the key stores of `test-trust`, `Loaded` at open | the work; one spec change for what it found |
 | W1b | F3 (a continuation agent F3b only if F3 does not finish) | one builder, brief `f3-first-sync.md`: transport, runtime, the facade's subset, creating a board, `taskdeck-devicectl`, one device end to end through the standby (part A); pairing (both roles, the snapshot blob it needs) and the first-sync test in CI (part B). One agent rather than two, because each agent's start costs about 83,000 tokens and a second would read the whole runtime again | "device: first sync"; one spec change |
+| W3 | F5 (a continuation F5b only if needed) | brief `f5-operations.md`: every operation (revoke and replace, restore, purge, rules override, move), the transport's admin operations, the user actions on notices, banners and alarms, the platform events, the identity flows; an end-to-end test of revoke with three devices (the first real epoch rotation) | "device: operations" |
 | W2 | F4 (a continuation F4b only if F4 does not finish) | brief `f4-facade.md`: local-only mode over today's plain files (§9.1 to §9.3), the `Published` read queries (§17.5), the notes draft (§17.6), the facade calls `desktop`'s first task makes, devicectl's `snapshot`, and W1b's two code follow-ups | "device: facade"; one spec change |
 
 ## Decisions (with reasons)
@@ -118,6 +139,15 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 The full list, with evidence, is `docs/sync/status/device/fit.md` (written by the agents as they
 meet each case). The lead's judgement, workflow by workflow:
 
+**W3 (13: f5-1 to f5-13), under the owner's model: no spec change now.** None changes a format,
+protocol or crypto rule. Spec text due at the consolidation: §19.2's `ack_banner` and
+`dismiss_alarm` argument names, which collide with the request's own `id` (f5-1; devicectl uses
+`banner_id`, `alarm_id`), and its rows for `ops`, `identities`, `forget_identity` (f5-11); a move's
+requests to the new relay failing as refusals (f5-5); `FileLayer::remove_dir` (f5-6); §18.4's
+re-pair preconditions (f5-7); where `ReplaceReady`, `PurgeBackups` and `ReuploadPicture` show in
+`DeviceStatus` (f5-13). Open: the engine's `ResubmitReport` could carry the origin state after the
+rebind, which the runtime now recomputes itself (f5-7).
+
 **W2 (18: f4-1 to f4-18): 15 spec, 3 none, none for the owner** (TT-SAL/taskdeck#48).
 
 | Fit | Verdict | What |
@@ -164,6 +194,7 @@ meet each case). The lead's judgement, workflow by workflow:
 | W2 (wf_8f4b8538-7f1): F4 alone (no continuation needed) | 1 | 0.44 M | 0.58 M | 0.58 M | **3.10 M** |
 
 | W2-spec (wf_87d86263-ec5): S3 | 1 | 0.21 M | 0.25 M | 0.25 M | **3.35 M** |
+| W3 (wf_3a77ac5c-b6d): F5 alone (no continuation needed; no spec drafter, per the owner's model) | 1 | 0.36 M | 0.46 M | 0.46 M | **3.81 M** |
 
 **3 million passed with W2** (3.10 M at its integration, 2026-11-28); the owner was told then, as
 decision 7 asks.
@@ -176,6 +207,7 @@ tool definitions), so the stage uses few, larger agents.
 | Run | Workflow | State | Result |
 |---|---|---|---|
 | wf_90de5f43-084 | W1a, first launch | stopped by the lead at once | nothing kept (H moved to `sonnet`) |
+| wf_3a77ac5c-b6d | W3: F5, brief `f5-operations.md` | done (16 min, 103 tool uses; F5b not needed) | e512abd, f6a6859: every operation of §17.8 through the facade (`revoke` with and without replace, `restore_targets`, `restore_to`, `purge_preview`, `purge`, `rules_override`, the move and `follow_address`, `wait_op`, `ops`); the transport's eleven admin requests the engine emits (`register`, by seq, `recovery_register` by seq, `revoke`, `fence`, `door`, `seed`, `seed-tail`, `compact`, `restore_tail`, `purge`), so `device/not_built` is gone; the eleven user actions of §17.7; the platform events; `forget_identity`, `resume_create`, `abandon_create`, `re_pair` with its resubmit (`reset_trust` refused with `device/needs_genesis_snapshot`); devicectl's commands for all of them. End to end: **`revoke_with_three_devices`** (the first epoch rotation with the real seal and core: no fault met), `restore_to_a_point`, `re_pair_after_revoke`. 13 findings (f5-1 to f5-13) |
 | wf_87d86263-ec5 | W2-spec: S3, brief `w2-spec.md` | done (9 min, 69 tool uses) | the 18 findings judged (15 spec, 3 none); one commit on `spec/w2` (`device.md`, one sentence of `core.md`, `CHANGES.md`); reviewed by the lead in full, who changed f4-14's text (below) |
 | wf_8f4b8538-7f1 | W2: F4, brief `f4-facade.md` | done, integrated (28 min, 124 tool uses; F4b not needed) | 086106d, 0b14ef8: local-only mode (`src/local.rs`: §9.2 loading through `legacy::import` with the quarantines, frozen subscriptions and `device/legacy_unreadable`; §9.3 writing in today's formats and order, a failed write leaving the board unchanged; an empty folder opens empty), every `Published` query of §25 wrapping its core function with the device's zone, `zone()`, `pending_marks()` and `notices()` from the engine; the notes draft (`src/draft.rs`, the six calls, the 30 s flush, the flush at `shutdown`, `draft.tdk`, DEV-FACADE-008, the merge after `core/notes_stale`); `set_waker`, `submit_named`, `release_hold`, `identities()`, the weather place and reminder leads, `import_check`; a join sets the plain files aside; devicectl `snapshot`, `submit_named`, `release_hold`, six draft commands, the manual clock at the host's clock; W1b's two pairing follow-ups. Tests: today's files reproduced for the `empty`, `small` and `archive-10k` fixtures; the §9.3 order by a recording file layer; each query against core under two zones; the snapshot JSON against the 16 `small` fixtures; a two-device e2e test of the synced draft. 18 findings (f4-1 to f4-18) |
 | wf_73ca5bc4-3cf | W1b-spec: S2, brief `w1b-spec.md` | done (10 min, 77 tool uses) | the 13 findings judged (11 spec, 1 crate, 1 none); one commit on `spec/w1b` (`device.md`, `CHANGES.md`); `spec-lint` ok; reviewed by the lead in full; two small code follow-ups handed to W2 |
@@ -224,30 +256,44 @@ job is its compile check (no Windows target in the container).
 
 ## For `desktop` and `android`: what the facade offers now
 
-After TT-SAL/taskdeck#47, in local-only and synced mode:
-- **Open and life:** `Device::open` (with the import report and warnings), `mode`, `shutdown`
-  (it flushes the notes draft), `identities`.
+After W3 ("device: operations"), in local-only and synced mode:
+- **Open and life:** `Device::open` (import report, warnings), `mode`, `shutdown` (flushes the notes
+  draft), `identities`, `forget_identity`.
 - **Changes:** `set_waker`, `changes`, `wait_for_change`.
 - **Edits:** `submit`, `submit_named`, `release_hold`, `submit_json`.
-- **Reads:** `view()` and every `Published` method of §25, and `zone()` (other core queries take
-  `view.zone()`); `status()` (partly: no socket, budget, weather, picture or backups yet).
+- **Reads:** `view()` and every `Published` method of §25, `zone()`; `status()`, with the engine's
+  `Status` in `status().engine` (devices, banners, stops, alarms, operations, last synced, session).
 - **Notes:** the six notes-draft calls.
-- **Boards and devices:** `begin_create` with an empty board; `pair_start`, `pair_confirm`,
-  `pair_cancel`, `join`, `join_sas`; `import_check`.
-- **Settings:** `weather_place`; `set_weather_place` and `set_reminder_leads` (Android only).
+- **Boards and devices:** `begin_create` (empty board), `resume_create`, `abandon_create`;
+  `pair_start`, `pair_confirm`, `pair_cancel`, `join`, `join_sas`, `re_pair`; `import_check`.
+- **Operations:** `revoke` (with or without replace), `restore_targets`, `restore_to`,
+  `purge_preview`, `purge`, `rules_override`, `move_board`, `move_status`, `enter_move_code`,
+  `follow_address`, `wait_op`, `ops`.
+- **Notices and alarms:** `dismiss_notice`, `ack_banner`, `dismiss_alarm`, `confirm_clock`,
+  `confirm_rejoin`, `ack_continuity`, `ack_restored_copy`, `ack_based_on_unchecked`,
+  `use_this_copy`, `adopt`, `skip`.
+- **Platform events:** `set_foreground`, `notify_resume`, `background_sync`, `set_zone`.
+- **Settings:** `weather_place`; `set_weather_place`, `set_reminder_leads` (Android only).
 
-Not yet (still `unimplemented!()` or stubbed), with the device task that brings each:
-- "Create board from this folder" and `CurrentBoard` (`device/needs_genesis_snapshot` until fit
-  f1-5 is decided in seal, then the create task);
-- `forget_identity`, `resume_create`, `abandon_create`, `re_pair`, `reset_trust` (the flows);
-- `dismiss_notice`, `ack_banner`, `dismiss_alarm`, `confirm_clock`, `confirm_rejoin`, `ack_*`,
-  `use_this_copy`, `adopt`, `skip` (notices and alarms);
-- `revoke`, restore, purge, `rules_override`, move, `wait_op`, `ops` (operations, plan §6.7 task 8);
-- the recovery-key change and every backup call (task 11);
+End to end on the real core, seal and standby: create, pair, edit both ways, restart, revoke with
+three devices, restore to a point, re-pair after a revoke, the synced notes draft. Not yet end to
+end: purge, move, `follow_address`, compaction, `resume_create`, the user actions; the relay's
+answers to `fence`, `seed`, `seed-tail`, `compact`, `restore_tail`, `purge` have not met a real
+relay yet.
+
+Not yet, with the device task that brings each:
+- "Create board from this folder", `CurrentBoard` and `reset_trust` (`device/needs_genesis_snapshot`
+  until fit f1-5 is decided in seal);
+- the recovery-key change and every backup call (task 11, after `recovery`);
 - the shared and own picture, `set_look_dials` (blobs, task 7);
-- `set_foreground`, `notify_resume`, `background_sync`, `set_zone` (platform events);
 - ICS and weather fetching (task 6): `weather()` and `picture()` are `None`, the synced overlay is
-  empty; `export_legacy`.
+  empty; `export_legacy`;
+- the platform key stores (task 5): only `test-trust` builds can create or pair.
+
+Shortcuts: no socket (HTTPS polling, every 30 s while `Live`); a fixed 1 s retry; no request
+budget; a re-pair's pending resubmit is held in memory only (a restart between the join and the
+report leaves `unsent.tdk` unsent); the device that revokes sees no `DeviceRevoked` banner (the
+engine adds banners on the other devices).
 
 ## Open, for the rest of the stage
 
