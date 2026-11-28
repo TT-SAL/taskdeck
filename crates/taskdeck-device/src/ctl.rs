@@ -1110,7 +1110,7 @@ mod tests {
         let r = answer(&mut c, r#"{"id":17,"cmd":"background_sync","budget_ms":0}"#);
         assert_eq!(r["error"], json!("device/wrong_mode"));
         let r = answer(&mut c, r#"{"id":18,"cmd":"reset_trust","relay":"relay.example","create_secret":"ab","name":"n"}"#);
-        assert_eq!(r["error"], json!("device/needs_genesis_snapshot"), "fit f1-5");
+        assert_eq!(r["error"], json!("device/wrong_mode"), "reset trust needs the synced board (§18.6)");
         let r = answer(&mut c, r#"{"id":19,"cmd":"enter_move_code","text":"x"}"#);
         assert_eq!(r["error"], json!("device/wrong_mode"));
         let r = answer(&mut c, r#"{"id":20,"cmd":"move_status"}"#);

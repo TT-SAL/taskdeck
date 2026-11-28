@@ -9,6 +9,7 @@
 
 mod harness;
 mod first_sync;
+mod genesis;
 mod notes;
 mod operations;
 mod smoke;

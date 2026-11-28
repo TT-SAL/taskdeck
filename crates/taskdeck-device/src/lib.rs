@@ -10,7 +10,7 @@
 //! lists what is left.
 //!
 //! `unsafe` is denied: the device stage allows it in `platform::windows` alone
-//! (DEV-GEN-001). There is none yet.
+//! (DEV-GEN-001): `MoveFileExW` and DPAPI, each block with its `// SAFETY:`.
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 // Skeleton (task 4): the bodies are `unimplemented!()`, so the parameters the
@@ -819,7 +819,12 @@ impl Device {
         }
         let r = runtime::ask(&self.inner.tx, |reply| runtime::Call::Identity(flows::IdentityCall::ResumePrepare { reply }))??;
         let token = create::post_create(&self.inner, &r.host, &r.board, &r.door, &create_secret, &r.body)?;
-        runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateActivate { token, reply })??;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateToken { token: token.clone(), reply })??;
+        if let Some((bytes, reference)) = &r.genesis {
+            create::upload_genesis(&self.inner, &r.host, &r.board, &token.token, bytes, reference)?;
+        }
+        let set_aside = r.set_aside;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateActivate { token, set_aside, reply })??;
         Ok(CreatedBoard { address: net::wire::address_text(&r.host, &r.board, &r.door) })
     }
 
@@ -836,10 +841,9 @@ impl Device {
         if !self.inner.desktop {
             return Err(derr("device/not_on_this_platform"));
         }
-        // Fit f1-5: a genesis snapshot of a non-empty board cannot be sealed
-        // yet, and reset trust carries the current board (§18.6).
-        let _ = request;
-        Err(derr("device/needs_genesis_snapshot"))
+        let request = CreateRequest { source: CreateSource::CurrentBoard, ..request };
+        let flow = create::begin(&self.inner, request)?;
+        Ok(CreateFlow { flow: Some(Box::new(flow)) })
     }
 
     /// Starts pairing a new device (device.md §17.10, §18.3); returns once
@@ -1562,44 +1566,68 @@ pub enum KeyStoreError {
     Failed,
 }
 
-/// The DPAPI key store (device.md §12.3).
+/// The DPAPI key store (device.md §12.3, DEV-KEY-003): `L_d` protected with
+/// `CryptProtectData` in user scope, `AD_L` as optional entropy, no UI, the
+/// blob in `%LOCALAPPDATA%\TaskDeck\keys\<board hex>-<dev hex>.ldk`.
 #[cfg(windows)]
 pub struct DpapiKeyStore;
 
 #[cfg(windows)]
 impl KeyStore for DpapiKeyStore {
     fn kind(&self) -> u8 {
-        unimplemented!()
+        1
     }
     fn create(&self, board: &[u8; 16], dev: &[u8; 16], key: &zeroize::Zeroizing<[u8; 32]>) -> Result<(), KeyStoreError> {
-        unimplemented!()
+        platform::dpapi::create(&platform::dpapi::keys_dir()?, board, dev, key, &platform::ad_l(board, dev))
     }
     fn load(&self, board: &[u8; 16], dev: &[u8; 16]) -> Result<zeroize::Zeroizing<[u8; 32]>, KeyStoreError> {
-        unimplemented!()
+        platform::dpapi::load(&platform::dpapi::keys_dir()?, board, dev, &platform::ad_l(board, dev))
     }
     fn delete(&self, board: &[u8; 16], dev: &[u8; 16]) -> Result<(), KeyStoreError> {
-        unimplemented!()
+        platform::dpapi::delete(&platform::dpapi::keys_dir()?, board, dev)
     }
 }
 
-/// The login Keychain key store (device.md §12.4).
+/// The login Keychain key store (device.md §12.4, DEV-KEY-004): a generic
+/// password item of the default keychain, service `TaskDeck storage key`,
+/// account `<board hex>.<dev hex>`, data `L_d`.
 #[cfg(target_os = "macos")]
 pub struct KeychainKeyStore;
 
 #[cfg(target_os = "macos")]
 impl KeyStore for KeychainKeyStore {
     fn kind(&self) -> u8 {
-        unimplemented!()
+        2
     }
     fn create(&self, board: &[u8; 16], dev: &[u8; 16], key: &zeroize::Zeroizing<[u8; 32]>) -> Result<(), KeyStoreError> {
-        unimplemented!()
+        platform::keychain::create(&platform::keychain::default_keychain()?, board, dev, key)
     }
     fn load(&self, board: &[u8; 16], dev: &[u8; 16]) -> Result<zeroize::Zeroizing<[u8; 32]>, KeyStoreError> {
-        unimplemented!()
+        platform::keychain::load(&platform::keychain::default_keychain()?, board, dev)
     }
     fn delete(&self, board: &[u8; 16], dev: &[u8; 16]) -> Result<(), KeyStoreError> {
-        unimplemented!()
+        platform::keychain::delete(&platform::keychain::default_keychain()?, board, dev)
     }
+}
+
+/// The key store of this platform (device.md §12.2): `DpapiKeyStore` on
+/// Windows, `KeychainKeyStore` on macOS; `None` elsewhere (Linux release
+/// builds have none; Android's is `taskdeck-android`'s, §12.5).
+#[cfg(windows)]
+pub fn platform_key_store() -> Option<std::sync::Arc<dyn KeyStore>> {
+    Some(std::sync::Arc::new(DpapiKeyStore))
+}
+
+/// The key store of this platform (device.md §12.2): `KeychainKeyStore`.
+#[cfg(target_os = "macos")]
+pub fn platform_key_store() -> Option<std::sync::Arc<dyn KeyStore>> {
+    Some(std::sync::Arc::new(KeychainKeyStore))
+}
+
+/// The key store of this platform (device.md §12.2): none here.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn platform_key_store() -> Option<std::sync::Arc<dyn KeyStore>> {
+    None
 }
 
 // The test key stores `FileKeyStore` and `MemoryKeyStore` (device.md §12.6,
