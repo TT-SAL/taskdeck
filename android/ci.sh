@@ -29,6 +29,9 @@ ensure_tools() {
         bash scripts/dev-setup.sh android
     fi
     eval "$(bash scripts/dev-setup.sh --env)"
+    # GitHub's runners also set ANDROID_SDK_ROOT to their own SDK; AGP refuses two different SDK
+    # paths, so this script's Gradle sees only the pinned one, through ANDROID_HOME.
+    unset ANDROID_SDK_ROOT
 }
 
 gradle() { (cd "$root/android" && ./gradlew --console=plain "$@"); }
