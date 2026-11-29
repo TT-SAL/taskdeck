@@ -67,8 +67,20 @@ grep -q 'exists' "$work/out.txt" || fail "identity's refusal: $(cat "$work/out.t
 echo "ok: identity refuses an existing keychain"
 
 step "the keychain's settings and lock"
-security show-keychain-info "$TASKDECK_SIGN_KEYCHAIN" 2>&1 || true
-bash "$script" status
+# status reads the lock state without unlocking or asking anything (osascript):
+# after identity the signing keychain must be locked.
+st_out="$(perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 60 bash "$script" status 2>&1)" \
+    || fail "status: $st_out"
+printf '%s\n' "$st_out"
+printf '%s\n' "$st_out" | grep -q "^mac-sign: signing keychain .*: locked\$" \
+    || fail "status does not show the signing keychain locked after identity"
+echo "ok: locked after identity"
+# Its settings, read unlocked: show-keychain-info asks for the password of a
+# locked keychain, which a CI runner cannot type (the run on 1ffe8ae waited there).
+security unlock-keychain -p "$pw1" "$TASKDECK_SIGN_KEYCHAIN"
+perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 30 \
+    security show-keychain-info "$TASKDECK_SIGN_KEYCHAIN" 2>&1 || true
+security lock-keychain "$TASKDECK_SIGN_KEYCHAIN"
 
 step "sign: a wrong --sha256 is refused first"
 if bash "$script" sign "$work/copy.zip" --sha256 "$(printf '%064d' 0)" --into "$into" >"$work/out.txt" 2>&1; then
