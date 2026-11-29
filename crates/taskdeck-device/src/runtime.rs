@@ -660,7 +660,7 @@ impl Runtime {
         if let Some(p) = self.draft_next_due() {
             until = Some(until.map_or(p, |t| t.min(p)));
         }
-        if let Some(p) = self.fetch.next_due() {
+        if let Some(p) = self.fetch_next_due() {
             until = Some(until.map_or(p, |t| t.min(p)));
         }
         let mut d = until.map_or(Duration::from_millis(1_000), |t| Duration::from_millis(t.saturating_sub(now).min(1_000)));

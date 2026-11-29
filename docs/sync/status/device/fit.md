@@ -945,3 +945,11 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Done here: three rows added to §19.2: `overlay` (the overlay's serde form and `overlay_fetched`), `weather` (`fetched_ms`, `source`, the report's serde form) and `set_weather_place`; `status` shows `weather_age_ms` when there is a report.
 - Proposed fix: done in the spec.
 - Evidence: e2e `fetchers::*`
+
+## x1-6. The apps on the fetchers
+- Kind: decision
+- Where: desktop.md decision D5; the bridge's `/api/weather` and snapshot (`crates/taskdeck-android/src/device_backend.rs`)
+- Says / does: the desktop ran its own calendars and weather threads until the device's existed; the phone reads `view().weather()` and the snapshot's overlay.
+- Done here: the desktop (a `desktop:` commit) drops `subscriptions::Feeds`, its own ICS parser (`src/ics.rs`, used by the fetch alone), `weather::get_weather` and the report it built, with their tests and `reqwest`; `Deck::refresh` adopts the facade's overlay into the display mirror when `Changes::overlay` moves, and the forecast column's grid comes from `weather::grid(Published::weather())`. Its own feed-name adoption goes too (the device does it, DEV-ICS-008). The phone needed no change: `set_weather_place` reaches the weather thread (e2e `fetchers::the_weather_and_a_failed_round` drives it through devicectl). The root package's `cargo clippy --all-targets -- -D warnings` fails before and after this change on lints in files this milestone does not touch (`build.rs`, `archive.rs`, `tasks.rs`, `ui.rs`, ...); this change adds none (the warning list shrank from 45 to 42).
+- Proposed fix: none here; the root package's lints are stage `desktop`'s.
+- Evidence: `cargo test --locked --lib` 195 passed, `--no-default-features --lib` 179 passed, `headless_flows` 8 passed

@@ -156,21 +156,6 @@ impl Fetchers {
         self.cal_key = None;
         self.followed = None;
     }
-
-    /// The earliest monotonic time a round is due.
-    pub(crate) fn next_due(&self) -> Option<u64> {
-        if !self.cfg.on {
-            return None;
-        }
-        let mut t = None::<u64>;
-        if !self.cal_busy && self.cal_key.as_ref().is_some_and(|k| !k.is_empty()) {
-            t = Some(self.cal_next);
-        }
-        if !self.wx_busy {
-            t = Some(t.map_or(self.wx_next, |x| x.min(self.wx_next)));
-        }
-        t
-    }
 }
 
 // ---------------------------------------------------------------- the threads
@@ -456,6 +441,26 @@ impl Runtime {
         })
     }
 
+    /// The earliest monotonic time a round may start, for the loop's wait:
+    /// none while a round runs, while this device may not fetch (Android out
+    /// of the foreground), or when there is nothing to fetch.
+    pub(crate) fn fetch_next_due(&self) -> Option<u64> {
+        if !self.fetch.cfg.on || self.exiting() {
+            return None;
+        }
+        let board = self.fetch_board()?;
+        let mut t = None::<u64>;
+        let any = board.subscriptions.iter().any(|s| s.enabled);
+        if !self.fetch.cal_busy && any && self.may_fetch(self.fetch.cal_last_ms, CAL_STALE_MS) {
+            t = Some(self.fetch.cal_next);
+        }
+        let last = self.fetch.weather.as_ref().map(|w| w.fetched_ms);
+        if !self.fetch.wx_busy && self.may_fetch(last, WX_STALE_MS) {
+            t = Some(t.map_or(self.fetch.wx_next, |x| x.min(self.fetch.wx_next)));
+        }
+        t
+    }
+
     /// `fetch_now` (devicectl, §19.2): both threads fetch at once.
     #[cfg(feature = "test-trust")]
     pub(crate) fn fetch_now(&mut self) {
@@ -477,8 +482,10 @@ impl Runtime {
             return false;
         }
         let Some(board) = self.fetch_board() else { return false };
-        let key: Vec<(u64, String)> =
+        let mut key: Vec<(u64, String)> =
             board.subscriptions.iter().filter(|s| s.enabled).map(|s| (s.id, s.url.clone())).collect();
+        // One at a time in ascending id (§13.1.1).
+        key.sort_by_key(|(id, _)| *id);
         let changed = self.fetch.cal_key.as_ref() != Some(&key);
         if key.is_empty() {
             self.fetch.cal_key = Some(key);
