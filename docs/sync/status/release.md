@@ -1,9 +1,10 @@
 # Stage `release`: status
 
-**State (2026-11-29): started; not final.** Lead: the session on branch
-`claude/determined-carson-uh60hc`. The owner's decisions of 2026-11-29 (below) set the stage's goal:
-the owner's rehearsal (plan §1.4) on their own machines, with a made-up board only. Budget: **0 of
-1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
+**State (2026-11-29): M0 merged (TT-SAL/taskdeck#74); M1 up as TT-SAL/taskdeck#75 (its release
+workflow green at the first run, its `gate` held red by the engine's simulator seeds, below); M2
+built, waiting for M1; M3 building; not final.** Lead: the session on branch `claude/determined-carson-uh60hc`. The owner's decisions of
+2026-11-29 (below) set the stage's goal: the owner's rehearsal (plan §1.4) on their own machines,
+with a made-up board only. Budget: **0.51 M of 1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
 not appended to. A fresh session resumes from it alone.
 
 ## How this stage is run (the owner's decisions of 2026-11-29)
@@ -172,11 +173,15 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
+| W1 (wf_012dc720-f15): B1 alone (cache writes 0.24 M), no continuation | 1 | 0.24 M | 0.33 M | 0.33 M | 0.33 M |
+| W2 (wf_83d897ba-985): B2 alone (cache writes 0.12 M), beside M1's CI, no continuation | 1 | 0.17 M | 0.18 M | 0.18 M | **0.51 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_83d897ba-985 | W2: B2 (brief `m2-signing.md`, worktree `taskdeck-m2` on M1's commits), beside M1's CI | done (20 min, 43 tool uses; no continuation) | 85f5d44 (`scripts/release/mac-sign.sh`: `identity` once, `sign` each build, `status`; signs by the certificate's SHA-1 and checks the designated requirement names the identifier and only that hash; hardened runtime; installs into `~/Applications` replacing only the same identifier when not running; `--data-folder` must end in `TaskDeck Rehearsal` for the rehearsal's identifier. `scripts/release/test-mac-sign.sh`: the CI self-test and the Keychain measurement, a C probe built twice and once by a second identity), ec572bb (`scripts/release/apk-sign.sh`: `tools` (Google's command-line tools for Linux, Mac arm64 and Mac x86_64 pinned by SHA-256, `build-tools;37.0.0`), `keygen` (EC P-256, 30 years, `~/.taskdeck-signing/taskdeck-release.p12`, refusing git work trees and synced folders), `sign` (unsigned `app.taskdeck.phone` only, `zipalign -P 16`, the signer's SHA-256 against `<keystore>.sha256`), `status`; `scripts/release/test-apk-sign.sh`, 20 cases), cd06ec9 (`release.yml` runs both self-tests). Its checks here: the APK built (17,458,983 bytes, the eight permissions); `apk-sign.sh tools` in the test mode installed build-tools 37.0.0; `test-apk-sign.sh` 20 of 20 on that APK, made to fail by disabling the fingerprint comparison; `scripts/tests/run.sh` all passed; `bash -n` and `bash --posix -n` on the four scripts. **Nothing macOS has run yet**: the first run of the macOS self-test is M2's pull request. Findings m2-1 to m2-6 (below) |
+| wf_012dc720-f15 | W1: B1 (brief `m1-builds.md`, worktree `taskdeck-m1`) | done (27 min, 107 tool uses; no continuation) | 84b5355 (relay: `deploy.sh --dry-run --outdir`), b7663b7 (desktop: `TASKDECK_USER_DIR_NAME`, `--data-folder`), d43e7ff (release: `release.yml`; `scripts/release/` `builds.sh` (each build's arguments in one place), `feature-check.sh`, `scan-markers.py` (`absent`, `present`, `shape`), `controls.sh`, `build-desktop.sh`; `scripts/mac-bundle.sh`), ca9cde6 (scripts: `test-release-scan.sh` 50 cases, `test-release-features.sh` 34, each made to fail by a mutation of the code it tests). Its checks in the worktree: `scripts/tests/run.sh` all passed; the root package's library tests (197; 181 without the window) and the local-only headless flow; a bad `TASKDECK_USER_DIR_NAME` fails the build; the Linux release build with `TaskDeck Rehearsal`, copied into a read-only folder, prints `…/.local/share/TaskDeck Rehearsal` with `--data-folder` and creates nothing; the relay dry run keeps a bundle; the scan finds neither marker in that release binary; both positive controls pass; the feature check is clean for all six builds, and with `test-trust` put into the root's `default` for a moment it fails. Findings m1-1 to m1-8 (below) |
 
 ## Pull requests
 
@@ -186,6 +191,77 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 ## Changes in other stages' paths (this session)
 
 Each a commit of its own, its subject naming the area, noted in that stage's status file too.
+
+- **`relay:` 84b5355** (M1): `relay/deploy.sh --dry-run` takes `--outdir <dir>` and keeps the
+  bundle there (R11); without it, as before. The deploy, `--open` and `--close` modes are unchanged
+  and still refuse CI and a cloud session; `relay/README.md` says CI runs only the dry run. Noted in
+  `relay.md`.
+- **`desktop:` b7663b7** (M1): `src/paths.rs`, `src/main.rs`: the per-user folder's name from
+  `TASKDECK_USER_DIR_NAME` at build time (unset: today's names), and `TaskDeck --data-folder` (R2).
+  Noted in `desktop.md`.
+- **`scripts:` ca9cde6** (M1): `scripts/tests/test-release-scan.sh` and
+  `test-release-features.sh`, the proof's tests, in foundation's test directory (the gate's
+  `verifier-tests` row runs `scripts/tests/run.sh`). Noted in `foundation.md`.
+
+## Findings (M1 on)
+
+Low unless marked; left as they are unless the line says otherwise.
+
+- **m1-1 (spec text due at the consolidation; done properly here).** `device.md` §11.2 item 1's
+  method, `cargo tree -e features`, does not show a dependency's feature that the root package turns
+  on through its own `[features]` table (`test-trust` put into `task_deck`'s `default` leaves the
+  plain tree clean). `feature-check.sh` therefore also runs `cargo tree -e features -i <crate>` for
+  `taskdeck-device`, `taskdeck-seal` and `taskdeck-sync`, which shows it; the experiment is in W1's
+  row. Stricter than the text, nothing loosened; no dev-dependency puts a forbidden feature into a
+  tree, so `-e features` is used as written. The spec is not changed now (the owner's rule: specs
+  change only for a format, protocol, crypto rule or cross-crate API).
+- **m1-2 (fixed by B1).** `printf | grep -q` under `pipefail` fails open on a long tree (grep leaves
+  early, printf gets SIGPIPE, the pipe's failure reads as "not found"); here-strings instead, and a
+  test with a long tree.
+- **m1-3 (decided by B1).** The folder name must also begin and end with a letter or digit: Windows
+  drops a trailing space or dot, so `TaskDeck ` would be the legacy folder.
+- **m1-4.** A build name equal to the default but for letter case (`taskdeck` on macOS's
+  case-insensitive disk) would reach the legacy folder; not refused. CI sets `TaskDeck Rehearsal`.
+- **m1-5 (for the runbooks).** The keys do not follow the folder name: DPAPI's under
+  `%LOCALAPPDATA%\TaskDeck\keys\`, the Keychain items `TaskDeck storage key` (R2). The rehearsal's
+  cleanup removes them.
+- **m1-6 (a rule broken, no effect).** To see `--outdir` refused outside `--dry-run`, B1 ran
+  `relay/deploy.sh --name abc-def --outdir x` once without `--dry-run`. It stopped at its argument
+  check (exit 2), before any wrangler call and before its own cloud-session guard; nothing was
+  deployed or contacted. Against the letter of plan §3.4 ("never run deploy.sh except with
+  `--dry-run`", `briefs/README.md`); recorded, and the next briefs repeat the rule.
+- **m1-7.** `TaskDeck Rehearsal` is 18 characters; Apple suggests at most 15 for CFBundleName.
+  Harmless (the menu bar shows it whole).
+- **m1-8.** The relay artifact holds wrangler's `worker.js.map` and `README.md` beside `worker.js`.
+- **m2-1.** Build-tools 37's `apksigner verify --print-certs` prints `V3.0 Signer: certificate
+  SHA-256 digest:`, not `Signer #1 …`; `apk-sign.sh` takes both and wants one digest only.
+- **m2-2.** Google publishes the Mac command-line tools as two zips (`mac_arm64`, `mac_x86_64`) at
+  build 15859902; both pinned, checked against Google's published SHA-256 and the repository XML's
+  SHA-1. `dev-setup.sh` (Linux only) is unchanged.
+- **m2-3.** In the test mode `mac-sign.sh` gives `security` the throwaway keychain's password as an
+  argument (`-p`, `-k`); in the owner's mode `security` asks at the terminal. `security import`
+  takes the p12's one-time passphrase only as an argument, in both modes; it guards a file in a
+  mode-700 folder for seconds.
+- **m2-4.** The refusal of an APK of another package is tested with a zip that is no APK.
+- **m2-5.** The scripts were checked against bash 3.2 by reading and `bash --posix -n` only.
+- **m2-6 (for the runbooks).** If `codesign` refuses a self-signed identity without a trust setting,
+  `identity` adds a user trust setting for code signing only, and macOS asks for the login
+  password once. The CI self-test shows whether that happens.
+- **e-1 (the engine's, told to the owner).** TT-SAL/taskdeck#75's runs met two more failing
+  simulator seeds in `crates/taskdeck-sync`, which this stage does not touch: **9082504638601879953**
+  (the push run, base 9082504638601879920; invariant 2: an acknowledged entry lost to a relay
+  rollback with no alarm, its device retired but meeting a relay state of the reference log later)
+  and **14940337513401812398** (the pull-request run, base 14940337513401812349 on all three
+  systems; invariant 3: entries accepted 0 times, in their outboxes, acknowledged by no relay, the
+  family of the open seed 5629730191618204898). The engine job runs on this stage's pull requests
+  because `.github/workflows/release.yml` marks every area (`test-ci-changes.sh` lists it so, on
+  purpose: the rule stays). Under `device.md`'s rule the simulator and its invariants are not
+  changed, and no commit is pushed only for new seeds. A red `gate` from them blocks a merge: one
+  more round with this stage's own commits, then the owner decides (plan §3.5: merging past a red
+  check would weaken the gate).
+- **m1-9 (fixed by the lead).** The release workflow's relay job called `dev-setup.sh relay`, which
+  stops when the runner's default Node is older than 22; it now first takes a Node 22 from the
+  runner's tool cache, as `relay/ci.sh` does.
 
 ## Open questions for the owner
 

@@ -204,6 +204,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # wrangler and dev-setup.sh's check want Node 22; a runner whose default
+      # is older has it in its tool cache (the lookup of relay/ci.sh).
+      - name: Node 22
+        shell: bash
+        run: |
+          major="$(node --version 2>/dev/null | sed -n 's/^v\([0-9][0-9]*\)\..*/\1/p')"
+          if [[ -z "$major" || "$major" -lt 22 ]]; then
+            for dir in "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}"/node/2[2-9].*/x64/bin; do
+              if [[ -x "$dir/node" ]]; then echo "$dir" >>"$GITHUB_PATH"; fi
+            done
+          fi
+          # Without one, the next step says so (dev-setup.sh's node check).
+          exit 0
       - name: The pinned wrangler
         shell: bash
         run: bash scripts/dev-setup.sh relay
