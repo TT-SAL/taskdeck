@@ -3,7 +3,7 @@
 use mimalloc::MiMalloc;
 use std::sync::Arc;
 
-use task_deck::{color, deck::{self, Deck}, deck_sync, initialization::{self, App, Config, get_check_and_set_config}, paths::AppDirs, subscriptions, tasks, ui::{TaskApp, TaskAppConfig}, weather::get_weather};
+use task_deck::{color, deck::{self, Deck}, deck_sync, initialization::{self, App, Config, get_check_and_set_config}, paths::AppDirs, tasks, ui::{TaskApp, TaskAppConfig}};
 use winit::event_loop::{ControlFlow, EventLoop};
 
 #[global_allocator]
@@ -112,9 +112,8 @@ async fn run() {
     // The home place is a board setting; the forecast follows it.
     let coordinates = board.home().unwrap_or(coordinates);
 
-    // Today's calendars thread keeps fetching until the device's fetcher
-    // exists (decision D5).
-    let calendars = Some(subscriptions::start(board.subscriptions().to_vec(), board.overlay().clone(), Arc::clone(&wake)));
+    // The calendars and the weather are the device runtime's threads now
+    // (device.md §13; decision D5): the UI reads them from the facade.
 
     let setup_config = TaskAppConfig {
         colorschemes,
@@ -132,8 +131,6 @@ async fn run() {
         background_image_tint_percent,
         background_blur_percent,
         ui_scale_percent,
-        weather_service: get_weather(coordinates, Arc::clone(&wake)),
-        calendars,
         startup_error: if startup_errors.is_empty() {
             None
         } else {
