@@ -157,10 +157,11 @@ object DevicesModel {
             }
         }
 
-        // Reminders: the three leads (notes s3-3: `status` does not carry them).
+        // Reminders: the three leads, from `status.reminder_leads` (notes s3-2; `device.md` §17.12).
         out += Section(
             "Reminders",
-            listOf("How many minutes before an event, a block and a deadline the phone reminds you."),
+            listOf("How many minutes before an event, a block and a deadline the phone reminds you.") +
+                listOfNotNull(leadsLine(obj(status["reminder_leads"]))),
             listOf(
                 Action(
                     "Change",
@@ -173,6 +174,15 @@ object DevicesModel {
 
         identities(identities, mode, api, zone, out)
         return out
+    }
+
+    /** The current leads (`ReminderDefaults` by bridge.md §11.4.1), or `null` when `status` has none. */
+    internal fun leadsLine(l: Map<String, Any?>?): String? {
+        l ?: return null
+        val event = long(l["event_lead_minutes"]) ?: return null
+        val block = long(l["block_lead_minutes"]) ?: return null
+        val due = long(l["due_lead_minutes"]) ?: return null
+        return "Now: events $event min, blocks $block min, deadlines $due min before."
     }
 
     private fun banners(e: Map<String, Any?>, out: MutableList<Section>) {

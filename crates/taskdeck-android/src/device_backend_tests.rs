@@ -236,6 +236,11 @@ fn an_edit_through_command_shows_in_state() {
     assert_eq!(s["mode"], "local_only");
     assert_eq!(s["pairing"], "idle");
     assert_eq!(s["picture"], "none");
+    assert_eq!(
+        s["reminder_leads"],
+        json!({"event_lead_minutes": 10, "block_lead_minutes": 0, "due_lead_minutes": 0}),
+        "the leads read back (android s3-2)"
+    );
     assert!(s.get("engine").is_none(), "no engine in local-only mode: an absent member");
     assert!(s["backup"].is_object());
 }
@@ -400,18 +405,26 @@ fn the_other_rust_rows() {
     let w = p.get("/api/weather");
     assert_eq!(w.status, 503);
     assert_eq!(error_of(&w), "No forecast yet. TaskDeck fetches one when it starts and every ten minutes after.");
-    // Row 4: the body is checked first; the facade's call is not built.
+    // Row 4: the body is checked first, then the facade (android j1-2): in
+    // local-only mode no picture is shown, so the dials are kept with no id.
     assert_eq!(error_of(&p.post("/api/look", r#"{"blur":1}"#)), "That is not a pair of dials.");
     assert_eq!(p.post("/api/look", r#"{"blur":-1,"light":2}"#).status, 400);
     let look = p.post("/api/look", r#"{"blur":500,"light":2,"other":true}"#);
-    assert_eq!((look.status, error_of(&look).as_str()), (503, "Pictures are not available on this phone yet."));
-    // Row 5: the checks of §6.4.4, then not built.
+    assert_eq!(look, Reply::ok(json!({"ok": true, "id": null, "kept": false})));
+    let state = p.get("/api/state").body.unwrap();
+    assert_eq!(state["dials"], json!({"blur": 100, "light": 2}), "the snapshot's dials follow");
+    // Row 5: the checks of §6.4.4, then the facade, which needs synced mode.
     let pic = |extra: &str| p.send(&req("POST", "/api/background", extra));
     assert_eq!(error_of(&pic("")), "That file is not a picture this can read.");
     assert_eq!(error_of(&pic(",\"body_b64\":\"AAAA\"")), "That file is not a picture this can read.");
     assert_eq!(error_of(&pic(",\"body_b64\":\"\"")), "That request is too large.");
-    assert_eq!(pic(",\"body_b64\":\"/9j/\"").status, 503, "FF D8 FF passes the checks");
-    assert_eq!(pic(",\"headers\":{\"clear\":true}").status, 503);
+    let local = pic(",\"body_b64\":\"/9j/\"");
+    assert_eq!(
+        (local.status, error_of(&local).as_str()),
+        (400, "Pair this phone with the board first; then it can keep a picture of its own."),
+        "FF D8 FF passes the checks"
+    );
+    assert_eq!(pic(",\"headers\":{\"clear\":true}").status, 400);
     assert_eq!(pic(",\"body\":\"{}\",\"headers\":{\"clear\":true}").status, 400);
     // Rows 8 to 11.
     assert_eq!(p.get("/api/notes_merge"), Reply::ok(json!({"merge": null})));

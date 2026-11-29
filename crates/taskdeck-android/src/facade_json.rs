@@ -143,7 +143,11 @@ use sync::{
 type SyncDeviceStatus = sync::DeviceStatus;
 
 json_struct! {
-    dev::DeviceStatus { engine, mode, relay_address, socket_open, requests_today, weather_age_ms, picture, backup, pairing, device_name }
+    dev::DeviceStatus {
+        engine, mode, relay_address, socket_open, requests_today, weather_age_ms, picture, backup, pairing, device_name,
+        reminder_leads
+    }
+    taskdeck_core::reminders::ReminderDefaults { event_lead_minutes, block_lead_minutes, due_lead_minutes }
     dev::BackupStatus { off_reason, destinations, last_nightly_day, last_segment, alarms, pin_needed }
     dev::DestinationStatus { path, last_good_ms, last_attempt_ms, last_error, files, bytes }
     sync::Status {
