@@ -1,9 +1,62 @@
 # Stage `android`: status
 
-**State: in progress** (wave 3), taking in stage `android-shell`. Not final. Lead: the session on
-branch `claude/sleepy-mayer-16xp7u`, started 2026-11-29 while `device` is stopped at its budget
-(`docs/sync/status/device.md`) and `desktop` runs in its own session (`docs/sync/status/desktop.md`).
-This file is the stage's memory: rewritten as things change, not appended to.
+**State: every milestone of the plan of work built and merged, prototype grade; not final** (wave
+3), as of 2026-11-29, the last milestone (M4) merged as 18ffdff. The owner's decisions of 2026-11-29
+(below) leave hardening to a later stage, so this file does not say `final`. The stage took in
+`android-shell`. Lead: the session on branch `claude/sleepy-mayer-16xp7u`. Budget: **3.57 M of 5 M**
+agent tokens (ledger below). This file is the stage's memory: rewritten as things change, not
+appended to.
+
+**What works**, each in CI's emulator jobs on every merge (API 26 with WebView 58, API 36 with
+WebView 133), on the real device runtime (`crates/taskdeck-android` on `backend-device`):
+- **The app opens and edits offline:** the core opens through `CoreHost`; an edit through the bridge
+  and one through the forked page's own controls in the hardened WebView (API 36) reach the facade,
+  show in `GET /api/state` and on the page, and are there again after `am force-stop`.
+- **Pairing with a desktop, edits both ways, revoke** (the owner's flows): a `taskdeck-devicectl`
+  desk on the host through `relay/standby.js`, reached from the emulator by `adb reverse`; the phone
+  joins with the address, the code and the six digits, ends synced with its `L_d` wrapped by the
+  Android Keystore (`ld.wrap`), an edit made on the phone reaches the desk and one made on the desk
+  reaches the phone, the desk revokes the phone and the phone shows the `Revoked` stop; at both API
+  levels.
+- **The exfiltration harness's sink stays empty** (API 36), on a local board and again on the
+  paired board.
+- **Security done properly:** the envelope (§5) and the allow-list (§6, the 17 verbs, §6.6's
+  refusals); the asset origin (§7, never `null`); the WebView hardening (§9: the start-up check and
+  the update screen at API 26, every setting, every client, `PAGE_GUARD`, the policy with the
+  script's hash checked by the build); `catch_unwind` at every JNI entry (§11); the Keystore key
+  store and `ld.wrap` (§11.5, §12.5); the backup and transfer exclusions of every domain, no
+  cleartext, system roots only (§12.3); minSdk 26 and the three ABIs with 16 KB pages (§12.1);
+  `unsafe` only in `jni_entry.rs`; no log line; secrets zeroed.
+- **The native screens** (Pair with the hardened code field, Devices by API level, Health),
+  `FLAG_SECURE`, `BIOMETRIC_STRONG` before every "auth" call (the window and once-per-success as
+  tested logic; the emulator has no strong biometric); **background work** (the periodic and the
+  leaving job, the network callback, `SystemReceiver`).
+- **Reminders** (§15): scheduled as one exact alarm, fired and verified before they notify, private,
+  Snooze, and Done completing the item from API 31 (none below), in the device-protected store
+  without board text.
+- **The builds:** the unsigned release APK (13.9 MB) and the rehearsal APK
+  (`app.taskdeck.phone.rehearsal`, signed with a throwaway key made and deleted at build time) kept
+  as CI artifacts (`taskdeck-release-unsigned`, `taskdeck-rehearsal`, 14 days).
+
+**What does not work yet, or was not built** (the prototype's limits; none blocks the flows above):
+- **Pictures and weather** answer "not available yet" (`503`): `device` has not built the blobs, the
+  look dials, the own picture or the fetchers (notes j1-2).
+- **Trust roots below API 34:** the device ignores `TrustRoots::Bundled` (notes lead-1); a phone on
+  Android 8 to 13 verifies the relay against its own, possibly old, system roots.
+- **Not tested on a device:** `BiometricPrompt` (no strong biometric on the emulator), Doze, a
+  reboot, a zone change, a 10,000-row archive (the plan's gate list; hardening), and nothing on a
+  real phone yet: the owner's rehearsal is the first.
+- **Not built** (the owner's model): the echo flavour and the timing variants (decision D1), the
+  budgets (cold start, bridge round trip), the vector families other than `tt-policy`, `sync-line`
+  and `reminder-schedule`, clause coverage, verify and security agents.
+- **Spec text due at the consolidation:** the notes (lead-1 to lead-3, j1-*, g1-*, p2a-*, p2b-*,
+  s3-*, r4-*), among them DEV-LOCK-001's Android exception and §11.4's three extra `call` names.
+
+**What the lead would do next** (the hardening stage): the tests the plan's gate lists and this
+stage left (process death is done; reboot, forced Doze, a zone change, the 10,000-row archive); the
+budgets on the API 36 emulator; `TrustRoots::Bundled` in `device` with `webpki-roots`; the
+pictures and weather once `device` builds them; the spec consolidation of the notes; the owner's
+rehearsal on a real phone (`docs/sync/runbooks/rehearsal.md`, stage `release`).
 
 ## How this stage is run (the owner's decisions of 2026-11-29)
 
@@ -139,6 +192,7 @@ time in a path; the milestones are serial, each one pull request.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#65 | M4: reminders, the rehearsal build type, the two APKs as CI artifacts (`actions/upload-artifact` allowed by the workflow checker, noted in `foundation.md`). CI green at the first round: at API 26 24 of 24 and at API 36 27 of 27 instrumented tests (`RemindersTest` among them), the end-to-end flow at both, both artifacts uploaded | 18ffdff |
 | TT-SAL/taskdeck#64 | M3: the native screens, authentication, background work, the end-to-end driver. CI round 1: at API 26 the app's periodic job reopened the core inside `BeforeOpenTest` (lead-2), at API 36 a test counted the platform's own `EditText` filter (fixed, b69832f); round 2: every join refused with `device/folder_unlockable`, std has no file lock on Android (lead-3; `device:` commit a182b47, noted in `device.md`); round 3: the driver looked for the phone in the desk's device list too early (fixed, 736637d); round 4 green: at API 26 20 of 20 and at API 36 23 of 23 instrumented tests, the post-death runs, and the driver's every step at both levels (pair with the Keystore's `ld.wrap` made, an edit each way, the harness again on the paired board at API 36, revoke) | eedec9d |
 | TT-SAL/taskdeck#63 | M2: the forked page, the hardened WebView, the asset origin, the bridge's Kotlin side, the watcher, the exfiltration harness. CI green at the first round: at API 36 15 of 15 instrumented tests (the sink empty; an edit through the page's own controls reached the facade and was on the page again after `am force-stop`), at API 26 12 of 12 (the update screen for WebView 58, no WebView) | e14ee08 |
 | TT-SAL/taskdeck#62 | M1: the Gradle project, the runtime behind JNI, the Keystore key store, the emulator job's instrumented tests. CI round 1: `Stage android` failed on the runner's `ANDROID_SDK_ROOT` (fixed, 79b9a1a), `Stage engine` on a push run met the engine's seed (above); round 2: the key store's host tests on Windows (a directory cannot be opened there; fixed, 64a7613); round 3 green on every job, the instrumented tests 11 of 11 at API 26 and at API 36 and the edit found after `am force-stop` at both | 2900806 |
@@ -153,7 +207,11 @@ request: the CI jobs it triggers (the `android` stage job and both emulator jobs
 
 ## Open questions for the owner
 
-None yet.
+None. Told to the owner at the end of the stage: the engine's simulator seed (above, "Needed from
+other stages"), which can turn any pull request that touches a shared file red; the `device:` commit
+of TT-SAL/taskdeck#64 (the lock on Android), made inside the milestone's pull request because the
+session has one branch and the guard refuses a force-push; the `foundation` change of
+TT-SAL/taskdeck#65 (`actions/upload-artifact`).
 
 ## Commands
 
