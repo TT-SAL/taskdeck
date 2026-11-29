@@ -22,6 +22,8 @@ pub const KIND_PICTURE: u8 = FileKind::Picture as u8;
 pub const KIND_WEATHER: u8 = FileKind::Weather as u8;
 /// The kind of the notes draft (device.md §6.1).
 pub const KIND_DRAFT: u8 = FileKind::Draft as u8;
+/// The kind of the overlay (device.md §6.1).
+pub const KIND_OVERLAY: u8 = FileKind::Overlay as u8;
 /// The kind of a feed body (device.md §6.1).
 pub const KIND_FEED: u8 = FileKind::Feed as u8;
 /// The kind of the bootstrap (device.md §6.1).

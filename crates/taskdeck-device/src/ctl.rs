@@ -83,6 +83,9 @@ pub struct RunOptions {
     /// starts it at the host's clock when `run` starts (§19.1).
     pub manual_start: Option<i64>,
     pub build_id: String,
+    /// The fetchers' test hooks (`--resolve`, `--weather-origin`,
+    /// `--ics-panic`; §11.1 item 8).
+    pub hooks: crate::TestHooks,
 }
 
 /// Parses the arguments after `run`.
@@ -96,6 +99,7 @@ pub fn parse_run(args: &[String]) -> Result<RunOptions, String> {
         manual: true,
         manual_start: None,
         build_id: "devicectl".into(),
+        hooks: crate::TestHooks::default(),
     };
     let (mut data, mut keys) = (None, None);
     let mut it = args.iter();
@@ -140,6 +144,14 @@ pub fn parse_run(args: &[String]) -> Result<RunOptions, String> {
                     },
                 }
             }
+            "--resolve" => {
+                let v = val()?;
+                let (name, ip) = v.split_once('=').ok_or_else(|| format!("bad --resolve {v}"))?;
+                let ip = ip.parse().map_err(|_| format!("bad --resolve {v}"))?;
+                o.hooks.resolve.push((name.to_ascii_lowercase(), ip));
+            }
+            "--weather-origin" => o.hooks.weather_origin = Some(val()?),
+            "--ics-panic" => o.hooks.panic_url = Some(val()?),
             "--trust-pem" | "--crash-at" => return Err(format!("{a} is not built yet")),
             _ => return Err(format!("unknown option {a}")),
         }
@@ -171,6 +183,8 @@ pub fn run(o: RunOptions) -> i32 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     let clock = Arc::new(ManualClock::new(o.manual_start.unwrap_or(host_ms)));
+    // The fetchers run in devicectl, with its hooks (fit.md x1-4).
+    crate::set_test_hooks(o.hooks.clone());
     let options = OpenOptions {
         data_dir: o.data,
         platform: o.platform,
@@ -821,6 +835,42 @@ impl Ctl {
                 answer(self.device.set_foreground(visible).map(|()| Map::new()))
             }
             "resume" if empty(&a) => answer(self.device.notify_resume().map(|()| Map::new())),
+            "set_weather_place" => {
+                let source = match a.string("source").as_deref() {
+                    Some("home") => crate::WeatherSource::Home,
+                    Some("own") => crate::WeatherSource::Own,
+                    _ => return bad(),
+                };
+                let place = match (a.i53("lat"), a.i53("lon")) {
+                    (Some(lat), Some(lon)) => match (i32::try_from(lat), i32::try_from(lon)) {
+                        (Ok(lat), Ok(lon)) => Some(taskdeck_core::board::Home { lat, lon }),
+                        _ => return bad(),
+                    },
+                    (None, None) => None,
+                    _ => return bad(),
+                };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.set_weather_place(source, place).map(|()| Map::new()))
+            }
+            "fetch_now" if empty(&a) => answer(self.device.fetch_now().map(|()| Map::new())),
+            "overlay" if empty(&a) => {
+                let v = self.device.view();
+                let overlay = serde_json::to_value(v.overlay()).unwrap_or(Value::Null);
+                answer(Ok(obj(json!({"overlay": overlay, "fetched": v.overlay_fetched()}))))
+            }
+            "weather" if empty(&a) => {
+                let v = self.device.view();
+                let w = v.weather().map(|(r, fetched_ms, source)| {
+                    let source = match source {
+                        crate::WeatherSource::Home => "home",
+                        crate::WeatherSource::Own => "own",
+                    };
+                    json!({"fetched_ms": fetched_ms, "source": source, "report": serde_json::to_value(r).unwrap_or(Value::Null)})
+                });
+                answer(Ok(obj(json!({"weather": w}))))
+            }
             "background_sync" => {
                 let Some(budget) = a.u53("budget_ms").filter(|b| *b <= 600_000) else { return bad() };
                 if !a.done() {
@@ -997,6 +1047,9 @@ fn status_json(s: &DeviceStatus) -> Value {
         m.insert("relay_address".into(), json!(a));
     }
     m.insert("socket_open".into(), json!(s.socket_open));
+    if let Some(a) = s.weather_age_ms {
+        m.insert("weather_age_ms".into(), json!(a));
+    }
     m.insert("requests_today".into(), json!(s.requests_today));
     m.insert("pairing".into(), pair_json(&s.pairing));
     m.insert("device_name".into(), json!(s.device_name));

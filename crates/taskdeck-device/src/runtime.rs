@@ -308,12 +308,16 @@ pub(crate) enum Msg {
     Pair(PairNet),
     /// A `taskdeck-picture` thread's result (§14.3).
     Picture(crate::picture::PictureDone),
+    /// A `taskdeck-calendars` or `taskdeck-weather` result (§13).
+    Fetch(crate::fetchers::FetchDone),
 }
 
 /// An answer the engine owes a waiting `submit`.
 struct Waiting {
     reply: Responder,
     compiled: taskdeck_core::compile::Reply,
+    /// An `add_subscription`: its id goes to `added_here` (§13.1.3).
+    adds: bool,
 }
 
 /// Synced mode: the engine and its store.
@@ -328,6 +332,8 @@ pub(crate) struct Synced {
     waiting: BTreeMap<u64, Waiting>,
     /// `own-picture.tdk` as last written (§14.3).
     pub(crate) own_picture: Option<crate::picture::Stored>,
+    /// The overlay, as `overlay.tdk` holds it (§13.1).
+    pub(crate) overlay: Overlay,
 }
 
 /// What the loop changed since the last publish.
@@ -339,6 +345,7 @@ pub(crate) struct Dirty {
     pub(crate) banners: bool,
     pub(crate) pairing: bool,
     pub(crate) overlay: bool,
+    pub(crate) weather: bool,
     pub(crate) ops: bool,
     pub(crate) picture: bool,
 }
@@ -361,6 +368,8 @@ pub(crate) struct Start {
     pub(crate) identities: Vec<StoredIdentity>,
     pub(crate) lock: store::Lock,
     pub(crate) cloud: bool,
+    /// The fetchers' configuration (§13).
+    pub(crate) fetch: crate::fetch::Config,
 }
 
 pub(crate) struct Runtime {
@@ -418,6 +427,10 @@ pub(crate) struct Runtime {
     /// The picture calls waiting behind the running one (§17.12).
     pub(crate) picture_queue: VecDeque<crate::picture::PictureCall>,
     pub(crate) picture_job: Option<crate::picture::PictureJob>,
+    /// The fetchers (§13).
+    pub(crate) fetch: crate::fetchers::Fetchers,
+    /// §17.9: a background run is going on (Android).
+    pub(crate) background_run: bool,
 }
 
 /// How long `shutdown` waits for the engine's `ReadyToExit` (§17.2: the
@@ -493,6 +506,8 @@ impl Runtime {
             repair_ticket: None,
             picture_queue: VecDeque::new(),
             picture_job: None,
+            fetch: crate::fetchers::Fetchers::new(s.fetch),
+            background_run: false,
         };
         let mut init = Init { import: None, warnings: Vec::new() };
         if let Some(o) = s.opened {
@@ -500,6 +515,7 @@ impl Runtime {
         } else if rt.mode == Mode::LocalOnly {
             let now = rt.clock.wall_ms();
             let l = crate::local::open(rt.files.clone(), &rt.data_dir, now, rt.zone.zone(), &rt.default_name)?;
+            rt.fetch.load(&l.board.feeds, None);
             rt.plain = Some(Box::new(l.board));
             init.import = Some(l.report);
             init.warnings = l.warnings;
@@ -535,12 +551,15 @@ impl Runtime {
         // DEV-BUDGET-002: today's stored count plus 100.
         self.net.link().budget().load(opened.store.settings().requests(), self.clock.wall_ms());
         let minter = opened.store.minter();
-        let Opened { store, loaded, draft, own_picture, .. } = opened;
+        let Opened { store, loaded, draft, own_picture, overlay, weather, feeds, .. } = opened;
+        self.fetch.load(&feeds, weather);
+        let overlay = overlay.unwrap_or_default();
         let engine = Engine::new(CoreMachine::new(), sealer, Config {});
         self.relay_address =
             relay.as_ref().map(|r| crate::net::wire::address_text(&r.host, &board, &r.door));
         self.synced =
-            Some(Box::new(Synced { engine, store, minter, board, dev, relay, waiting: BTreeMap::new(), own_picture }));
+            Some(Box::new(Synced { engine, store, minter, board, dev, relay, waiting: BTreeMap::new(), own_picture, overlay }));
+        self.dirty.weather = true;
         self.dirty.picture = true;
         self.mode = Mode::Synced;
         self.conn += 1;
@@ -600,6 +619,7 @@ impl Runtime {
             self.pairing_tick();
         } else if self.draft_due() {
             self.flush_due_draft();
+        } else if self.fetch_due() {
         } else {
             self.wait();
             return;
@@ -608,6 +628,7 @@ impl Runtime {
         self.pair_progress();
         self.check_draft();
         self.check_resubmit();
+        self.follow_board();
         let published = self.publish();
         for reply in self.deferred.drain(..) {
             reply();
@@ -637,6 +658,9 @@ impl Runtime {
             until = Some(until.map_or(p, |t| t.min(p)));
         }
         if let Some(p) = self.draft_next_due() {
+            until = Some(until.map_or(p, |t| t.min(p)));
+        }
+        if let Some(p) = self.fetch.next_due() {
             until = Some(until.map_or(p, |t| t.min(p)));
         }
         let mut d = until.map_or(Duration::from_millis(1_000), |t| Duration::from_millis(t.saturating_sub(now).min(1_000)));
@@ -733,9 +757,13 @@ impl Runtime {
                 let Some(s) = self.synced.as_mut() else { return };
                 if let Some(w) = s.waiting.remove(&ticket) {
                     let view_version = s.engine.view_version();
+                    let added = if w.adds { w.compiled.id } else { None };
                     let r = Ok(Submitted { reply: w.compiled, entry_id, provisional_seq, view_version });
                     let f = w.reply;
                     self.deferred.push(Box::new(move || f(r)));
+                    if let Some(id) = added {
+                        self.added_here(id);
+                    }
                 }
             }
             Notification::EnqueueRefused { ticket, code } => {
@@ -809,6 +837,7 @@ impl Runtime {
             Msg::Net(Back::Slot { tid }) => self.pair.slot_notice(tid),
             Msg::Pair(p) => self.pair_net(p),
             Msg::Picture(done) => self.picture_done(done),
+            Msg::Fetch(done) => self.fetch_done(done),
             Msg::Call(c) => self.call(c),
         }
     }
@@ -875,7 +904,8 @@ impl Runtime {
         match self.compile_synced(intent, hold, from_draft, ticket) {
             Ok(Some(enqueue)) => {
                 if let Some(s) = self.synced.as_mut() {
-                    s.waiting.insert(ticket, Waiting { reply, compiled: enqueue.1 });
+                    let adds = matches!(intent, Intent::AddSubscription { .. });
+                    s.waiting.insert(ticket, Waiting { reply, compiled: enqueue.1, adds });
                 }
                 self.feed(enqueue.0);
             }
@@ -903,9 +933,9 @@ impl Runtime {
             Some(m) if m.device_no == device_no => m,
             _ => IdMinter::new(device_no),
         };
-        let overlay = Overlay::default();
         let compiled = {
-            let cx = CompileCtx { view: s.engine.view(), zone: self.zone.zone(), now, device_no, overlay: &overlay };
+            let overlay = &s.overlay;
+            let cx = CompileCtx { view: s.engine.view(), zone: self.zone.zone(), now, device_no, overlay };
             compile(intent, &cx, &mut minter)
         };
         let compiled = match compiled {
@@ -947,6 +977,11 @@ impl Runtime {
         }
         if from_draft {
             self.draft_local_done(r.is_ok());
+        }
+        if let (Ok((reply, true)), Intent::AddSubscription { .. }) = (&r, intent)
+            && let Some(id) = reply.id
+        {
+            self.added_here(id);
         }
         let r = r.map(|(reply, _)| Submitted { reply, entry_id: None, provisional_seq: None, view_version });
         self.deferred.push(Box::new(move || reply(r)));
@@ -1037,6 +1072,15 @@ impl Runtime {
         let _ = s.store.write_settings(settings);
     }
 
+    /// Local events the engine has not had yet (its replay at `Start`).
+    pub(crate) fn local_busy(&self) -> bool {
+        !self.local.is_empty()
+    }
+
+    pub(crate) fn exiting(&self) -> bool {
+        self.exiting.is_some()
+    }
+
     fn check_exit(&mut self) {
         if let Some((_, since)) = &self.exiting
             && since.elapsed() >= EXIT_WAIT && self.local.is_empty() {
@@ -1050,6 +1094,7 @@ impl Runtime {
         if let Some((reply, _)) = self.exiting.take() {
             self.exit = true;
             self.picture_stop();
+            self.fetch_stop();
             self.publish();
             let _ = reply.send(r);
         }
@@ -1079,7 +1124,7 @@ impl Runtime {
             self.dirty.status = true;
         }
         let d = std::mem::take(&mut self.dirty);
-        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay || d.ops || d.picture) {
+        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay || d.weather || d.ops || d.picture) {
             return false;
         }
         let sm = CoreMachine::new();
@@ -1106,6 +1151,7 @@ impl Runtime {
                 crate::draft::settings_into(&mut p, s.store.settings());
                 p.device_name = s.store.settings().device_name.clone();
                 p.picture.clone_from(&s.own_picture);
+                p.overlay = if d.overlay || old.mode != Mode::Synced { Arc::new(s.overlay.clone()) } else { old.overlay.clone() };
                 p.purge_preview = s.engine.purge_preview();
                 p.restore_targets = s.engine.restore_targets();
             }
@@ -1119,6 +1165,16 @@ impl Runtime {
             (None, None) => {
                 p.device_name = self.default_name.clone();
             }
+        }
+        if let Some(b) = self.synced.as_ref().map(|s| s.engine.view()).or(self.plain.as_ref().map(|l| &l.board)) {
+            p.overlay_fetched = self
+                .fetch
+                .last_good
+                .iter()
+                .filter(|(id, _)| b.subscriptions.iter().any(|s| s.id == **id))
+                .map(|(id, ms)| (*id, *ms))
+                .collect();
+            p.weather.clone_from(&self.fetch.weather);
         }
         if self.pending_create.is_some() && self.synced.is_none() {
             p.device_name = self.default_name.clone();
@@ -1158,6 +1214,9 @@ impl Runtime {
         }
         if d.overlay {
             c.overlay += 1;
+        }
+        if d.weather {
+            c.weather += 1;
         }
         if d.ops {
             c.ops += 1;

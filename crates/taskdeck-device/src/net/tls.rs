@@ -129,7 +129,13 @@ impl<In: Transport> Connector<In> for Connect {
         let mut sock = TransportAdapter::new(transport.boxed(), details.current_time.clone());
         sock.set_timeout(details.timeout);
         while conn.is_handshaking() {
-            conn.complete_io(&mut sock).map_err(ureq::Error::Io)?;
+            // A refused certificate or handshake is rustls' `InvalidData`:
+            // `Tls`, so that a fetcher can say so (device.md §13.1.2,
+            // `device/ics_tls`); the relay client treats both alike.
+            conn.complete_io(&mut sock).map_err(|e| match e.kind() {
+                std::io::ErrorKind::InvalidData => ureq::Error::Tls("handshake"),
+                _ => ureq::Error::Io(e),
+            })?;
         }
         let buffers = LazyBuffers::new(details.config.input_buffer_size(), details.config.output_buffer_size());
         Ok(Some(Either::B(TlsTransport { buffers, stream: StreamOwned { conn, sock } })))

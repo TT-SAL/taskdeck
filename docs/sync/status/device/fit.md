@@ -905,3 +905,43 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Done here: the sync thread runs the three calls one at a time in arrival order (`picture_queue`); each job runs on a new `taskdeck-picture` thread whose whole body is under `catch_unwind` and whose result comes back through the sync thread's channel; the sync thread writes the file, publishes and answers. `shutdown` joins a running job and answers the queued calls `device/closed`. `set_look_dials` clamps each dial to 100; when re-making the look fails it keeps the look shown and answers its id. A job whose identity changed meanwhile is answered `device/needs_sync`. `aspect_milli` is 720 / 1560 rounded: 462.
 - Proposed fix: none.
 - Evidence: `picture.rs`; e2e `picture::own_picture_on_the_phone`
+
+## x1-1. An ICS URL on loopback cannot be `http`: the core refuses it
+- Kind: misfit
+- Where: device.md §11.1 item 1 ("ICS URLs with the scheme `http` whose host is `127.0.0.1`, `[::1]` or `localhost`"); `core.md` `checked_url` (`core/url_http`, a host with a dot)
+- Says / does: the spec lets `test-trust` fetch `http` ICS URLs on loopback, but `add_subscription` refuses every `http://` URL at compile, so no such subscription can exist.
+- Done here: as for a relay host, with `test-trust` an ICS URL (or redirect target) whose host as written is one of the three loopback names is reached over `http` whatever its scheme, so the tests subscribe to `https://127.0.0.1:<port>/…`; an `http` loopback `Location` is followed too. Without the feature every hop is `https` (`fetch/ics.rs` `target`, `Target::wire`).
+- Proposed fix: §11.1 item 1: "ICS URLs and redirect targets whose host is one of the three loopback names are reached over `http`".
+- Evidence: e2e `fetchers::three_redirects_and_not_four`; unit `fetch::ics::tests::step_one`
+
+## x1-2. A body the ICS parser refuses had no code
+- Kind: spec-silent
+- Where: device.md §13.1.2 step 7 and its table, §21; `taskdeck_core::ics::parse` returns `Err(String)` for a file that is structurally not a calendar
+- Says / does: the table had no code for the parser's `Err`, and DEV-ICS-006 forbids any text but the table's (today's build showed the parser's message).
+- Done here: `device/ics_parse`, "that calendar's file is not a calendar", added to §13.1.2's table and §21 (a format: the overlay's `why` is written to `overlay.tdk` and `subscribed_cache.json`), with a line in CHANGES.md.
+- Proposed fix: done in the spec.
+- Evidence: unit `fetch::tests::the_fixed_texts_dev_ics_006`
+
+## x1-3. How the fetchers run on the sync thread's side
+- Kind: decision
+- Where: device.md §4.2 (`taskdeck-calendars`, `taskdeck-weather`), §13.1.1, §13.1.3, §13.2
+- Says / does: the spec gives the threads, the cadence and the results, not how they are handed over.
+- Done here: the sync thread keeps the cadence on the monotonic clock (a round at once when the enabled set or a URL changes or the place changes, else 600,000 ms after the last start) and hands each thread one job at a time: the calendars thread gets the enabled subscriptions not set aside with their cached feed bodies (read by the sync thread) and the previous overlay, and builds the round's overlay as today's `fetch_all` (a failure keeps its previous events; `covers` moves only when something was read; `without_repeated_location` ported). The sync thread then drops what the board no longer has enabled, adopts (`adopt_overlay`: same digest keeps the events and copies status and covers, no write), writes the bodies of `200`s, the last good fetches, the quarantine and `named`, and submits at most one rename per subscription. The weather thread does one round (3 attempts, 1, 2, 4 s, a stop ends a wait). `added_here` is filled from the `Enqueued` reply (synced) or the applied reply (local-only). After every turn that changed the board (and once the engine's local events are drained, so a replay at `Start` does not look like an empty board) the overlay drops subscriptions gone or disabled, the feed body files of subscriptions gone or with another URL hash are removed, and quarantine records whose subscription is gone, disabled or has another URL are cleared; `added_here` and `named` keep only ids on the board. `shutdown` joins both threads; a fetch in flight finishes first (at most its own timeout). DNS is the operating system's, on the calendars or weather thread, without its own timeout: the 20 s limit is checked after it.
+- Proposed fix: none.
+- Evidence: `fetchers.rs`; e2e `fetchers::*`
+
+## x1-4. The fetchers in test builds; the weather origin hook
+- Kind: decision
+- Where: device.md §11.1 item 8, §13.2 (`api.open-meteo.com`), §20 (tests do not touch the network)
+- Says / does: §11.1 lists a test resolver and a panic hook but no way to point the weather at a test server; and every `open` starts the fetchers, which in a test would reach the internet.
+- Done here: `taskdeck_device::set_test_hooks(TestHooks { resolve, weather_origin, panic_url })` (`test-trust` only) is read by the next `open`; devicectl sets it from `--resolve <name>=<ip>` (repeatable), `--weather-origin <host:port>` (Open-Meteo replaced by that loopback origin, over `http`, still through the guard) and `--ics-panic <url>` (§19.1 updated). With `test-trust` the fetchers run only once the hooks were set (devicectl always sets them), and never in the crate's own unit tests, so the desktop's `headless_flows`, the android crate's tests and the device's unit tests reach no network; a release build always runs them.
+- Proposed fix: §11.1 item 8: add "a loopback origin for Open-Meteo", and "with the feature the fetchers run only after the hooks are set".
+- Evidence: `fetch/mod.rs` `Config::new`; e2e `fetchers::the_weather_and_a_failed_round`
+
+## x1-5. devicectl's `overlay`, `weather` and `set_weather_place`
+- Kind: spec-silent
+- Where: device.md §19.2's table
+- Says / does: the table had `fetch_now` but no command to read what the fetchers published, nor to choose the phone's place.
+- Done here: three rows added to §19.2: `overlay` (the overlay's serde form and `overlay_fetched`), `weather` (`fetched_ms`, `source`, the report's serde form) and `set_weather_place`; `status` shows `weather_age_ms` when there is a report.
+- Proposed fix: done in the spec.
+- Evidence: e2e `fetchers::*`

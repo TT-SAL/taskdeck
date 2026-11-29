@@ -74,6 +74,8 @@ mod local;
 #[cfg(feature = "test-trust")]
 #[doc(hidden)]
 pub mod ctl;
+mod fetch;
+mod fetchers;
 mod flows;
 mod net;
 mod ops;
@@ -302,6 +304,7 @@ impl Device {
             ZoneSource::Table(t) => runtime::DeviceZone::Table(t),
         });
         let (tx, rx) = std::sync::mpsc::channel();
+        let fetch = fetch::Config::new(&trust);
         let net = std::sync::Arc::new(runtime::Net::new(tx.clone(), clock.clone(), trust, desktop));
         let shared = std::sync::Arc::new(runtime::Shared {
             published: std::sync::Mutex::new(std::sync::Arc::new(Published::empty(mode, zone.clone()))),
@@ -328,6 +331,7 @@ impl Device {
             identities,
             lock,
             cloud,
+            fetch,
         };
         let (init_tx, init_rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new().name("taskdeck-sync".into()).spawn(move || match runtime::Runtime::new(start) {
@@ -518,8 +522,8 @@ impl Device {
     }
 
     /// The device status (device.md §17.8), from the published view, the
-    /// socket's state and today's request count (§10.8). The weather, the
-    /// picture and backups are not built yet: they show as absent.
+    /// socket's state and today's request count (§10.8), the weather's age
+    /// (§13.1.3, DEV-WX-003). Backups are not built yet: they show as absent.
     pub fn status(&self) -> DeviceStatus {
         let p = self.view();
         let link = self.inner.net.link();
@@ -529,7 +533,7 @@ impl Device {
             relay_address: p.relay_address.clone(),
             socket_open: link.socket_open(),
             requests_today: link.budget().today(self.inner.clock.wall_ms()),
-            weather_age_ms: None,
+            weather_age_ms: p.weather.as_ref().map(|w| self.inner.clock.wall_ms().saturating_sub(w.fetched_ms)),
             picture: if p.picture.is_some() { PictureStatus::Ready } else { PictureStatus::None },
             backup: BackupStatus {
                 off_reason: None,
@@ -776,6 +780,13 @@ impl Device {
         self.platform(ops::PlatformEvent::Foreground(visible))
     }
 
+    /// devicectl's `fetch_now` (device.md §19.2): the calendars and weather
+    /// threads fetch at once.
+    #[cfg(feature = "test-trust")]
+    pub(crate) fn fetch_now(&self) -> Result<(), DeviceError> {
+        self.platform(ops::PlatformEvent::FetchNow)
+    }
+
     /// Reports a resume (device.md §17.9).
     pub fn notify_resume(&self) -> Result<(), DeviceError> {
         self.platform(ops::PlatformEvent::Resume)
@@ -1009,7 +1020,7 @@ impl Device {
     }
 
     /// Sets the weather place (device.md §17.12, §16); Android only. The
-    /// weather fetcher is not built: nothing is fetched yet.
+    /// weather thread fetches for the new place at once (§13.2).
     pub fn set_weather_place(
         &self,
         source: WeatherSource,
@@ -1132,6 +1143,8 @@ pub struct Published {
     /// store's in synced mode (§17.5).
     pub(crate) overlay: std::sync::Arc<taskdeck_core::overlay::Overlay>,
     pub(crate) overlay_fetched: Vec<(u64, i64)>,
+    /// The last weather report and its place (§13.2).
+    pub(crate) weather: Option<fetch::weather::Stored>,
     pub(crate) pending: Vec<taskdeck_sync::PendingMark>,
     pub(crate) notices: Vec<NoticeView>,
     /// `device.tdk`'s `look` (§16), the snapshot's dials.
@@ -1168,6 +1181,7 @@ impl Published {
             zone,
             overlay: std::sync::Arc::new(taskdeck_core::overlay::Overlay::default()),
             overlay_fetched: Vec::new(),
+            weather: None,
             pending: Vec::new(),
             notices: Vec::new(),
             dials: taskdeck_core::snapshot::Dials { blur: 11, light: 39 },
@@ -1326,9 +1340,9 @@ impl Published {
     }
 
     /// The weather: the report, when it was fetched and its place (device.md
-    /// §17.5). `None` until the weather fetcher is built.
+    /// §17.5, §13.2); `None` until a round succeeded.
     pub fn weather(&self) -> Option<(&taskdeck_core::weather::Report, i64, WeatherSource)> {
-        None
+        self.weather.as_ref().map(|w| (&*w.report, w.fetched_ms, w.source))
     }
 
     /// Each subscription's last good fetch, ascending id (device.md §25, §13.1.2 step 8).
@@ -1793,6 +1807,9 @@ pub use adapt::{CoreMachine, SealSealer};
 
 // ---------- test-only (§11)
 
+/// The fetchers' test hooks (device.md §11.1 item 8).
+#[cfg(feature = "test-trust")]
+pub use fetch::{TestHooks, set_test_hooks};
 /// The marker every build with `test-trust` contains (device.md §11.1 item 7, DEV-TRUST-002).
 #[cfg(feature = "test-trust")]
 pub const TEST_TRUST_MARKER: &str = "taskdeck-test-trust-enabled-6f1c2a";
