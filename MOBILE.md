@@ -1,3 +1,8 @@
+> **History.** This document describes the phone server and the phone page (and `taskdeck-server`)
+> that stage `desktop` removed (TT-SAL/taskdeck#60). It is kept as a record only and no longer
+> describes the app. The new system, with the Android app and a relay of your own, is described in
+> [`README.md`](README.md) ("Getting started with sync") and [`SYNC.md`](SYNC.md).
+
 # TaskDeck on a Phone — Proposals
 
 > **Status.** Proposal D — TaskDeck serving its own phone view — **is built**, together with the
