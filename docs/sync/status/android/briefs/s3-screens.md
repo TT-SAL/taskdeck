@@ -12,6 +12,29 @@ an edit both ways with a `taskdeck-devicectl` desktop through `relay/standby.js`
 host's standby is reached from the emulator through `adb reverse`, so the phone's `fullDebug`
 build (`test-trust`) connects to `http://127.0.0.1:<port>` as `device.md` §11.1 allows on loopback.
 
+## Before you start: what M1 and M2 left you
+
+- You work in the worktree `/home/user/taskdeck-m3` on its local branch `android-m3`, built on M2's
+  commits; M1's pull request (TT-SAL/taskdeck#62) and then M2's are in CI meanwhile, and the lead
+  merges what their CI rounds change into your branch later. Commit, never push.
+- M1: `CoreHost.ensureOpenAsync(context) { state -> }`, `CoreHost.lifecycle` (the thread for
+  `set_foreground`, `notify_resume`, `set_zone`), `ZoneBuilder.text(...)`; every `call` row of
+  §11.4 answers from the real facade with §11.4.1's JSON (`crates/taskdeck-android/src/
+  device_backend.rs`, `facade_json.rs`); `callSecret` takes the code as a `ByteArray` it zeroes.
+  The first real `AndroidKeyStore` traffic is your pairing: its `create` runs on the device's sync
+  thread through `KeyVault` (notes j1-6).
+- M2: `MainActivity` shows the page in the hardened WebView; `PageBridge`, `BridgeRouter`,
+  `PageAssets`, the `Watcher` (it already calls `set_foreground` and `set_zone` at `onStart`); the
+  `call` names `sync_data`, `notices_data`, `changed_data` (notes p2b-1); `PairActivity`,
+  `DevicesActivity` and `HealthActivity` are stubs (not exported; `FLAG_SECURE` on the first two)
+  that `POST /api/screen` starts, and yours to fill. Test hooks: `PageBridge.firstDayMarks`,
+  `MainActivity.shown`, `hasWebView()`, `webViewForTest()`, `PageAssets.foreign()`, and
+  `PageDriver` (androidTest) to drive the real page with `evaluateJavascript`.
+- `android/ci.sh instrumented` runs every instrumented test, then two second runs after
+  `am force-stop` (M1's and M2's); add the end-to-end driver at the marked place. `android/ci.sh
+  unit` runs the page's Node tests (`node --test 'android/page/test/*.test.mjs'`).
+- The briefs README's rules on tokens hold: long builds in the background, logs through `tail`.
+
 ## Read
 
 `bridge.md` §4.2, §4.4, §11.4 (the rows these screens call), §12.2 and §12.3 (the components you
