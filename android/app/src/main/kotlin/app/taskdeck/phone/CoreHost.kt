@@ -63,6 +63,12 @@ object CoreHost {
             }
             if (result.optBoolean("ok", false)) {
                 state = CoreState.Open
+                // bridge.md §14.2: the periodic job after each successful open, when it is not pending.
+                try {
+                    Jobs.ensurePeriodic(app)
+                } catch (e: RuntimeException) {
+                    // The scheduler refused (too many jobs); the next open tries again.
+                }
                 return CoreState.Open
             }
             val code = result.optString("code", "bridge/panic")
