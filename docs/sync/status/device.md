@@ -1,6 +1,14 @@
 # Stage `device`: status
 
-**State: resumed on 2026-11-29 with a new budget (4 M agent tokens), prototype grade; not final.**
+**State (2026-11-29): the device runtime complete for daily use on the three apps, prototype
+grade; not final.** The session's goal (the owner's decisions of 2026-11-29, below) is reached with
+M1 (transport, TT-SAL/taskdeck#69), E1's engine fixes (#70), M2 (the phone's own picture,
+TT-SAL/taskdeck71) and M3 (the fetchers, this stage's last pull request of the session); M4 was
+not built (the owner's later message: edge cases later, decision L17). Budget: **2.0 M of 4 M** agent
+tokens (ledger). Hardening, backups (after `recovery`) and the edge cases come later; "The report of
+2026-11-29" below says what works, what does not, and what the next stages need to know.
+
+**Earlier:** the stage resumed on 2026-11-29 with a new budget (4 M agent tokens).
 Lead: the session on branch `claude/nifty-ramanujan-r9ovs2`. The earlier session (branch
 `claude/optimistic-lovelace-6z2f55`) stopped at its budget on 2026-11-28 (5.04 M of 5 M) after the
 milestone ("device: first sync" TT-SAL/taskdeck#45, "device: facade" #47), operations (#51), the
@@ -8,6 +16,59 @@ genesis snapshot and key stores (#52, #53) and the wire check (#56). Waves 3 (`d
 have built every task on that facade, prototype grade (`desktop.md`, `android.md`). Stage `engine`
 is paused before its exit; stage `recovery` has not merged. This file is the stage's memory:
 rewritten as things change, not appended to.
+
+## The report of 2026-11-29
+
+**What works, end to end in CI on every merge** (the device crate's e2e suite against
+`relay/standby.js`, the socket test against the Worker under `wrangler dev`, the emulator jobs at
+API 26 and 36 against a devicectl desk, the desktop's headless flows):
+- **Sync among desktops and the phone:** create, pair (the code and the six digits), an edit each
+  way, restart, revoke and replace (three devices), restore to a point, re-pair, the notes draft, a
+  board created from a legacy folder, the snapshot duty, purge, a move with `follow_address`, reset
+  trust (end to end with the new board on another relay; on the same relay by the engine's tests,
+  f7-5). The phone pairs with a desk and syncs both ways at API 26 and 36.
+- **The transport:** a socket on a relay that pushes (the Worker), HTTPS polling where it does not;
+  backoff with full jitter; the request budget of 5,000 a day over every relay request and socket
+  message, kept across restarts; Android out of the foreground holds every sync until the app is
+  visible or a background job runs (`background_sync`); the timeouts of §10.10; TLS with the
+  platform verifier, or `webpki-roots` where the phone asks for bundled roots (below API 34).
+- **The phone's own picture** (JPEG only, decoded under limits inside `catch_unwind`, re-encoded,
+  never uploaded) and the look dials on every platform; the reminder leads readable.
+- **The fetchers:** ICS (the address guard with every resolved address checked and the connection
+  pinned, redirects followed by hand and checked again, no `Referer` or cookies, the size and parse
+  limits, errors that never hold the URL, a panicking feed quarantined, the cached body for `304`)
+  and Open-Meteo weather, in local-only and synced mode. The desktop reads both from the runtime;
+  its own fetch threads, `src/ics.rs` and `reqwest` are gone. The phone follows from the facade.
+- **Key stores:** DPAPI and the login Keychain (tested on CI's Windows and macOS runners), the
+  Android Keystore (stage `android`).
+
+**What does not work yet, or was not built:**
+- **Backups** (nightly files, monthly segments), **the recovery tool's online steps** and **the
+  recovery-key change** (plan §6.7 task 11): stage `recovery` has not merged (L13). The desktop's
+  rows say "not available yet".
+- **Left for later by the owner's rule** (L17): M4's items (the harness clock and the compaction
+  duty's e2e test; reset trust on the same relay end to end; the re-pair's resubmit across a restart
+  in the seconds before its report; showing the folder a join or a create set the plain files aside
+  in; local-only edits while a create from this folder runs); the simulator seeds
+  5629730191618204898 and 11128315989682063640 (engine open items, `engine.md`); f7-6's extra
+  `Evidence` stop after a close onto another relay (L15).
+- **Known limits, in `fit.md`:** the engine fault t1-2 (a pushed `DeviceAdded` before the HTTPS
+  `register` answer), worked around in the device; DNS lookups without a deadline of their own
+  (t1-8, x1-3); a `shutdown` may wait for an ICS fetch in flight (up to 20 s, §17.2 says 10 s);
+  §10.3 case 4 (a login at every `Connect` while revoked, for a reinstatement) not built; devicectl
+  has no `--trust-pem`; tungstenite's frame masks come from `rand` (t1-6, DEV-GEN-003 needs the
+  exception in its text); the page's "Use the desk's picture" button and `bridge.md` §6.4.4 still
+  speak of a shared picture (p1-1, p1-2).
+- **Not run outside CI:** nothing of this has met a real relay, phone, Windows or Mac machine; the
+  owner's rehearsal (plan §1.4) is the first real run.
+
+**For the next stages:** the rehearsal needs stage `release`'s runbook and a relay of the owner's
+own (the device speaks to the Worker, tested under `wrangler dev`). Stage `recovery`, once merged,
+unblocks task 11 here. The hardening stage finds every deferred item above, the spec text due at the
+consolidation (`fit.md`; android's and desktop's notes), and the flags for the owner (L7, L8, and
+DEV-GEN-003's masks).
+
+**Cost:** 2.0 M of the 4 M budget (W6 0.90 M, W7 0.52 M, W8 0.56 M; ledger below).
 
 ## How this stage is run (the owner's decisions of 2026-11-29)
 
@@ -380,7 +441,8 @@ Booked by decision L5. At 3 M the owner is told where the stage is; at 4 M it st
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
 | W6 (wf_bb6b9b8d-261): E1 0.37 M ∥ T1 0.52 M (cache writes 0.67 M), no continuation | 2 | 0.67 M | 0.90 M | 0.90 M | 0.90 M |
-| W7 (wf_73faca01-3bc): P1 0.34 M ∥ E1a 0.18 M (cache writes 0.41 M), no continuation | 2 | 0.46 M | 0.52 M | 0.52 M | **1.42 M** |
+| W7 (wf_73faca01-3bc): P1 0.34 M ∥ E1a 0.18 M (cache writes 0.41 M), no continuation | 2 | 0.46 M | 0.52 M | 0.52 M | 1.42 M |
+| W8 (wf_ea8af052-ee1): X1 alone (cache writes 0.39 M), no continuation | 1 | 0.45 M | 0.56 M | 0.56 M | **1.98 M** |
 
 ### The earlier budget (2026-11-27 and 28): 5 M, spent
 
@@ -413,7 +475,7 @@ tool definitions), so the stage uses few, larger agents.
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
-| wf_ea8af052-ee1 | W8: X1 (brief `m3-fetchers.md`, worktree `taskdeck-m3` on M2's commits), while M1's CI and then E1's part B run | running | |
+| wf_ea8af052-ee1 | W8: X1 (brief `m3-fetchers.md`, worktree `taskdeck-m3` on M2's commits), beside the CI of #69, #70 and #71 | done (35 min, 188 tool uses; no continuation) | 721900c, ef6f81f (device: `src/fetch/` with the address guard of §13.1.4, ICS and weather, `src/fetchers.rs` on the calendars and weather threads, both modes; `device/ics_parse` for a body the parser refuses, §13.1.2 and §21; devicectl's `overlay`, `weather`, `set_weather_place` and the run options `--resolve`, `--weather-origin`, `--ics-panic`, §19); 9a024bf (desktop: the calendars and the weather from the runtime, today's fetch threads, `src/ics.rs` and `reqwest` dropped; `Cargo.lock` loses 30 packages, gains none); e2e `fetchers::a_feed_on_the_desk_and_the_laptop`, `three_redirects_and_not_four`, `private_addresses_and_secret_urls`, `oversized_bodies_are_refused`, `the_weather_and_a_failed_round`; 17 unit tests; findings x1-1 to x1-6. Its gate in the worktree: the device crate both ways, the e2e suite's 29, `taskdeck-android`, the desktop's library tests (195 and 179) and headless flows (8). The root package's own clippy with `-D warnings` fails before and after on lints in files M3 does not touch (not a CI step) |
 | wf_73faca01-3bc | W7: P1 (brief `m2-own-picture.md`, worktree `taskdeck-m2` on M1) ∥ E1a (brief `e1a-simulated-repair.md`, worktree `taskdeck-e1a` from day-planner) | done (22 min, 199 tool uses; no continuation) | **P1:** 1a34284 (device: the phone's own picture of §14.3 on the `taskdeck-picture` thread under `catch_unwind`, JPEG only, re-encoded, `own-picture.tdk`; `set_look_dials`; `reminder_leads()` and `DeviceStatus.reminder_leads`; `set_shared_picture` and `clear_shared_picture` removed, `ReuploadPicture` ignored; spec text: `device.md` §6.1, §8.4, §14, §17.5, §17.12, §19.2, §22, §25, DEV-PIC-001 to 004 withdrawn, `bridge.md` §6.6 and §7.4, `README.md`'s requirement map, `CHANGES.md`), 85c3d56 (desktop: the "Shared picture" row of "not available yet" dropped), cf61b51 (android: the picture rows call the facade, the Devices screen shows the reminder leads); e2e `picture::own_picture_on_the_phone`; 9 unit tests; findings p1-1 to p1-8 (the page's words and §6.4.4's still promise a shared picture: p1-1, p1-2). **E1a:** c101d77 (the simulated user's `begin_repair` starts a sleeping identity and exports its unsent edits before retiring it; unit test `a_re_pair_exports_a_sleeping_identitys_unsent_edits`, failing without the fix); the seed still fails: invariant 3 has no outcome for an edit exported and resubmitted under a new entry id after a revocation seen only on a fork (question Q2); the regression file is kept in the scratchpad until the owner rules |
 | wf_bb6b9b8d-261 | W6: E1 (brief `e1-engine.md`, worktree `taskdeck-e1`) ∥ T1 (brief `m1-transport.md`, worktree `taskdeck-m1`) | done (31 min, 285 tool uses; no continuation) | **E1:** part A, the seed traced to the simulator's `begin_repair` (Q1, L14; nothing changed); part B, e1c7a0d (f7-3: while a follow lasts every `Connect` goes to the candidate, a `Start` reopens it; a decision, fit e1-2), 46c312d (f7-4: an own frame's seq above the known head reads at once, ENG-RECV-008, `engine.md` §12.2), c9c8a66 (f7-5: a welcome at the `Fence`'s relay showing this board fenced by that very `Fence` is stop `Closed` with `RePair`, no alarm, ENG-OPS-014, §28.7; no format change), its f7-6 part withdrawn by the lead (e121576, L15). Seeds: the default 50 at each commit, bases 1 and 2026112900, all green; another older failing seed met and named (fit e1-3). **T1:** 3c97bff: the backoff of §10.7 (full jitter through `OsEntropy`, seeded only under `test-trust`); the request budget of §10.8 in one gate every relay request passes (`net/link.rs`), written to `device.tdk`'s `requests`, carried from before an identity exists (t1-1); §10.9 (Android held out of the foreground, `background_sync` over HTTPS only); §10.10's timeouts; the socket (`net/socket.rs`, `taskdeck-net`, over the device's rustls, the token only in the upgrade's `Authorization`, `Sec-WebSocket-Key` through `OsEntropy`); `TrustRoots::Bundled` from `webpki-roots` 1.0.12 for HTTPS and the socket (`net/tls.rs`); e2e `transport::socket_push_on_the_worker` (the Worker under `wrangler dev`, `tests/e2e/harness/worker.rs`), `transport::reconnect_after_an_outage`, `transport::background_run_on_android`; 16 unit tests. Its gate in the worktree: 99 and 108 device tests, the e2e suite's 23 in 54 s, clippy both ways, `taskdeck-android` 35 tests and clippy, `task_deck` checked. 13 findings (t1-1 to t1-13), among them an engine fault worked around (t1-2: a push of the `register`'s `DeviceAdded` before the HTTPS answer loses `PairRegistered`; the socket holds its events while an admin request is out) |
 
@@ -462,7 +524,8 @@ job is its compile check (no Windows target in the container).
 
 | Pull request | What | On day-planner |
 |---|---|---|
-| (this one) | M2, "device: the phone's own picture": §14.3 and the look dials, the reminder leads readable, the shared picture removed with its spec text; the `android:` and `desktop:` commits (below, "Changes in other stages' paths") | |
+| (this one) | M3, "device: fetchers": §13 in both modes; the desktop on them (`desktop:` 9a024bf, `reqwest` dropped); the stage's report of 2026-11-29 | |
+| TT-SAL/taskdeck71 | M2, "device: the phone's own picture": §14.3 and the look dials, the reminder leads readable, the shared picture removed with its spec text; the `android:` and `desktop:` commits (below, "Changes in other stages' paths") | |
 | TT-SAL/taskdeck#70 | E1's part B: f7-3, f7-4, f7-5 in the engine (f7-6's part withdrawn, L15); `engine.md` §12.2 (ENG-RECV-008), §28.7 (ENG-OPS-014). CI green at its third run (two cancelled by status pushes): the engine's seeds on three systems, both emulators (24 and 27 instrumented tests, the phone's pairing flow) | 8689e35 |
 | TT-SAL/taskdeck#69 | M1, "device: transport": backoff, the request budget, foreground and background, the socket, `TrustRoots::Bundled` (`webpki-roots`, one line in `Cargo.lock`). CI green on every job at the second run (the first was cancelled by a status push): the device job's e2e suite of 23 with `transport::socket_push_on_the_worker` on wrangler 4.166.0; the emulators at API 36 (27 instrumented tests; pair, an edit each way, the harness on the paired board, revoke) and API 26 (24; the same flow without the harness). The push run's engine job met seed 11128315989682063640 (not this pull request's: noted on #69) | 657e5de |
 | TT-SAL/taskdeck#68 | the briefs of M2 to M4 (status only) | c2aabfb |
@@ -604,6 +667,10 @@ Each a commit of its own, its subject naming the area, noted in that stage's sta
   serves the shown look, the Devices screen shows the reminder leads (android notes j1-2, s3-2).
   Noted in `android.md`.
 - **`engine:` TT-SAL/taskdeck#70** (E1's part B), a pull request of its own. Noted in `engine.md`.
+- **`desktop:` 9a024bf** (in M3's pull request): the calendars and the weather from the device
+  runtime; today's fetch threads (`subscriptions::Feeds`, `weather::get_weather`), `src/ics.rs` and
+  the root package's `reqwest` dropped; the desktop's own background stays. Noted in `desktop.md`
+  (its decision D5 is done).
 
 ## Changes by the desktop session
 
