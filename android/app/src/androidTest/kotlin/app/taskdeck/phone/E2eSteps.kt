@@ -68,7 +68,14 @@ class E2eSteps {
         val end = SystemClock.elapsedRealtime() + timeoutMs
         var nextResume = SystemClock.elapsedRealtime() + resumeEveryMs
         while (true) {
-            val s = status()
+            // A join reopens the facade: an answer that is not `ok` is read again.
+            val r = Bridge.call("status")
+            if (!r.optBoolean("ok", false)) {
+                if (SystemClock.elapsedRealtime() > end) fail("$what: not reached in $timeoutMs ms; status answered ${r.optString("code")}")
+                Thread.sleep(500)
+                continue
+            }
+            val s = r.getJSONObject("value")
             if (done(s)) return s
             if (pairing(s) == "aborted") fail("$what: the pairing stopped: ${s.opt("pairing")}")
             if (SystemClock.elapsedRealtime() > end) fail("$what: not reached in $timeoutMs ms; last status ${summary(s)}")
