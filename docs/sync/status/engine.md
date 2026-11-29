@@ -146,10 +146,10 @@ decisions of 2026-11-29)"; its agents E1 and E1a):
     narrowing of ENG-SESS-007 was withdrawn by the device lead before the pull request (device
     decision L15: it would also drop `relay_behind` for a move's relay that loses a seeded board).
 - **Not yet up: "engine: the simulated user exports a sleeping identity's edits before a re-pair"**
-  (E1a, built and held for the owner's question Q2 of `device.md`): the owner's decision of 2026-11-29 on seed 5629730191618204898 (`device.md` Q1, L14). The
+  (E1a; built, not put up: the owner's later message of 2026-11-29 leaves edge cases for later, `device.md` decision L17): the owner's decision of 2026-11-29 on seed 5629730191618204898 (`device.md` Q1, L14). The
   engine followed the spec; the simulated user's `begin_repair` retired a sleeping identity without
   its `ExportUnsent`, which no real device can do. The one change to `src/sim/` this stage's rule
-  allowed, by the owner's word. With it the seed still fails: invariant 3 has no outcome for an edit a re-pair exported and resubmitted under a new entry id when the revocation was only on a fork; the owner decides whether `src/sim/check.rs` gains one.
+  allowed, by the owner's word. With it the seed still fails: invariant 3 has no outcome for an edit a re-pair exported and resubmitted under a new entry id when the revocation was only on a fork; the outcome it would need is `device.md` Q2's option 1. The seed stays open.
 - **Open, met in this session's runs, not chased** (the owner's rule):
   - `gate` 11128315989682063640 (base 11128315989682063624, the push run of TT-SAL/taskdeck#69):
     invariant 3 for devices 0 and 2, "accepted 0 times and not held or refused … no relay
