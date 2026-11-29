@@ -24,3 +24,100 @@ Entry shape:
   has no `webpki-roots`
 - Done here: the shell passes `trust` as §12.6 says (BRIDGE-TRUST-001 holds on the shell's side)
 - Proposed fix: device change (`TrustRoots::Bundled` with `webpki-roots`, pre-approved by plan §3.4)
+
+## j1-1. The serialiser of §11.4.1 names `taskdeck_sync` types
+- Kind: spec-silent
+- Where: `bridge.md` §12.4 ("taskdeck-android" row), §11.4.1, BRIDGE-JNI-006
+- Says / does: §12.4 lists the crate's dependencies without `taskdeck-sync`; §11.4.1 asks for
+  `DeviceStatus.engine` (`taskdeck_sync::Status` and its types) to be serialised field by field,
+  which needs the types named, and `taskdeck_device` does not re-export them
+- Done here: `taskdeck-sync` (a workspace dependency, already linked through `taskdeck-device`)
+  added under `backend-device`; `crates/taskdeck-android/src/facade_json.rs`
+- Proposed fix: spec change (add `taskdeck-sync` to §12.4's row) or a device re-export
+
+## j1-2. The picture rows answer without the facade
+- Kind: device-gap
+- Where: `bridge.md` §6.2 rows 4 and 5, §6.4.3, §6.4.4; facade `set_look_dials`,
+  `set_own_picture`, `clear_own_picture` (bodies `unimplemented!()`)
+- Says / does: the rows call those facade methods, which are not built (`device` task 7)
+- Done here: `PageFacade`'s three methods answer `DeviceError { code: "bridge/not_built" }` without
+  calling the facade; each row first runs its own checks (§6.4.3's dials, §6.4.4's table), then
+  answers `503 {"error":"Pictures are not available on this phone yet."}`. `bridge/not_built` is
+  not in §17's catalogue. `picture` answers `""` (`Published::picture()` is `None`).
+- Proposed fix: none until `device` builds the pictures; then the three methods call the facade
+
+## j1-3. `Backend` has two methods beyond §21
+- Kind: decision
+- Where: `bridge.md` §21 (`trait Backend`), §11.2 (`close`, a second `open`)
+- Says / does: §11.2 needs the current mode for a second `open` and `shutdown` for `close`; the
+  trait of §21 has neither
+- Done here: `Backend::mode() -> &'static str` and `Backend::shutdown()`; `crates/taskdeck-android/src/lib.rs`
+- Proposed fix: none (or list them in §21)
+
+## j1-4. Messages, codes and limits the spec leaves open
+- Kind: spec-silent
+- Where: `bridge.md` §5.2, §11.2, §11.3, §11.4, §17, §18
+- Says / does: no message for `400 bridge/envelope`; no code for a bad `open` configuration or a
+  failed `initPlatform`; no length limit for `open`'s configuration or `call`'s arguments; no
+  `request` answer for an unpaired surrogate
+- Done here: `bridge/envelope` answers "The app sent a request this phone could not read."; a bad
+  configuration is `bridge/bad_args` (a bad zone in it `bridge/zone`); `initPlatform` failing is
+  `bridge/platform_init`; configuration and arguments are capped at 65,536 bytes before parsing;
+  `request` with an unpaired surrogate answers the `bridge/envelope` 400; a `call` error with no
+  message carries its code as the message; a body of a Rust row 8 to 11 that does not match its row
+  is `400 {"error":"Could not read that request."}`
+- Proposed fix: none (or add them to §17 and §18)
+
+## j1-5. §11.4.1 and BRIDGE-GEN-006 meet in `call`'s values
+- Kind: spec-unclear
+- Where: `bridge.md` §11.4 (`pair_start`, `status`), §11.3 (`identity.relay_address`), BRIDGE-GEN-006
+- Says / does: GEN-006 forbids a pairing code or relay door "in any reply"; §11.4 returns
+  `pair_start`'s `code_display` and `DeviceStatus.relay_address` (an address holds the door), and
+  §11.3 returns `relay_address`, all for the native screens. Tuples (`(u64, u8)`, `(u32, Dev,
+  u64)`) are not named by §11.4.1's rule
+- Done here: §11.4 and §11.3 followed as written (the page never reaches `call`); tuples are arrays
+- Proposed fix: spec change: GEN-006 to say "any page reply or event, notification, error or
+  exception message"; §11.4.1 to name tuples
+
+## j1-6. `jni` 0.22 has no daemon attachment
+- Kind: platform
+- Where: `bridge.md` §11.5 "Threading", BRIDGE-KEY-005
+- Says / does: the key store attaches its thread with `attach_current_thread_as_daemon`; `jni`
+  0.22.4 removed daemon attachments (its migration guide, "No Daemon Thread Attachments")
+- Done here: `JavaVM::attach_current_thread` (a permanent attachment, detached by `jni` when the
+  thread exits); on Android the JVM is never destroyed, so daemon and normal attachments do not
+  differ; `crates/taskdeck-android/src/jni_entry.rs` `vault_call`
+- Proposed fix: spec change (BRIDGE-KEY-005: "attach … when it is not attached", without "as a daemon")
+
+## j1-7. A second `open` answers less than the first
+- Kind: decision
+- Where: `bridge.md` §11.2 last paragraph, §11.3
+- Says / does: "a second `open` while open answers the current mode with `"already": true`"
+- Done here: `{"ok": true, "mode": <mode>, "already": true}`, without `warnings` and `identity`
+  (they belong to the open that happened)
+- Proposed fix: none
+
+## j1-8. Lines written by the platform verifier and `jni`
+- Kind: platform
+- Where: BRIDGE-GEN-005; `rustls-platform-verifier` 0.7.1 `src/android.rs` (`Error::from`), `jni`'s `log` calls
+- Says / does: the verifier's Android part calls `exception_describe()` (a line in logcat) when a
+  JNI call of its own fails; `jni` uses the `log` facade
+- Done here: no logger is installed, so `log` writes nothing; `JNI_OnLoad` sets a silent panic hook;
+  the verifier's `exception_describe` is outside this crate and stays
+- Proposed fix: none here (a verifier option, upstream)
+
+## j1-9. Reminders built in M1
+- Kind: decision
+- Where: `bridge.md` §15.2, §11.4 `reminders`
+- Says / does: the brief allowed leaving them for M4
+- Done here: `reminders::record_json` and the `reminders` call are built from
+  `Published::reminders` and tested on the host (M4 builds the Kotlin side)
+- Proposed fix: none
+
+## j1-10. `delete` of a missing alias
+- Kind: spec-silent
+- Where: `bridge.md` §11.5 (`delete`), BRIDGE-KEY-002
+- Says / does: §11.5 says a missing `ld.wrap` is no error but not what status 1 of
+  `KeyVault.delete` means
+- Done here: status 1 (no alias) is no error either: the file is still removed
+- Proposed fix: none (or say so in §11.5)

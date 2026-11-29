@@ -4194,6 +4194,8 @@ dependencies = [
  "sha2",
  "taskdeck-core",
  "taskdeck-device",
+ "taskdeck-sync",
+ "tempfile",
  "zeroize",
 ]
 
