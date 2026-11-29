@@ -1,12 +1,83 @@
 # android/
 
-The Android app: the Gradle project, the Kotlin shell, the hardened WebView, the forked phone page (`android/page/`) and the vendored platform-verifier component. The JNI library it loads is `crates/taskdeck-android`.
+The Android app: the Gradle project, the Kotlin shell (`app/src/main/kotlin/app/taskdeck/phone/`), the hardened WebView, the forked phone page (`android/page/`, later milestones) and the vendored platform-verifier component (`vendor/`). The JNI library it loads is `crates/taskdeck-android`.
 
-Nothing lives here yet: the directory is created by stage `foundation`.
+- Owner: stage `android` (which took in `android-shell`), SYNC_PLAN.md §4. Spec: `docs/sync/spec/bridge.md` (§12 for everything here).
+- Namespace, Kotlin package and `applicationId` of the `full` flavour: `app.taskdeck.phone`. `minSdk` 26, `targetSdk` 36, `compileSdk` 37. One flavour dimension `backend` with the single flavour `full` (status file, decision D1: no `echo` flavour). Variants: `fullDebug`, `fullRelease` (unsigned, R8 on).
+- Dependencies, exactly bridge.md §12.4: `kotlin-stdlib`, `androidx.webkit:webkit` (and its transitive set), the vendored `org.rustls:rustls-platform-verifier` AAR; for tests JUnit and the `androidx.test` set. Gradle verifies every artifact, plugins included, against `gradle/verification-metadata.xml` (SHA-256).
 
-- Owner: stage `android-shell`, then `android` (SYNC_PLAN.md §4).
-- Spec: `docs/sync/spec/bridge.md`.
-- CI: `bash scripts/ci/stage.sh android` runs `bash android/ci.sh` from the
-  repository root if that file exists, with `CI_STAGE`, `CI_OS` and `CI_WIDE`
-  set (the contract is at the top of `scripts/ci/stage.sh`). The stage's own
-  checks go in that `ci.sh`, not in `ci.yml`.
+## Building
+
+From the repository root, once: `eval "$(bash scripts/dev-setup.sh --env)"` (after `bash scripts/dev-setup.sh android` on a fresh machine). Then, in `android/`:
+
+| Command | What |
+|---|---|
+| `./gradlew assembleFullDebug` | debug APK, `app/build/outputs/apk/full/debug/app-full-debug.apk`; Rust built with `--features test-trust` (a relay on loopback, reached through `adb reverse`) |
+| `./gradlew assembleFullRelease` | unsigned release APK, `.../full/release/app-full-release-unsigned.apk`; Rust built `--release`, no feature arguments (BRIDGE-GEN-011) |
+| `./gradlew assembleFullDebugAndroidTest` | the instrumented-test APK |
+| `./gradlew testFullDebugUnitTest` | the JVM unit tests |
+| `-Ptaskdeck.abis=x86_64` on any of them | build one ABI only (default `arm64-v8a,armeabi-v7a,x86_64`) |
+
+Each variant has a task `buildRust<Variant>`: `cargo ndk --platform 26 -t <abi>… -o app/build/rustJniLibs/<variant> build --locked -p taskdeck-android` from the repository root, with `CARGO_TARGET_<TRIPLE>_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"` (16 KB pages) for the three Android targets only. Its output directory is a generated `jniLibs` source of the variant; the task is up to date when no file under `crates/`, and no `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, changed. `.cargo/` is foundation's and untouched.
+
+`android/ci.sh` (run from anywhere; Linux only, other systems exit 0):
+
+| Mode | What |
+|---|---|
+| none | `unit`, `link`, `apk-size` in turn, each run even if one failed (the stage job, through `scripts/ci/stage.sh android`) |
+| `unit` | `./gradlew testFullDebugUnitTest`; `cargo test --locked -p taskdeck-android --features test-trust` |
+| `link` | the three ABIs' `libtaskdeck.so` (dev profile) built; every `LOAD` segment aligned to at least `0x4000` (`llvm-readelf -lW`; BRIDGE-PLAT-001, -002) |
+| `apk-size` | `assembleFullRelease` with the three ABIs; APK under 25,000,000 bytes; `zipalign -c -P 16 -v 4`; `aapt2 dump permissions` equals the eight permissions of §12.2 (BRIDGE-PERM-001) |
+| `emulator-build` | `assembleFullDebug` and `assembleFullDebugAndroidTest`, x86_64 only (the emulator job, before the emulator boots) |
+| `instrumented <api>` | on a running emulator: installs both APKs, `am instrument -w -r` (leaving out `@RecentWebView` tests below API 30); fails unless the output holds `OK (<n> tests)`, n > 0 |
+
+## CI
+
+- `Stage android` (every pull request touching `android/` or `crates/taskdeck-android/`): `scripts/ci/stage.sh android` runs the crate's cargo tests and clippy, `crates/taskdeck-android/ci.sh` (the Android-target check), then `android/ci.sh` (`unit`, `link`, `apk-size`).
+- `Android emulator · API 26 / API 36` (wide runs): checkout, toolchain, `bash android/ci.sh emulator-build`, KVM, boot, then `bash android/ci.sh instrumented <api>` as the emulator runner's last script line.
+
+## Pins (each published at least seven days before 2026-11-29)
+
+| What | Version | Published |
+|---|---|---|
+| Gradle (wrapper `distributionSha256Sum` `9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14`, from `services.gradle.org/distributions/gradle-9.6.1-bin.zip.sha256`) | 9.6.1 (AGP 9.5 needs 9.6.0 or later) | 2026-06-26 (`buildTime`) |
+| Gradle wrapper jar (SHA-256 `497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7`, equal to `gradle-9.6.1-wrapper.jar.sha256`) | 9.6.1 | 2026-06-26 |
+| Android Gradle plugin | 9.5.2 | 2026-11-20 (9.5.3 is of 2026-11-25: too young) |
+| Kotlin (AGP's built-in Kotlin; `kotlin-stdlib`) | 2.2.10 | 2025-08-13 |
+| `androidx.webkit:webkit` | 1.18.0 | 2026-10-21 |
+| `org.rustls:rustls-platform-verifier` (vendored AAR; SHA-256 in `vendor/README.md`) | 0.2.0 | 2026-09-22 (branch metadata) |
+| `junit:junit` | 4.13.2 | 2021-02-13 |
+| `androidx.test:runner`, `rules`, `androidx.test.ext:junit`, `espresso-core`, `espresso-web` | 1.7.0, 1.7.0, 1.3.0, 3.7.0, 3.7.0 | 2025-07-30 |
+| `androidx.test.uiautomator:uiautomator` | 2.4.1 | 2026-11-04 |
+| Build tools / compileSdk platform / NDK / cargo-ndk | 37.0.0 / android-37.0 / 28.2.13676358 / 4.1.2 | from `scripts/dev-setup.sh` |
+
+Dates are the `Last-Modified` of the POM on `dl.google.com/dl/android/maven2/` or `repo1.maven.org`, or Gradle's `services.gradle.org/versions/all`.
+
+## Dependency verification
+
+`gradle/verification-metadata.xml`: `verify-metadata` true, signatures not verified, a SHA-256 for every artifact the tasks above resolve (plugins included). Regenerate it from an **empty** Gradle home (a warm one skips what it already holds):
+
+```
+rm -rf /tmp/gh && GRADLE_USER_HOME=/tmp/gh ./gradlew -Ptaskdeck.abis=x86_64 assembleFullDebug assembleFullRelease assembleFullDebugAndroidTest testFullDebugUnitTest --write-verification-metadata sha256
+```
+
+Proven to bite (2026-11-29): one recorded sum changed, a build from an empty Gradle home failed with "Dependency verification failed", the sum restored.
+
+## Measured build times (this container: 4 CPUs, 15 GB)
+
+Measured on 2026-11-29 against the skeleton crate of that day (`crates/taskdeck-android` before the runtime landed, so the Rust side will grow):
+
+| Step | Time |
+|---|---|
+| `cargo ndk` dev profile (`--features test-trust`), three ABIs, empty `target/` (registry sources cached) | 211 s |
+| the same, nothing changed / one file touched | 1 s / 1 s |
+| `cargo ndk --release`, three ABIs, empty `target/` (fat LTO, one codegen unit) | 272 s |
+| the same, one file touched | 18 s |
+| `./gradlew assembleFullDebug assembleFullRelease assembleFullDebugAndroidTest testFullDebugUnitTest` from an empty Gradle home, all three ABIs, Rust already built | 349 s (the Gradle download of about 240 components included) |
+| the same, nothing changed | about 15 s |
+| `bash android/ci.sh apk-size`, warm | 2 s; the release APK is 13,751,413 bytes (limit 25,000,000), of which the three `libtaskdeck.so` are 13.5 MB |
+| `bash android/ci.sh unit` (Gradle unit tests and the crate's tests with `test-trust`), warm | about 60 s |
+
+## Notes
+
+`docs/sync/status/android/notes.md` holds the findings (the AAR's origin, its network-security config, the Gradle floor).

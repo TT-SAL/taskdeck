@@ -21,7 +21,17 @@ crate-type = ["cdylib"]
 [features]
 default = ["backend-device"]
 backend-echo = []
-backend-device = ["dep:taskdeck-core", "dep:taskdeck-device", "dep:chrono", "dep:rustls-platform-verifier"]
+backend-device = [
+    "dep:taskdeck-core",
+    "dep:taskdeck-device",
+    "dep:taskdeck-sync",
+    "dep:chrono",
+    "dep:rustls-platform-verifier",
+]
+# Test-only trust (device.md §11, DEV-TRUST-001; plan §3.4): a relay on
+# loopback for the end-to-end tests. Only the Gradle `fullDebug` variant enables
+# it (bridge.md §12.1); `fullRelease` and the rehearsal APK never do.
+test-trust = ["backend-device", "taskdeck-device/test-trust"]
 
 # bridge.md §12.4, "taskdeck-android".
 [dependencies]
@@ -33,7 +43,13 @@ sha2 = { workspace = true }
 zeroize = { workspace = true }
 taskdeck-core = { workspace = true, optional = true }
 taskdeck-device = { workspace = true, optional = true }
+# The engine's `Status` types, named by the serialiser of bridge.md §11.4.1
+# (`DeviceStatus.engine`); already linked through taskdeck-device (notes j1-1).
+taskdeck-sync = { workspace = true, optional = true }
 # For `PageFacade::answer_snapshot` and `PageFacade::today` (bridge.md §12.4, §21).
 chrono = { workspace = true, optional = true }
 # Its Android initialiser (bridge.md §11.2).
 rustls-platform-verifier = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

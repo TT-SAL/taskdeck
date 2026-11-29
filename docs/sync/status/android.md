@@ -1,0 +1,149 @@
+# Stage `android`: status
+
+**State: in progress** (wave 3), taking in stage `android-shell`. Not final. Lead: the session on
+branch `claude/sleepy-mayer-16xp7u`, started 2026-11-29 while `device` is stopped at its budget
+(`docs/sync/status/device.md`) and `desktop` runs in its own session (`docs/sync/status/desktop.md`).
+This file is the stage's memory: rewritten as things change, not appended to.
+
+## How this stage is run (the owner's decisions of 2026-11-29)
+
+These override SYNC_PLAN.md where they differ; everything else of plan §3 holds.
+
+**Scope.** This stage now also takes in stage `android-shell` (plan §6.6): one stage, built directly
+on the real device runtime (`crates/taskdeck-android` with `backend-device`), skipping the shell's
+fixture-backed bridge (the echo backend of `bridge.md` §6.7).
+
+**Goal:** the Android app complete on the new runtime, prototype grade, as fast as possible.
+Hardening comes in a later stage.
+
+1. **Do properly** anything costly to reverse or security-critical: the bridge envelope
+   (`bridge.md` §5), the allow-list (§6), the asset origin (§7), the WebView hardening (§9) with the
+   exfiltration harness's sink staying empty (§10), `catch_unwind` at every JNI entry (§11), the
+   Keystore key store and its `ld.wrap` file (`device.md` §12.5), the backup and transfer exclusions,
+   minSdk 26 and the three ABIs (plan §2). Plan §3.4 holds in full.
+2. **Everything else: build until it works end to end.** The agents' check is one test per major
+   flow: open and edit offline; a pairing and an edit both ways with a `taskdeck-devicectl` desktop
+   through `relay/standby.js` (the host's standby reached from the emulator with `adb reverse`, so
+   loopback test-trust rules hold); revoke. No separate verify, security or exit-review agents, no
+   clause-coverage chasing, no new checker scripts, no budgets.
+3. **Order:** the toolchain and Gradle project (`kotlin-stdlib` and `androidx.webkit` only,
+   dependency verification); the JNI library on `backend-device`; the page forked from
+   `src/phone.html` (from git history if `desktop` has removed it) with `bridge.md` §8's changes,
+   in the hardened WebView; the bridge answering from the real facade; the Keystore key store;
+   pairing and the native screens (§13); background work (§14); reminders (§15) last; then the
+   unsigned release APK as a CI artifact and a rehearsal APK under its own application id with a
+   throwaway key. Weather and the pictures: answer what the facade has; `device` brings its
+   fetchers and blobs later.
+4. **This container has no usable emulator:** unit tests run here, instrumented tests only in CI's
+   emulator jobs (WebView tests at API 36, the rest also at API 26). Plan each CI round to test a
+   lot; the lead reads the emulator jobs itself.
+5. **A small change needed in `device`'s paths:** its own pull request, noted in both status files.
+   Anything larger: listed here ("Needed from other stages") and told to the owner.
+6. **Specs:** findings are logged in `docs/sync/status/android/notes.md`; spec text is changed only
+   for a format, protocol, crypto rule or cross-crate API.
+7. **One pull request per milestone**; a small CI or shared-file change may ride in the pull request
+   that needs it; merge when `gate` is green.
+8. **Agents:** one builder per milestone (`opus`, `high`), a continuation agent only if it stops;
+   `sonnet` (`high`) for mechanical work (Gradle plumbing, docs); never `max`.
+9. **Budget: 5 million agent tokens**, booked by the ledger method of `docs/sync/status/device.md`
+   (decision L5 there: per workflow, the higher of the workflow's own report and the sum over its
+   agents' transcripts of input, cache writes and output). At 4 million the owner is told where the
+   stage is; at 5 million it stops and reports what works, what does not, and what it cost.
+
+The lead may open pull requests from its branch into `day-planner` and merge them itself once CI is
+green. It asks the owner only about what plan §3.5 lists; otherwise it decides, records the decision
+here, and keeps going.
+
+## The plan of work
+
+Briefs: `docs/sync/status/android/briefs/` (rules common to all in its `README.md`). One writer at a
+time in a path; the milestones are serial, each one pull request.
+
+| Milestone | Plan | Agents | What | Check (CI's emulator jobs) | Pull request |
+|---|---|---|---|---|---|
+| M1 | §6.6 items 1, 2, 5; §6.10 item 1 | G1 (`sonnet`, `high`), then J1 (`opus`, `high`); J1b only if J1 stops | G1: the toolchain, the Gradle project (`kotlin-stdlib`, `androidx.webkit`, the vendored verifier AAR; dependency verification; the wrapper's checksum), the manifest (permissions, backup and transfer exclusions, minSdk 26, three ABIs, 16 KB pages), `android/ci.sh`, the emulator job building and running instrumented tests. J1: the JNI library on `backend-device` (the nine entry points and `JNI_OnLoad` under `catch_unwind`, the envelope, `open`'s configuration, the zone, the `call` table, the Rust rows of the route table), the Keystore key store (`KeyVault`, `AndroidKeyStore`, `ld.wrap`), `CoreHost` | open, edit through `Native.request`, process death, the board back; the Keystore round trip (API 26 and 36) | "android: the runtime behind JNI" |
+| M2 | §6.6 items 3, 4, 5 (start-up check); §6.10 items 2, 5 | P2 (`opus`, `high`) | the page forked with S-01 to S-20 and A-01 to A-09; the hardened WebView (§9); the asset origin (§7); the bridge's Kotlin side (§5, the Kotlin rows of §6, §8.4); the watcher's events; the exfiltration harness (§10); the page's Node vectors (§19) | open and edit offline through the page; the sink empty (API 36) | "android: the page on the runtime" |
+| M3 | §6.10 items 3, 4 | S3 (`opus`, `high`) | the native screens (§13: Pair, Devices, Health, the code field, authentication); background work (§14); the end-to-end driver on the host (`relay/standby.js`, `taskdeck-devicectl`, `adb reverse`) | pair, an edit both ways, revoke (API 36; API 26 without the WebView) | "android: pairing, screens and background work" |
+| M4 | §6.10 items 6, 7 | R4 (`opus`, `high`) | reminders (§15); the unsigned release APK as a CI artifact; the rehearsal APK (`app.taskdeck.phone.rehearsal`, a throwaway key made in CI) | a reminder scheduled, fired and acted on; the two APKs built | "android: reminders and the builds" |
+
+## Decisions (with reasons)
+
+- **D1. No `echo` flavour and no `EchoBackend`.** The owner's scope: built directly on the real
+  runtime, skipping the fixture-backed bridge. The `full` flavour's variants are the only ones
+  (`fullDebug` with `test-trust`, `fullRelease`, and the rehearsal variant); the `backend-echo`
+  feature and its `compile_error!` pair stay in the crate as foundation left them (BRIDGE-GEN-011),
+  unused.
+- **D2. One branch, pull requests in sequence** (as `device` L1). The session pushes only to
+  `claude/sleepy-mayer-16xp7u`; a pull request "of its own" (a change in `device`'s paths) is the
+  branch's only commits at that moment, put first at integration.
+- **D3. A milestone's builders start while the previous milestone's pull request is in CI**, in a
+  git worktree of their own (`/home/user/taskdeck-m<n>`, a local branch `android-m<n>`), committing
+  there and never pushing; the lead pushes their commits to the session's branch once the previous
+  pull request has merged, merging what CI's fixes changed. Reason: one CI round with the emulator
+  takes the better part of an hour, and the owner asked for speed; one branch per session (D2)
+  means the next milestone's commits cannot go up while the previous pull request is open without
+  joining it. The risk, work held only in the container for that hour, is accepted.
+- **D4. Agents keep their context in the prompt cache** (`briefs/README.md`): W1 booked 1.73 M, its
+  cache writes 1.49 M of it; long builds run in the background with a short check every few
+  minutes, and logs are read through `tail` and `grep`.
+
+## Needed from other stages
+
+- **`device`:** `TrustRoots::Bundled` is accepted by `OpenOptions` but the transport always uses the
+  platform verifier (no `webpki-roots` in `taskdeck-device`); `bridge.md` §12.6 asks for bundled
+  roots below API 34. The shell passes `trust` as §12.6 says; what the device does with it is
+  `device`'s (open).
+- **`engine` (open, not this stage's):** the simulator's seed 5629730191618204898 (base
+  5629730191618204853, configuration `gate`) breaks invariant 3: "dev 0: enqueued entry
+  8900dd012239afb6bd23250ef940d5b7 is accepted 0 times and not held or refused (in its outbox:
+  true): no relay acknowledged it; its device was retired, but no relay acknowledged it". Met on
+  the push run of 4e20d1c (TT-SAL/taskdeck#62), whose `Cargo.lock` and `ci.yml` changes run every
+  area; reproduced in the container with `TD_SIM_BASE=5629730191618204853 cargo test --locked -p
+  taskdeck-sync --test simulator seeds_hold_every_invariant` on an engine crate identical to
+  `day-planner`'s. As `device`'s rule of 2026-11-27 says: the simulator, model relay, fake and
+  invariants are not changed for it, nothing is pushed only to get new seeds, and the owner is
+  told. A pull request of this stage whose PR run meets such a seed cannot merge on a green
+  `gate` until the engine's item is settled.
+- **`device`, not built yet** (answered as "not available yet" by the bridge, never called):
+  `set_look_dials`, `set_own_picture`, `clear_own_picture`, `set_shared_picture`; the fetchers
+  (`weather()` and `picture()` are `None`, the synced overlay is empty).
+
+## Token ledger
+
+| Workflow | Agents | Report | Transcripts | Booked | Running total |
+|---|---|---|---|---|---|
+| W1 (wf_cdf40613-7b8): G1 0.32 M (`sonnet`), J1 1.41 M (cache writes 1.24 M); no continuation needed | 2 | 0.67 M | 1.73 M | 1.73 M | **1.73 M** |
+
+## Workflows
+
+| Run | Workflow | State | Result |
+|---|---|---|---|
+| wf_cdf40613-7b8 | W1: G1 ∥ J1, briefs `g1-gradle.md`, `j1-jni.md` | done (49 min, 256 tool uses) | G1 (5febdb0, 76454b4): the Gradle project (Gradle 9.6.1 with its checksum, AGP 9.5.2, built-in Kotlin with `kotlin-stdlib` 2.2.10, `androidx.webkit` 1.18.0, the verifier's AAR 0.2.0 vendored as a Maven layout, 241 components verified by SHA-256, the tamper check failing the build), the `full` flavour with `fullDebug` (`--features test-trust`, cargo `dev`) and `fullRelease` (cargo `--release`, R8), 16 KB pages, the manifest of §12.2 and §12.3, `android/ci.sh` (`unit`, `link`, `apk-size`, `emulator-build`, `instrumented <api>`), the emulator job building before the boot and running the instrumented tests (60 min). Release APK 13.75 MB. J1 (f466f0d, 204d451, 35cbee9): the nine entry points and `JNI_OnLoad` under `catch_unwind`, strict UTF-16 strings, the envelope, `open`, the zone, the Rust routes (1 to 5, 8 to 11, the 17 verbs, §6.6's refusals, the request-key cache, §6.5's mapping), every `call` row with §11.4.1's serialiser, `callSecret` zeroed, `reminders`; `AndroidKeyStore` and `ld.wrap`; `KeyVault`, `CoreHost`, `ZoneBuilder`, `OpenConfig`, `TaskDeckApp`. 32 Rust tests, 8 JVM tests; instrumented `KeyVaultTest`, `CoreHostTest`, `BeforeOpenTest`, `ProcessDeathTest` (two runs around `am force-stop`), `LibraryLoadsTest`, first run in CI. Findings j1-1 to j1-11, g1-1 to g1-4. The lead moved `reminders` into its own file (the `reads` check refuses a `#[path]` beside an inline module) |
+
+## Pull requests
+
+| Pull request | What | On day-planner |
+|---|---|---|
+| TT-SAL/taskdeck#62 | M1: the Gradle project, the runtime behind JNI, the Keystore key store, the emulator job's instrumented tests; CI round 1: `Stage android` failed on the runner's `ANDROID_SDK_ROOT` (fixed, 79b9a1a), `Stage engine` on the push run met the engine's seed (above) | open |
+
+## Gate
+
+`scripts/gates/android.gate` (and `android-shell.gate`, which this stage takes in). Under the
+owner's model the agents' check is the end-to-end tests above. What the lead runs for each pull
+request: the CI jobs it triggers (the `android` stage job and both emulator jobs), read by the lead;
+`cargo test --locked -p taskdeck-android` and `cargo clippy --locked -p taskdeck-android
+--all-targets -- -D warnings`; `bash android/ci.sh unit` and `bash android/ci.sh link`.
+
+## Open questions for the owner
+
+None yet.
+
+## Commands
+
+- The crate: `cargo test --locked -p taskdeck-android`, `cargo clippy --locked -p taskdeck-android
+  --all-targets -- -D warnings`
+- The tools: `bash scripts/dev-setup.sh android`, then `eval "$(bash scripts/dev-setup.sh --env)"`
+- The clause index: `python3 docs/sync/status/foundation/tools/clause-index.py docs/sync/spec <file
+  outside the repository>`
+- Tokens of a finished workflow: `python3 docs/sync/status/foundation/tools/tokens.py
+  <transcript dir>/journal.jsonl`
