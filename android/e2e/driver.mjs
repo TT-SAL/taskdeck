@@ -351,10 +351,18 @@ async function main() {
       })();
       // Whichever fails first fails the step.
       await Promise.all([phone, flow]);
-      const s = await desk.status();
-      const row = (engine(s).devices || []).find((d) => d.name === PHONE_NAME);
-      if (!row) throw new Error('the phone is not in the desk\'s device list');
-      return row;
+      // The desk's device list shows the phone once the desk has read the membership entry of
+      // the join back from the relay (as tests/e2e/operations.rs waits for its lists to settle):
+      // nudge it, and wait within this step's timeout.
+      let n = 0;
+      const s = await until(
+        async () => {
+          if (n++ % 10 === 0) await desk.ok('resume');
+          return desk.status();
+        },
+        (st) => (engine(st).devices || []).some((d) => d.name === PHONE_NAME),
+      );
+      return (engine(s).devices || []).find((d) => d.name === PHONE_NAME);
     });
 
     const fromPhone = `Phone-edit-${Date.now()}`;
