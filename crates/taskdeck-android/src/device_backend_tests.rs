@@ -555,3 +555,32 @@ fn the_entries_open_edit_close_and_open_again() {
     assert!(state.to_string().contains("Survives a restart"), "{state}");
     crate::entries::tests::install(None);
 }
+
+// BRIDGE-EVT-002, -003 (notes p2b-1): the watcher's three `call` names build §5.4's
+// tables; in local-only mode the counts are 0, nothing is pending and no
+// device is known. Both take `{}` only.
+#[test]
+fn the_event_data_of_5_4() {
+    let p = phone();
+    let s = p.call("sync_data", json!({})).unwrap();
+    assert_eq!(
+        s,
+        json!({"mode": "local", "queued": 0, "doomed": 0, "halted": false, "stopped": false, "banners": 0, "pending": []})
+    );
+    let n = p.call("notices_data", json!({})).unwrap();
+    assert_eq!(n, json!({"devices": {}, "records": []}));
+    for name in ["sync_data", "notices_data"] {
+        let r = p.call(name, json!({"x": 1}));
+        assert_eq!(r.map(|_| ()).map_err(|e| e.code), Err("bridge/bad_args"), "{name}");
+    }
+    // `changed`'s data is the published version (BRIDGE-EVT-002): the verb's reply names it.
+    let before = p.call("changed_data", json!({})).unwrap()["version"].as_u64().unwrap();
+    let r = p.command(r#"{"op":"quick_add","name":"x","deadline":null}"#);
+    assert_eq!(r.status, 200);
+    let after = p.call("changed_data", json!({})).unwrap();
+    assert_eq!(after, json!({"version": r.body.unwrap()["version"]}));
+    assert!(after["version"].as_u64().unwrap() > before);
+    assert!(p.call("changed_data", json!({"x": 1})).is_err());
+    // An edit leaves local-only mode's tables as they were.
+    assert_eq!(p.call("sync_data", json!({})).unwrap()["pending"], json!([]));
+}

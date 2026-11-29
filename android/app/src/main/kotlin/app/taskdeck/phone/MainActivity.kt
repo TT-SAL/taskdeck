@@ -1,5 +1,271 @@
 package app.taskdeck.phone
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.os.ext.SdkExtensions
+import android.provider.MediaStore
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebView
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.time.ZoneId
 
-class MainActivity : Activity()
+/**
+ * The launcher activity (bridge.md §4.2, §5.8, §9): the start-up check (§9.1), then the page in the
+ * hardened WebView on the bridge, or the update screen; renderer crashes (§9.7), the photo picker
+ * (§9.8), the location permission (§6.4.5) and the platform calls of §12.7.
+ */
+class MainActivity : Activity(), BridgeHost, PageHost {
+    /** What the activity shows; the instrumented tests read it. */
+    enum class Shown { NOTHING, PAGE, UPDATE, STOPPED }
+
+    @Volatile var shown: Shown = Shown.NOTHING
+        private set
+
+    private lateinit var root: FrameLayout
+    private lateinit var finder: PlaceFinder
+    private var assets: PageAssets? = null
+    private var webView: WebView? = null
+    @Volatile private var bridge: PageBridge? = null
+    private val gone = ArrayDeque<Long>()
+    private var pendingPick: ValueCallback<Array<Uri>>? = null
+
+    override val appContext: android.content.Context get() = applicationContext
+
+    /** True while a WebView exists (BRIDGE-WV-002's test reads it). */
+    fun hasWebView(): Boolean = webView != null
+
+    /** The WebView shown now, for the instrumented tests. */
+    fun webViewForTest(): WebView? = webView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        root = FrameLayout(this)
+        setContentView(root)
+        finder = PlaceFinder(this)
+        // §5.8: the page starts loading at once, and the core opens in parallel (BRIDGE-MSG-013).
+        if (WebViewCheck.passes(this)) createWebView() else showUpdate()
+        openCore()
+    }
+
+    private fun openCore() {
+        CoreHost.ensureOpenAsync(this) { state ->
+            if (state is CoreState.Open) Watcher.ensureStarted()
+            bridge?.coreReady(state)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // BRIDGE-WV-001: the check again at every onStart, before any WebView is created.
+        val ok = WebViewCheck.passes(this)
+        if (!ok && shown != Shown.UPDATE) {
+            destroyWebView()
+            showUpdate()
+        } else if (ok && shown == Shown.UPDATE) {
+            createWebView()
+        }
+        if (CoreHost.state() == CoreState.Closed) openCore()
+        platform(visible = true)
+    }
+
+    override fun onStop() {
+        platform(visible = false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        destroyWebView()
+        pendingPick?.onReceiveValue(null)
+        pendingPick = null
+        super.onDestroy()
+    }
+
+    /** `set_foreground` on onStart and onStop, `set_zone` at every onStart (§12.7), on `lifecycle`. */
+    private fun platform(visible: Boolean) {
+        CoreHost.lifecycle.execute {
+            if (CoreHost.state() != CoreState.Open) return@execute
+            Native.call("set_foreground", "{\"visible\":$visible}")
+            if (visible) {
+                val zone = ZoneBuilder.text(ZoneId.systemDefault().rules, System.currentTimeMillis())
+                Native.call("set_zone", "{\"zone\":$zone}")
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------ the page
+
+    private fun createWebView() {
+        destroyWebView()
+        val a = assets ?: PageAssets(this).also { assets = it }
+        val wv = WebView(this)
+        val b = PageBridge(wv, this)
+        WebViewSetup.configure(wv, a, b, this)
+        root.removeAllViews()
+        root.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        webView = wv
+        bridge = b
+        Watcher.listener = b
+        shown = Shown.PAGE
+        wv.loadUrl(AssetRules.PAGE_URL)
+    }
+
+    private fun destroyWebView() {
+        val wv = webView ?: return
+        bridge?.endLoad()
+        if (Watcher.listener === bridge) Watcher.listener = null
+        bridge = null
+        webView = null
+        root.removeView(wv)
+        wv.destroy()
+    }
+
+    /** §9.7, BRIDGE-WV-007: destroyed, then recreated unless three renderers went in a minute. */
+    override fun rendererGone(view: WebView) {
+        if (view !== webView) {
+            root.removeView(view)
+            view.destroy()
+            return
+        }
+        destroyWebView()
+        val now = SystemClock.elapsedRealtime()
+        gone.addLast(now)
+        while (gone.isNotEmpty() && now - gone.first() > 60_000) gone.removeFirst()
+        if (gone.size >= 3) {
+            showNative(
+                Shown.STOPPED,
+                "The page stopped working three times in a minute. Close TaskDeck and open it again.",
+                "Try again" to {
+                    gone.clear()
+                    createWebView()
+                },
+            )
+        } else {
+            createWebView()
+        }
+    }
+
+    // ------------------------------------------------------------------------------ native layouts
+
+    /** §9.1's update screen (BRIDGE-WV-002): no WebView is created. */
+    private fun showUpdate() {
+        val found = WebViewCheck.found(this)
+        val pkg = found.packageName ?: WebViewCheck.DEFAULT_PACKAGE
+        showNative(
+            Shown.UPDATE,
+            WebViewCheck.message(found),
+            "Update" to {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
+                } catch (e: ActivityNotFoundException) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
+                    } catch (e2: ActivityNotFoundException) {
+                        // Nothing on this phone opens it; the text says what is needed.
+                    }
+                }
+            },
+            "Devices and sync" to { startActivity(Intent(this, DevicesActivity::class.java)) },
+        )
+    }
+
+    private fun showNative(what: Shown, text: String, vararg buttons: Pair<String, () -> Unit>) {
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(pad, pad, pad, pad)
+        }
+        box.addView(TextView(this).apply {
+            this.text = text
+            textSize = 18f
+            gravity = Gravity.CENTER
+        })
+        for ((label, action) in buttons) {
+            box.addView(Button(this).apply {
+                this.text = label
+                isAllCaps = false
+                setOnClickListener { action() }
+            })
+        }
+        root.removeAllViews()
+        root.addView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        shown = what
+    }
+
+    // ------------------------------------------------------------------------------ bridge host
+
+    /** §6.4.7, BRIDGE-ROUTE-006: the three activities of §13, by explicit intent. */
+    override fun startScreen(screen: BridgeRouter.Screen) {
+        val cls = when (screen) {
+            BridgeRouter.Screen.DEVICES -> DevicesActivity::class.java
+            BridgeRouter.Screen.PAIR -> PairActivity::class.java
+            BridgeRouter.Screen.HEALTH -> HealthActivity::class.java
+        }
+        startActivity(Intent(this, cls))
+    }
+
+    override fun locate(limitMs: Long): PlaceFinder.Result = finder.locate(limitMs)
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PlaceFinder.REQUEST_CODE) finder.onPermissionResult(grantResults)
+    }
+
+    // ------------------------------------------------------------------------------ the photo picker
+
+    /** §9.8, BRIDGE-WV-008: the system picker, images only, no storage permission. */
+    override fun pickImage(callback: ValueCallback<Array<Uri>>): Boolean {
+        pendingPick?.onReceiveValue(null)
+        pendingPick = callback
+        val intent = if (photoPickerAvailable()) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, PICK_REQUEST)
+        } catch (e: ActivityNotFoundException) {
+            pendingPick = null
+            callback.onReceiveValue(null)
+        }
+        return true
+    }
+
+    private fun photoPickerAvailable(): Boolean =
+        Build.VERSION.SDK_INT >= 33 || (Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2)
+
+    @Deprecated("Activity result API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_REQUEST) return
+        val callback = pendingPick ?: return
+        pendingPick = null
+        val uri = if (resultCode == RESULT_OK) data?.data else null
+        val type = uri?.let { runCatching { contentResolver.getType(it) }.getOrNull() }
+        callback.onReceiveValue(if (uri != null && type != null && type.startsWith("image/")) arrayOf(uri) else null)
+    }
+
+    companion object {
+        private const val PICK_REQUEST = 0x7d02
+
+        /** Finds a view of [v]'s tree whose text contains [text]; for the instrumented tests. */
+        fun findText(v: View, text: String): TextView? {
+            if (v is TextView && v.text.toString().contains(text)) return v
+            if (v is ViewGroup) for (i in 0 until v.childCount) findText(v.getChildAt(i), text)?.let { return it }
+            return null
+        }
+    }
+}
