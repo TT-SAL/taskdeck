@@ -12,7 +12,7 @@
 
 use super::{Engine, lim};
 use crate::{
-    AlarmKind, Effect, Evidence, ForkSource, Head, Page, RelayRefusal, Sealer, SessionState, StateMachine, StopKind,
+    AlarmKind, Effect, Evidence, ForkSource, Head, Operation, Page, RelayRefusal, Sealer, SessionState, StateMachine, StopKind,
     Welcome,
 };
 
@@ -28,6 +28,15 @@ pub(crate) struct Sess {
     pub state: SessionState,
     pub push: bool,
     pub relay_head: Option<Head>,
+    /// A seq at which the relay sequenced an own frame (an append result, or the answer of an
+    /// admin operation that carried one), above the known relay head and `L` (§12.2, fit f7-4):
+    /// the engine reads once for it, and the page's head is then the head it knows.
+    pub own_head: Option<u64>,
+    /// The read issued for `own_head`.
+    pub own_read: Option<u64>,
+    /// The runtime reported `Connected` for this session: its login was answered, so a welcome
+    /// comes from the relay the session targets (not from one it left in the same call).
+    pub logged_in: bool,
     /// `mono_ms` when a welcome or page last named a head equal to `L` (§29.1).
     pub caught_mono: Option<u64>,
     pub floor: u64,
@@ -63,6 +72,9 @@ impl Default for Sess {
             state: SessionState::Offline,
             push: false,
             relay_head: None,
+            own_head: None,
+            own_read: None,
+            logged_in: false,
             caught_mono: None,
             floor: 0,
             purge_floor: 0,
@@ -144,9 +156,22 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         match self.sess.state {
             SessionState::Offline => {
                 if self.may_connect() {
+                    if self.opx.mv.follow.is_none()
+                        && let Some((t, op)) = self
+                            .meta
+                            .ops
+                            .iter()
+                            .find(|o| matches!(o.op, Operation::FollowAddress { .. }))
+                            .map(|o| (o.ticket, o.op.clone()))
+                    {
+                        // A `Start` ended the follow held in memory; its record goes on (ENG-OPS-003).
+                        return self.follow_open(t, &op);
+                    }
                     self.sess.connect_mono = Some(self.mono);
                     self.sess.hello_mono = None;
-                    let relay = self.meta.relay.clone();
+                    // While an address is followed, the session is the candidate's (§28.3 step 4):
+                    // a session to it that ends is opened again, under the same guards.
+                    let relay = self.follow_target().unwrap_or_else(|| self.meta.relay.clone());
                     self.fx(Effect::Connect { relay });
                     self.set_session(SessionState::Connecting);
                 }
@@ -197,7 +222,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if !self.pipe.need.is_empty() {
             self.fetch_skip_frames();
         }
-        let head = self.sess.relay_head.map_or(0, |h| h.seq);
+        let known = self.sess.relay_head.map_or(0, |h| h.seq);
+        let head = known.max(self.sess.own_head.unwrap_or(0));
         // A relay fenced at `f` is read no further (§12.2, ENG-RECV-007).
         let head = self.fenced_at().map_or(head, |f| head.min(f));
         let idle = self.pipe.flight.is_none() && self.pipe.stash.is_none();
@@ -205,6 +231,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             if self.sess.read.is_none() && self.can_take_page() && !self.sess.wait_welcome && !self.follow_holds_reads() {
                 let req = self.id();
                 self.sess.read = Some(req);
+                if self.sess.own_head.is_some_and(|s| s > known) {
+                    self.sess.own_read = Some(req);
+                }
                 let after = self.l;
                 self.fx(Effect::Read { req, after, limit: lim::PAGE_ENTRIES as u16 });
             }
@@ -242,6 +271,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         self.sess.push = push;
+        self.sess.logged_in = true;
         self.sess.refused_login = false;
         self.sess.no_board = false;
         if !push {
@@ -256,6 +286,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.drop_requests();
         self.set_session(SessionState::Offline);
         self.sess.relay_head = None;
+        self.sess.own_head = None;
+        self.sess.own_read = None;
+        self.sess.logged_in = false;
         self.sess.caught_mono = None;
         self.sess.recon = None;
         self.sess.need_hello = false;
@@ -336,6 +369,17 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.sess.wait_welcome = false;
         self.sess.unreachable_since_ms = None;
         self.sess.hello_mono.get_or_insert(self.mono);
+        if self.closed_here(&w) {
+            // §28.7 (fit f7-5): a board closed by reset trust on this same relay. This device
+            // followed the Fence to its target, and the relay there answers this device's own
+            // board, fenced by that very Fence: the board the Fence names is another one, of
+            // which this device is no member. Nothing was lost (the old board is intact, read
+            // only), so no evidence; no `Connect` while the stop is in force.
+            self.add_stop(StopKind::Closed, None);
+            self.fx(Effect::Disconnect);
+            self.on_disconnected(false, None);
+            return;
+        }
         // Steps 2 and 3.
         let mut evidence = self.check_head(w.head, w.last_ctr, ForkSource::Welcome);
         // Step 4.
@@ -367,6 +411,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         self.sess.relay_head = Some(w.head);
+        self.own_head_known(w.head.seq);
         self.send.await_welcome = false;
         self.send.relay_ctr = None;
         self.relay_answered();
@@ -452,6 +497,11 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 return; // an id not issued, or already answered (ENG-EFFECT-002)
             }
             self.sess.read = None;
+            if self.sess.own_read == Some(r) {
+                // The read for an own frame's seq is answered: the page's head is the one known.
+                self.sess.own_head = None;
+                self.sess.own_read = None;
+            }
         }
         if !self.sess.can_read() && self.sess.state != SessionState::Rejoining {
             return;
@@ -472,6 +522,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if self.sess.relay_head.is_none_or(|h| h.seq < page.head.seq) {
             self.sess.relay_head = Some(page.head);
         }
+        self.own_head_known(page.head.seq);
         if page.head.seq == self.l {
             self.sess.caught_mono = Some(self.mono);
             self.sess.last_synced_ms = Some(self.wall);
@@ -492,6 +543,24 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         self.take_page(page);
+    }
+
+    /// §12.2 (fit f7-4): the relay sequenced an own frame at `seq`. Above the known relay head
+    /// and `L`, it makes the engine read at once instead of at the next poll.
+    pub(crate) fn own_frame_sequenced(&mut self, seq: u64) {
+        let known = self.sess.relay_head.map_or(0, |h| h.seq).max(self.sess.own_head.unwrap_or(0));
+        if self.sess.can_read() && seq > known && seq > self.l {
+            self.sess.own_head = Some(seq);
+            self.sess.own_read = None;
+        }
+    }
+
+    /// A welcome or page names the relay head `seq`: an own frame's seq at or below it is known.
+    fn own_head_known(&mut self, seq: u64) {
+        if self.sess.own_head.is_some_and(|s| s <= seq) {
+            self.sess.own_head = None;
+            self.sess.own_read = None;
+        }
     }
 
     /// The commit moved `L`: what the session derives from it.
@@ -593,6 +662,21 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 }
             }
         }
+    }
+
+    /// §28.7 (fit f7-5): does this welcome show that the board was closed onto another board of
+    /// the same relay? The target is the relay of `M_K`'s latest accepted `Fence`, and the relay
+    /// answers this device's own board as fenced by exactly that `Fence` (`host`, `door`,
+    /// `home_gen`). A relay a move led to holds the board open (it was seeded, `relay.md` §12.7);
+    /// only the relay that sequenced the `Fence` shows it as its own fence.
+    fn closed_here(&self, w: &Welcome) -> bool {
+        let r = &self.meta.relay;
+        w.fenced
+            && self.sess.logged_in
+            && !self.following()
+            && self.vk.home_seq > 0
+            && self.at_home_relay()
+            && w.fence.as_ref().is_some_and(|(h, d, g)| *h == r.host && *d == r.door && *g == r.home_gen)
     }
 
     /// §11.9: is the target the board's home relay? That of `M_K`'s latest accepted `Fence`, or,

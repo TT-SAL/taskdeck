@@ -160,10 +160,20 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
     // ------------------------------------------------------------------ following an address (§28.3 step 4)
 
     pub(crate) fn follow_begin(&mut self, ticket: u64, op: Operation) {
-        let Operation::FollowAddress { host, door, code } = &op else { return };
+        if !matches!(op, Operation::FollowAddress { .. }) {
+            return;
+        }
         if self.move_locked() {
             return self.notify(Notification::OpDone { ticket, result: Err("engine/move_locked") });
         }
+        self.op_begin(ticket, op.clone(), 1);
+        self.follow_open(ticket, &op);
+    }
+
+    /// Opens the session to the candidate relay of a `FollowAddress`: when it begins, and when a
+    /// `Start` finds its record (ENG-OPS-003; the follow itself is held in memory only).
+    pub(crate) fn follow_open(&mut self, ticket: u64, op: &Operation) {
+        let Operation::FollowAddress { host, door, code } = op else { return };
         let follow = Follow {
             ticket,
             old: self.meta.relay.clone(),
@@ -172,17 +182,24 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             code: code.clone(),
             entries: Vec::new(),
         };
-        self.op_begin(ticket, op.clone(), 1);
         // The candidate is read, never written to: the target in `Meta` stays the old relay.
-        let candidate = RelayTarget { host: follow.host.clone(), door: follow.door, home_gen: self.vk.home_gen + 1 };
         self.opx.mv.follow = Some(follow);
         if self.sess.state != SessionState::Offline {
             self.fx(Effect::Disconnect);
             self.on_disconnected(false, None);
         }
+        let Some(candidate) = self.follow_target() else { return };
         self.sess.connect_mono = Some(self.mono);
+        self.sess.refused_login = false;
         self.fx(Effect::Connect { relay: candidate });
         self.sess.state = SessionState::Connecting;
+    }
+
+    /// The candidate relay of the address being followed (§28.3 step 4), if any. Every `Connect`
+    /// while the follow lasts goes to it, never to the old relay (fit f7-3).
+    pub(crate) fn follow_target(&self) -> Option<RelayTarget> {
+        let f = self.opx.mv.follow.as_ref()?;
+        Some(RelayTarget { host: f.host.clone(), door: f.door, home_gen: self.vk.home_gen + 1 })
     }
 
     /// While a candidate relay is read, nothing is sent and its pages are not taken (ENG-MOVE-004).
@@ -194,7 +211,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         false
     }
 
-    fn follow_end(&mut self, result: Result<(), &'static str>) {
+    pub(crate) fn follow_end(&mut self, result: Result<(), &'static str>) {
         let Some(f) = self.opx.mv.follow.take() else { return };
         if self.sess.state != SessionState::Offline {
             self.fx(Effect::Disconnect);
