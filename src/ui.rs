@@ -1,11 +1,11 @@
-use std::{collections::HashMap, error::Error, fs, path::PathBuf, process::{Command, exit}, sync::{Arc, atomic::Ordering}, time::Instant};
+use std::{collections::HashMap, error::Error, fs, path::PathBuf, process::{Command, exit}, sync::Arc, time::Instant};
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike, Weekday};
 use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRadius, Event, FontData, FontDefinitions, FontFamily, FontId, Grid, Key, Label, Layout, Margin, PointerButton, Pos2, Rect, RichText, Stroke, StrokeKind, TextureHandle, Ui, Vec2, ViewportCommand, pos2, vec2};
 use image::{ImageBuffer, Rgba};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather::{self, WeatherService}};
+use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
 
 /// The calendar's column headings. The same Monday-first list a `Recurrence`
 /// bit indexes into, so there is one place a weekday is named.
@@ -1378,12 +1378,6 @@ pub struct TaskAppConfig {
     pub background_image_tint_percent: u32,
     pub background_blur_percent: u32,
     pub ui_scale_percent: u32,
-    pub weather_service: WeatherService,
-    /// The subscribed-calendar service, or `None` when this copy is a client:
-    /// the board is somebody else's and so is the fetching (§23). An `Option`
-    /// rather than a flag, so the rule lives in the type and not in a branch
-    /// that has to remember it.
-    pub calendars: Option<subscriptions::Feeds>,
     /// Message describing any non-fatal startup recovery (e.g. a corrupt data
     /// file that was quarantined), to surface in the error window once the UI is
     /// up. `None` when startup loaded cleanly.
@@ -1536,16 +1530,12 @@ pub struct TaskApp {
     calendar_elements: Vec<DayCell>,
 
     /* ────────────────── Subscribed calendars (§23) ────────────────── */
-    /// `None` on a client: the board is the server's and so is the fetching.
-    calendars: Option<subscriptions::Feeds>,
-    last_calendars_version: u64,
     /// What the CALENDARS settings section is typing.
     calendar_url_input: String,
     calendar_name_input: String,
     calendar_add_error: Option<String>,
 
     /* ───────────────────────── Weather ───────────────────────── */
-    pub weather_service: WeatherService,
     weather_data_cache: Vec<Vec<(String, f64, i32, bool)>>,
     last_weather_version: u64,
     three_day_weather: bool,
@@ -1772,11 +1762,8 @@ impl TaskApp {
             calendar_elements: Vec::new(),
 
             /* Weather */
-            weather_service: config.weather_service,
             weather_data_cache: Vec::new(),
             last_weather_version: 0,
-            calendars: config.calendars,
-            last_calendars_version: 0,
             calendar_url_input: String::new(),
             calendar_name_input: String::new(),
             calendar_add_error: None,
@@ -2773,14 +2760,10 @@ impl TaskApp {
         if changed.archive {
             self.rebuild_planner_ghosts();
         }
-        // A calendar added, removed or switched back on is fetched now, not at
-        // the next tick of a ten-minute timer: nobody pastes an address and
-        // then waits to find out whether it was the right one.
-        if (touches_calendars || changed.subscriptions)
-            && let Some(calendars) = &self.calendars
-        {
-            calendars.set_subscriptions(self.board.subscriptions().to_vec());
-        }
+        // A calendar added, removed or switched back on is fetched at once by
+        // the device runtime's calendars thread, which follows the board
+        // itself (`device.md` §13.1.1; desktop decision D5).
+        let _ = touches_calendars;
         if let Some(palette) = self.board.palette() {
             self.active_colorscheme = palette.map(|c| Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]));
         }
@@ -2803,38 +2786,18 @@ impl TaskApp {
         self.after_board_change(false);
     }
 
-    /// Take in a freshly fetched overlay, if the calendars thread has one.
+    /// Take in the overlay the device runtime published, if it moved
+    /// (`device.md` §13.1.3; desktop decision D5): the mirror adopts it in
+    /// `Deck::refresh`, and the device adopts a feed's own name itself, once,
+    /// on the desk that added it (DEV-ICS-008).
     ///
     /// Polled here rather than beside the weather in the frame because
     /// `take_background_changes` also runs from `App::user_event`: a fetch that
     /// lands while the window is minimized or asleep is then taken in at once
-    /// instead of waiting for a redraw. The same reason `follow_device` is
-    /// called from here.
+    /// instead of waiting for a redraw.
     fn adopt_calendar_overlay(&mut self) {
-        let Some(calendars) = &self.calendars else { return };
-        let version = calendars.version.load(Ordering::Relaxed);
-        if version == self.last_calendars_version {
-            return;
-        }
-        self.last_calendars_version = version;
-        // A poisoned lock answers with an empty overlay rather than taking the
-        // window down; the next fetch puts it back.
-        let fresh = calendars.overlay();
-        if self.board.adopt_overlay(fresh) {
+        if self.board.take_overlay_change() {
             self.summarize_calendar();
-        }
-        // A calendar nobody has named takes the best name going: the one the
-        // feed gives itself, or failing that its host. Through `apply` like
-        // any other rename, so a server and every client hear it, and only
-        // while the name is one nobody chose, so it settles.
-        let renames: Vec<(u64, String)> = self
-            .board
-            .subscriptions()
-            .iter()
-            .filter_map(|s| subscriptions::better_name(s, self.board.overlay()).map(|name| (s.id, name)))
-            .collect();
-        for (id, name) in renames {
-            self.apply_or_report(board::Command::RenameSubscription { id, name });
         }
     }
 
@@ -3433,11 +3396,6 @@ impl TaskApp {
                 });
             }
 
-            if self.calendars.is_none() {
-                settings_row(ui, "", |ui| {
-                    settings_note(ui, "the server reads these — this copy shows what it found");
-                });
-            }
         });
     }
 
@@ -7296,7 +7254,8 @@ impl TaskApp {
     }
     fn set_weather_coordinates(&mut self) {
         let coords = self.coordinates;
-        self.weather_service.set_coordinates(coords);
+        // The device's weather thread follows the board's home place
+        // (`device.md` §13.2).
         // The home place is a board setting; the facade writes `coordinates`
         // to userconfig.toml, keeping every other line (device.md §9.3).
         if let Err(error) = self.board.set_home(coords) {
@@ -7311,8 +7270,7 @@ impl TaskApp {
     }
     fn fix_and_cache_weather_data(&mut self) {
         self.weather_is_broken_flag = false;
-        let static_weather_data = self.weather_service.data.read().map(|w| w.clone())
-            .unwrap_or_else(|_| vec![]);
+        let static_weather_data = self.board.weather_grid();
 
         // The reshape below indexes `static_weather_data[hour][day]` for all 24
         // hours and days 0..=2, so both the outer length (24 hours) and every
@@ -7510,7 +7468,7 @@ impl TaskApp {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!old_fullscreen));
         }
 
-        let current_weather = self.weather_service.version.load(Ordering::Relaxed);
+        let current_weather = self.board.weather_version();
         if current_weather != self.last_weather_version {
             self.fix_and_cache_weather_data();
             self.last_weather_version = current_weather;

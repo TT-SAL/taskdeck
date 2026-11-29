@@ -28,24 +28,12 @@
 //! two copies of an address that is itself the credential, and two answers to
 //! what is on Tuesday.
 
-use std::{
-    error::Error,
-    fs,
-    io::{Read, Write},
-    path::Path,
-    sync::{
-        Arc, RwLock,
-        atomic::{AtomicU64, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    },
-    thread,
-    time::Duration,
-};
+use std::{error::Error, fs, io::Write, path::Path};
 
-use chrono::{Local, NaiveDate, TimeDelta};
+use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::{deck_sync::Wake, ics, planner};
+use crate::planner;
 
 /* ─────────────────────────────── The bounds ──────────────────────────────── */
 
@@ -87,20 +75,6 @@ pub const DESCRIPTION_MAX_CHARS: usize = 300;
 /// somebody else's server and are shown at the desk.
 pub const WHY_MAX_CHARS: usize = 200;
 
-/// Most bytes read from one address. A calendar is text; anything past this is
-/// not one, and reading it would be somebody else deciding how much of this
-/// machine's memory to use.
-pub const MAX_ICS_BYTES: u64 = 8 * 1024 * 1024;
-/// How long one fetch may take before it is given up on.
-pub const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
-/// How often the calendars are read again.
-pub const REFRESH_EVERY: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(600) };
-/// How far back and forward the window reaches. Not the calendar's display
-/// range, which is ten years: expanding a daily rule across ten years for
-/// every subscription is hundreds of thousands of occurrences to hold, to
-/// compare on every refresh, and to hand to a client.
-pub const WINDOW_BACK_DAYS: i64 = 60;
-pub const WINDOW_FORWARD_DAYS: i64 = 400;
 
 /// The span the calendars were actually read for, both ends inclusive.
 ///
@@ -534,263 +508,6 @@ fn write_atomically(dir: &Path, name: &str, text: &str) -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/* ─────────────────────────────── The fetching ────────────────────────────── */
-
-/// Read one address and parse what it answers with.
-///
-/// Everything about this call is bounded before it starts: a timeout, a
-/// declared-length refusal, and a read that stops at `MAX_ICS_BYTES` whatever
-/// the server claims. What comes back is a stranger's text, so it goes to
-/// `ics::parse`, which refuses rather than guesses and cannot panic on it.
-fn fetch_one(client: &reqwest::blocking::Client, url: &str, from: NaiveDate, until: NaiveDate) -> Result<ics::Parsed, String> {
-    let response = client
-        .get(url)
-        .header(reqwest::header::ACCEPT, "text/calendar, text/plain;q=0.9, */*;q=0.5")
-        .send()
-        .map_err(|error| shorten(&error.to_string()))?;
-
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("the calendar answered {}", status.as_u16()));
-    }
-    if response.content_length().is_some_and(|length| length > MAX_ICS_BYTES) {
-        return Err("that calendar is too large to read".to_string());
-    }
-
-    // Read at most one byte past the cap, so a server that lies about its
-    // length is refused rather than believed.
-    let mut body = Vec::new();
-    response
-        .take(MAX_ICS_BYTES + 1)
-        .read_to_end(&mut body)
-        .map_err(|error| shorten(&error.to_string()))?;
-    if body.len() as u64 > MAX_ICS_BYTES {
-        return Err("that calendar is too large to read".to_string());
-    }
-
-    // Not `String::from_utf8`: a calendar with one bad byte in a description
-    // is still a calendar, and refusing the file over it would be the
-    // archive's old mistake in a new place.
-    let text = String::from_utf8_lossy(&body);
-    ics::parse(&text, from, until, ics::Limits::default()).map_err(|why| shorten(&why))
-}
-
-fn shorten(text: &str) -> String {
-    text.chars().take(WHY_MAX_CHARS).collect()
-}
-
-/// Read every enabled subscription once, and say what they came to.
-///
-/// One address failing costs only itself: the others are still read, and the
-/// failure is recorded against the one that failed so the desk can say which.
-///
-/// **A calendar that could not be read keeps the events it last gave.** A
-/// server that is down, a tunnel that dropped, a laptop that woke on the wrong
-/// network — none of those is somebody cancelling a meeting, and blanking the
-/// day over one is the same mistake as treating an outage as a deletion, which
-/// this program refuses to make everywhere else. The failure is on the status
-/// line at the desk; the meetings stay where they were.
-pub fn fetch_all(client: &reqwest::blocking::Client, list: &[Subscription], previous: &Overlay) -> Overlay {
-    let today = Local::now().date_naive();
-    let from = today
-        .checked_sub_signed(TimeDelta::try_days(WINDOW_BACK_DAYS).unwrap_or_default())
-        .unwrap_or(today);
-    let until = today
-        .checked_add_signed(TimeDelta::try_days(WINDOW_FORWARD_DAYS).unwrap_or_default())
-        .unwrap_or(today);
-
-    let mut events = Vec::new();
-    let mut status = Vec::new();
-    // Whether anything was actually read this time round. A fetch that failed
-    // carries the last events forward, but those were read for an *older*
-    // window — so claiming today's would say "I looked out to here" about days
-    // nobody has ever looked at.
-    let mut read_something = false;
-    for subscription in list.iter().filter(|s| s.enabled) {
-        let at = Local::now();
-        let outcome = match fetch_one(client, &subscription.url, from, until) {
-            Ok(parsed) => {
-                read_something = true;
-                let count = parsed.occurrences.len();
-                events.extend(parsed.occurrences.into_iter().map(|occurrence| OverlayEvent {
-                    subscription: subscription.id,
-                    day: occurrence.day,
-                    start: occurrence.start,
-                    end: occurrence.end,
-                    all_day: occurrence.all_day,
-                    free: occurrence.free,
-                    summary: without_repeated_location(&occurrence.name, &occurrence.location),
-                    location: occurrence.location,
-                    description: occurrence.description,
-                }));
-                FetchOutcome::Ok { events: count, problems: parsed.problems, title: parsed.name }
-            }
-            Err(why) => {
-                events.extend(
-                    previous.events.iter().filter(|event| event.subscription == subscription.id).cloned(),
-                );
-                FetchOutcome::Failed { why }
-            }
-        };
-        status.push(FetchStatus { subscription: subscription.id, at, outcome });
-    }
-    let covers = if read_something { Some(Covered { from, until }) } else { previous.covers };
-    Overlay::sealed(events, status).covering(covers)
-}
-
-/// Characters a calendar server puts between a course and the room it is in.
-const TRAILING_SEPARATORS: &str = "-\u{2013}\u{2014},\u{00b7}|@:;/\u{2022}";
-
-/// The room, taken off the end of the summary when the feed says it twice.
-///
-/// University feeds write the whole itinerary into SUMMARY and then repeat its
-/// last part in LOCATION: "MS-C1350, Partial Differential Equations, Luento -
-/// L01 - U4 NORDEA - U142" with LOCATION "U4 NORDEA - U142". Both are shown —
-/// the room on its own line, because that is the part you are walking towards —
-/// and printing it twice costs the line that would have shown the course.
-///
-/// Only a suffix is taken, and only when something is left: a summary that *is*
-/// the room ("U142") keeps its name rather than becoming blank.
-fn without_repeated_location(summary: &str, location: &str) -> String {
-    let summary = summary.trim();
-    let location = location.trim();
-    if location.chars().count() < 2 {
-        return summary.to_string();
-    }
-    let Some((cut, _)) = summary.char_indices().rev().nth(location.chars().count() - 1) else {
-        return summary.to_string();
-    };
-    if summary[cut..].to_lowercase() != location.to_lowercase() {
-        return summary.to_string();
-    }
-    let kept = summary[..cut]
-        .trim_end_matches(|c: char| c.is_whitespace() || TRAILING_SEPARATORS.contains(c));
-    if kept.is_empty() { summary.to_string() } else { kept.to_string() }
-}
-
-/* ──────────────────────────────── The service ────────────────────────────── */
-
-enum FeedCommand {
-    /// The list changed: fetch now rather than at the next tick. Nobody types
-    /// an address and then waits ten minutes to find out whether it was right.
-    Subscriptions(Vec<Subscription>),
-    Stop,
-}
-
-/// The fetching, on its own thread — the weather pattern of §5.6, for the same
-/// reason.
-///
-/// The board loop is one thread answering one request at a time. A fetch that
-/// hangs on somebody's slow calendar server must not be that thread's problem,
-/// so it is not on it: this owns a thread, publishes behind a lock, counts a
-/// version the reader compares, takes commands down a channel, and wakes the
-/// UI the way everything else does.
-pub struct Feeds {
-    overlay: Arc<RwLock<Overlay>>,
-    pub version: Arc<AtomicU64>,
-    tx: Sender<FeedCommand>,
-}
-
-impl Feeds {
-    /// The overlay as it stands. A poisoned lock answers with an empty
-    /// overlay rather than taking the window down: a calendar that is not
-    /// drawn is a smaller loss than a wall that is not.
-    pub fn overlay(&self) -> Overlay {
-        self.overlay.read().map(|held| held.clone()).unwrap_or_default()
-    }
-
-    /// The list changed. Fetches at once.
-    pub fn set_subscriptions(&self, list: Vec<Subscription>) {
-        let _ = self.tx.send(FeedCommand::Subscriptions(list));
-    }
-}
-
-impl Drop for Feeds {
-    fn drop(&mut self) {
-        let _ = self.tx.send(FeedCommand::Stop);
-    }
-}
-
-/// Start the service. Only ever called by a process that owns its board.
-pub fn start(list: Vec<Subscription>, cached: Overlay, wake: Wake) -> Feeds {
-    let overlay = Arc::new(RwLock::new(cached));
-    let version = Arc::new(AtomicU64::new(0));
-    let (tx, rx) = channel::<FeedCommand>();
-
-    let shared = Arc::clone(&overlay);
-    let counter = Arc::clone(&version);
-    thread::Builder::new()
-        .name("taskdeck-calendars".to_string())
-        .spawn(move || run(list, rx, shared, counter, wake))
-        .ok();
-
-    Feeds { overlay, version, tx }
-}
-
-fn run(mut list: Vec<Subscription>, rx: Receiver<FeedCommand>, overlay: Arc<RwLock<Overlay>>, version: Arc<AtomicU64>, wake: Wake) {
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        // `checked_url` refuses http and says why: a calendar link is a
-        // password, and http sends it in clear. Without these two lines that
-        // promise is the *calendar server's* to keep, not ours — reqwest
-        // follows ten redirects by default and `https_only` is off, so one
-        // `302` to `http://` puts the credential on the wire in clear, and one
-        // to `http://127.0.0.1/` points the fetcher at whatever else is
-        // listening on this machine. Three hops is more than any real feed
-        // needs and fewer than a loop.
-        .redirect(reqwest::redirect::Policy::limited(3))
-        .https_only(true)
-        .user_agent(concat!("TaskDeck/", env!("CARGO_PKG_VERSION")))
-        .build()
-    {
-        Ok(client) => client,
-        Err(error) => {
-            eprintln!("taskdeck: no calendar client ({error}); subscriptions are off this run");
-            return;
-        }
-    };
-
-    loop {
-        // An empty list costs nothing: no request, no timer, just a wait for
-        // somebody to add one.
-        if list.iter().any(|subscription| subscription.enabled) {
-            let last = overlay.read().map(|held| held.clone()).unwrap_or_default();
-            let fresh = fetch_all(&client, &list, &last);
-            let changed = overlay
-                .read()
-                .map(|held| held.digest() != fresh.digest() || held.status != fresh.status)
-                .unwrap_or(true);
-            if changed {
-                if let Ok(mut held) = overlay.write() {
-                    *held = fresh;
-                }
-                version.fetch_add(1, Ordering::Relaxed);
-                wake();
-            }
-        }
-
-        match rx.recv_timeout(REFRESH_EVERY) {
-            Ok(FeedCommand::Subscriptions(fresh)) => {
-                // Everything a removed or switched-off calendar contributed
-                // goes at once, so the day is right before the fetch returns.
-                if let Ok(mut held) = overlay.write() {
-                    for gone in list.iter().filter(|old| {
-                        !fresh.iter().any(|new| new.id == old.id && new.enabled && new.url == old.url)
-                    }) {
-                        held.forget(gone.id);
-                    }
-                }
-                list = fresh;
-                version.fetch_add(1, Ordering::Relaxed);
-                wake();
-            }
-            Ok(FeedCommand::Stop) => break,
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -944,94 +661,6 @@ mod tests {
         assert!(overlay.status_for(1).is_some());
     }
 
-    /// A calendar server of our own, so the whole path — request, body cap,
-    /// parse, overlay — is exercised without reaching the network.
-    fn serving(body: &'static str) -> (u16, std::thread::JoinHandle<()>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let port = listener.local_addr().expect("an address").port();
-        let handle = std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                // Read the request up to the blank line that ends its headers,
-                // then answer once and close.
-                let mut seen = Vec::new();
-                let mut byte = [0u8; 1];
-                while !seen.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
-                    seen.push(byte[0]);
-                }
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(response.as_bytes());
-            }
-        });
-        (port, handle)
-    }
-
-    #[test]
-    fn a_calendar_is_fetched_parsed_and_laid_over_the_day() {
-        // The one test that joins the two halves: an address, a real body, and
-        // an overlay with an anchor in it at the end.
-        let today = Local::now().date_naive();
-        let body: &'static str = Box::leak(
-            format!(
-                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Work\r\nBEGIN:VEVENT\r\nUID:a@test\r\n\
-                 SUMMARY:Dentist\r\nDTSTART:{}T140000\r\nDTEND:{}T150000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-                today.format("%Y%m%d"),
-                today.format("%Y%m%d")
-            )
-            .into_boxed_str(),
-        );
-        let (port, handle) = serving(body);
-
-        let client = reqwest::blocking::Client::builder().timeout(FETCH_TIMEOUT).build().expect("a client");
-        let list = vec![Subscription {
-            id: 7,
-            name: "Work".into(),
-            // http, not https: `checked_url` guards what a person may type,
-            // and this is a loopback server standing in for one.
-            url: format!("http://127.0.0.1:{port}/cal.ics"),
-            color: [1, 2, 3, 255],
-            enabled: true,
-        }];
-        let overlay = fetch_all(&client, &list, &Overlay::default());
-        let _ = handle.join();
-
-        assert_eq!(overlay.events.len(), 1, "{:?}", overlay.status);
-        let only = overlay.events.first().expect("one");
-        assert_eq!((only.summary.as_str(), only.start, only.end), ("Dentist", 14 * 60, 15 * 60));
-        assert_eq!(only.subscription, 7);
-        // And it is an hour the day has to be planned around.
-        assert_eq!(overlay.anchors_on(today), vec![(14 * 60, 15 * 60)]);
-        assert!(matches!(
-            overlay.status_for(7).map(|s| &s.outcome),
-            Some(FetchOutcome::Ok { events: 1, .. })
-        ));
-    }
-
-    #[test]
-    fn an_address_that_answers_with_rubbish_fails_only_itself() {
-        let (port, handle) = serving("<html>not a calendar</html>");
-        let client = reqwest::blocking::Client::builder().timeout(FETCH_TIMEOUT).build().expect("a client");
-        let list = vec![Subscription {
-            id: 3,
-            name: "Broken".into(),
-            url: format!("http://127.0.0.1:{port}/x.ics"),
-            color: [1, 2, 3, 255],
-            enabled: true,
-        }];
-        let overlay = fetch_all(&client, &list, &Overlay::default());
-        let _ = handle.join();
-
-        assert!(overlay.events.is_empty());
-        // Recorded against the one that failed, in words a person can read.
-        assert!(
-            matches!(overlay.status_for(3).map(|s| &s.outcome), Some(FetchOutcome::Failed { .. })),
-            "{:?}",
-            overlay.status
-        );
-    }
-
     #[test]
     fn a_span_long_enough_to_describe_the_day_is_drawn_but_never_planned_around() {
         // Straight from a real university feed: a course *period* exported as
@@ -1100,46 +729,6 @@ mod tests {
     }
 
     #[test]
-    fn a_calendar_that_cannot_be_read_keeps_the_events_it_last_gave() {
-        // An outage is not a cancellation. Blanking the day because a tunnel
-        // dropped is the same mistake as treating an outage as a deletion,
-        // which this program refuses to make anywhere else.
-        let today = Local::now().date_naive();
-        let previous = Overlay::sealed(vec![event(4, today, 600, 660, "Standup")], Vec::new());
-        let client = reqwest::blocking::Client::builder().timeout(Duration::from_millis(300)).build().expect("a client");
-        let list = vec![Subscription {
-            id: 4,
-            name: "Work".into(),
-            url: "http://127.0.0.1:1/gone.ics".into(),
-            color: [1, 2, 3, 255],
-            enabled: true,
-        }];
-        let overlay = fetch_all(&client, &list, &previous);
-
-        assert_eq!(overlay.events.len(), 1, "yesterday's answer is still the best answer there is");
-        assert_eq!(overlay.events.first().map(|e| e.summary.as_str()), Some("Standup"));
-        // And the desk is told, so the staleness is visible rather than silent.
-        assert!(matches!(overlay.status_for(4).map(|s| &s.outcome), Some(FetchOutcome::Failed { .. })));
-    }
-
-    #[test]
-    fn a_calendar_that_is_switched_off_is_not_even_asked_for() {
-        let client = reqwest::blocking::Client::builder().timeout(FETCH_TIMEOUT).build().expect("a client");
-        let list = vec![Subscription {
-            id: 1,
-            name: "Off".into(),
-            // Nothing listens here; if it were asked, this would take the
-            // timeout and come back Failed.
-            url: "http://127.0.0.1:1/none.ics".into(),
-            color: [1, 2, 3, 255],
-            enabled: false,
-        }];
-        let overlay = fetch_all(&client, &list, &Overlay::default());
-        assert!(overlay.events.is_empty());
-        assert!(overlay.status.is_empty(), "a calendar that is off is not a calendar that failed");
-    }
-
-    #[test]
     fn the_list_and_the_cache_round_trip_through_a_folder() {
         let dir = tempfile::tempdir().expect("a temp dir");
         assert!(read(dir.path()).expect("an empty folder reads").is_empty());
@@ -1183,29 +772,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fetch_that_read_nothing_claims_no_more_than_the_last_one_did() {
-        // The events carried forward were read for the window of whenever they
-        // last arrived. A desk that has been off a week and comes back with the
-        // feed still unreachable must not claim it has looked a week further
-        // ahead than anybody has.
-        let stale = Covered { from: day(2026, 1, 1), until: day(2026, 6, 1) };
-        let previous = Overlay::sealed(vec![event(1, day(2026, 2, 2), 600, 660, "Lecture")], Vec::new())
-            .covering(Some(stale));
-        let client = reqwest::blocking::Client::builder().timeout(Duration::from_millis(300)).build().expect("a client");
-        let list = vec![Subscription {
-            id: 1,
-            name: "Timetable".into(),
-            url: "http://127.0.0.1:1/gone.ics".into(),
-            color: DEFAULT_COLORS[0],
-            enabled: true,
-        }];
-        let overlay = fetch_all(&client, &list, &previous);
-        assert_eq!(overlay.covers, Some(stale), "an unread window is not a read one");
-        // And the events it could not refresh are still there.
-        assert_eq!(overlay.events.len(), 1);
-    }
-
-    #[test]
     fn the_span_is_not_part_of_what_counts_as_a_change() {
         // It slides forward every midnight. Folding it into the digest would
         // make every refresh a change and wake every parked phone, which is the
@@ -1227,37 +793,5 @@ mod tests {
         assert!(covers.holds(day(2027, 10, 10)));
         assert!(!covers.holds(day(2026, 7, 6)));
         assert!(!covers.holds(day(2027, 10, 11)));
-    }
-
-    #[test]
-    fn a_room_the_feed_names_twice_is_only_shown_once() {
-        // Both real university feeds do this, with different separators.
-        assert_eq!(
-            without_repeated_location(
-                "MS-C1350, Partial Differential Equations - Luento - L01 - U4 NORDEA - U142",
-                "U4 NORDEA - U142",
-            ),
-            "MS-C1350, Partial Differential Equations - Luento - L01",
-        );
-        assert_eq!(
-            without_repeated_location("KEK101, Atomit - Luennot - Chemicum, sali A110", "Chemicum, sali A110"),
-            "KEK101, Atomit - Luennot",
-        );
-        // Case and stray space are the feed's business, not the reader's.
-        assert_eq!(without_repeated_location("Seminar \u{00b7} Exactum  ", " exactum"), "Seminar");
-    }
-
-    #[test]
-    fn a_summary_that_is_only_the_room_keeps_its_name() {
-        // Trimming here would leave the event with nothing to be called.
-        assert_eq!(without_repeated_location("U142", "U142"), "U142");
-        assert_eq!(without_repeated_location("- U142", "U142"), "- U142");
-        // A room named elsewhere in the line is not a suffix and is left alone.
-        assert_eq!(without_repeated_location("U142 lecture", "U142"), "U142 lecture");
-        // Nothing to take: no location, or one too short to be one.
-        assert_eq!(without_repeated_location("Standup", ""), "Standup");
-        assert_eq!(without_repeated_location("Room A", "A"), "Room A");
-        // A location longer than the whole summary cannot be its tail.
-        assert_eq!(without_repeated_location("A110", "Chemicum, sali A110"), "A110");
     }
 }

@@ -957,7 +957,7 @@ The calendars thread fetches every enabled subscription of the published board, 
 4. On `301`, `302`, `303`, `307` or `308` with a `Location`: resolve it against the current URL; it must be `https` and pass steps 1 and 2 again (a new resolution, a new pin); the next request carries only the headers of step 3 for the new URL, with no query or credential of the previous URL; at most 3 redirects (a 4th is `device/ics_redirects`). Any other `3xx` is `device/ics_status`.
 5. `304`: reuse the cached body. `200`: a `Content-Length` above 8,388,608 is `device/ics_too_large`; read at most 8,388,609 bytes; more is `device/ics_too_large`. Any other status is `device/ics_status` with the number.
 6. The whole fetch, redirects included, must finish within 20,000 ms (`device/ics_timeout`).
-7. Decode with `String::from_utf8_lossy` and run `taskdeck_core::ics::parse(text, from, until, Limits::default(), zone)` under `catch_unwind`.
+7. Decode with `String::from_utf8_lossy` and run `taskdeck_core::ics::parse(text, from, until, Limits::default(), zone)` under `catch_unwind`. An `Err` from the parser (a body that is structurally not a calendar) is `device/ics_parse`; a panic is `device/ics_panic`.
 8. On success, build the subscription's events and `FetchOutcome::Ok` as today (subscriptions.rs:593-639); store the body and validators (only after a `200`); on any failure keep the previous events and record `FetchOutcome::Failed { why }`. In both cases `FetchStatus.at` is the device clock (`wall_ms`) as a `chrono::DateTime<chrono::FixedOffset>` whose offset is the device zone's `offset_at` of that instant (`core.md` §14.6), where today's code takes `Local::now()`. A successful fetch (`200`, or `304` with the cached body) sets the subscription's **last good fetch** to the device clock (`wall_ms`); it is kept in memory and, at `open`, starts from the `fetched_ms` of the subscription's feed body file (the time of its last `200`), absent when there is none. A failed fetch leaves it as it was. The sync thread publishes it with the overlay (`Published::overlay_fetched`, §25).
 
 `why` is one fixed text per code, with no URL, host, header or library message in it:
@@ -973,6 +973,7 @@ The calendars thread fetches every enabled subscription of the published board, 
 | `device/ics_redirects` | `that calendar redirected too many times` |
 | `device/ics_status` | `the calendar answered <status>` |
 | `device/ics_too_large` | `that calendar is too large to read` |
+| `device/ics_parse` | `that calendar's file is not a calendar` |
 | `device/ics_panic` | `this calendar could not be read and was set aside` |
 
 The fetcher never dereferences a URL found inside a feed (`ATTACH`, `URL`, `IMAGE` and every other property are text to the parser, which performs no I/O).
@@ -1648,6 +1649,7 @@ A headless device for tests: one process, one facade, one data folder, built onl
 taskdeck-devicectl run --data <dir> --keys <dir> [--platform windows|macos|linux|android:<api>]
                        [--name <device name>] [--zone utc|fixed:<seconds>|table:<file>]
                        [--trust-pem <file>] [--clock manual|manual:<ms>|system] [--crash-at <k>] [--build-id <text>]
+                       [--resolve <name>=<ip>]... [--weather-origin <host:port>] [--ics-panic <url>]
 taskdeck-devicectl import-check <folder>
 ```
 
@@ -1708,6 +1710,9 @@ Request: `{"id": u53, "cmd": string, ...arguments}`. Answer: `{"id": u53, "ok": 
 | `resume` | | `notify_resume` | |
 | `background_sync` | `budget_ms` | | `BackgroundOutcome` |
 | `fetch_now` | | the calendars and weather threads fetch at once | |
+| `overlay` | | `view().overlay()`, `view().overlay_fetched()` | `{"overlay": …, "fetched": [[id, ms], …]}`: the overlay's `serde_json` form (§6.4.10) |
+| `weather` | | `view().weather()` | `{"weather": null}`, or `{"weather": {"fetched_ms": …, "source": "home" or "own", "report": …}}` (the report's `serde_json` form) |
+| `set_weather_place` | `source` (`"home"`, `"own"`), `lat` and `lon` (hundredths, with `"own"`) | `set_weather_place` | |
 | `export_legacy` | `target` | | |
 | `wait` | `since`, `timeout_ms` | `wait_for_change` | `Changes` (§17.3) |
 | `clock` | `set_ms` or `advance_ms` | the manual clock (§19.1); with `--clock system`, `device/ctl_request` | `{"wall_ms": …}` |
@@ -1811,6 +1816,7 @@ Codes the device returns from facade calls, puts in the open report, in statuses
 | `device/ics_redirects` | a fourth redirect | §13.1.2 | shown |
 | `device/ics_status` | a feed answered a status other than 200 or 304 | §13.1.2 | shown with the number |
 | `device/ics_too_large` | a feed is above 8 MiB | §13.1.2 | shown |
+| `device/ics_parse` | a feed's body is not a calendar (the parser's `Err`) | §13.1.2 | shown; retried next round |
 | `device/ics_panic` | a feed's parse panicked; quarantined | §13.1.3 | shown until the URL changes |
 | `device/picture_too_large` | an uploaded picture is above 6 MiB | §14.1 | choose a smaller file |
 | `device/picture_format` | not a JPEG (or PNG for an upload) | §14.1, §14.2 | choose another file; for a synced one, shown as the picture status |
