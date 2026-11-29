@@ -140,6 +140,22 @@ their own, the owner's rule of 2026-11-29:
   is adopted by the device (DEV-ICS-008). The desktop's own background picture stays. Decision D5 is
   done. Only data sources changed in `ui.rs` (DOCUMENTATION.md §14 untouched).
 
+## Changes by the release session
+
+`release` (its status file `docs/sync/status/release.md`) changed this stage's paths in commits of
+their own, the owner's rule of 2026-11-29 for that stage:
+
+- **The per-user folder's name fixed at build time, and `TaskDeck --data-folder`** (b7663b7, in
+  stage `release`'s pull request "release: the builds"; `src/paths.rs`, `src/main.rs`): the owner's
+  rule for the rehearsal is that the new app never reads, moves or writes the legacy data folders,
+  and a macOS bundle always ends at `~/Library/Application Support/TaskDeck`. `TASKDECK_USER_DIR_NAME`,
+  read with `option_env!` and checked by a `const` (a bad value fails the build), names the
+  per-user folder; unset, the names and the resolution order are exactly today's. The release
+  workflow builds the rehearsal's desktop apps with `TaskDeck Rehearsal`. `--data-folder` prints
+  the root and the data folder from `AppDirs::locate()`, creates nothing and exits 0, before any
+  window. Tests: `paths::tests` (the name rule, the printed text, the configured name). Nothing in
+  `ui.rs`.
+
 ## Token ledger
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |

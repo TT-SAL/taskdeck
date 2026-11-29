@@ -1,9 +1,9 @@
 # Stage `release`: status
 
-**State (2026-11-29): started; not final.** Lead: the session on branch
-`claude/determined-carson-uh60hc`. The owner's decisions of 2026-11-29 (below) set the stage's goal:
-the owner's rehearsal (plan §1.4) on their own machines, with a made-up board only. Budget: **0 of
-1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
+**State (2026-11-29): M0 merged (TT-SAL/taskdeck#74); M1 built, in review and CI; M2 building; not
+final.** Lead: the session on branch `claude/determined-carson-uh60hc`. The owner's decisions of
+2026-11-29 (below) set the stage's goal: the owner's rehearsal (plan §1.4) on their own machines,
+with a made-up board only. Budget: **0.33 M of 1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
 not appended to. A fresh session resumes from it alone.
 
 ## How this stage is run (the owner's decisions of 2026-11-29)
@@ -172,11 +172,13 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
+| W1 (wf_012dc720-f15): B1 alone (cache writes 0.24 M), no continuation | 1 | 0.24 M | 0.33 M | 0.33 M | **0.33 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_012dc720-f15 | W1: B1 (brief `m1-builds.md`, worktree `taskdeck-m1`) | done (27 min, 107 tool uses; no continuation) | 84b5355 (relay: `deploy.sh --dry-run --outdir`), b7663b7 (desktop: `TASKDECK_USER_DIR_NAME`, `--data-folder`), d43e7ff (release: `release.yml`; `scripts/release/` `builds.sh` (each build's arguments in one place), `feature-check.sh`, `scan-markers.py` (`absent`, `present`, `shape`), `controls.sh`, `build-desktop.sh`; `scripts/mac-bundle.sh`), ca9cde6 (scripts: `test-release-scan.sh` 50 cases, `test-release-features.sh` 34, each made to fail by a mutation of the code it tests). Its checks in the worktree: `scripts/tests/run.sh` all passed; the root package's library tests (197; 181 without the window) and the local-only headless flow; a bad `TASKDECK_USER_DIR_NAME` fails the build; the Linux release build with `TaskDeck Rehearsal`, copied into a read-only folder, prints `…/.local/share/TaskDeck Rehearsal` with `--data-folder` and creates nothing; the relay dry run keeps a bundle; the scan finds neither marker in that release binary; both positive controls pass; the feature check is clean for all six builds, and with `test-trust` put into the root's `default` for a moment it fails. Findings m1-1 to m1-8 (below) |
 
 ## Pull requests
 
@@ -186,6 +188,51 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 ## Changes in other stages' paths (this session)
 
 Each a commit of its own, its subject naming the area, noted in that stage's status file too.
+
+- **`relay:` 84b5355** (M1): `relay/deploy.sh --dry-run` takes `--outdir <dir>` and keeps the
+  bundle there (R11); without it, as before. The deploy, `--open` and `--close` modes are unchanged
+  and still refuse CI and a cloud session; `relay/README.md` says CI runs only the dry run. Noted in
+  `relay.md`.
+- **`desktop:` b7663b7** (M1): `src/paths.rs`, `src/main.rs`: the per-user folder's name from
+  `TASKDECK_USER_DIR_NAME` at build time (unset: today's names), and `TaskDeck --data-folder` (R2).
+  Noted in `desktop.md`.
+- **`scripts:` ca9cde6** (M1): `scripts/tests/test-release-scan.sh` and
+  `test-release-features.sh`, the proof's tests, in foundation's test directory (the gate's
+  `verifier-tests` row runs `scripts/tests/run.sh`). Noted in `foundation.md`.
+
+## Findings (M1 on)
+
+Low unless marked; left as they are unless the line says otherwise.
+
+- **m1-1 (spec text due at the consolidation; done properly here).** `device.md` §11.2 item 1's
+  method, `cargo tree -e features`, does not show a dependency's feature that the root package turns
+  on through its own `[features]` table (`test-trust` put into `task_deck`'s `default` leaves the
+  plain tree clean). `feature-check.sh` therefore also runs `cargo tree -e features -i <crate>` for
+  `taskdeck-device`, `taskdeck-seal` and `taskdeck-sync`, which shows it; the experiment is in W1's
+  row. Stricter than the text, nothing loosened; no dev-dependency puts a forbidden feature into a
+  tree, so `-e features` is used as written. The spec is not changed now (the owner's rule: specs
+  change only for a format, protocol, crypto rule or cross-crate API).
+- **m1-2 (fixed by B1).** `printf | grep -q` under `pipefail` fails open on a long tree (grep leaves
+  early, printf gets SIGPIPE, the pipe's failure reads as "not found"); here-strings instead, and a
+  test with a long tree.
+- **m1-3 (decided by B1).** The folder name must also begin and end with a letter or digit: Windows
+  drops a trailing space or dot, so `TaskDeck ` would be the legacy folder.
+- **m1-4.** A build name equal to the default but for letter case (`taskdeck` on macOS's
+  case-insensitive disk) would reach the legacy folder; not refused. CI sets `TaskDeck Rehearsal`.
+- **m1-5 (for the runbooks).** The keys do not follow the folder name: DPAPI's under
+  `%LOCALAPPDATA%\TaskDeck\keys\`, the Keychain items `TaskDeck storage key` (R2). The rehearsal's
+  cleanup removes them.
+- **m1-6 (a rule broken, no effect).** To see `--outdir` refused outside `--dry-run`, B1 ran
+  `relay/deploy.sh --name abc-def --outdir x` once without `--dry-run`. It stopped at its argument
+  check (exit 2), before any wrangler call and before its own cloud-session guard; nothing was
+  deployed or contacted. Against the letter of plan §3.4 ("never run deploy.sh except with
+  `--dry-run`", `briefs/README.md`); recorded, and the next briefs repeat the rule.
+- **m1-7.** `TaskDeck Rehearsal` is 18 characters; Apple suggests at most 15 for CFBundleName.
+  Harmless (the menu bar shows it whole).
+- **m1-8.** The relay artifact holds wrangler's `worker.js.map` and `README.md` beside `worker.js`.
+- **m1-9 (fixed by the lead).** The release workflow's relay job called `dev-setup.sh relay`, which
+  stops when the runner's default Node is older than 22; it now first takes a Node 22 from the
+  runner's tool cache, as `relay/ci.sh` does.
 
 ## Open questions for the owner
 
