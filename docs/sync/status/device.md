@@ -205,6 +205,14 @@ Decisions of the session of 2026-11-29 (L9 on); the earlier ones (L1 to L8) foll
   needs no CI job but `changes` and `gate`), so that a reclaimed container loses nothing of them.
 - **L13. Task 11 (backups) is listed, not built:** stage `recovery` has not merged (it has no status
   file; `crates/taskdeck-backup` is the skeleton), as the owner's item g says.
+- **L14. Seed 5629730191618204898: the simulated user is fixed (the owner's answer to Q1).** E1
+  found the engine right and the simulator's `begin_repair` wrong (it retires a sleeping identity
+  without exporting its unsent edits, which no real device can do). The owner chose the fix in the
+  simulator: the simulated user starts a sleeping identity and exports its unsent edits before
+  retiring it, the seed becomes a regression file, the invariant is unchanged. This is the one
+  change to `src/sim/` the engine stage's rule allows here, by the owner's word. It is agent E1a's
+  (milestone E1, item a): a small pull request of its own in `crates/taskdeck-sync`, started when E1
+  stops writing in that crate (one writer at a time in a crate).
 
 - **L1. One branch, pull requests in sequence** (as `engine` L4). The session pushes only to its own
   branch, so a pull request "of its own" (a spec change, a change to `crates/taskdeck-sync/`, to
@@ -542,8 +550,9 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
 
 ## Open questions for the owner
 
-- **Q1 (2026-11-29, item a; asked, waiting): seed 5629730191618204898 is the simulator's, not the
-  engine's.** E1 reproduced it and traced it (`fit.md` e1-1): device 0 enqueues an edit under the
+- **Q1 (2026-11-29, item a), answered by the owner on 2026-11-29: "go with 1, the recommended
+  option"** (decision L14): the simulated user is fixed, the invariant stays. What was asked:
+  **seed 5629730191618204898 is the simulator's, not the engine's.** E1 reproduced it and traced it (`fit.md` e1-1): device 0 enqueues an edit under the
   naming hold (ENG-HOLD-001), sleeps 23 s later with the held record durable in its outbox (ENG-HOLD-004);
   on a relay fork, device 2 revokes it with replace and the engine emits `ReplaceReady` (§28.5 step
   3); then the simulated user's `begin_repair` (`crates/taskdeck-sync/src/sim/world/load.rs`, near
