@@ -1,6 +1,6 @@
 # Installing and updating the app on the PC
 
-Written for the builds of `day-planner` from M2's merge. <!-- lead: M2's merge commit -->
+Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts").
 
 The PC's app is one file, `TaskDeck.exe`, from the run's artifact `taskdeck-windows`. It is **not
 signed**, so Windows will warn you; that is expected (below). It keeps its data in a folder **of its

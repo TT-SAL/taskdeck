@@ -1,12 +1,48 @@
 # Stage `release`: status
 
-**State (2026-11-29): M0 and M1 merged (TT-SAL/taskdeck#74, #75: the release workflow builds the
-four artifacts from `day-planner`); M2 up as "release: the signing scripts", with the `android:` fix
-m3-2: its release workflow green (both signing self-tests, the Keychain measurement), its `gate`
-held red by the engine's seeds; M3 built, waiting for M2; not final.** Lead: the session on branch `claude/determined-carson-uh60hc`. The owner's decisions of
-2026-11-29 (below) set the stage's goal: the owner's rehearsal (plan §1.4) on their own machines,
-with a made-up board only. Budget: **0.87 M of 1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
+**State (2026-11-29): every item of the owner's list built; M0, M1 and M2 merged (TT-SAL/taskdeck#74,
+#75, #76), M3 (the runbooks and the README) up as "release: the runbooks"; not final** (the
+nightly jobs, the signed-tag workflow and the other runbooks are the owner's "not now"). Lead: the
+session on branch `claude/determined-carson-uh60hc`. The owner's decisions of 2026-11-29 (below)
+set the stage's goal: the owner's rehearsal (plan §1.4) on their own machines, with a made-up board
+only. Budget: **0.87 M of 1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
 not appended to. A fresh session resumes from it alone.
+
+## The report of 2026-11-29
+
+**What the owner has now:**
+- **The builds**, from every push to `day-planner` (and on demand): the release workflow's newest
+  green run offers `taskdeck-windows` (`TaskDeck Rehearsal/TaskDeck.exe`), `taskdeck-macos` (`TaskDeck
+  Rehearsal.app` in a zip), `taskdeck-android-unsigned` (`TaskDeck-unsigned.apk`) and `taskdeck-relay`
+  (the dry run's bundle), each file's SHA-256 in `SHA256SUMS` and on the run's summary page, kept 30
+  days. Every run proves the binaries lack the test-only trust (`device.md` §11.2: the feature
+  check with an inverted tree, the marker scan of every file and archive member, both positive
+  controls in the same run) and runs both signing scripts' self-tests.
+- **The desktops' own data folder** (R2): the rehearsal builds use `TaskDeck Rehearsal`, never the
+  legacy app's folder; `TaskDeck --data-folder` shows it before the first start.
+- **`scripts/release/mac-sign.sh`** (the Mac: the "TaskDeck Local" identity once, each build signed
+  and installed) and **`scripts/release/apk-sign.sh`** (the release key once, each APK signed and
+  checked against its fingerprint). Measured on a Mac runner: an update signed by the same identity
+  reads its Keychain key with no prompt; another signer is refused.
+- **The runbooks** (`docs/sync/runbooks/`): the rehearsal and its report form, install and update on
+  each platform, deploying a relay, a lost or stolen device; README's "Getting started with sync";
+  SERVER.md and MOBILE.md marked as history.
+
+**What the owner does next:** the rehearsal, `docs/sync/runbooks/rehearsal.md`, then hand back
+`rehearsal-report.md`.
+
+**Open, for the hardening stage** (and told to the owner):
+- **The engine's simulator seeds (e-1):** they fail about half the runs of any pull request that
+  marks every area, in code no stage of this session touched; this stage merged only on green
+  rounds, never on a push made for new seeds.
+- **The phone's way to Pair and Health (m3-2):** fixed here in the Devices screen; `bridge.md`
+  §13.1 and BRIDGE-SCREEN-001 need the two rows at the consolidation, flagged to the owner.
+- `device.md` §11.2 item 1's method misses a feature turned on by the root's own `[features]`
+  (m1-1; the check is stricter than the text).
+- The relay suite's slow-body bound (desktop notes lead-2) failed once more here.
+- Not built (the owner's "not now"): the signed-tag release workflow and attestations, `nightly.yml`,
+  the measurement script, the cutover and other runbooks, `check-runbooks.sh`, the documentation
+  rewrite.
 
 ## How this stage is run (the owner's decisions of 2026-11-29)
 
@@ -217,6 +253,7 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#76 | M2, "release: the signing scripts": `mac-sign.sh`, `apk-sign.sh`, their self-tests in `release.yml`, the `android:` fix 8c458f4 (m3-2). Seven rounds: the macOS self-test's three fixes (m2-7 the search list, m2-8 codesign pre-authorised in the test mode with time limits, m2-9 the locked keychain's settings), the engine's seeds red in three, the relay's slow-body bound and a slow API 36 emulator once each; merged on round 7, every job of `ci.yml` and the release workflow green | 2902aa2 |
 | TT-SAL/taskdeck#75 | M1, "release: the builds": `release.yml`, the proof, `mac-bundle.sh`, the `relay:`, `desktop:` and `scripts:` commits. Round 1: the release workflow green at once (the four builds, the shapes, the scan; its controls cancelled by the next push); `gate` red from the engine's seed 14940337513401812398 (e-1). Round 2 (a status commit): green on all 29 jobs (the engine's seeds passed on three systems, the desktop matrix, both emulators) and the release workflow green end to end, both positive controls passing | 4bc1a9e |
 | TT-SAL/taskdeck#74 | M0: the owner's decisions and the plan (status only) | 843ae7a |
 
@@ -356,7 +393,15 @@ Low unless marked; left as they are unless the line says otherwise.
 
 ## Open questions for the owner
 
-None.
+None blocks the rehearsal. Flagged, for the owner to keep or reverse:
+- **m3-2:** the lead's reading of BRIDGE-SCREEN-001 ("exactly the actions of §13.1's table") as
+  incomplete, with the Devices screen's two navigation rows ("Join a board", "Open Health") added
+  before the spec says so.
+- **R2:** the rehearsal builds differ from the eventual release builds by the per-user folder's name
+  (`TaskDeck Rehearsal`), set at build time.
+
+Told: the engine's simulator seeds (e-1) hold `gate` red on about half the runs of the pull requests
+that mark every area; the hardening stage, or the engine's session, settles them.
 
 ## Commands
 

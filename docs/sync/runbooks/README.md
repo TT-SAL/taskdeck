@@ -1,7 +1,7 @@
 # Runbooks
 
-Written for the builds of `day-planner` from M2's merge (the pull request "release: the signing
-scripts"). <!-- lead: M2's merge commit --> A run of an earlier or later commit may differ in small
+Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the
+signing scripts"). A run of an earlier or later commit may differ in small
 things; if a step does not match what you see, that is a finding: Stop and write it down.
 
 These are for the owner's rehearsal: TaskDeck's new sync, tried on your own machines with a

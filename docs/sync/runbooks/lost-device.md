@@ -1,6 +1,6 @@
 # A lost or stolen device
 
-Written for the builds of `day-planner` from M2's merge. <!-- lead: M2's merge commit -->
+Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts").
 
 Do this as soon as you know a device with TaskDeck on it is lost or stolen. You need **another
 device that is still on the board** (the Mac, the PC, or the phone from Android 11). Nothing here

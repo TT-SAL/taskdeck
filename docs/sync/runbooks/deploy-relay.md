@@ -1,6 +1,6 @@
 # Deploying a relay of your own
 
-Written for the builds of `day-planner` from M2's merge. <!-- lead: M2's merge commit -->
+Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts").
 
 This puts the TaskDeck relay on **your own** free Cloudflare account, as a Worker with a random
 name. Now it is the **test relay** of the rehearsal; the real relay later is the cutover's, which

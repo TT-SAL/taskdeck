@@ -1,6 +1,6 @@
 # Installing and updating the phone app
 
-Written for the builds of `day-planner` from M2's merge. <!-- lead: M2's merge commit -->
+Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts").
 
 The run's build for the phone is **unsigned**: a phone refuses it. You sign it on the Mac with your
 own **release key**, which you make once. Every later build must be signed with the **same** key,

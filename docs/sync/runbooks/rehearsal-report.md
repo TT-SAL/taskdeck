@@ -6,7 +6,7 @@ Cloudflare account, your calendar's address, or anything from a real board. Writ
 address", "the Worker name" and so on instead. If you are not sure, leave it out. Screenshots of a
 recovery sheet, a code or an address are not allowed either.
 
-Written for the builds of `day-planner` from M2's merge. <!-- lead: M2's merge commit --> The steps
+Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts"). The steps
 are the numbers of `rehearsal.md`. Fill it in as you go, and hand it back at the end.
 
 ## The run and the builds

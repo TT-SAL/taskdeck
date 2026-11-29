@@ -1,6 +1,6 @@
 # Installing and updating the app on the Mac
 
-Written for the builds of `day-planner` from M2's merge. <!-- lead: M2's merge commit -->
+Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts").
 
 The Mac's app is `TaskDeck Rehearsal.app`, from the run's artifact `taskdeck-macos` (a build for
 **Apple silicon** Macs; an Intel Mac cannot use it: **Stop**). The run's build is only signed "ad

@@ -1,6 +1,6 @@
 # The rehearsal
 
-Written for the builds of `day-planner` from M2's merge. <!-- lead: M2's merge commit -->
+Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts").
 
 TaskDeck's new sync, tried once on your own machines (the Mac, the PC, the phone) against a test
 relay of your own, with a **made-up board only**. At the end you delete the test relay and every
