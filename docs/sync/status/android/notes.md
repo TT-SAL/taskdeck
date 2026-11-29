@@ -190,3 +190,66 @@ Entry shape:
   `CoreHost.closeForTest()` (`Native.close`) before it checks the answers before `open`, and
   opens it again after, so it holds in any order
 - Proposed fix: none
+
+## p2a-1. `bridge.nextChange` also resolves with a `changed` that came while nobody waited
+- Kind: decision
+- Where: `bridge.md` §8.2 S-03, S-14, §5.4
+- Says / does: S-03 resolves `nextChange(seen, ms)` by "the first `changed` event whose `version`
+  differs from `seen`"; between two `watch()` iterations nobody waits (the page is in `load()`), so
+  an event arriving then would be lost and the page would wait 25 s for nothing
+- Done here: `bridge` keeps the latest `changed` version; `nextChange` resolves at once when it is
+  above `seen`, otherwise as S-03 says (`android/page/index.html`, `const bridge`)
+- Proposed fix: none (S-03 could say it)
+
+## p2a-2. `api()` waits for `hello` before it sends
+- Kind: spec-silent
+- Where: `bridge.md` §8.2 S-02, S-12, BRIDGE-MSG-014
+- Says / does: S-12 says no request is sent before `hello`, but `visibilitychange`, `online` and the
+  60-second timers call `load()` whatever the boot has done; the fork base had the same shape
+  (they ended in the gate on a 401)
+- Done here: `api()` awaits `bridge.hello` after it has checked the port, so the rule holds for every
+  caller; the timeout starts after `hello`
+- Proposed fix: none
+
+## p2a-3. A comment at phone.html:2294 named `/api/wait`
+- Kind: decision
+- Where: `bridge.md` §8.2 S-14 ("no request to `/api/wait`"), §8.1 (comments elsewhere are not touched)
+- Says / does: the comment above `patchAgenda` says the long poll makes that path hot; a text search
+  for `/api/wait` (the Node test) would find it
+- Done here: the comment's words changed to "the `changed` event", nothing else in the hunk
+- Proposed fix: none
+
+## p2a-4. `node --test android/page/test/` does not find the tests under Node 22
+- Kind: platform
+- Where: P2a brief ("Run with `TZ=UTC LANG=en_GB.UTF-8 node --test android/page/test/`")
+- Says / does: Node 22.23 takes the argument as a file ("Cannot find module"); a glob works
+- Done here: the command is `TZ=UTC LANG=en_GB.UTF-8 node --test 'android/page/test/*.test.mjs'`
+- Proposed fix: none
+
+## p2a-5. A-03's `time()` for an instant after `now`
+- Kind: spec-unclear
+- Where: `bridge.md` §8.3 A-03 ("less than 6 × 86,400,000 ms before `now`")
+- Says / does: read literally, a pause that ends in three weeks is "less than six days before now"
+  and would print `Sun 08:15`
+- Done here: the weekday form needs `ms < now`; an instant after `now` and not today prints the date
+  (`30 Nov`); `sync-line.json` has the cases (`row4-paused-*`)
+- Proposed fix: A-03 says "before `now`, and less than ..."
+
+## p2a-6. S-11 changes "exactly these strings", yet other texts still say "desk"
+- Kind: spec-unclear
+- Where: `bridge.md` §8.2 S-11 ("no text says the forecast comes from the desk"), S-20
+- Says / does: the first `wxNone` branch ("This phone asks Open-Meteo for the place below"), the
+  footer's "via the desk", the chip "Use the desk's place" and the place line "· the desk's place"
+  stay as in the fork base; the first of them is now false (the page never asks Open-Meteo)
+- Done here: nothing changed beyond S-11's two strings (BRIDGE-FORK-001)
+- Proposed fix: S-11 lists those four as well
+
+## p2a-7. Small readings of S-12, S-06, A-03 and §9.5
+- Kind: decision
+- Where: S-12, S-06, A-03, §9.5 step 2
+- Says / does: (a) "in `echo`, the action is absent" is read as `hello.flavour === 'echo'`; (b)
+  `hidePanel()` also calls `showView(state.mode)`, since `showPanel` hid the views; (c) the new
+  `.syncline` shares the rule of `.stalenote` (the weather's own note still uses that class); (d)
+  "then a space, `/` or `>`" in §9.5 is U+0020 only, so `<b\t>` is refused (`tt-policy.json`)
+- Done here: as read
+- Proposed fix: none

@@ -1,0 +1,724 @@
+{
+ "spec": "bridge.md A-03 (the sync line), §19",
+ "env": {
+  "TZ": "UTC",
+  "LANG": "en_GB.UTF-8"
+ },
+ "note": "syncText(sync, now): `sync` is the sync data of §5.4 (null before the first one), `now` the clock in milliseconds. Times are the locale of the environment named in `env`; `now` is also written in UTC for the reader.",
+ "cases": [
+  {
+   "name": "no-data-yet",
+   "sync": null,
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced yet"
+  },
+  {
+   "name": "row1-local",
+   "sync": {
+    "mode": "local",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": []
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced — this phone is not paired"
+  },
+  {
+   "name": "row1-local-beats-halted",
+   "sync": {
+    "mode": "local",
+    "queued": 0,
+    "doomed": 0,
+    "halted": true,
+    "stopped": true,
+    "banners": 0,
+    "pending": [],
+    "last_synced_ms": 1795953599000,
+    "session": "live"
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced — this phone is not paired"
+  },
+  {
+   "name": "row2-key-lost",
+   "sync": {
+    "mode": "key_lost",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": []
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced — pair this phone again"
+  },
+  {
+   "name": "row2-key-lost-beats-paused",
+   "sync": {
+    "mode": "key_lost",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "paused_until_ms": 1795957200000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced — pair this phone again"
+  },
+  {
+   "name": "row3-halted",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": true,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795953599000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Sync stopped — open Devices"
+  },
+  {
+   "name": "row3-stopped",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": true,
+    "banners": 0,
+    "pending": [],
+    "session": "offline"
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Sync stopped — open Devices"
+  },
+  {
+   "name": "row3-beats-paused",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": true,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "paused_until_ms": 1795953660000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Sync stopped — open Devices"
+  },
+  {
+   "name": "row4-paused-today",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "paused_until_ms": 1795962600000,
+    "last_synced_ms": 1795953599000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Sync paused until 14:30"
+  },
+  {
+   "name": "row4-paused-tomorrow-is-a-date",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "offline",
+    "paused_until_ms": 1796026500000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Sync paused until 30 Nov"
+  },
+  {
+   "name": "row4-paused-far",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "offline",
+    "paused_until_ms": 1797754500000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Sync paused until 20 Dec"
+  },
+  {
+   "name": "row4-pause-over-is-ignored",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "paused_until_ms": 1795953599999,
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59"
+  },
+  {
+   "name": "row4-pause-ending-now-is-ignored",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "paused_until_ms": 1795953600000,
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59"
+  },
+  {
+   "name": "row5-synced-today",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795952520000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:42"
+  },
+  {
+   "name": "row5-synced-start-of-today",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795910400000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 00:00"
+  },
+  {
+   "name": "row5-synced-yesterday-late",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795910399000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced Sat 23:59"
+  },
+  {
+   "name": "row5-synced-four-days",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795597500000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced Wed 09:05"
+  },
+  {
+   "name": "row5-synced-just-under-six-days",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795435200001
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced Mon 12:00"
+  },
+  {
+   "name": "row5-synced-exactly-six-days",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795435200000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 23 Nov"
+  },
+  {
+   "name": "row5-synced-long-ago",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1780499100000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 3 Jun"
+  },
+  {
+   "name": "row6-offline-today",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "offline",
+    "last_synced_ms": 1795943220000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced since 09:07"
+  },
+  {
+   "name": "row6-connecting-other-day",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "connecting",
+    "last_synced_ms": 1795683900000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced since Thu 09:05"
+  },
+  {
+   "name": "row6-reconciling-old",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "reconciling",
+    "last_synced_ms": 1767938400000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced since 9 Jan"
+  },
+  {
+   "name": "row6-rejoining",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "rejoining",
+    "last_synced_ms": 1795950000000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced since 11:00"
+  },
+  {
+   "name": "row6-no-session-field",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "last_synced_ms": 1795950000000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced since 11:00"
+  },
+  {
+   "name": "row7-synced-no-time",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live"
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced yet"
+  },
+  {
+   "name": "row7-offline-no-time",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "offline"
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced yet"
+  },
+  {
+   "name": "row7-nothing-at-all",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": []
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced yet"
+  },
+  {
+   "name": "other-now-today-is-the-3rd",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1796256300000
+   },
+   "now_ms": 1796257800000,
+   "now": "2026-12-03T00:30:00Z",
+   "expected": "Synced 00:05"
+  },
+  {
+   "name": "other-now-yesterday",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1796252700000
+   },
+   "now_ms": 1796257800000,
+   "now": "2026-12-03T00:30:00Z",
+   "expected": "Synced Wed 23:05"
+  },
+  {
+   "name": "other-now-across-the-year",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1798545600000
+   },
+   "now_ms": 1799150400000,
+   "now": "2027-01-05T12:00:00Z",
+   "expected": "Synced 29 Dec"
+  },
+  {
+   "name": "other-now-same-weekday-a-week-ago",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795694400000
+   },
+   "now_ms": 1796299200000,
+   "now": "2026-12-03T12:00:00Z",
+   "expected": "Synced 26 Nov"
+  },
+  {
+   "name": "suffix-queued",
+   "sync": {
+    "mode": "synced",
+    "queued": 3,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59 · 3 waiting"
+  },
+  {
+   "name": "suffix-doomed",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 2,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59 · 2 will be refused"
+  },
+  {
+   "name": "suffix-banner-one",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 1,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59 · 1 device change to review"
+  },
+  {
+   "name": "suffix-banners-two",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 2,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59 · 2 device changes to review"
+  },
+  {
+   "name": "suffix-all-three-in-order",
+   "sync": {
+    "mode": "synced",
+    "queued": 1,
+    "doomed": 1,
+    "halted": false,
+    "stopped": false,
+    "banners": 4,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59 · 1 waiting · 1 will be refused · 4 device changes to review"
+  },
+  {
+   "name": "suffix-on-local",
+   "sync": {
+    "mode": "local",
+    "queued": 5,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 1,
+    "pending": []
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced — this phone is not paired · 5 waiting · 1 device change to review"
+  },
+  {
+   "name": "suffix-on-key-lost",
+   "sync": {
+    "mode": "key_lost",
+    "queued": 0,
+    "doomed": 1,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": []
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Not synced — pair this phone again · 1 will be refused"
+  },
+  {
+   "name": "suffix-on-stopped",
+   "sync": {
+    "mode": "synced",
+    "queued": 2,
+    "doomed": 0,
+    "halted": false,
+    "stopped": true,
+    "banners": 0,
+    "pending": []
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Sync stopped — open Devices · 2 waiting"
+  },
+  {
+   "name": "suffix-on-paused",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 1,
+    "halted": false,
+    "stopped": false,
+    "banners": 3,
+    "pending": [],
+    "session": "offline",
+    "paused_until_ms": 1795957200000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Sync paused until 13:00 · 1 will be refused · 3 device changes to review"
+  },
+  {
+   "name": "suffix-zero-counts-say-nothing",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [],
+    "session": "live",
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59"
+  },
+  {
+   "name": "pending-marks-do-not-show",
+   "sync": {
+    "mode": "synced",
+    "queued": 0,
+    "doomed": 0,
+    "halted": false,
+    "stopped": false,
+    "banners": 0,
+    "pending": [
+     {
+      "op": "rename",
+      "target": 5,
+      "doomed": "core/gone",
+      "acknowledged": false
+     }
+    ],
+    "session": "live",
+    "last_synced_ms": 1795953540000
+   },
+   "now_ms": 1795953600000,
+   "now": "2026-11-29T12:00:00Z",
+   "expected": "Synced 11:59"
+  }
+ ]
+}

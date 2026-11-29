@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Phh12CBAfhBOpAM/gjHkr+2Qg2GIfMXWn6GRBClssPU='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-aapsPh38G6ZIb3sHTYz+Uo+ThlXas98xLuAIpgIIDD0='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1729,7 +1729,7 @@
       const today = new Date(now);
       const clock = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
       if (at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() && at.getDate() === today.getDate()) return clock;
-      if (now - ms < 6 * 86400000) return at.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + clock;
+      if (ms < now && now - ms < 6 * 86400000) return at.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + clock;
       return at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
     };
     const has = sync.last_synced_ms !== undefined && sync.last_synced_ms !== null;
