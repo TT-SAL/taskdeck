@@ -462,7 +462,8 @@ job is its compile check (no Windows target in the container).
 
 | Pull request | What | On day-planner |
 |---|---|---|
-| (this one) | E1's part B: f7-3, f7-4, f7-5 in the engine (f7-6's part withdrawn, L15); the status after W7 | |
+| (this one) | M2, "device: the phone's own picture": §14.3 and the look dials, the reminder leads readable, the shared picture removed with its spec text; the `android:` and `desktop:` commits (below, "Changes in other stages' paths") | |
+| TT-SAL/taskdeck#70 | E1's part B: f7-3, f7-4, f7-5 in the engine (f7-6's part withdrawn, L15); `engine.md` §12.2 (ENG-RECV-008), §28.7 (ENG-OPS-014). CI green at its third run (two cancelled by status pushes): the engine's seeds on three systems, both emulators (24 and 27 instrumented tests, the phone's pairing flow) | 8689e35 |
 | TT-SAL/taskdeck#69 | M1, "device: transport": backoff, the request budget, foreground and background, the socket, `TrustRoots::Bundled` (`webpki-roots`, one line in `Cargo.lock`). CI green on every job at the second run (the first was cancelled by a status push): the device job's e2e suite of 23 with `transport::socket_push_on_the_worker` on wrangler 4.166.0; the emulators at API 36 (27 instrumented tests; pair, an edit each way, the harness on the paired board, revoke) and API 26 (24; the same flow without the harness). The push run's engine job met seed 11128315989682063640 (not this pull request's: noted on #69) | 657e5de |
 | TT-SAL/taskdeck#68 | the briefs of M2 to M4 (status only) | c2aabfb |
 | TT-SAL/taskdeck#67 | the owner's decisions of 2026-11-29 and the plan of work (status only) | 24fee89 |
@@ -516,6 +517,13 @@ Not yet, with the device task that brings each:
 - the shared and own picture, `set_look_dials` (blobs, task 7);
 - ICS and weather fetching (task 6): `weather()` and `picture()` are `None`, the synced overlay is
   empty; `export_legacy`;
+
+**From M2 ("device: the phone's own picture", 2026-11-29):** `set_own_picture`, `clear_own_picture`
+(Android, synced mode; JPEG only, decoded under limits inside `catch_unwind` on the
+`taskdeck-picture` thread, re-encoded, kept in `own-picture.tdk`, never uploaded), `set_look_dials`
+on every platform, `Published::picture()` the phone's own look or none, `reminder_leads()` and
+`DeviceStatus.reminder_leads`. Removed by the owner: `set_shared_picture`, `clear_shared_picture`;
+`ReuploadPicture` is ignored.
 
 **From M1 ("device: transport", 2026-11-29):** a socket on a relay that pushes (the Worker), in the
 foreground, HTTPS polling on the standby; the backoff of §10.7 and the request budget of §10.8
@@ -586,6 +594,16 @@ fetcher suites, coverage and the skeleton's `unimplemented!()` are later work). 
 for each pull request: the CI jobs it triggers, read by the lead; `cargo test` and `cargo clippy` of
 `taskdeck-device` with and without `test-trust`; `bash tests/e2e/ci.sh`; and `cargo test -p
 taskdeck-sync` (with its 50 default seeds) when the engine's crate changes.
+
+## Changes in other stages' paths (this session)
+
+Each a commit of its own, its subject naming the area, noted in that stage's status file too:
+- **`desktop:` 85c3d56** (in M2's pull request): the "Shared picture" row of "not available yet"
+  dropped (`src/deck_sync.rs`): the owner removed the shared picture. Noted in `desktop.md`.
+- **`android:` cf61b51** (in M2's pull request): the picture rows call the facade, `/bg-<id>.jpg`
+  serves the shown look, the Devices screen shows the reminder leads (android notes j1-2, s3-2).
+  Noted in `android.md`.
+- **`engine:` TT-SAL/taskdeck#70** (E1's part B), a pull request of its own. Noted in `engine.md`.
 
 ## Changes by the desktop session
 

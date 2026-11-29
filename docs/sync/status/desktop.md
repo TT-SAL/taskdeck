@@ -124,6 +124,15 @@ time (plan §6.9: the stage is serial).
   by design, `device.md` §12.2), the fetchers (task 6), blobs and the shared picture (task 7), the
   recovery-key change and backups (task 11).
 
+## Changes by the device session
+
+`device` (its status file `docs/sync/status/device.md`) changed this stage's paths in commits of
+their own, the owner's rule of 2026-11-29:
+
+- **The "Shared picture" row of "not available yet" dropped** (85c3d56, in stage `device`'s pull
+  request "device: the phone's own picture"; `src/deck_sync.rs`): the owner removed the board's
+  shared picture on 2026-11-29 (plan §3.5); each desktop keeps its own background, as today.
+
 ## Token ledger
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
@@ -179,8 +188,9 @@ headless_flows`); and `scripts/ci/stage.sh device` when `device`'s paths change.
 ## What is left (for the owner, and for the hardening stage)
 
 - **Not built, because the facade does not offer it yet:** the recovery-key change (`device`'s task
-  11, after `recovery`), backup destinations and status (task 11), uploading the shared picture
-  (task 7). Their rows say "not available yet".
+  11, after `recovery`), backup destinations and status (task 11). Their rows say "not available
+  yet". The board's shared picture was removed by the owner on 2026-11-29 (each desktop keeps its own
+  background, as today); its row is gone (below, "Changes by the device session").
 - **Kept, by the owner's decision 3:** today's weather and calendars threads, until `device`'s
   fetchers exist (task 6); then the desktop drops them and its own overlay (notes.md lead-1, b1-3).
 - **Never run outside tests and CI:** the SYNC screens were never driven by hand; Windows Hello,

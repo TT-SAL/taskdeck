@@ -78,6 +78,7 @@ mod flows;
 mod net;
 mod ops;
 mod pairing;
+mod picture;
 mod platform;
 pub mod recovery_online;
 mod runtime;
@@ -529,7 +530,7 @@ impl Device {
             socket_open: link.socket_open(),
             requests_today: link.budget().today(self.inner.clock.wall_ms()),
             weather_age_ms: None,
-            picture: PictureStatus::None,
+            picture: if p.picture.is_some() { PictureStatus::Ready } else { PictureStatus::None },
             backup: BackupStatus {
                 off_reason: None,
                 destinations: Vec::new(),
@@ -540,6 +541,7 @@ impl Device {
             },
             pairing: p.pairing.clone(),
             device_name: p.device_name.clone(),
+            reminder_leads: p.leads,
         }
     }
 
@@ -965,29 +967,39 @@ impl Device {
 
     // ---------- picture, settings, export (§17.12)
 
-    /// Sets the shared picture (device.md §17.12, §14.1).
-    pub fn set_shared_picture(&self, bytes: Vec<u8>) -> Result<Submitted, DeviceError> {
-        unimplemented!()
-    }
-
-    /// Clears the shared picture (device.md §17.12, §14.1).
-    pub fn clear_shared_picture(&self) -> Result<Submitted, DeviceError> {
-        unimplemented!()
-    }
-
-    /// Sets the look dials; the result is the id of the look shown (device.md §17.12).
+    /// Sets the look dials (device.md §17.12, §14.2, §16): each at most 100,
+    /// stored in `device.tdk` (`device.json` in local-only mode); the look
+    /// shown re-made from its clean copy on the picture thread and its file
+    /// rewritten. Returns, after the publish, the id of the look now shown,
+    /// `None` when no picture is shown. Long: at most a few seconds.
     pub fn set_look_dials(&self, blur: u8, light: u8) -> Result<Option<String>, DeviceError> {
-        unimplemented!()
+        let call = |reply| runtime::Call::Picture(picture::PictureCall::Dials { blur, light, reply });
+        runtime::ask(&self.inner.tx, call)?
     }
 
-    /// Sets the phone's own picture (device.md §17.12, §14.3).
+    /// Sets the phone's own picture (device.md §17.12, §14.3, DEV-PIC-005);
+    /// Android, synced mode. The size and the JPEG magic are checked first;
+    /// the picture is decoded under limits inside `catch_unwind` on the
+    /// `taskdeck-picture` thread, re-encoded, its look made with the dials,
+    /// and `own-picture.tdk` written. Returns the look's id after the
+    /// publish. Long: the caller keeps it off its UI thread.
     pub fn set_own_picture(&self, bytes: Vec<u8>) -> Result<Option<String>, DeviceError> {
-        unimplemented!()
+        self.android_only()?;
+        if self.view().mode != Mode::Synced {
+            return Err(derr("device/needs_sync"));
+        }
+        picture::check_upload(&bytes)?;
+        let call = |reply| runtime::Call::Picture(picture::PictureCall::SetOwn { bytes, reply });
+        runtime::ask(&self.inner.tx, call)?
     }
 
-    /// Clears the phone's own picture (device.md §17.12, §14.3).
+    /// Clears the phone's own picture (device.md §17.12, §14.3); Android,
+    /// synced mode. Returns `None` after the publish: there is no shared
+    /// picture to show instead (plan §3.5).
     pub fn clear_own_picture(&self) -> Result<Option<String>, DeviceError> {
-        unimplemented!()
+        self.android_only()?;
+        let call = |reply| runtime::Call::Picture(picture::PictureCall::ClearOwn { reply });
+        runtime::ask(&self.inner.tx, call)?
     }
 
     /// The weather place (device.md §17.12, §16): `weather_source` and
@@ -1006,6 +1018,13 @@ impl Device {
         self.android_only()?;
         let change = runtime::SettingsChange::WeatherPlace(source, own_place);
         runtime::ask(&self.inner.tx, |reply| runtime::Call::Settings { change, reply })?
+    }
+
+    /// The reminder leads (device.md §17.12, §16): `device.tdk`'s (or
+    /// `device.json`'s) `reminders`, from the published view; the defaults
+    /// when unset. Also `status().reminder_leads`.
+    pub fn reminder_leads(&self) -> taskdeck_core::reminders::ReminderDefaults {
+        self.view().leads
     }
 
     /// Sets the reminder leads (device.md §17.12, §16); Android only. Each
@@ -1123,6 +1142,8 @@ pub struct Published {
     pub(crate) weather_place: (WeatherSource, Option<taskdeck_core::board::Home>),
     pub(crate) draft: Option<Draft>,
     pub(crate) merge: Option<NotesMerge>,
+    /// `own-picture.tdk`'s picture (§14.3), in synced mode.
+    pub(crate) picture: Option<picture::Stored>,
     /// `Engine::purge_preview()` (§17.8).
     pub(crate) purge_preview: Result<(u64, i64), &'static str>,
     /// `Engine::restore_targets()` (§17.8).
@@ -1154,6 +1175,7 @@ impl Published {
             weather_place: (WeatherSource::Home, None),
             draft: None,
             merge: None,
+            picture: None,
             purge_preview: Err("device/wrong_mode"),
             restore_targets: Vec::new(),
             move_code: None,
@@ -1314,10 +1336,16 @@ impl Published {
         &self.overlay_fetched
     }
 
-    /// The picture shown (device.md §17.5, §14.2). `None` until the
-    /// picture's processing is built.
+    /// The picture shown (device.md §17.5, §14.3): the phone's own
+    /// picture's look while it has one, else none (the shared picture was
+    /// removed, plan §3.5).
     pub fn picture(&self) -> Option<PictureView> {
-        None
+        self.picture.as_ref().map(|p| PictureView {
+            id: p.id.clone(),
+            jpeg: p.look.clone(),
+            top: p.top,
+            aspect_milli: (picture::WIDE * 1000 + picture::TALL / 2) / picture::TALL,
+        })
     }
 
     /// The pending marks (device.md §17.5): `Engine::pending()`; empty in
@@ -1369,6 +1397,9 @@ pub struct DeviceStatus {
     pub backup: BackupStatus,
     pub pairing: PairState,
     pub device_name: String,
+    /// `device.tdk`'s (or `device.json`'s) `reminders` (§16): the leads
+    /// `set_reminder_leads` stored, the defaults when unset.
+    pub reminder_leads: taskdeck_core::reminders::ReminderDefaults,
 }
 
 /// The state of the shared picture (device.md §17.8, §14.2).

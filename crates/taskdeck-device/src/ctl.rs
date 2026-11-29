@@ -327,7 +327,6 @@ const NOT_BUILT: &[&str] = &[
     "pin_fp",
     "set_destinations",
     "delete_backups_before",
-    "set_picture",
     "fetch_now",
 ];
 
@@ -775,6 +774,44 @@ impl Ctl {
                 }
                 answer(self.device.export_legacy(std::path::Path::new(&target)).map(|()| Map::new()))
             }
+            // ---- the phone's own picture and the look (§17.12, §19.2)
+            "set_own_picture" => {
+                let Some(file) = a.string("file") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                // The file is read whole, but never more than the call takes
+                // plus one byte, so that the facade's own size check answers.
+                let bytes = std::fs::File::open(&file).and_then(|f| {
+                    use std::io::Read as _;
+                    let mut b = Vec::new();
+                    f.take(crate::picture::UPLOAD_MAX as u64 + 1).read_to_end(&mut b).map(|_| b)
+                });
+                let Ok(bytes) = bytes else { return bad() };
+                answer(self.device.set_own_picture(bytes).map(|id| obj(json!({"look": id}))))
+            }
+            "clear_own_picture" if empty(&a) => {
+                answer(self.device.clear_own_picture().map(|id| obj(json!({"look": id}))))
+            }
+            "set_look_dials" => {
+                let (Some(blur), Some(light)) = (a.u53("blur"), a.u53("light")) else { return bad() };
+                if !a.done() || blur > 100 || light > 100 {
+                    return bad();
+                }
+                answer(self.device.set_look_dials(blur as u8, light as u8).map(|id| obj(json!({"look": id}))))
+            }
+            "picture" if empty(&a) => {
+                let p = self.device.view().picture().map(|p| {
+                    json!({
+                        "id": p.id,
+                        "top": format!("#{:02x}{:02x}{:02x}", p.top[0], p.top[1], p.top[2]),
+                        "aspect_milli": p.aspect_milli,
+                        "bytes": p.jpeg.len(),
+                        "sha256": hex(&<sha2::Sha256 as sha2::Digest>::digest(p.jpeg.as_slice())),
+                    })
+                });
+                answer(Ok(obj(json!({"picture": p}))))
+            }
             // ---- platform events (§17.9)
             "set_foreground" => {
                 let Some(Value::Bool(visible)) = a.value("visible") else { return bad() };
@@ -963,6 +1000,17 @@ fn status_json(s: &DeviceStatus) -> Value {
     m.insert("requests_today".into(), json!(s.requests_today));
     m.insert("pairing".into(), pair_json(&s.pairing));
     m.insert("device_name".into(), json!(s.device_name));
+    let picture = match s.picture {
+        crate::PictureStatus::None => "none",
+        crate::PictureStatus::Ready => "ready",
+        crate::PictureStatus::Failed { code } => code,
+    };
+    m.insert("picture".into(), json!(picture));
+    let l = &s.reminder_leads;
+    m.insert(
+        "reminder_leads".into(),
+        json!({"event": l.event_lead_minutes, "block": l.block_lead_minutes, "due": l.due_lead_minutes}),
+    );
     Value::Object(m)
 }
 

@@ -146,10 +146,9 @@ time in a path; the milestones are serial, each one pull request.
 
 ## Needed from other stages
 
-- **`device`:** `TrustRoots::Bundled` is accepted by `OpenOptions` but the transport always uses the
-  platform verifier (no `webpki-roots` in `taskdeck-device`); `bridge.md` §12.6 asks for bundled
-  roots below API 34. The shell passes `trust` as §12.6 says; what the device does with it is
-  `device`'s (open).
+- **`device`, done (TT-SAL/taskdeck#69, 2026-11-29):** `TrustRoots::Bundled` verifies with
+  `webpki-roots` 1.0.12 for HTTPS and the socket (notes lead-1); the shell already passes `trust` as
+  `bridge.md` §12.6 says.
 - **`engine` (open, not this stage's):** the simulator's seed 5629730191618204898 (base
   5629730191618204853, configuration `gate`) breaks invariant 3: "dev 0: enqueued entry
   8900dd012239afb6bd23250ef940d5b7 is accepted 0 times and not held or refused (in its outbox:
@@ -166,9 +165,24 @@ time in a path; the milestones are serial, each one pull request.
   the consolidation: DEV-LOCK-001's Android exception.
 - **`foundation`, done here (48278ae, in M4's pull request):** `actions/upload-artifact` allowed by
   `scripts/tests/test-ci-workflow.sh` and `scripts/ci/README.md` (noted in `foundation.md`).
-- **`device`, not built yet** (answered as "not available yet" by the bridge, never called):
-  `set_look_dials`, `set_own_picture`, `clear_own_picture`, `set_shared_picture`; the fetchers
-  (`weather()` and `picture()` are `None`, the synced overlay is empty).
+- **`device`, done (stage `device`'s M2, 2026-11-29):** `set_look_dials`, `set_own_picture`,
+  `clear_own_picture` (`device.md` §14.3), and the reminder leads readable (`reminder_leads()`,
+  `DeviceStatus.reminder_leads`; notes s3-2). The board's shared picture was removed by the owner on
+  2026-11-29 (`set_shared_picture` is gone; the phone keeps only its own picture). Still to come
+  from `device`: the fetchers (stage `device`'s M3), so `weather()` and the synced overlay fill.
+
+## Changes by the device session
+
+`device` (its status file `docs/sync/status/device.md`) changed this stage's paths in commits of
+their own, the owner's rule of 2026-11-29:
+
+- **The picture rows on the facade, the reminder leads shown** (cf61b51, in stage `device`'s pull
+  request "device: the phone's own picture"): `PageFacade`'s three picture methods call
+  `set_look_dials`, `set_own_picture` and `clear_own_picture` instead of answering
+  `bridge/not_built` (notes j1-2); `picture` answers the shown look's id and `/bg-<id>.jpg` serves
+  its look; `facade_json.rs` carries `reminder_leads`; `DevicesModel` shows the three leads (notes
+  s3-2). The page's "Use the desk's picture" button now only removes the phone's own picture; its
+  words are left for the consolidation (`bridge.md` §8; device fit p1-1, p1-2).
 
 ## Token ledger
 
