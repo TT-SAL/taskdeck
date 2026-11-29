@@ -2,7 +2,8 @@
 
 **State (2026-11-29): M0 and M1 merged (TT-SAL/taskdeck#74, #75: the release workflow builds the
 four artifacts from `day-planner`); M2 up as "release: the signing scripts", with the `android:` fix
-m3-2; M3 built, waiting for M2; not final.** Lead: the session on branch `claude/determined-carson-uh60hc`. The owner's decisions of
+m3-2: its release workflow green (both signing self-tests, the Keychain measurement), its `gate`
+held red by the engine's seeds; M3 built, waiting for M2; not final.** Lead: the session on branch `claude/determined-carson-uh60hc`. The owner's decisions of
 2026-11-29 (below) set the stage's goal: the owner's rehearsal (plan §1.4) on their own machines,
 with a made-up board only. Budget: **0.87 M of 1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
 not appended to. A fresh session resumes from it alone.
@@ -330,6 +331,25 @@ Low unless marked; left as they are unless the line says otherwise.
   `--keychain` or not; `unlock()` now puts the signing keychain on that list (every keychain already
   there kept) before each signature, and a refusal prints the list and the keychain's code-signing
   identities (f89b547).
+- **m2-8 (fixed by the lead).** With the keychain on the search list, the self-test's first
+  signature waited for the key's "Allow" window, which a CI runner never shows (the key is imported
+  with no application allowed, as the owner's mode wants). The test mode alone imports with `-T
+  /usr/bin/codesign`; in the test mode every `codesign` and probe run stops after 120 s (60 s)
+  through perl's `alarm` (1ffe8ae).
+- **m2-9 (fixed by the lead).** The self-test then waited in its own `security show-keychain-info`,
+  which asks for the password of a locked keychain; the lock state now comes from `mac-sign.sh
+  status` (read without unlocking) and the settings are read unlocked (dc51fbb, a3287da).
+- **The Keychain across updates, measured (TT-SAL/taskdeck#76, release run 46269207882 on
+  a3287da, macOS runner):** a small C program on the legacy `SecKeychain` API the app uses, signed
+  by a throwaway "TaskDeck Local", made a generic password item in a temporary default keychain
+  (`create OSStatus 0`, `read OSStatus 0`); **the next build, same identity, a new cdhash, read it
+  with no prompt (`OSStatus 0`)**; the same binary signed by another self-signed identity was
+  refused (`-25293`, errSecAuthFailed). So one local signing identity is what keeps the Keychain
+  store working across updates (`device.md` §12.4), and an app signed otherwise cannot read the key
+  without the owner's consent. Also measured: `codesign` takes the self-signed identity with no
+  trust setting (so `identity` asks for no login password), the hardened-runtime bundle runs
+  (`--data-folder`, `--import-check`), and its designated requirement is `identifier
+  "app.taskdeck.desktop.rehearsal" and certificate leaf = H"<the identity's SHA-1>"`.
 - **m1-9 (fixed by the lead).** The release workflow's relay job called `dev-setup.sh relay`, which
   stops when the runner's default Node is older than 22; it now first takes a Node 22 from the
   runner's tool cache, as `relay/ci.sh` does.
