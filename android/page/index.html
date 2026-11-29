@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N2ZonHuLN/5wWvvimqbD4Zfa6hbA2Rajjzgh9HAKUI4='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Phh12CBAfhBOpAM/gjHkr+2Qg2GIfMXWn6GRBClssPU='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -145,7 +145,7 @@
   .behindnote { color: var(--today); font-weight: 700; }
   /* An aside, not an alarm: the same muted ink as the line it sits on, and no
      weight of its own. The behind-schedule note beside it is the loud one. */
-  .stalenote { color: var(--muted); font-weight: 400; opacity: 0.8; }
+  .stalenote, .syncline { color: var(--muted); font-weight: 400; opacity: 0.8; }
   /* Both views give the masthead the same height, which is what lets a mode
      change re-measure to the same number and leave the two observers alone. */
   .summary { color: var(--muted); font-size: 13px; margin-top: 6px; min-height: 38px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -824,12 +824,7 @@
   .banner.info { background: #1d2530; color: #cfe0f3; border-color: #2f4a63; }
   .banner .actions { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; }
   .banner button { font-weight: 700; padding: 4px 8px; }
-  .quietrow {
-    display: flex; gap: 10px; align-items: center; margin: 10px 0 2px;
-    padding: 8px 12px; border-radius: 10px; font-size: 13px;
-    background: var(--plate-2); color: var(--muted); border: 1px solid var(--edge);
-  }
-  .quietrow button { flex-shrink: 0; margin-left: auto; font-weight: 700; padding: 4px 8px; }
+  .doomed { opacity: 0.55; outline: 1px dashed currentColor; outline-offset: -2px; }
   .sheet .waiting {
     margin: 10px 0 2px; padding: 8px 12px; border-radius: 10px; font-size: 13px;
     background: #1d2530; color: #cfe0f3; border: 1px solid #2f4a63;
@@ -969,6 +964,10 @@
     sheet: null,         // 'item' | 'tray' | 'new' | 'notes' | null
     newDraft: null,      // { kind, start, minutes, name }
     notesDraft: null,    // unsaved notepad text while the Notes sheet is open
+    notesBase: null,     // the snapshot's `notes_base` when that draft was started
+    notesMerge: null,    // the board's and this phone's notes, while the conflict sheet is open
+    sync: null,          // the latest sync data (§5.4): hello.sync, then each `sync` event
+    noticeData: null,    // the latest notices data (§5.4): the device's refusals and notices
     renaming: false,
     pollTimer: null,
     quickAddDraft: '',
@@ -978,7 +977,6 @@
     // grow it, keep it and put it back where it was.
     agenda: {
       days: new Map(),      // 'YYYY-MM-DD' -> DaySnapshot; the only copy of a day
-      months: new Map(),    // 'YYYY-MM' -> { at }, what the month cache holds
       first: null,          // the run's ends, inclusive; null when nothing is drawn
       last: null,
       nodes: new Map(),     // date -> its .aday element
@@ -992,7 +990,6 @@
       touched: new Set(),   // days a verb just changed; the next quiet load covers them
     },
     mode: 'agenda',         // 'day' | 'agenda' | 'weather'
-    notice: null,           // a refusal to show in the banner until acknowledged
     armed: null,            // the Delete that has been tapped once, e.g. 'delete:17'
     // The forecast, and where the reader is in it. Kept apart from `snap`
     // because it is not the board's and does not arrive with it: the weather
@@ -1020,7 +1017,6 @@
   // a change to one of those is also told to the shell, which keeps it.
   const PREFS = {
     'taskdeck-mode': { key: 'mode', out: (value) => value },
-    'taskdeck-quiet-offline': { key: 'quiet_offline', out: (value) => (value === 'yes' ? true : null) },
   };
   const STORE_LIMIT = 4194304;
   const store = (() => {
@@ -1037,10 +1033,6 @@
       if (prefs && (prefs.mode === 'day' || prefs.mode === 'agenda' || prefs.mode === 'weather')) {
         map.set('taskdeck-mode', prefs.mode);
         used += 'taskdeck-mode'.length + prefs.mode.length;
-      }
-      if (prefs && prefs.quiet_offline === true) {
-        map.set('taskdeck-quiet-offline', 'yes');
-        used += 'taskdeck-quiet-offline'.length + 3;
       }
     } catch (_) {}
     return {
@@ -1067,34 +1059,6 @@
       get length() { return map.size; },
     };
   })();
-  // A refusal is kept until it is acknowledged, reload or not: it is the only
-  // trace of an edit that was made here and is not on the board.
-  // Set from the banner's own "Don't warn" button. For a laptop that spends
-  // its day in a bag: the server being unreachable is this reader's normal
-  // condition, not an incident, and a fixed banner over the timetable every
-  // sixty seconds is the wrong way to say something they already know.
-  //
-  // It silences the *warning*, never the *fact*: the masthead carries "as of"
-  // for as long as the day on screen came out of store, so what is silenced is
-  // the interruption and not the information.
-  const QUIET_KEY = 'taskdeck-quiet-offline';
-  const NOTICE_KEY = 'taskdeck-notice';
-  try { state.notice = store.getItem(NOTICE_KEY); } catch (_) {}
-  try { state.quietOffline = store.getItem(QUIET_KEY) === 'yes'; } catch (_) { state.quietOffline = false; }
-  function setQuietOffline(quiet) {
-    state.quietOffline = quiet;
-    try {
-      if (quiet) store.setItem(QUIET_KEY, 'yes');
-      else store.removeItem(QUIET_KEY);
-    } catch (_) {}
-  }
-  function rememberNotice(text) {
-    state.notice = text;
-    try {
-      if (text) store.setItem(NOTICE_KEY, text);
-      else store.removeItem(NOTICE_KEY);
-    } catch (_) {}
-  }
   // An install that explicitly chose the day view keeps it; one that chose the
   // old week grid gets the agenda that replaced it; one that never touched the
   // button gets the agenda, which is what this page is mostly for.
@@ -1377,159 +1341,16 @@
     };
   })();
 
-  // The last snapshot of each day is kept on the phone, so a day can still be
-  // read — marked as of when — while the server cannot be reached.
-  const SNAP_KEY = (day) => `taskdeck-snap-${day}`;
-  // How many days' snapshots are kept. A snapshot carries every item and the
-  // notepad, so a day browsed months ago is not worth the storage the outbox
-  // needs; the oldest go when a new one comes.
-  const SNAPS_KEPT = 14;
-  function snapKeysOldestLast() {
-    const kept = [];
-    for (let i = 0; i < store.length; i++) {
-      const key = store.key(i);
-      if (!key || !key.startsWith('taskdeck-snap-')) continue;
-      let at = 0;
-      try { at = (JSON.parse(store.getItem(key)) || {}).at || 0; } catch (_) {}
-      kept.push({ key, at });
-    }
-    return kept.sort((a, b) => b.at - a.at);
-  }
-  function remember(day, snap) {
-    try {
-      // Never over a newer picture of the same day: two answers can cross.
-      const have = recall(day);
-      if (have && have.snap && have.snap.version > snap.version) return;
-      // Room is made *before* the write, and the outbox's room comes first:
-      // a full store would refuse the new day and, worse, the next edit.
-      const others = snapKeysOldestLast().filter((entry) => entry.key !== SNAP_KEY(day));
-      others.slice(SNAPS_KEPT - 1).forEach((old) => store.removeItem(old.key));
-      const text = JSON.stringify({ at: Date.now(), snap });
-      try {
-        store.setItem(SNAP_KEY(day), text);
-      } catch (_) {
-        // Still no room: every other day goes, and one more try.
-        others.forEach((old) => store.removeItem(old.key));
-        store.setItem(SNAP_KEY(day), text);
-      }
-    } catch (_) {}
-  }
-  function recall(day) {
-    try {
-      const raw = store.getItem(SNAP_KEY(day));
-      return raw ? JSON.parse(raw) : null;
-    } catch (_) { return null; }
-  }
-
-  // The agenda's own store, one entry per calendar month.
-  //
-  // A whole snapshot is about five kilobytes and most of it — every item, the
-  // tray, the notepad — is the same in all of them; one day's slice of it is
-  // under a tenth of that. Keeping months rather than snapshots is what makes
-  // an offline cold open possible at all, and it is why these keys deliberately
-  // do NOT share the `taskdeck-snap-` prefix: `snapKeysOldestLast` walks the
-  // whole store and parses every value it matches, on every successful load,
-  // and it must not grow.
-  const MONTH_KEY = (key) => `taskdeck-month-${key}`;
-  // Two back and four forward. Forward is where a term is; back is far enough
-  // to cover last month, which is as far as anyone looks the other way.
-  const CACHE_MONTHS_BACK = 2;
-  const CACHE_MONTHS_FORWARD = 4;
   const monthOf = (iso) => iso.slice(0, 7);
   function shiftMonth(key, by) {
     const [y, m] = key.split('-').map(Number);
     const at = new Date(y, m - 1 + by, 1);
     return `${at.getFullYear()}-${pad(at.getMonth() + 1)}`;
   }
-  // Only months near today are worth keeping. The cache exists for one thing —
-  // that the first frame after tapping the icon has the list in it — and the
-  // boot only ever reads the months around today. A month in two years' time
-  // scrolled past once would be written, never read, and never swept, because
-  // the sweep works by computed key name over a bounded range.
-  function worthCaching(key) {
-    const away = monthsBetween(monthOf(todayIso()), key);
-    return away >= -CACHE_MONTHS_BACK && away <= CACHE_MONTHS_FORWARD;
-  }
-  function keepMonth(key) {
-    if (!worthCaching(key)) return;
-    const days = [];
-    for (const [date, day] of state.agenda.days) if (monthOf(date) === key) days.push(day);
-    if (!days.length) return;
-    days.sort((a, b) => (a.date < b.date ? -1 : 1));
-    const text = JSON.stringify({ at: Date.now(), days });
-    try {
-      store.setItem(MONTH_KEY(key), text);
-      state.agenda.months.set(key, { at: Date.now() });
-    } catch (_) {
-      // Out of room. The furthest month from today is the one nobody will open
-      // next, so it goes, and one more try — then it is dropped in silence,
-      // because a cache that cannot be written is a slower open and not a
-      // broken one. The outbox's room is never taken for this.
-      const here = monthOf(todayIso());
-      let furthest = null, worst = -1;
-      for (const held of state.agenda.months.keys()) {
-        const away = Math.abs(monthsBetween(here, held));
-        if (away > worst) { worst = away; furthest = held; }
-      }
-      if (!furthest || furthest === key) return;
-      try {
-        store.removeItem(MONTH_KEY(furthest));
-        state.agenda.months.delete(furthest);
-        store.setItem(MONTH_KEY(key), text);
-        state.agenda.months.set(key, { at: Date.now() });
-      } catch (_) {}
-    }
-  }
   function monthsBetween(a, b) {
     const [ay, am] = a.split('-').map(Number);
     const [by, bm] = b.split('-').map(Number);
     return (by - ay) * 12 + (bm - am);
-  }
-  function recallMonth(key) {
-    try {
-      const raw = store.getItem(MONTH_KEY(key));
-      if (!raw) return null;
-      const held = JSON.parse(raw);
-      return held && Array.isArray(held.days) ? held : null;
-    } catch (_) { return null; }
-  }
-  // By computed key name, never by walking the store: the walk is the thing
-  // this cache was shaped to stay out of.
-  function pruneMonths() {
-    try {
-      // A walk of the store, once, at boot — not on every write. It is the one
-      // place that can find a blob left by a build with different bounds, and
-      // it is cheap because it reads no values, only names.
-      const doomed = [];
-      for (let i = 0; i < store.length; i++) {
-        const key = store.key(i);
-        if (!key || !key.startsWith('taskdeck-month-')) continue;
-        const month = key.slice('taskdeck-month-'.length);
-        if (worthCaching(month)) state.agenda.months.set(month, { at: 0 });
-        else doomed.push(key);
-      }
-      doomed.forEach((key) => store.removeItem(key));
-    } catch (_) {}
-  }
-
-  // When the oldest thing currently on screen was last written, or `null` if
-  // nothing on screen came out of storage. The day view has one day and one
-  // answer; the agenda has months fetched at different times, and naming the
-  // oldest is the only "as of" that cannot overstate how fresh the list is.
-  function keptSince() {
-    if (state.mode !== 'agenda') {
-      const held = recall(state.day);
-      return held ? held.at : null;
-    }
-    let oldest = null;
-    const months = new Set();
-    for (const date of state.agenda.onScreen) months.add(monthOf(date));
-    if (!months.size && state.agenda.first) months.add(monthOf(state.agenda.first));
-    for (const key of months) {
-      const held = recallMonth(key);
-      if (held && (oldest === null || held.at < oldest)) oldest = held.at;
-    }
-    return oldest;
   }
 
   // Everything a fetch said, into the one store. Returns the dates whose
@@ -1542,16 +1363,13 @@
   function absorb(snap) {
     if (snap.known !== undefined) state.agenda.known = snap.known || null;
     const moved = [];
-    const months = new Set();
     for (const day of snap.days) {
       const had = state.agenda.days.get(day.date);
       const text = JSON.stringify(day);
       if (had && JSON.stringify(had) === text) continue;
       state.agenda.days.set(day.date, day);
       moved.push(day.date);
-      months.add(monthOf(day.date));
     }
-    for (const key of months) keepMonth(key);
     return moved;
   }
   function takeSnapshot(snap) {
@@ -1566,31 +1384,6 @@
     paintField();
   }
 
-  // Edits made while TaskDeck cannot be reached are kept here, in order, and
-  // sent the next time it answers — before anything newer. Nothing is applied
-  // on the phone meanwhile: the page has no board of its own to apply them
-  // to, so they are shown as waiting, not as done. A later edit can only name
-  // an item the page has seen in a snapshot, so a queued create needs no
-  // temporary id — nothing queued after it can refer to it.
-  const OUTBOX_KEY = 'taskdeck-outbox';
-  function outbox() {
-    try { return JSON.parse(store.getItem(OUTBOX_KEY) || '[]'); } catch (_) { return []; }
-  }
-  function keepOutbox(queue) {
-    try {
-      if (queue.length) store.setItem(OUTBOX_KEY, JSON.stringify(queue));
-      else store.removeItem(OUTBOX_KEY);
-      return true;
-    } catch (_) { return false; }
-  }
-  // How many waiting edits name this item — shown in its sheet, since the
-  // sheet otherwise reads as if nothing had been done.
-  const waitingFor = (id) => outbox().filter((entry) => entry.command.id === id).length;
-  // "TaskDeck is not there" rather than "TaskDeck said no": only that keeps
-  // an edit waiting. A 5xx is the desk's own trouble — mid-shutdown, its
-  // board not answering in time, a disk refusing — never a verdict on the edit.
-  const unreachable = (error) => error.status === 0 || error.status >= 500;
-
   // Every command travels under a key that is the same on each retry of it:
   // TaskDeck keeps its last replies by key and answers a repeat with the
   // first reply rather than applying the command twice — which is what a
@@ -1603,8 +1396,7 @@
   }
   const post = (command, key) => api('/api/command', { method: 'POST', body: JSON.stringify(command), headers: { [REQUEST_HEADER]: key } });
 
-  // A queued edit in words, for the banner. Named while the item is still in
-  // the snapshot, since it may not be by the time the words are read.
+  // A command in words, for a refusal in the banner.
   function describe(command) {
     // A restore names an archived row, which the tray's Done list knows.
     const named = command.op === 'restore'
@@ -1632,91 +1424,64 @@
     }
   }
 
-  function queueEdit(command, key) {
-    const queue = outbox();
-    queue.push({ command, label: describe(command), at: Date.now(), key: key || requestKey() });
-    if (!keepOutbox(queue)) {
-      // A browser that allows no storage cannot keep it; say so rather than
-      // "kept".
-      toast("Can't reach TaskDeck, and this browser lets the page keep nothing — that change is lost");
-      return;
-    }
-    showPending(queue);
-    toast('Kept — it is sent when TaskDeck answers');
-  }
-
-  let flushing = null;
-  // Send what is waiting, in order. Stops at the first sign TaskDeck is still
-  // away; anything it refuses is dropped and said, never retried for ever.
-  // Answers with how many went and how many are still waiting.
-  async function flush() {
-    if (flushing) return flushing;
-    flushing = replay();
-    try { return await flushing; } finally { flushing = null; }
-  }
-  async function replay() {
-    const refused = [];
-    let sent = 0;
-    let queue = outbox();
-    while (queue.length) {
-      const next = queue[0];
-      try {
-        await post(next.command, next.key || '');
-        sent += 1;
-      } catch (error) {
-        if (unreachable(error)) break;
-        refused.push(`${next.label} — ${error.message}`);
+  // What the banner says: the device's refusals and notices (§5.4), or nothing.
+  // A record is the device's own; the page holds the latest list and says it.
+  const REASONS = {
+    'core/gone': 'it was deleted on another device',
+    'core/kind': 'the item changed kind on another device',
+    'core/cap': 'the board is full',
+    'core/rules': "this phone's TaskDeck is newer than the board allows",
+    'core/id_taken': 'a restored block clashed with another',
+    'engine/skipped': 'it was skipped by a repair',
+    'engine/reseal_limit': 'it could not be re-sent after a key change',
+  };
+  const reason = (code) => REASONS[code] || `it was refused (${code})`;
+  function noticeLine(entry, data) {
+    const record = entry.record || {};
+    const self = data.self;
+    const name = (id) => {
+      const item = state.items.get(id);
+      return item ? `“${item.name}”` : `#${id}`;
+    };
+    const dev = (n) => (data.devices && data.devices[n]) || `device ${n}`;
+    if (entry.type === 'refusal') {
+      if (record.op === 'set_notes' && record.code === 'core/notes_stale') {
+        return 'Your notes were changed on another device first — open Notes to merge';
       }
-      // Storage is read again before the head is dropped: a Discard, or an
-      // edit kept from another path, may have changed it while the POST ran,
-      // and neither may be undone by writing a stale copy back.
-      const now = outbox();
-      if (now.length && now[0].at === next.at && now[0].key === next.key && !keepOutbox(now.slice(1))) {
-        // The head cannot be dropped from storage: stop rather than send it
-        // for ever (each repeat would be answered, not applied — the key —
-        // but nothing else would ever run).
-        break;
-      }
-      queue = outbox();
+      return `A change made here could not be applied: ${describe({ op: record.op, id: record.target }) || 'a change'} — ${reason(record.code)}`;
     }
-    if (refused.length) {
-      const lead = refused.length === 1 ? 'A change made here could not be applied' : `${refused.length} changes made here could not be applied`;
-      const shown = refused.slice(0, 3).join('; ') + (refused.length > 3 ? `; and ${refused.length - 3} more` : '');
-      // An earlier, unacknowledged notice is kept in front of this one.
-      rememberNotice(state.notice ? `${state.notice} · ${lead}: ${shown}` : `${lead}: ${shown}`);
+    if (record.kind === 'overwrite' && record.author === self) {
+      return `This phone's change to ${name(record.item)} replaced a change made on ${dev(record.other)}`;
     }
-    return { sent, waiting: queue.length };
+    if (record.kind === 'overwrite' && record.other === self) {
+      return `Your change to ${name(record.item)} was replaced by one from ${dev(record.author)}`;
+    }
+    if (record.kind === 'skipped' && record.reason === 'changed') {
+      return `Reflow left a block of ${name(record.item)} alone: it was changed on ${dev(record.other)}`;
+    }
+    if (record.kind === 'skipped' && record.reason === 'gone') {
+      return `Reflow left a block of ${name(record.item)} alone: it was gone`;
+    }
+    return `A change to ${name(record.item)} crossed one from ${dev(record.author)}`;
   }
-
-  const discardAction = ['Discard', () => {
-    if (!confirm('Drop the changes waiting to be sent?')) return;
-    keepOutbox([]);
-    load();
-  }];
-  function showPending(queue) {
-    const n = queue.length;
-    const named = queue.slice(0, 3).map((entry) => entry.label).join(', ') + (n > 3 ? ', …' : '');
-    showBanner(`${n} change${n === 1 ? '' : 's'} waiting to be sent: ${named}`, {
-      info: true,
-      actions: [['Retry', () => load()], discardAction],
-    });
-  }
-  // What the banner says when the day itself loaded: a refusal to
-  // acknowledge, edits still waiting, or nothing.
   function settleBanner() {
-    if (state.notice) {
-      showBanner(state.notice, { actions: [['OK', () => { rememberNotice(null); settleBanner(); }]] });
-    } else {
-      const queue = outbox();
-      if (queue.length) showPending(queue); else hideBanner();
-    }
+    const data = state.noticeData;
+    const records = data && Array.isArray(data.records) ? data.records : [];
+    if (!records.length) { hideBanner(); return; }
+    const shown = records.slice(0, 3);
+    const more = records.length - shown.length;
+    const text = shown.map((entry) => noticeLine(entry, data)).join(' · ') + (more > 0 ? ` · and ${more} more` : '');
+    showBanner(text, { actions: [['OK', () => {
+      for (const entry of shown) {
+        api('/api/notice', { method: 'POST', body: JSON.stringify({ seq: entry.seq, index: entry.index }) }).catch(() => {});
+      }
+      data.records = records.filter((entry) => !shown.includes(entry));
+      hideBanner();
+    }]] });
   }
 
   let loadSeq = 0;
   let firstDayMarked = false;
-  // Set when a replay sent something, cleared by whichever load draws the
-  // board next: the redraw must not be lost with a load that was overtaken.
-  let sheetStale = false;
   // The whole snapshot is for the shown day; a wider answer contributes only
   // its days. Fourteen places read `state.snap.days[0]` as "the day on screen",
   // and one of them puts that date on a command, so `state.snap` stays a
@@ -1760,46 +1525,18 @@
     // Two loads can be in flight — › tapped twice, a poll under a swipe. Only
     // the latest one's answer is shown, and a day's cache is keyed by the day
     // the answer is actually for, never by the day selected when it arrived.
-    // Claimed here rather than after the replay below: a load's place in the
-    // queue is decided when it is called, not when it gets around to asking.
+    // Claimed here: a load's place in the queue is decided when it is called,
+    // not when it gets around to asking.
     const mine = ++loadSeq;
     const asked = state.day;
-
-    // Paint what we already know before asking anything. The day is in
-    // store from the last visit, and drawing it costs a millisecond
-    // against a round trip that on mobile data is most of a second — and on a
-    // tired phone in battery saver, several. The fetch below replaces it a
-    // moment later; until then the app opens *now*, which is the whole point
-    // of pulling it out of a pocket.
-    //
-    // No stale banner here, on purpose: nothing has failed, a request is in
-    // flight, and "as of 12:05" over a day that is about to refresh itself is
-    // noise. The banner belongs to the catch branch, for when the fetch really
-    // does not arrive.
-    if (!quiet && (!state.snap || state.snap.days[0].date !== asked)) {
-      const known = recall(asked);
-      if (known) {
-        takeSnapshot(known.snap);
-        render();
-      }
-    }
-
-    // Replay only after that paint. `flush()` awaits each queued command at
-    // REQUEST_TIMEOUT_MS, so one edit made in a tunnel and still unsent held
-    // the whole opening screen blank for up to fifteen seconds — three times
-    // the delay this page spent a day getting rid of. The queue is not urgent;
-    // seeing the day is.
-    const replayed = outbox().length ? await flush() : null;
-    if (replayed && replayed.sent) sheetStale = true;
 
     try {
       const range = spanFor(asked, span);
       state.agenda.touched.clear();
       const snap = await api(`/api/state?from=${range.from}&days=${range.days}`);
       const anchor = anchorOf(snap, asked);
-      remember(anchor.days[0].date, anchor);
-      // The days go into the store whatever else happens: they are true, and a
-      // load that has been overtaken still fetched real days.
+      // The days go into the page's memory whatever else happens: they are
+      // true, and a load that has been overtaken still fetched real days.
       const moved = absorb(snap);
       if (mine !== loadSeq || asked !== state.day) return;
       // Whether this is the board already on screen. The weather view is drawn
@@ -1810,7 +1547,6 @@
       // drawn whole.
       const sameBoard = state.mode === 'weather' && !!state.snap && state.snap.version === snap.version;
       takeSnapshot(anchor);
-      state.staleAt = null;
       settleBanner();
       if (sameBoard) renderDeck(state.snap); else render();
       // One mark per page load, once the first day is on screen (§16.2).
@@ -1824,75 +1560,27 @@
       // becoming visible and from the network returning — a pager on this line
       // would fetch a page a minute with nobody scrolling.
       if (state.mode === 'agenda') { patchAgenda(moved); railAndMasthead(); }
-      // A sheet is never redrawn under someone's fingers by a background
-      // load — except when edits made from it have just gone through, so
-      // that it shows what the board now says rather than what it said
-      // before them.
-      if (sheetStale && state.sheet && !state.renaming) { sheetStale = false; renderSheet(); }
     } catch (error) {
       if (mine !== loadSeq || asked !== state.day) return;
-      const cached = (!state.snap || state.snap.days[0].date !== state.day) ? recall(state.day) : null;
-      const waiting = outbox().length;
-      const suffix = waiting ? ` · ${waiting} change${waiting === 1 ? '' : 's'} waiting to be sent` : '';
-      const actions = waiting ? [discardAction] : [];
-      const kept = keptSince();
-      // Set before the draw, because the masthead reads it: what is on screen
-      // came out of store, and says so whether or not the banner is showing.
-      state.staleAt = kept;
-      if (cached) takeSnapshot(cached.snap);
-      if (cached) render();
-      // Even when there was nothing new to draw: the note is the thing that
-      // changed, and with the banner silenced it is the only thing saying so.
-      refreshStale();
-      // Quiet is for the condition the reader already knows about. Edits that
-      // have not reached the desk are a different thing entirely — that is
-      // their data waiting on a machine in a bag, and it always speaks up.
-      if (state.quietOffline && !waiting) { hideBanner(); return; }
-      const quietable = !waiting
-        ? [['Don\u2019t warn', () => { setQuietOffline(true); hideBanner(); }]]
-        : [];
-      if (kept) {
-        const when = new Date(kept).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-        // "This day" in the day view, where there is one. The agenda is a
-        // patchwork of months last written at different times, so the only
-        // claim that cannot be wrong there is the oldest of them.
-        const what = state.mode === 'agenda' ? 'Showing kept days — the oldest here is from' : 'Showing this day as of';
-        showBanner(`${what} ${when} — ${error.message}${suffix}`, { retry: true, actions: actions.concat(quietable) });
-      } else {
-        showBanner(error.message + suffix, { retry: true, actions: actions.concat(quietable) });
-      }
+      showBanner(error.message, { retry: true });
     }
   }
 
-  // `key` may be given by a caller that needs to find the edit again — an Undo
-  // that has to take a kept edit back out of the queue before it is sent.
+  // Every verb travels under a key that is the same on each retry of it
+  // (`requestKey`); a caller that needs to know it ahead of time passes it.
   async function send(command, { refreshSheet = true, key = requestKey() } = {}) {
-    // Kept for later, and the sheet redrawn as the success path would redraw
-    // it — so it shows the board as it still is, with the waiting line, not a
-    // control that looks applied.
-    const keep = (kept) => {
-      queueEdit(kept, key);
-      if (refreshSheet && state.sheet) renderSheet();
-    };
-    // Older edits go first, so the order things were done in is the order
-    // TaskDeck sees; if they still cannot go, this one waits behind them.
-    if (outbox().length && (await flush()).waiting) { keep(command); return null; }
     try {
       const result = await post(command, key);
       await load({ quiet: true });
       if (refreshSheet && state.sheet) renderSheet();
       return result;
     } catch (error) {
-      if (unreachable(error)) {
-        keep(command);
-      } else if (error.status === 410) {
-        // Gone from the desk: refresh and let go of it.
-        toast(error.message);
+      toast(error.message);
+      if (error.status === 410) {
+        // Gone from the board: refresh and let go of it.
         state.selected = null;
         closeSheet();
         await load({ quiet: true });
-      } else {
-        toast(error.message);
       }
       return null;
     }
@@ -2028,15 +1716,39 @@
     return out;
   }
 
-  // What is on screen came out of store, and when. Quiet on purpose — it is an
-  // aside, not an alarm — but always there while it is true, so that silencing
-  // the banner costs the reader the interruption and not the fact. Without it,
-  // "don't warn me" would mean "show me a day of unknown age with no way to
-  // tell", which for a timetable is worse than the banner ever was.
+  // How fresh the board is, in words: the sync line (A-03). Quiet on purpose —
+  // it is an aside, not an alarm — but always there, with no control and
+  // nothing that hides it. `syncText` stands alone between its markers: it
+  // uses no other name of the page, so that CI can run it in Node 22 against
+  // the vectors of §19.
+  /* td:syncText:begin */
+  function syncText(sync, now) {
+    if (!sync) return 'Not synced yet';
+    const time = (ms) => {
+      const at = new Date(ms);
+      const today = new Date(now);
+      const clock = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      if (at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() && at.getDate() === today.getDate()) return clock;
+      if (now - ms < 6 * 86400000) return at.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + clock;
+      return at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    };
+    const has = sync.last_synced_ms !== undefined && sync.last_synced_ms !== null;
+    let text;
+    if (sync.mode === 'local') text = 'Not synced \u2014 this phone is not paired';
+    else if (sync.mode === 'key_lost') text = 'Not synced \u2014 pair this phone again';
+    else if (sync.halted || sync.stopped) text = 'Sync stopped \u2014 open Devices';
+    else if (sync.paused_until_ms > now) text = 'Sync paused until ' + time(sync.paused_until_ms);
+    else if (sync.session === 'live' && has) text = 'Synced ' + time(sync.last_synced_ms);
+    else if (has) text = 'Not synced since ' + time(sync.last_synced_ms);
+    else text = 'Not synced yet';
+    if (sync.queued > 0) text += ' \u00b7 ' + sync.queued + ' waiting';
+    if (sync.doomed > 0) text += ' \u00b7 ' + sync.doomed + ' will be refused';
+    if (sync.banners > 0) text += ' \u00b7 ' + sync.banners + ' device change' + (sync.banners === 1 ? '' : 's') + ' to review';
+    return text;
+  }
+  /* td:syncText:end */
   function staleNote() {
-    if (!state.staleAt) return null;
-    const when = new Date(state.staleAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    return el('span', { class: 'stalenote', text: ` · as of ${when}` });
+    return el('span', { class: 'syncline', text: ' \u00b7 ' + syncText(state.sync, Date.now()) });
   }
 
   function shortDay(iso) {
@@ -2158,9 +1870,11 @@
     const [dy, dm, dd] = iso.split('-').map(Number);
     const when = new Date(dy, dm - 1, dd);
     const rows = [];
+    const doomed = doomedTargets();
     if (day) {
       for (const entry of day.entries) {
         rows.push({
+          doomed: doomed.has(entry.id),
           at: entry.start,
           label: hhmm(entry.start),
           until: entry.marker ? '' : hhmm(entry.start + entry.minutes),
@@ -2225,7 +1939,7 @@
 
     for (const row of rows) {
       const line = el(row.act ? 'button' : 'div', {
-        class: 'arow' + (row.sub ? ' sub' : '') + (row.done ? ' done' : ''),
+        class: 'arow' + (row.sub ? ' sub' : '') + (row.done ? ' done' : '') + (row.doomed ? ' doomed' : ''),
         style: `--accent:${row.accent}; --ground:${row.ground}; --ink:${row.ink}`,
         type: row.act ? 'button' : null,
         'aria-label': row.act ? `${row.name}, ${row.label}${row.until ? ' to ' + row.until : ''}` : null,
@@ -2797,19 +2511,7 @@
   // Fetched no oftener than this from the page's side. The server refreshes on
   // its own ten-minute clock, so asking faster only moves bytes.
   const WX_FRESH_MS = 5 * 60 * 1000;
-  const WEATHER_KEY = 'taskdeck-weather';
 
-  function recallWeather() {
-    try {
-      const held = JSON.parse(store.getItem(WEATHER_KEY) || 'null');
-      if (held && held.report && Array.isArray(held.report.hours)) {
-        adoptWeather(held.report, held.at || 0);
-      }
-    } catch (_) {}
-  }
-  function keepWeather(report, at) {
-    try { store.setItem(WEATHER_KEY, JSON.stringify({ at, report })); } catch (_) {}
-  }
   // One report, plus the index that turns a local timestamp into an hour. The
   // index is built once here rather than by searching the array: every draw
   // asks for a handful of specific hours, and a week is a hundred and
@@ -2861,7 +2563,6 @@
       if (report && Array.isArray(report.hours)) {
         const at = Date.now();
         adoptWeather(report, at);
-        keepWeather(report, at);
       }
     } catch (error) {
       // Never over the last report: a forecast from an hour ago is worth far
@@ -4057,14 +3758,8 @@
     agenda.last = last;
   }
 
-  // Read the months around today off storage into the store, so the first
-  // frame after tapping the icon has the list in it — desk reachable or not.
+  // The ribbon's first and last day, derived from the days held in memory.
   function seedAgenda() {
-    for (let i = -CACHE_MONTHS_BACK; i <= CACHE_MONTHS_FORWARD; i++) {
-      const held = recallMonth(shiftMonth(monthOf(todayIso()), i));
-      if (!held) continue;
-      for (const day of held.days) if (!state.agenda.days.has(day.date)) state.agenda.days.set(day.date, day);
-    }
     // Always, whichever view is open. These are two dates derived from what is
     // already in memory — and leaving them unset in day mode meant that tapping
     // through to the agenda afterwards rendered an empty run, with nothing on
@@ -4125,13 +3820,14 @@
       lanes.append(node);
     }
 
+    const doomed = doomedTargets();
     for (const entry of day.entries) {
       const accent = colorOf(entry.color);
       const selected = state.selected && state.selected.id === entry.id
         && (state.selected.session === entry.session || (state.selected.session == null && entry.session == null));
       if (entry.marker) {
         const node = el('button', {
-          class: 'marker' + (entry.due ? ' due' : '') + (selected ? ' selected' : ''),
+          class: 'marker' + (entry.due ? ' due' : '') + (selected ? ' selected' : '') + (doomed.has(entry.id) ? ' doomed' : ''),
           style: `${laneStyle(entry, 22)}; --accent:${accent}`,
           onclick: () => openItem(entry.id, entry.session),
         });
@@ -4142,7 +3838,7 @@
       const height = Math.max(22, entry.minutes / 60 * HOUR);
       const short = height < 46;
       const node = el('button', {
-        class: 'entry' + (entry.kind === 'routine' ? ' routine' : '') + (short ? ' short' : '') + (selected ? ' selected' : ''),
+        class: 'entry' + (entry.kind === 'routine' ? ' routine' : '') + (short ? ' short' : '') + (selected ? ' selected' : '') + (doomed.has(entry.id) ? ' doomed' : ''),
         style: `${laneStyle(entry)}; --accent:${accent}; --ground:${groundOf(entry.color)}`,
         onclick: () => { if (!suppressClick) openItem(entry.id, entry.session); },
       });
@@ -4372,7 +4068,7 @@
     return el('div', { class: 'sheetfoot' }, [
       // Notes used to be a third of the bottom bar, for something opened once a
       // week. It lives beside the tasks it is about instead.
-      state.sheet === 'tray' ? el('button', { text: 'Notes', onclick: () => openSheet('notes') }) : null,
+      state.sheet === 'tray' ? el('button', { text: 'Notes', onclick: openNotes }) : null,
       state.sheet === 'tray' ? el('button', { text: 'Look', onclick: () => openSheet('look') }) : null,
       el('button', { text: 'Close', onclick: closeSheet }),
     ]);
@@ -4584,18 +4280,61 @@
     await api('/api/background', { method: 'POST', body: await blob.arrayBuffer() });
   }
 
+  // Notes open with the device's merge when its last save of them was refused
+  // as stale (`core/notes_stale`): both texts are shown, and one is kept.
+  async function openNotes() {
+    state.notesMerge = null;
+    const data = state.noticeData;
+    const stale = data && Array.isArray(data.records)
+      && data.records.some((entry) => entry.type === 'refusal' && entry.record && entry.record.code === 'core/notes_stale');
+    if (stale) {
+      try {
+        const answer = await api('/api/notes_merge');
+        state.notesMerge = (answer && answer.merge) || null;
+      } catch (_) {}
+    }
+    openSheet('notes');
+  }
   function renderNotesSheet(sheet) {
+    if (state.notesMerge) { renderNotesConflict(sheet, state.notesMerge); return; }
     sheet.append(el('h2', { text: 'Notes' }));
     sheet.append(el('div', { class: 'kindline', text: 'The notepad on the desktop. Saved when you press Save.' }));
+    // The revision this text was read at: what Save tells the board it started from.
+    if (state.notesDraft == null) state.notesBase = state.snap.notes_base;
     const area = el('textarea', { class: 'notes', rows: 12, spellcheck: 'true', 'aria-label': 'Notes' });
     area.value = state.notesDraft == null ? state.snap.notes : state.notesDraft;
     area.addEventListener('input', () => { state.notesDraft = area.value; });
     sheet.append(area);
     sheet.append(el('div', { class: 'section actions' }, [
       el('button', { class: 'primary', text: 'Save', onclick: async () => {
-        const result = await send({ op: 'set_notes', text: area.value }, { refreshSheet: false });
-        if (result) { toast('Notes saved'); closeSheet(); }
+        const result = await send({ op: 'set_notes', text: area.value, base: state.notesBase }, { refreshSheet: false });
+        if (result) { state.notesDraft = null; state.notesBase = null; toast('Notes saved'); closeSheet(); }
       } }),
+    ]));
+  }
+  function renderNotesConflict(sheet, merge) {
+    sheet.append(el('h2', { text: 'Notes changed elsewhere' }));
+    sheet.append(el('div', { class: 'kindline', text: 'Another device saved the notes after you started. Here are both; keep one, or edit and save.' }));
+    sheet.append(el('div', { class: 'kindline', text: 'On the board' }));
+    const theirs = el('textarea', { class: 'notes', rows: 6, readonly: true, 'aria-label': 'On the board' });
+    theirs.value = merge.theirs;
+    sheet.append(theirs);
+    sheet.append(el('div', { class: 'kindline', text: "This phone's version" }));
+    const mine = el('textarea', { class: 'notes', rows: 6, spellcheck: 'true', 'aria-label': "This phone's version" });
+    mine.value = merge.mine;
+    sheet.append(mine);
+    // Either answer ends the conflict: reload, and close the sheet.
+    const settle = async (path, body) => {
+      try {
+        await api(path, { method: 'POST', body });
+      } catch (error) { toast(error.message); return; }
+      state.notesMerge = null;
+      await load({ quiet: true });
+      closeSheet();
+    };
+    sheet.append(el('div', { class: 'section actions' }, [
+      el('button', { class: 'primary', text: 'Save mine', onclick: () => settle('/api/notes_resolve', JSON.stringify({ text: mine.value })) }),
+      el('button', { text: "Keep the board's", onclick: () => settle('/api/notes_discard', '{}') }),
     ]));
   }
 
@@ -4693,18 +4432,6 @@
   // archive row, and two spellings of one moment would not find it.
   function stamp() { return new Date().toISOString().replace(/\.\d+Z$/, 'Z'); }
 
-  // Take a kept edit back before it is sent. True if it was still waiting.
-  function unqueue(key) {
-    const queue = outbox();
-    const rest = queue.filter((entry) => entry.key !== key);
-    if (rest.length === queue.length) return false;
-    keepOutbox(rest);
-    settleBanner();
-    return true;
-  }
-  // Whether `send` kept the edit for later rather than being refused.
-  const kept = (key) => outbox().some((entry) => entry.key === key);
-
   // The first quarter-hour on `day` where `minutes` fit clear of everything
   // already on it — the day's own blocks, and the timed events of subscribed
   // calendars, since a lecture is not free time whoever owns it. From the next
@@ -4734,10 +4461,14 @@
 
   // The verbs, each with its way back. None of them asks first: the tap is
   // the decision, and the toast that follows carries Undo for six seconds.
-  // An edit the desk could not be reached for is taken back out of the queue
-  // instead, before it was ever sent; one the desk refused was already said.
+  // One the board refused was already said.
 
   // A day a verb is about to change, noted for the refetch that follows.
+  // The items a mark of the device's `sync.pending` says will be refused.
+  function doomedTargets() {
+    const marks = (state.sync && state.sync.pending) || [];
+    return new Set(marks.filter((mark) => mark.doomed && mark.target != null).map((mark) => mark.target));
+  }
   const touch = (...days) => { for (const iso of days) if (iso) state.agenda.touched.add(iso); };
 
   // Finish a task. The archive key is the instant this page chose, so Undo
@@ -4748,9 +4479,8 @@
     touch(state.selected && state.selected.day);
     if (close) closeSheet();
     const result = await send({ op: 'complete', id: item.id, at }, { refreshSheet: !close, key });
-    if (!result && !kept(key)) return;
+    if (!result) return;
     toast(`Done · ${item.name}`, { action: ['Undo', async () => {
-      if (unqueue(key)) { if (state.sheet) renderSheet(); return; }
       const back = await send({ op: 'restore', id: item.id, archived_at: at });
       if (back) toast(`“${item.name}” is back on the board`);
     }] });
@@ -4762,9 +4492,8 @@
     touch(state.selected && state.selected.day);
     closeSheet();
     const result = await send({ op: 'delete', id: item.id, at }, { refreshSheet: false, key });
-    if (!result && !kept(key)) return;
+    if (!result) return;
     toast(`Deleted · ${item.name}`, { action: ['Undo', async () => {
-      if (unqueue(key)) return;
       const back = await send({ op: 'restore', id: item.id, archived_at: at });
       if (back) toast(`“${item.name}” is back on the board`);
     }] });
@@ -4779,13 +4508,11 @@
       state.selected.session = result.session;
       renderSheet();
     }
-    if (!result && !kept(key)) return;
+    if (!result) return;
     const where = day.date === todayIso() ? '' : ` ${shortDay(day.date)}`;
     toast(`Booked ${dur(minutes)} at${where} ${hhmm(start)}`, { action: ['Undo', async () => {
-      if (unqueue(key)) { if (state.sheet) renderSheet(); return; }
-      // The reply named the block; failing that — kept offline and sent by a
-      // background flush meanwhile — the board's own record of the task does,
-      // by the day, start and length this booking asked for.
+      // The reply named the block; failing that, the board's own record of the
+      // task does, by the day, start and length this booking asked for.
       const session = result && result.session != null ? result.session : sessionAt(item.id, day.date, start, minutes);
       if (session == null) return;
       if (state.selected && state.selected.id === item.id && state.selected.session === session) state.selected.session = null;
@@ -4809,9 +4536,8 @@
     touch(day.date, to);
     closeSheet();
     const result = await send(move(to), { refreshSheet: false, key });
-    if (!result && !kept(key)) return;
+    if (!result) return;
     toast(`${item.name} → ${shortDay(to)} ${hhmm(block.start)}`, { action: ['Undo', async () => {
-      if (unqueue(key)) return;
       touch(day.date, to);
       await send(move(day.date));
     }] });
@@ -4820,7 +4546,7 @@
   // question; the second answers it. Four seconds later it is a button again.
   // The arming is kept in `state`, keyed by what it is for, rather than as a
   // class on the button: a sheet can be redrawn under a finger by a background
-  // load that sent kept edits, and a fresh button would otherwise have
+  // load, and a fresh button would otherwise have
   // forgotten the first tap and taken the second as another first.
   let armedTimer = null;
   function armed(label, question, onconfirm, forWhat) {
@@ -4900,11 +4626,15 @@
       el('span', { text: item.kind[0].toUpperCase() + item.kind.slice(1) }),
       kindBits.length ? el('span', { text: '· ' + kindBits.join(' · ') }) : null,
     ]));
-    // What this sheet shows is the board as last seen; edits made here that
-    // could not be sent yet are not in it, and it says so.
-    const waiting = waitingFor(item.id);
-    if (waiting) {
-      sheet.append(el('div', { class: 'waiting', text: `${waiting} change${waiting === 1 ? '' : 's'} to this ${waiting === 1 ? 'is' : 'are'} waiting to be sent — what is shown here is from before ${waiting === 1 ? 'it' : 'them'}.` }));
+    // What the device knows about this item's edits (the `sync.pending`
+    // marks): the ones the relay has not got yet, and the ones it will refuse.
+    const marks = ((state.sync && state.sync.pending) || []).filter((mark) => mark.target === item.id);
+    const queued = marks.filter((mark) => !mark.acknowledged && !mark.doomed).length;
+    if (queued > 0) {
+      sheet.append(el('div', { class: 'waiting', text: `${queued} change${queued === 1 ? '' : 's'} to this ${queued === 1 ? 'is' : 'are'} not on the relay yet.` }));
+    }
+    for (const mark of marks) {
+      if (mark.doomed) sheet.append(el('div', { class: 'waiting', text: `This change will be refused: ${reason(mark.doomed)}.` }));
     }
 
     // The verbs first. Done, and a block at the first free hour, for a task;
@@ -5075,20 +4805,15 @@
   }
 
   function renderTraySheet(sheet) {
+    renderTrayBody(sheet);
+    sheet.append(el('div', { class: 'section actions' }, [
+      el('button', { text: 'Devices and sync', onclick: () => api('/api/screen', { method: 'POST', body: '{"name":"devices"}' }) }),
+    ]));
+  }
+  function renderTrayBody(sheet) {
     const tray = state.snap.tray;
     const day = state.snap.days[0];
     sheet.append(el('h2', { text: 'Tasks' }));
-
-    // Shown only while the warning is off, because a setting that is at its
-    // default does not need a row: the way to turn it off is on the banner it
-    // silences, and this is the way back. Without it the choice would be a
-    // one-way door with nothing on the page to say it had been made.
-    if (state.quietOffline) {
-      sheet.append(el('div', { class: 'quietrow' }, [
-        el('span', { text: 'Offline warnings are off. The masthead still says how old the day is.' }),
-        el('button', { text: 'Turn on', onclick: () => { setQuietOffline(false); renderSheet(); load({ quiet: true }); } }),
-      ]));
-    }
 
     // Work booked before the now-line and not ticked off. Above the tabs, so it
     // is on all three of them — and here rather than in the bar, because it is
@@ -5301,11 +5026,6 @@
     state.day = day;
     state.selected = null;
     closeSheet();
-    // Paint the day from storage before asking, exactly as opening the page
-    // does. Stepping through days on mobile data is otherwise a blank frame
-    // each time.
-    const held = recall(day);
-    if (held && (!state.snap || state.snap.days[0].date !== day)) { takeSnapshot(held.snap); render(); }
     load({ span: 7 }).then(scrollToUsefulHour);
   }
 
@@ -5483,7 +5203,7 @@
       if (!state.snap) return;
       // "In 25 min" is only true for a minute. The now-line and the glance line
       // are the two things on this page that are wrong the moment they are old.
-      if (state.mode === 'day') renderNow(state.snap.days[0]);
+      if (state.mode === 'day') { renderNow(state.snap.days[0]); refreshStale(); }
       else if (state.mode === 'agenda') renderGlance();
     }, 60000);
     watch();
@@ -5498,6 +5218,22 @@
     load({ quiet: true });
   });
   // The network coming back is the moment to send what waited.
+  // The device's sync data and notices (§5.4). Every part of the page that
+  // speaks of sync, refusals or marks reads only what these two keep.
+  bridge.on('sync', (data) => {
+    const before = doomedTargets();
+    state.sync = data;
+    refreshStale();
+    const after = doomedTargets();
+    if (before.size !== after.size || Array.from(after).some((id) => !before.has(id))) {
+      if (state.snap) render();
+      if (state.mode === 'agenda') patchAgenda(Array.from(state.agenda.onScreen));
+    }
+  });
+  bridge.on('notices', (data) => {
+    state.noticeData = data;
+    settleBanner();
+  });
   bridge.on('weather', () => { if (state.mode === 'weather') loadWeather({ force: true }); });
   bridge.on('picture', () => load({ quiet: true }));
   window.addEventListener('online', () => {
@@ -5524,6 +5260,7 @@
     clearTimeout(openingTimer);
     clearTimeout(stuckTimer);
     hidePanel();
+    state.sync = hello.sync || null;
     if (hello.mode === 'key_lost') {
       showPanel(
         'This phone can no longer unlock its copy of the board. Pair it again to carry on.',
@@ -5536,14 +5273,8 @@
       return;
     }
     labelChrome();
-    pruneMonths();
-    // Whatever forecast was kept, before anything is asked for: the weather
-    // view opens on the last one it saw and says how old it is, exactly as the
-    // day and the agenda open on the last day they saw.
-    recallWeather();
-    // Whatever storage holds, in both modes. The agenda draws its first frame
-    // from it; the day view's seven-tap strip takes its dots from the same
-    // store, which is why the week's own request could go.
+    // The ribbon's ends, derived from what the page holds in memory: nothing
+    // yet, so the first frame waits for `hello` and one `GET /api/state` (§16).
     seedAgenda();
     // The weather view asks for a week of days too: the plan band under its
     // chart is the board's, and the tray badge and ＋ New in the bar still act
@@ -5558,8 +5289,6 @@
       renderAgenda();
       drawEnds();
     }
-    const held = recall(state.day);
-    if (held) { takeSnapshot(held.snap); render(); }
     measureSticky();
     if (state.mode === 'agenda') { railAndMasthead(); jumpToDate(state.day, { load: false }); }
     else if (state.mode === 'weather') { render(); loadWeather(); }
