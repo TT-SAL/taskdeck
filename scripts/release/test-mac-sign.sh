@@ -168,7 +168,8 @@ for b in N N+1; do
 done
 signp() { # <keychain> <password> <sha1> <binary>
     security unlock-keychain -p "$2" "$1"
-    codesign --force --options runtime --timestamp=none --sign "$3" --keychain "$1" \
+    perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 120 \
+        codesign --force --options runtime --timestamp=none --sign "$3" --keychain "$1" \
         --identifier app.taskdeck.desktop.probe "$4"
     security lock-keychain "$1"
 }
@@ -192,10 +193,10 @@ security default-keychain -d user -s "$work/measure.keychain-db"
 [ "$(security default-keychain -d user | sed -e 's/^ *"//' -e 's/"$//')" = "$work/measure.keychain-db" ] \
     || fail "the measurement keychain is not the default"
 
-r_create="$("$work/probe-N" create)"
-r_n="$("$work/probe-N" read)"
-r_n1="$("$work/probe-N+1" read)"
-r_other="$("$work/probe-other" read)"
+r_create="$(perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 60 "$work/probe-N" create)"
+r_n="$(perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 60 "$work/probe-N" read)"
+r_n1="$(perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 60 "$work/probe-N+1" read)"
+r_other="$(perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 60 "$work/probe-other" read)"
 echo "$r_create"; echo "$r_n"; echo "$r_n1"; echo "$r_other"
 st() { printf '%s\n' "$1" | sed -n 's/.*OSStatus \(-\{0,1\}[0-9]*\).*/\1/p'; }
 

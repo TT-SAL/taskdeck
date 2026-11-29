@@ -121,6 +121,17 @@ unlock() {
 }
 lock() { security lock-keychain "$KC" >/dev/null 2>&1 || true; }
 
+# In the test mode a command that waits for a window nobody can click (CI has
+# no screen) is stopped after 120 s, so the run fails and says so instead of
+# hanging to the job's timeout. In the owner's mode the command runs as it is.
+limited() {
+    if [ "$TEST" = 1 ]; then
+        perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 120 "$@"
+    else
+        "$@"
+    fi
+}
+
 # Whether a keychain is locked, without unlocking it or asking anything:
 # SecKeychainGetStatus through JavaScript for Automation (osascript).
 kc_state() {
@@ -208,8 +219,16 @@ EOF
     [ -f "$KC" ] || die "security create-keychain made no $KC"
     security set-keychain-settings -l -u -t 300 "$KC"
     unlock
-    # No -T and no -A: no application is pre-authorised. -x: the key cannot be exported.
-    security import "$work/id.p12" -k "$KC" -f pkcs12 -x -P "$p12pass" >/dev/null || die "security import failed"
+    # No -T and no -A: no application is pre-authorised, so macOS asks before
+    # each signature (click Allow, never Always Allow). -x: the key cannot be
+    # exported. The test mode alone pre-authorises codesign: a CI runner shows
+    # no window to click, and codesign would wait for it to the job's timeout.
+    if [ "$TEST" = 1 ]; then
+        security import "$work/id.p12" -k "$KC" -f pkcs12 -x -P "$p12pass" -T /usr/bin/codesign >/dev/null \
+            || die "security import failed"
+    else
+        security import "$work/id.p12" -k "$KC" -f pkcs12 -x -P "$p12pass" >/dev/null || die "security import failed"
+    fi
     rm -f "$work/id.p12"
     if [ "$TEST" = 1 ]; then
         security set-key-partition-list -S apple-tool:,apple: -s -k "$TASKDECK_SIGN_KEYCHAIN_PASSWORD" "$KC" >/dev/null
@@ -225,7 +244,7 @@ EOF
     # self-signed identity that has no trust setting.
     cp /usr/bin/true "$work/trial"
     [ "$TEST" = 1 ] || say "macOS now asks, in a window, to let codesign use the key: type the signing keychain's password and click Allow (never Always Allow)"
-    if codesign --force --timestamp=none --sign "$hash" --keychain "$KC" "$work/trial" >"$work/trial.log" 2>&1; then
+    if limited codesign --force --timestamp=none --sign "$hash" --keychain "$KC" "$work/trial" >"$work/trial.log" 2>&1; then
         say "codesign takes the identity without a trust setting"
     else
         say "codesign refused the identity without a trust setting: $(head -1 "$work/trial.log")"
@@ -240,7 +259,7 @@ EOF
                 || die "the trust setting was not added"
             say "added a user trust setting for \"$NAME\", for code signing only"
         fi
-        if ! codesign --force --timestamp=none --sign "$hash" --keychain "$KC" "$work/trial" >"$work/trial.log" 2>&1; then
+        if ! limited codesign --force --timestamp=none --sign "$hash" --keychain "$KC" "$work/trial" >"$work/trial.log" 2>&1; then
             codesign_seen
             die "codesign still refuses the identity: $(cat "$work/trial.log")"
         fi
@@ -326,7 +345,7 @@ cmd_sign() {
 
     xattr -cr "$app"
     unlock
-    codesign --force --options runtime --timestamp=none --sign "$sha1" --keychain "$KC" \
+    limited codesign --force --options runtime --timestamp=none --sign "$sha1" --keychain "$KC" \
         --identifier "$ident" "$app" || die "codesign failed"
     lock
     codesign --verify --strict --verbose=2 "$app" 2>&1 | sed 's/^/  /'
