@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- bridge.md §12.2 (permissions), §12.3 (manifest), §9.2 (meta-data); the other components of §4.2 come with later milestones. -->
+<!-- bridge.md §12.2 (permissions), §12.3 (manifest), §9.2 (meta-data); AlarmReceiver and ActionReceiver of §4.2 come with M4. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -47,7 +47,7 @@
             </intent-filter>
         </activity>
 
-        <!-- bridge.md §13, filled in by milestone M3; started only by explicit intent (§6.4.7). -->
+        <!-- bridge.md §13; started only by explicit intent (§6.4.7). -->
         <activity
             android:name=".PairActivity"
             android:exported="false"
@@ -60,5 +60,26 @@
             android:name=".HealthActivity"
             android:exported="false"
             android:taskAffinity="" />
+
+        <!-- bridge.md §14.2: the periodic job and the leaving job. -->
+        <service
+            android:name=".SyncJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- bridge.md §12.3, BRIDGE-MAN-002: exported for these six actions; every other is ignored. -->
+        <receiver
+            android:name=".SystemReceiver"
+            android:exported="true"
+            android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

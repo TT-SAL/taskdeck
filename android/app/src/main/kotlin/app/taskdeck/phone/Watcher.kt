@@ -3,12 +3,16 @@ package app.taskdeck.phone
 /**
  * The `watcher` thread (bridge.md §4.4): created by the core host once the core is open, it loops on
  * `Native.waitForChange(since, 60000)` and hands each change of the counters to the current page's
- * bridge, which turns them into events (§5.4). It makes no facade write. Later milestones add the
- * reminder rescheduling (§15.3) and the sync-problem notifications (§15.7) here.
+ * bridge, which turns them into events (§5.4), and to the native screens shown now, which refresh on
+ * the `status`, `banners` and `pairing` counters (§13.1). It makes no facade write. Milestone M4 adds
+ * the reminder rescheduling (§15.3) and the sync-problem notifications (§15.7) at the marked place.
  */
 object Watcher {
     /** The bridge of the WebView shown now, or `null`. */
     @Volatile var listener: PageBridge? = null
+
+    /** The native screens started now (§13.1); each is handed every change of the counters. */
+    val screens: MutableSet<(Map<String, Long>) -> Unit> = java.util.concurrent.CopyOnWriteArraySet()
 
     @Volatile private var thread: Thread? = null
 
@@ -37,6 +41,14 @@ object Watcher {
             } catch (e: RuntimeException) {
                 // A page that went away mid-change: the next change is sent to the next page.
             }
+            for (s in screens) {
+                try {
+                    s(c)
+                } catch (e: RuntimeException) {
+                    // A screen that went away mid-change.
+                }
+            }
+            // --- M4: the reminder reschedule (§15.3) and the sync-problem notifications (§15.7) go here.
         }
     }
 }

@@ -3,6 +3,8 @@ package app.taskdeck.phone
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -77,9 +79,11 @@ class MainActivity : Activity(), BridgeHost, PageHost {
         }
         if (CoreHost.state() == CoreState.Closed) openCore()
         platform(visible = true)
+        registerNetwork()
     }
 
     override fun onStop() {
+        unregisterNetwork()
         platform(visible = false)
         super.onStop()
     }
@@ -91,17 +95,75 @@ class MainActivity : Activity(), BridgeHost, PageHost {
         super.onDestroy()
     }
 
-    /** `set_foreground` on onStart and onStop, `set_zone` at every onStart (§12.7), on `lifecycle`. */
+    /**
+     * bridge.md §14.1, §12.7 (BRIDGE-BG-003), on `lifecycle`: at onStart `set_zone`, then
+     * `set_foreground(true)`; at onStop `set_foreground(false)`, then the leaving job of §14.2 when
+     * edits are queued.
+     */
     private fun platform(visible: Boolean) {
+        val app = applicationContext
         CoreHost.lifecycle.execute {
             if (CoreHost.state() != CoreState.Open) return@execute
-            Native.call("set_foreground", "{\"visible\":$visible}")
             if (visible) {
                 val zone = ZoneBuilder.text(ZoneId.systemDefault().rules, System.currentTimeMillis())
                 Native.call("set_zone", "{\"zone\":$zone}")
+                Native.call("set_foreground", "{\"visible\":true}")
+            } else {
+                Native.call("set_foreground", "{\"visible\":false}")
+                if (queued() > 0) {
+                    try {
+                        Jobs.scheduleLeaving(app)
+                    } catch (e: RuntimeException) {
+                        // The scheduler refused; the periodic job sends the edits later.
+                    }
+                }
             }
         }
     }
+
+    /** `status().engine.queued`, 0 without an engine. */
+    private fun queued(): Long {
+        val r = AdminClient.parse(Native.call("status", "{}"))
+        @Suppress("UNCHECKED_CAST")
+        val engine = ((r as? CallResult.Ok)?.value as? Map<String, Any?>)?.get("engine") as? Map<String, Any?>
+        return engine?.get("queued") as? Long ?: 0
+    }
+
+    // ------------------------------------------------------------------------------ the network
+
+    private var network: ConnectivityManager.NetworkCallback? = null
+
+    /** §14.1: while started, the default network becoming available calls `notify_resume`. */
+    private fun registerNetwork() {
+        if (network != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) {
+                CoreHost.lifecycle.execute {
+                    if (CoreHost.state() == CoreState.Open) Native.call("notify_resume", "{}")
+                }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            network = cb
+        } catch (e: RuntimeException) {
+            // Too many callbacks of this app; the device's own backoff still reconnects.
+        }
+    }
+
+    private fun unregisterNetwork() {
+        val cb = network ?: return
+        network = null
+        try {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        } catch (e: IllegalArgumentException) {
+            // Not registered.
+        }
+    }
+
+    /** Started now; the instrumented tests read it. */
+    fun networkCallbackRegistered(): Boolean = network != null
 
     // ------------------------------------------------------------------------------ the page
 

@@ -333,3 +333,63 @@ Entry shape:
   insertion, before the observer's callback runs, and is not lifted by the removal; the header carries
   the whole policy anyway (§7.2)
 - Proposed fix: spec change: step 3 to say "except the page's own policy `<meta>`", or to accept it
+
+## s3-1. The native screens' calls need a thread of their own
+- Kind: spec-silent
+- Where: `bridge.md` §4.4 (threads), §13.1, §13.2
+- Says / does: the screens' calls block (`pair_start` up to 20,000 ms, `device.md` §17.10) and may not
+  run on the main thread (BRIDGE-PROC-006); §4.4 names no thread for them, and `lifecycle` would hold
+  `set_foreground` behind a pairing
+- Done here: one `screen-io` thread, calls in arrival order (`AdminClient.io`); the Pair screen's
+  `callSecret` runs there too
+- Proposed fix: spec change (a `screen-io` row in §4.4's table)
+
+## s3-2. The reminder leads cannot be read back
+- Kind: device-gap
+- Where: `bridge.md` §13.1 ("Devices: reminders", shows "the three leads"); facade `set_reminder_leads`
+- Says / does: the row shows the leads, but neither `DeviceStatus` nor a `call` row returns them
+- Done here: the row explains the leads and offers Change (three numbers, `set_reminder_leads`) without
+  showing the current values (`DevicesModel.build`)
+- Proposed fix: device change (the leads in `DeviceStatus`) and a `call` row, or `status` carrying them
+
+## s3-3. Which device `Adopt` names
+- Kind: spec-unclear
+- Where: `bridge.md` §13.1 ("Devices: alarms", `Adopt`), §11.4 `adopt {"dev", "typed_fp"}`
+- Says / does: the stop's action `Adopt` takes a device, which `StopView` does not carry
+- Done here: the `author` of the alarm the stop names (`StopView.alarm`); with no such author the row
+  says "Do this from a desktop." (`DevicesModel.alarmsAndStops`). An alarm is "one that stops the
+  engine" when a stop names its id; only the others get Dismiss
+- Proposed fix: spec change (§13.1 to name the device, or `StopView` to carry it)
+
+## s3-4. The phone's pairing runs in one instrumentation run, and says its phase through a file
+- Kind: decision
+- Where: brief s3 item 3 ("data the phone reports comes back in the instrumentation's status output")
+- Says / does: the pairing machines live in memory and the process of an `am instrument` run ends with
+  it, so join, the digits and the wait for `done` are one run (`E2eSteps.pair`); the desk must
+  confirm only once the phone accepted the digits, which the driver must know while that run lasts
+- Done here: the phone writes `files/e2e/phase` (`ask_sas`, `accepted`, `done`), which the driver reads
+  with `run-as cat`; each step's results also go out as `INSTRUMENTATION_STATUS: e2e_<key>=<value>`
+  lines. The address and the code reach the phone in `files/e2e/join`, never as an `-e` argument, so
+  that the code is in no process's argument list on the phone; the test reads it as bytes
+- Proposed fix: none
+
+## s3-5. What M3 leaves to M4 in the receiver, the jobs and the watcher
+- Kind: decision
+- Where: `bridge.md` §12.3 (`SystemReceiver`), §14.2 (the worker), §4.4 (`watcher`), §12.2
+  (`POST_NOTIFICATIONS` asked once at the first start with the core open)
+- Says / does: the brief leaves the alarm chain to M4
+- Done here: `SystemReceiver` acts on `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` only (the periodic job,
+  if it is not pending; the job is persisted anyway); `LOCKED_BOOT_COMPLETED`, `TIME_SET`,
+  `TIMEZONE_CHANGED` and the exact-alarm action are accepted and do nothing yet. The marked places
+  are in `SystemReceiver.onReceive`, `SyncJobService.run` and `Watcher.loop`. The permission request
+  at the first start is not built (reminders need it); the Health screen asks from API 33
+- Proposed fix: none
+
+## s3-6. The leaving job reads `status` on `lifecycle` at `onStop`
+- Kind: decision
+- Where: `bridge.md` §14.1 ("schedules the leaving job when `status.engine.queued > 0`")
+- Says / does: `onStop` runs on the main thread, which may not call `status` (BRIDGE-PROC-006)
+- Done here: after `set_foreground(false)` on `lifecycle`, `status` is read there and job 2 is scheduled
+  when `engine.queued > 0` (`MainActivity.platform`); the periodic job is scheduled inside
+  `CoreHost.ensureOpen` right after a successful `open`
+- Proposed fix: none
