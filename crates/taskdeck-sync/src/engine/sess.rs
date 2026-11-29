@@ -640,17 +640,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 // device's entries has lost them: the evidence first, so that no loss of those
                 // entries is silent (§11.9).
                 let ack = self.outbox.iter().filter_map(|r| r.r.ack).max_by_key(|a| a.0);
-                // On a board that followed a Fence here (`M_K.home_seq = f > 0`), what the relay
-                // that sequenced it acknowledged at or below `f` is still there (fenced, read
-                // only): this relay can have lost only what it acknowledged itself, which needs
-                // a log beyond `f` or an acknowledgement above it (fit f7-6).
-                let f = self.vk.home_seq;
-                let acked_here = if f == 0 {
-                    self.me().is_some_and(|d| d.last_ctr > 0) || ack.is_some()
-                } else {
-                    (self.l > f && self.me().is_some_and(|d| d.last_ctr > 0)) || ack.is_some_and(|a| a.0 > f)
-                };
-                if acked_here {
+                if self.me().is_some_and(|d| d.last_ctr > 0) || ack.is_some() {
                     let local_head = self.log_head();
                     self.raise_evidence(
                         AlarmKind::RelayBehind,

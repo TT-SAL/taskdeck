@@ -1099,11 +1099,6 @@ fn a_closed_board_is_fenced_to_nowhere_and_stops_who_follows() {
     let st = b.e.status();
     let stop = st.stops.iter().find(|s| s.kind == crate::StopKind::Closed).expect("the stop Closed");
     assert_eq!(stop.action, crate::StopAction::RePair);
-    // Fit f7-6: what b's entries were acknowledged by is the old relay, which still holds them,
-    // fenced: no evidence stop beside `Closed`, no alarm.
-    assert!(b.e.membership().devices.iter().any(|d| d.dev == b.dev() && d.last_ctr > 0), "b has acknowledged entries");
-    assert_eq!(st.stops.len(), 1, "{:?}", st.stops);
-    assert!(st.alarms.is_empty(), "{:?}", st.alarms);
     b.fx.clear();
     for _ in 0..48 {
         b.tick(3_600_000);
