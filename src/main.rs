@@ -23,6 +23,18 @@ fn main() {
         let _ = out.flush();
         std::process::exit(code);
     }
+    // `TaskDeck --data-folder`: the root and the data folder this build would
+    // use, printed; nothing created; exit 0. A release build on Windows has no
+    // console, so its output is read through a pipe there
+    // (`.\TaskDeck.exe --data-folder | Out-String` in PowerShell).
+    if args.first().map(String::as_str) == Some(task_deck::paths::DATA_FOLDER_FLAG) {
+        let (code, text) = task_deck::paths::data_folder_args(&args[1..]);
+        use std::io::Write as _;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(text.as_bytes());
+        let _ = out.flush();
+        std::process::exit(code);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         pollster::block_on(run());

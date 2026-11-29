@@ -1,0 +1,297 @@
+# The rehearsal's release builds (SYNC_PLAN.md §6.11 item 1; stage `release`,
+# decisions R3, R5 and R6): the Windows app, the macOS app bundle, the
+# unsigned release APK and the relay bundle, each proved to lack the test-only
+# trust as docs/sync/spec/device.md §11.2 says (DEV-TRUST-003).
+#
+# It builds and checks on pushes to day-planner, on demand, and on pull
+# requests that change the release scripts (the dry run: the same builds and
+# checks). It publishes nothing: no release, no tag, no attestation. The owner
+# downloads the four artifacts of the newest green run on day-planner.
+#
+# The build jobs hand their files to `verify` as intermediate artifacts (kept
+# a day). Only `verify` uploads what the owner downloads, and only after it
+# has scanned every file of every artifact for both markers and passed both
+# positive controls in the same run: a run whose check failed leaves nothing
+# to take. Each build job first runs the feature check with the arguments of
+# its build (scripts/release/builds.sh holds them for both).
+#
+# The rules of .github/workflows/ci.yml hold here too: read-only token, no
+# secrets, no caches, actions pinned by commit, a timeout on every job, the
+# toolchain step before any cargo, no ${{ }} inside shell text.
+name: release
+
+on:
+  push:
+    branches: [day-planner]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - scripts/mac-bundle.sh
+
+permissions:
+  contents: read
+
+# A newer run of a pull request cancels the older; a push or a dispatched run
+# has a group of its own and is never cancelled.
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows app
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: bash
+        run: bash scripts/ci/toolchain.sh
+      - name: The commit's time for every build
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >>"$GITHUB_ENV"
+      - name: Feature check (device.md §11.2 item 1)
+        shell: bash
+        run: bash scripts/release/feature-check.sh windows
+      - name: Build
+        shell: bash
+        env:
+          TASKDECK_USER_DIR_NAME: TaskDeck Rehearsal
+        run: bash scripts/release/build-desktop.sh windows
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p "dist/TaskDeck Rehearsal"
+          cp target/x86_64-pc-windows-msvc/release/TaskDeck.exe "dist/TaskDeck Rehearsal/TaskDeck.exe"
+      # The release build has no console; its output is read through a pipe,
+      # as the owner reads it in PowerShell. Unzipped into a folder of its own,
+      # the app keeps its data there (the portable layout) and creates nothing
+      # before its first start.
+      - name: Smoke run of --data-folder
+        shell: bash
+        run: |
+          dir="dist/TaskDeck Rehearsal"
+          text="$("$dir/TaskDeck.exe" --data-folder | tr -d '\r')"
+          printf '%s\n' "$text"
+          root="$(sed -n 's/^root: //p' <<<"$text")"
+          [[ "$root" == *"TaskDeck Rehearsal" ]] || { echo "the root is not the app's own folder"; exit 1; }
+          [[ "$(ls -A "$dir")" == TaskDeck.exe ]] || { echo "--data-folder created something:"; ls -A "$dir"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-windows
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  macos:
+    name: macOS app bundle
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: bash
+        run: bash scripts/ci/toolchain.sh
+      - name: The commit's time for every build
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >>"$GITHUB_ENV"
+      - name: Feature check (device.md §11.2 item 1)
+        shell: bash
+        run: bash scripts/release/feature-check.sh macos
+      - name: Build
+        shell: bash
+        env:
+          TASKDECK_USER_DIR_NAME: TaskDeck Rehearsal
+        run: bash scripts/release/build-desktop.sh macos
+      - name: Bundle
+        shell: bash
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          mkdir -p out
+          bash scripts/mac-bundle.sh target/aarch64-apple-darwin/release/TaskDeck out \
+            "TaskDeck Rehearsal" app.taskdeck.desktop.rehearsal "$BUILD_NUMBER"
+      # A bundle always ends at the per-user folder, which this build names
+      # TaskDeck Rehearsal (stage release, R2): never the legacy app's folder.
+      - name: Smoke run of the bundle's binary
+        shell: bash
+        run: |
+          bin="out/TaskDeck Rehearsal.app/Contents/MacOS/TaskDeck"
+          want="$HOME/Library/Application Support/TaskDeck Rehearsal"
+          [[ ! -e "$want" ]] || { echo "$want exists before the smoke run"; exit 1; }
+          text="$("$bin" --data-folder)"
+          printf '%s\n' "$text"
+          root="$(sed -n 's/^root: //p' <<<"$text")"
+          [[ "$root" == "$want" && "$root" == *"Application Support/TaskDeck Rehearsal" ]] \
+            || { echo "the root is not $want"; exit 1; }
+          [[ ! -e "$want" ]] || { echo "--data-folder created $want"; exit 1; }
+          "$bin" --import-check fixtures/legacy-main/small
+          [[ ! -e "$want" ]] || { echo "--import-check created $want"; exit 1; }
+          codesign --verify --strict "out/TaskDeck Rehearsal.app"
+      # An artifact upload drops file modes; the zip keeps the executable bit.
+      - name: Zip
+        shell: bash
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent "out/TaskDeck Rehearsal.app" "dist/TaskDeck-Rehearsal-macos.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-macos
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  android:
+    name: Unsigned release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: bash
+        run: bash scripts/ci/toolchain.sh
+      - name: The commit's time for every build
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >>"$GITHUB_ENV"
+      # Gradle starts the APK's Rust build itself; builds.sh mirrors its arguments.
+      - name: Feature check (device.md §11.2 item 1), each ABI
+        shell: bash
+        run: bash scripts/release/feature-check.sh android-arm64-v8a android-armeabi-v7a android-x86_64
+      # Builds the unsigned release APK and checks its size, alignment and permissions.
+      - name: Build
+        shell: bash
+        run: bash android/ci.sh apk-size
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/full/release/app-full-release-unsigned.apk dist/TaskDeck-unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-android
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  relay:
+    name: Relay bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The pinned wrangler
+        shell: bash
+        run: bash scripts/dev-setup.sh relay
+      # The dry run builds the Worker's bundle and uploads nothing; it needs no account.
+      - name: Bundle (relay/deploy.sh --dry-run)
+        shell: bash
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          eval "$(bash scripts/dev-setup.sh --env)"
+          WRANGLER="$TASKDECK_WRANGLER" bash relay/deploy.sh --dry-run --outdir dist/relay
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-relay
+          path: dist/relay/
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    name: Scan, controls, and the owner's artifacts
+    needs:
+      - windows
+      - macos
+      - android
+      - relay
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: bash
+        run: bash scripts/ci/toolchain.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: in
+      - name: Shape (the binaries the scan is for are there)
+        shell: bash
+        run: |
+          python3 -I scripts/release/scan-markers.py shape windows in/build-windows
+          python3 -I scripts/release/scan-markers.py shape macos in/build-macos
+          python3 -I scripts/release/scan-markers.py shape android in/build-android
+      # device.md §11.2 item 2: every file of every artifact, archives opened.
+      - name: Marker scan
+        shell: bash
+        run: python3 -I scripts/release/scan-markers.py absent in/build-windows in/build-macos in/build-android in/build-relay
+      # device.md §11.2 item 3, in this run: a broken scan cannot pass.
+      - name: Positive controls
+        shell: bash
+        run: bash scripts/release/controls.sh
+      - name: The owner's artifacts, their SHA-256s and the commit
+        shell: bash
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          {
+            echo "## Release builds"
+            echo
+            echo "Commit \`$COMMIT\`. Every file was scanned for both test-only markers, and both positive controls passed in this run."
+          } >>"$GITHUB_STEP_SUMMARY"
+          for pair in windows:build-windows macos:build-macos android-unsigned:build-android relay:build-relay; do
+            name="taskdeck-${pair%%:*}"
+            mkdir -p "out/$name"
+            cp -R "in/${pair#*:}/." "out/$name/"
+            (cd "out/$name" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort |
+              while IFS= read -r f; do sha256sum "$f"; done >SHA256SUMS)
+            {
+              echo
+              echo "### $name"
+              echo
+              echo '```'
+              cat "out/$name/SHA256SUMS"
+              echo '```'
+            } >>"$GITHUB_STEP_SUMMARY"
+            cat "out/$name/SHA256SUMS"
+          done
+          echo "commit $COMMIT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-windows
+          path: out/taskdeck-windows/
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-macos
+          path: out/taskdeck-macos/
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-android-unsigned
+          path: out/taskdeck-android-unsigned/
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-relay
+          path: out/taskdeck-relay/
+          retention-days: 30
+          if-no-files-found: error

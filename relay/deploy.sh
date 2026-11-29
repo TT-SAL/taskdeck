@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Deploys the relay to the owner's own Cloudflare account. For the owner, on the
-# owner's machine: cloud sessions, agents and CI never run this (SYNC_PLAN.md §3.4).
+# owner's machine: cloud sessions, agents and CI run only --dry-run, which uploads nothing and
+# needs no account; CI's release workflow keeps that bundle (SYNC_PLAN.md §3.4).
 # The runbook that goes with it is stage `release`'s (docs/sync/runbooks/).
 #
 #   bash relay/deploy.sh --name <worker name> --origin https://<worker host>      deploy
 #   bash relay/deploy.sh --name <worker name> --open                              set a new create secret
 #   bash relay/deploy.sh --name <worker name> --close                             delete the create secret
-#   bash relay/deploy.sh --dry-run                                                build the bundle, upload nothing
+#   bash relay/deploy.sh --dry-run [--outdir <dir>]                               build the bundle, upload nothing
+#
+# --dry-run keeps the bundle in <dir> with --outdir (relative to where you are; the release
+# workflow's relay artifact); without it, in a temporary folder, listed and deleted.
 #
 # - <worker name> is a random name of your own (SYNC.md §6.1); it is not written into the repository.
 # - TOKEN_KEY is drawn once, on the first deploy of a name, and never again: a new key is a new
@@ -15,22 +19,31 @@
 #   as soon as the board exists.
 # Needs: wrangler (the version of relay/package.json), logged in to your account, and openssl.
 set -euo pipefail
+caller="$PWD"
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-name="" origin="" mode="deploy"
+name="" origin="" mode="deploy" outdir=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --name) name="${2:-}"; shift 2 ;;
         --origin) origin="${2:-}"; shift 2 ;;
         --open|--close) mode="${1#--}"; shift ;;
         --dry-run) mode="dry-run"; shift ;;
+        --outdir) outdir="${2:-}"; [[ -n "$outdir" ]] || { echo "deploy.sh: --outdir <dir> needs a folder" >&2; exit 2; }; shift 2 ;;
         *) echo "deploy.sh: unknown argument $1" >&2; exit 2 ;;
     esac
 done
 wrangler="${WRANGLER:-wrangler}"
 command -v "$wrangler" >/dev/null || { echo "deploy.sh: wrangler is not on PATH (set WRANGLER)" >&2; exit 2; }
 
+[[ -z "$outdir" || "$mode" == dry-run ]] || { echo "deploy.sh: --outdir is for --dry-run only" >&2; exit 2; }
 if [[ "$mode" == dry-run ]]; then
+    if [[ -n "$outdir" ]]; then
+        [[ "$outdir" == /* ]] || outdir="$caller/$outdir"
+        "$wrangler" deploy --dry-run --outdir "$outdir" --name taskdeck-relay-dry-run
+        ls -l "$outdir"
+        exit 0
+    fi
     out="$(mktemp -d)"
     "$wrangler" deploy --dry-run --outdir "$out" --name taskdeck-relay-dry-run
     ls -l "$out"
