@@ -175,7 +175,8 @@ fn checkpoints_follow_the_cadence_and_shutdown_waits_for_them() {
     assert_eq!(last, a.e.status().board_seq);
 
     // Case 1: 200 entries applied since the last checkpoint, long before 600,000 ms pass.
-    // The frames go out at once; the next poll, thirty seconds later, reads them back.
+    // The frames go out at once and are read back at once (ENG-RECV-008); each round then
+    // waits thirty seconds.
     let from = a.persists.len();
     let round = |a: &mut Node, hub: &mut Hub, keys: std::ops::Range<u64>| {
         for k in keys {
@@ -193,8 +194,9 @@ fn checkpoints_follow_the_cadence_and_shutdown_waits_for_them() {
 
     // Case 2: 600,000 ms since the last checkpoint and B has changed; not when B has not.
     let from = a.persists.len();
+    // The checkpoint of case 1 was written as its round read the entries back, 60,000 ms ago.
     round(&mut a, &mut hub, 210..211);
-    a.tick(569_000);
+    a.tick(539_000);
     assert!(checkpoints(&a, from).is_empty());
     a.tick(1_000);
     assert_eq!(checkpoints(&a, from), vec![last + 211]);

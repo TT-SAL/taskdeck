@@ -82,6 +82,14 @@ rehearsal is worth running, prototype grade. Hardening comes in a later stage.
 The lead asks the owner only about what plan §3.5 lists; otherwise it decides, records the decision
 here, and keeps going.
 
+**The owner, 2026-11-29, a later message (it narrows the order above):** "If it isn't something that
+affects a major architectural thing in the sense it would be very expensive to do over later, and
+it doesn't need to be handled for taskdeck to be built into the first full release, I say that edge
+cases and minor things can just be ignored. My aim is to get taskdeck into a state where it is
+capable of normal operation (windows, macos, android sync together and have the features and
+security I need) ASAP with as few tokens used as possible, and to then do more work on it later to
+for example catch all the edge cases." Decision L17 says what it changed.
+
 ## The plan of work (2026-11-29)
 
 Briefs: `docs/sync/status/device/briefs/` (rules common to all in its `README.md`, rewritten for this
@@ -96,7 +104,7 @@ branch `device-<id>`) and never pushes; the lead pushes (decision L11).
 | M1 | b | T1 (`opus`, `high`) | §10.7 backoff, §10.8 budget, §10.9 foreground and background, §10.10 timeouts, the socket; `TrustRoots::Bundled` (`webpki-roots`; the root `Cargo.toml` and `Cargo.lock` ride along) | e2e: an edit pushed over the socket on the Worker under `wrangler dev`; a reconnect after an outage and a background run on the standby | "device: transport" |
 | M2 | c, with android s3-2 | P1 (`opus`, `high`), beside M1's CI | the phone's own picture and the look dials (§14.3, §17.12); the reminder leads readable (android s3-2); `set_shared_picture` and `clear_shared_picture` removed with their spec text, `ReuploadPicture` ignored; android's rows (`android:` commit); desktop's upload row (`desktop:` commit) | e2e: an Android-platform devicectl sets, restarts with and clears its own picture; the desk never receives it | "device: the phone's own picture" |
 | M3 | d, e | X1 (`opus`, `high`) | §13's fetchers in both modes; `desktop` drops its fetch threads (`desktop:` commit); the phone follows from the facade | e2e against a loopback feed and weather server: events reach the overlay and the report `weather()`; redirects, a private address and an oversized body refused | "device: fetchers" |
-| M4 | f | H1 (`opus`, `high`) | the harness clock and `wire::compaction_duty` back; reset trust on the same relay end to end (after E1's part B); the re-pair resubmit made durable; a join's and a create's set-aside folder shown (f4-14; desktop notes b2-3, b4-3); local-only edits during a create from this folder (f6-9) | e2e, one per flow | "device: the open items" |
+| ~~M4~~ (not built: decision L17) | f | — | the harness clock and `wire::compaction_duty` back; reset trust on the same relay end to end (after E1's part B); the re-pair resubmit made durable; a join's and a create's set-aside folder shown (f4-14; desktop notes b2-3, b4-3); local-only edits during a create from this folder (f6-9) | e2e, one per flow | "device: the open items" |
 | — | g | — | task 11 listed, not built: `recovery` has not merged | | |
 
 ## How this stage was run before (the owner's decisions of 2026-11-27)
@@ -224,6 +232,26 @@ Decisions of the session of 2026-11-29 (L9 on); the earlier ones (L1 to L8) foll
   its test lines and its spec text (e121576), keeping f7-3, f7-4 and f7-5. The usual reset trust
   (the same relay, ENG-OPS-014) raises no alarm without it; a close onto another relay still shows
   the extra `Evidence` stop (cosmetic; `fit.md` e1-4 says what a sound fix needs).
+- **L17. Edge cases and minor things are left for later (the owner's later message of 2026-11-29).**
+  What it changed:
+  - **Q2 closed, the seed left open:** seed 5629730191618204898 is an edge case of the simulator (a
+    revocation seen only on a fork, a sleeping device, a re-pair). E1a's fix (c101d77, on the local
+    branch `device-e1a`, not put up) is recorded for later: in `begin_repair`
+    (`crates/taskdeck-sync/src/sim/world/load.rs`), an identity whose process is not running is
+    started (`start_proc`, its machine awake for that call), then `ExportUnsent`, `stop_proc` and the
+    retirement as before; and invariant 3 (`src/sim/check.rs`) would need the outcome of Q2's option
+    1 for the seed to pass.
+  - **M4 not built.** Each item is an edge case or test infrastructure, none needed for normal
+    operation: the harness clock and `wire::compaction_duty` in CI (the duty is built and passed in
+    the container; its e2e test stays a working paper); reset trust on the same relay end to end (the
+    engine's own tests cover f7-5); the re-pair's resubmit surviving a restart in the seconds between
+    its join and its report; f4-14's display of a join's or a create's set-aside folder (a one-time
+    event, the folder is kept, the runbooks can name it); f6-9 (the desktop's screens hold edits while
+    a create from this folder runs). They stay in "Open" for the later stage.
+  - **Kept:** E1's part B (TT-SAL/taskdeck#70): f7-5 makes reset trust, the answer to a compromised
+    device, work in its usual case (the same relay). M2 and M3: the phone's own picture, and the
+    fetchers the desktop and the phone need for their calendars and weather.
+  - After M3 the stage stops and reports.
 - **L16. M1 goes up before E1's part B**, because the device milestones M2 to M4 build on it; part B
   follows, then E1a. Each is a pull request of its own, merged on a green `gate`.
 
@@ -351,7 +379,8 @@ Booked by decision L5. At 3 M the owner is told where the stage is; at 4 M it st
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
-| W6 (wf_bb6b9b8d-261): E1 0.37 M ∥ T1 0.52 M (cache writes 0.67 M), no continuation | 2 | 0.67 M | 0.90 M | 0.90 M | **0.90 M** |
+| W6 (wf_bb6b9b8d-261): E1 0.37 M ∥ T1 0.52 M (cache writes 0.67 M), no continuation | 2 | 0.67 M | 0.90 M | 0.90 M | 0.90 M |
+| W7 (wf_73faca01-3bc): P1 0.34 M ∥ E1a 0.18 M (cache writes 0.41 M), no continuation | 2 | 0.46 M | 0.52 M | 0.52 M | **1.42 M** |
 
 ### The earlier budget (2026-11-27 and 28): 5 M, spent
 
@@ -384,6 +413,8 @@ tool definitions), so the stage uses few, larger agents.
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_ea8af052-ee1 | W8: X1 (brief `m3-fetchers.md`, worktree `taskdeck-m3` on M2's commits), while M1's CI and then E1's part B run | running | |
+| wf_73faca01-3bc | W7: P1 (brief `m2-own-picture.md`, worktree `taskdeck-m2` on M1) ∥ E1a (brief `e1a-simulated-repair.md`, worktree `taskdeck-e1a` from day-planner) | done (22 min, 199 tool uses; no continuation) | **P1:** 1a34284 (device: the phone's own picture of §14.3 on the `taskdeck-picture` thread under `catch_unwind`, JPEG only, re-encoded, `own-picture.tdk`; `set_look_dials`; `reminder_leads()` and `DeviceStatus.reminder_leads`; `set_shared_picture` and `clear_shared_picture` removed, `ReuploadPicture` ignored; spec text: `device.md` §6.1, §8.4, §14, §17.5, §17.12, §19.2, §22, §25, DEV-PIC-001 to 004 withdrawn, `bridge.md` §6.6 and §7.4, `README.md`'s requirement map, `CHANGES.md`), 85c3d56 (desktop: the "Shared picture" row of "not available yet" dropped), cf61b51 (android: the picture rows call the facade, the Devices screen shows the reminder leads); e2e `picture::own_picture_on_the_phone`; 9 unit tests; findings p1-1 to p1-8 (the page's words and §6.4.4's still promise a shared picture: p1-1, p1-2). **E1a:** c101d77 (the simulated user's `begin_repair` starts a sleeping identity and exports its unsent edits before retiring it; unit test `a_re_pair_exports_a_sleeping_identitys_unsent_edits`, failing without the fix); the seed still fails: invariant 3 has no outcome for an edit exported and resubmitted under a new entry id after a revocation seen only on a fork (question Q2); the regression file is kept in the scratchpad until the owner rules |
 | wf_bb6b9b8d-261 | W6: E1 (brief `e1-engine.md`, worktree `taskdeck-e1`) ∥ T1 (brief `m1-transport.md`, worktree `taskdeck-m1`) | done (31 min, 285 tool uses; no continuation) | **E1:** part A, the seed traced to the simulator's `begin_repair` (Q1, L14; nothing changed); part B, e1c7a0d (f7-3: while a follow lasts every `Connect` goes to the candidate, a `Start` reopens it; a decision, fit e1-2), 46c312d (f7-4: an own frame's seq above the known head reads at once, ENG-RECV-008, `engine.md` §12.2), c9c8a66 (f7-5: a welcome at the `Fence`'s relay showing this board fenced by that very `Fence` is stop `Closed` with `RePair`, no alarm, ENG-OPS-014, §28.7; no format change), its f7-6 part withdrawn by the lead (e121576, L15). Seeds: the default 50 at each commit, bases 1 and 2026112900, all green; another older failing seed met and named (fit e1-3). **T1:** 3c97bff: the backoff of §10.7 (full jitter through `OsEntropy`, seeded only under `test-trust`); the request budget of §10.8 in one gate every relay request passes (`net/link.rs`), written to `device.tdk`'s `requests`, carried from before an identity exists (t1-1); §10.9 (Android held out of the foreground, `background_sync` over HTTPS only); §10.10's timeouts; the socket (`net/socket.rs`, `taskdeck-net`, over the device's rustls, the token only in the upgrade's `Authorization`, `Sec-WebSocket-Key` through `OsEntropy`); `TrustRoots::Bundled` from `webpki-roots` 1.0.12 for HTTPS and the socket (`net/tls.rs`); e2e `transport::socket_push_on_the_worker` (the Worker under `wrangler dev`, `tests/e2e/harness/worker.rs`), `transport::reconnect_after_an_outage`, `transport::background_run_on_android`; 16 unit tests. Its gate in the worktree: 99 and 108 device tests, the e2e suite's 23 in 54 s, clippy both ways, `taskdeck-android` 35 tests and clippy, `task_deck` checked. 13 findings (t1-1 to t1-13), among them an engine fault worked around (t1-2: a push of the `register`'s `DeviceAdded` before the HTTPS answer loses `PairRegistered`; the socket holds its events while an admin request is out) |
 
 ### Of 2026-11-27 and 28
@@ -431,6 +462,10 @@ job is its compile check (no Windows target in the container).
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| (this one) | E1's part B: f7-3, f7-4, f7-5 in the engine (f7-6's part withdrawn, L15); the status after W7 | |
+| TT-SAL/taskdeck#69 | M1, "device: transport": backoff, the request budget, foreground and background, the socket, `TrustRoots::Bundled` (`webpki-roots`, one line in `Cargo.lock`). CI green on every job at the second run (the first was cancelled by a status push): the device job's e2e suite of 23 with `transport::socket_push_on_the_worker` on wrangler 4.166.0; the emulators at API 36 (27 instrumented tests; pair, an edit each way, the harness on the paired board, revoke) and API 26 (24; the same flow without the harness). The push run's engine job met seed 11128315989682063640 (not this pull request's: noted on #69) | 657e5de |
+| TT-SAL/taskdeck#68 | the briefs of M2 to M4 (status only) | c2aabfb |
+| TT-SAL/taskdeck#67 | the owner's decisions of 2026-11-29 and the plan of work (status only) | 24fee89 |
 | TT-SAL/taskdeck#41 | W1a: adapters, store, harness | closed: its `changes` job failed (`reads.sh`: a change under `tests/e2e/` did not mark the areas a change to the crate marks); its work follows in a new pull request after #42 |
 | TT-SAL/taskdeck#43 | W1a: adapters, store, harness (the work of #41, after #42) | 93ce6ef |
 | TT-SAL/taskdeck#44 | spec: W1a's 31 findings (device, engine, seal; SEAL-FRAME-005 flagged, L7) | 6b870c6 |
@@ -577,6 +612,23 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   due at the consolidation: DEV-LOCK-001's Android exception (android notes lead-3).
 
 ## Open questions for the owner
+
+- **Q2 (2026-11-29, item a), closed by the owner's later message of 2026-11-29 (edge cases are left
+  for later; decision L17): the seed stays open, E1a's fix is not put up.** What was asked:
+  **invariant 3 needs an outcome for a re-pair's resubmitted edit.** E1a built the fix the owner chose in Q1 (c101d77, held on `device-e1a`): the
+  simulated user starts a sleeping identity and exports its unsent edits before retiring it; the
+  trace now shows the export, and the replacing device resubmits it and the relay accepts it once.
+  The seed still fails: invariant 3 tracks the old entry id, the resubmitted command has a new one,
+  the device was revoked only on a fork (so not "revoked" in the reference log), and the outcome
+  "retired while cut off" (the owner's decision of 2026-11-25, task D7) needs at least one relay
+  acknowledgement, which this held entry never had (`src/sim/check.rs`, near line 1208; fit e1a-1).
+  Options: **(1, recommended)** invariant 3 gains the outcome "its device was retired after a
+  `ReplaceReady` that named it, its unsent command was exported and resubmitted by the replacing
+  device, and the reference log holds that command once": the check still proves the edit arrived
+  exactly once; then the simulator fix, the new outcome and the seed's regression file go up as one
+  small engine pull request. (2) A device retired after a `ReplaceReady` counts as revoked for this
+  invariant (simpler, but it no longer checks that the edit arrived). (3) Leave the seed open; the
+  simulator fix may go up alone, without a regression file.
 
 - **Told to the owner (2026-11-29): another failing simulator seed, the engine's open item.** The
   push run of TT-SAL/taskdeck#69 (M1, whose `Cargo.lock` change runs every area) failed `Stage

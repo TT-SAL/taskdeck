@@ -301,7 +301,12 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             .collect();
         for t in timed_out {
             self.outbox_drop_op(t);
-            self.op_done(t, Err("engine/op_timeout"));
+            if self.opx.mv.follow.as_ref().is_some_and(|f| f.ticket == t) {
+                // The candidate's session ends with it, and the target stays the old relay.
+                self.follow_end(Err("engine/op_timeout"));
+            } else {
+                self.op_done(t, Err("engine/op_timeout"));
+            }
         }
         self.drive_ops();
         self.pair_step();
@@ -382,7 +387,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                     let dev = *dev;
                     self.adopt_fetch(t, dev);
                 }
-                (Operation::Move { .. }, _) | (Operation::FollowAddress { .. }, _) => self.move_drive(t),
+                (Operation::Move { .. }, _) => self.move_drive(t),
+                // The session table drives a follow (`step_session`, §28.3 step 4).
+                (Operation::FollowAddress { .. }, _) => {}
                 (_, 2) if !has_record && !matches!(rec.op, Operation::Revoke { .. }) => {
                     // The record of stage 2 is gone without an answer (a Start that lost it).
                     self.op_done(t, Err("engine/local_fault"));

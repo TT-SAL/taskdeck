@@ -126,6 +126,44 @@ standby, and met no engine fault. What it brought back for this stage:
   `crates/taskdeck-device/src/adapt/` (`CoreMachine`, `SealSealer`), `src/runtime.rs`; the seal
   API gaps the adapter works around are listed in `device.md` ("Open, for the rest of the stage").
 
+**2026-11-29, the device session of that day** (`device.md`, "How this stage is run (the owner's
+decisions of 2026-11-29)"; its agents E1 and E1a):
+- **The pull request "engine: following a move or a close (fit f7-3 to f7-5)"** (device fit f7-3, f7-4, f7-5; E1's part B):
+  - f7-3: while a `FollowAddress` lasts, every `Connect` goes to the candidate relay
+    (`follow_target`) under the guards of `Offline`, so a candidate session that ends no longer
+    sends the engine back to the old relay for good; a `Start` that finds the follow's record opens
+    the candidate again; the 30-day timeout ends it (`engine/op_timeout`). The spec is silent: a
+    decision (device fit e1-2).
+  - f7-4: an own frame's seq above the known relay head and `L` (an append result, or the answer of
+    an admin operation that carried the frame, such as `fence`) makes the engine read at once
+    (ENG-RECV-008, §12.2); `flow_tests`' checkpoint cadence case 2 moved from 569,000 to 539,000 ms,
+    since it counted the old 30 s wait.
+  - f7-5: a welcome at the relay of `M_K`'s latest accepted `Fence`, on a logged-in session, showing
+    this board fenced by exactly that `Fence` (host, door, `home_gen`), is the stop `Closed` with
+    `RePair`, no alarm, no `Connect` while it holds (ENG-OPS-014, §28.7; `Sess::logged_in`,
+    `closed_here`): reset trust onto the same relay. No format change.
+  - f7-6 (an `Evidence` stop beside `Closed` after a close onto another relay) stays open: E1's
+    narrowing of ENG-SESS-007 was withdrawn by the device lead before the pull request (device
+    decision L15: it would also drop `relay_behind` for a move's relay that loses a seeded board).
+- **Not yet up: "engine: the simulated user exports a sleeping identity's edits before a re-pair"**
+  (E1a; built, not put up: the owner's later message of 2026-11-29 leaves edge cases for later, `device.md` decision L17): the owner's decision of 2026-11-29 on seed 5629730191618204898 (`device.md` Q1, L14). The
+  engine followed the spec; the simulated user's `begin_repair` retired a sleeping identity without
+  its `ExportUnsent`, which no real device can do. The one change to `src/sim/` this stage's rule
+  allowed, by the owner's word. With it the seed still fails: invariant 3 has no outcome for an edit a re-pair exported and resubmitted under a new entry id when the revocation was only on a fork; the outcome it would need is `device.md` Q2's option 1. The seed stays open.
+- **Open, met in this session's runs, not chased** (the owner's rule):
+  - `gate` 11128315989682063640 (base 11128315989682063624, the push run of TT-SAL/taskdeck#69):
+    invariant 3 for devices 0 and 2, "accepted 0 times and not held or refused … no relay
+    acknowledged it"; reproduced on day-planner's engine and on part B's.
+  - `gate` 17233517178814836673 (base 17233517178814836639): invariants 3 and 6 (dev 0
+    `Reconciling`, `L` 72, relay head 73, no read); it passes after f7-4 (its trace changes), which
+    may be timing only (device fit e1-3).
+- **An engine fault the device works around** (device fit t1-2): on the Worker the relay can push a
+  `register`'s `DeviceAdded` entry before the HTTPS `admin/register` answer arrives;
+  `pair_entry_done` then clears `opx.pair`, `carried_done` finds no pairing, no `PairRegistered`
+  is sent, and both ends abort with `seal/pair_timeout`. The device's socket holds its events while
+  an admin request is out over HTTPS (`Link::set_admin_busy`). An engine fix with a simulator case
+  would let that hold go.
+
 ## Open, and lows
 
 - **E2 (`gate` 17163374614648704878 at base 17163374614648704531; first named by `seal`).**
