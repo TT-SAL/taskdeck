@@ -75,7 +75,43 @@ pinned_sha1() {
     echo "$h"
 }
 
+# The signing keychain on the user's keychain search list. codesign finds a
+# signing identity only in a keychain of that list, --keychain or not (the
+# first CI run: "no identity found" with and without a trust setting; GitHub's
+# own recipe for signing on its runners adds the keychain the same way). The
+# keychain stays locked outside signing.
+search_list_add() {
+    local line found=0
+    local list=()
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line#\"}"
+        line="${line%\"}"
+        [ -n "$line" ] || continue
+        [ "$line" = "$KC" ] && found=1
+        list+=("$line")
+    done <<EOF
+$(security list-keychains -d user)
+EOF
+    [ "$found" = 1 ] && return 0
+    if [ "${#list[@]}" -eq 0 ]; then
+        security list-keychains -d user -s "$KC"
+    else
+        security list-keychains -d user -s "${list[@]}" "$KC"
+    fi || die "the signing keychain could not be put on the keychain search list"
+}
+
+# What codesign could see, when it refused an identity: the search list and
+# the identities of the signing keychain (public: names and certificate hashes).
+codesign_seen() {
+    say "the keychain search list:"
+    security list-keychains -d user 2>&1 | sed 's/^/    /'
+    say "code-signing identities in $KC (valid or not):"
+    security find-identity -p codesigning "$KC" 2>&1 | sed 's/^/    /'
+}
+
 unlock() {
+    search_list_add
     if [ "$TEST" = 1 ]; then
         security unlock-keychain -p "$TASKDECK_SIGN_KEYCHAIN_PASSWORD" "$KC"
     else
@@ -193,6 +229,7 @@ EOF
         say "codesign takes the identity without a trust setting"
     else
         say "codesign refused the identity without a trust setting: $(head -1 "$work/trial.log")"
+        codesign_seen
         if [ "$TEST" = 1 ]; then
             sudo -n security add-trusted-cert -d -r trustRoot -p codeSign -k "$KC" "$work/cert.pem" \
                 || die "the trust setting could not be added"
@@ -203,8 +240,10 @@ EOF
                 || die "the trust setting was not added"
             say "added a user trust setting for \"$NAME\", for code signing only"
         fi
-        codesign --force --timestamp=none --sign "$hash" --keychain "$KC" "$work/trial" >"$work/trial.log" 2>&1 \
-            || die "codesign still refuses the identity: $(cat "$work/trial.log")"
+        if ! codesign --force --timestamp=none --sign "$hash" --keychain "$KC" "$work/trial" >"$work/trial.log" 2>&1; then
+            codesign_seen
+            die "codesign still refuses the identity: $(cat "$work/trial.log")"
+        fi
         say "codesign takes the identity with the trust setting"
     fi
     lock
