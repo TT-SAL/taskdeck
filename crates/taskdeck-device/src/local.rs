@@ -66,6 +66,9 @@ pub(crate) struct LocalBoard {
     pub(crate) overlay: Overlay,
     /// `device.json` (§16): the per-device fields that apply here.
     pub(crate) settings: DeviceSettings,
+    /// Each valid `feeds/feed-<id>.bin`: its id, URL hash and `fetched_ms`
+    /// at open (§13.1.2 step 8).
+    pub(crate) feeds: Vec<(u64, [u8; 32], i64)>,
 }
 
 /// What `open` read (§9.2).
@@ -241,6 +244,7 @@ pub(crate) fn open(
     };
     let overlay = read_overlay(&*files, dir);
     let settings = read_device_json(&*files, dir, default_name);
+    let feeds = read_feed_metas(&*files, dir);
     let board = LocalBoard {
         files,
         dir: dir.to_path_buf(),
@@ -250,6 +254,7 @@ pub(crate) fn open(
         frozen,
         overlay,
         settings,
+        feeds,
     };
     Ok(LocalOpened { board, report, warnings })
 }
@@ -306,7 +311,69 @@ fn replace(files: &dyn FileLayer, dir: &Path, name: &str, bytes: &[u8]) -> Resul
     crate::store::replace_plain(files, dir, name, bytes)
 }
 
+/// `feeds/feed-<id>.bin` (§13.1, §6.4.10's layout, unsealed).
+fn feed_file(id: u64) -> String {
+    format!("feed-{id}.bin")
+}
+
+/// The id, URL hash and `fetched_ms` of every readable feed body file.
+fn read_feed_metas(files: &dyn FileLayer, dir: &Path) -> Vec<(u64, [u8; 32], i64)> {
+    let feeds = dir.join(FEEDS);
+    let Ok(names) = files.list(&feeds) else { return Vec::new() };
+    let mut out: Vec<(u64, [u8; 32], i64)> = names
+        .into_iter()
+        .filter_map(|n| n.into_string().ok())
+        .filter_map(|n| {
+            let id: u64 = n.strip_prefix("feed-")?.strip_suffix(".bin")?.parse().ok()?;
+            let path = feeds.join(&n);
+            if size_of(files, &path)? > crate::fetch::ics::BODY_MAX + 4_096 {
+                return None;
+            }
+            let f = crate::fetch::ics::FeedBody::decode(&files.read(&path).ok()?).ok()?;
+            (f.sub_id == id).then_some((id, f.url_hash, f.fetched_ms))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 impl LocalBoard {
+    /// Rewrites `subscribed_cache.json` (compact JSON, §13.1.3).
+    pub(crate) fn write_overlay(&mut self) -> Result<(), DeviceError> {
+        let b = serde_json::to_vec(&self.overlay).map_err(|_| write_failed())?;
+        replace(&*self.files, &self.dir, OVERLAY, &b)
+    }
+
+    /// Writes `feeds/feed-<id>.bin` by the replace procedure (§13.1).
+    pub(crate) fn write_feed(&mut self, f: &crate::fetch::ics::FeedBody) -> Result<(), DeviceError> {
+        let dir = self.dir.join(FEEDS);
+        if !self.files.exists(&dir) {
+            self.files.create_dir(&dir).map_err(|_| write_failed())?;
+            self.files.sync_dir(&self.dir).map_err(|_| write_failed())?;
+        }
+        replace(&*self.files, &dir, &feed_file(f.sub_id), &f.encode()?)
+    }
+
+    /// `feeds/feed-<id>.bin` read back; `None` when absent or unreadable.
+    pub(crate) fn read_feed(&self, id: u64) -> Option<crate::fetch::ics::FeedBody> {
+        let path = self.dir.join(FEEDS).join(feed_file(id));
+        if size_of(&*self.files, &path)? > crate::fetch::ics::BODY_MAX + 4_096 {
+            return None;
+        }
+        crate::fetch::ics::FeedBody::decode(&self.files.read(&path).ok()?).ok().filter(|f| f.sub_id == id)
+    }
+
+    /// Removes `feeds/feed-<id>.bin` (§7.5).
+    pub(crate) fn remove_feed(&mut self, id: u64) -> Result<(), DeviceError> {
+        let dir = self.dir.join(FEEDS);
+        let path = dir.join(feed_file(id));
+        if self.files.exists(&path) {
+            self.files.remove(&path).map_err(|_| write_failed())?;
+            self.files.sync_dir(&dir).map_err(|_| write_failed())?;
+        }
+        Ok(())
+    }
+
     /// The view counter: 0 at open, raised by one per applied command
     /// (§17.5 `version`, decision f4-5).
     pub(crate) fn version(&self) -> u64 {

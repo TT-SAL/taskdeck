@@ -1,127 +1,16 @@
-use std::{
-    sync::{Arc, Mutex, RwLock, atomic::{AtomicU64, Ordering}},
-    thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
-
 use chrono::NaiveDateTime;
 #[cfg(feature = "desk")]
 use egui::ImageSource;
-use reqwest::blocking::Client;
-use reqwest::header::USER_AGENT;
-use serde::{Deserialize, Serialize};
 
-use std::sync::mpsc::{channel, Receiver, Sender};
-
-use crate::deck_sync::Wake;
-
-/* ── What Open-Meteo answers with ──────────────────────────────────────────
+/* ── The forecast column ───────────────────────────────────────────────────
  *
- * One request, three blocks: `current` for the headline, `hourly` for the day
- * ahead, `daily` for the week. The desktop column has always used the hourly
- * temperature and code alone; everything else here exists for the phone's
- * weather view (`DOCUMENTATION.md` §21.9), which is asked to answer *should I
- * take a coat, and will it rain on the thing at three* rather than to draw a
- * grid of numbers.
- *
- * Every value arrives as an array parallel to `time`, and any of them may be
- * `null` — a station with no probability model, a UV index the API does not
- * publish past a few days. So they are `Option`s, filled in with a defensible
- * zero at the point of use rather than refused: a missing gust reading is not
- * a reason to have no weather.
+ * The weather is the device runtime's now (`device.md` §13.2): its
+ * `taskdeck-weather` thread asks Open-Meteo for the board's home place and
+ * publishes `taskdeck_core::weather::Report` through `Published::weather()`
+ * (desktop decision D5). The desktop column has always drawn the hourly
+ * temperature and code alone, as a grid of 24 hours by day; `grid` reshapes
+ * the published report's hours into it, as today's fetch did.
  */
-
-#[derive(Debug, Deserialize)]
-struct WeatherResponse {
-    hourly: HourlyData,
-    /// Absent only if the request did not ask for them, which it does.
-    #[serde(default)]
-    current: Option<CurrentData>,
-    #[serde(default)]
-    daily: Option<DailyData>,
-    /// The named zone the local timestamps below are in, and its offset from
-    /// UTC. The phone needs the offset to know what "now" is *there*, which is
-    /// not always what it is in its own pocket.
-    #[serde(default)]
-    timezone: String,
-    #[serde(default)]
-    utc_offset_seconds: i64,
-}
-
-#[derive(Debug, Deserialize)]
-struct HourlyData {
-    time: Vec<String>,
-    temperature_2m: Vec<f64>,
-    weather_code: Vec<i32>,
-    is_day: Vec<i32>,
-    #[serde(default)]
-    apparent_temperature: Vec<Option<f64>>,
-    #[serde(default)]
-    precipitation_probability: Vec<Option<f64>>,
-    #[serde(default)]
-    precipitation: Vec<Option<f64>>,
-    #[serde(default)]
-    wind_speed_10m: Vec<Option<f64>>,
-    #[serde(default)]
-    wind_gusts_10m: Vec<Option<f64>>,
-    #[serde(default)]
-    wind_direction_10m: Vec<Option<f64>>,
-    #[serde(default)]
-    uv_index: Vec<Option<f64>>,
-    #[serde(default)]
-    relative_humidity_2m: Vec<Option<f64>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CurrentData {
-    #[serde(default)]
-    temperature_2m: Option<f64>,
-    #[serde(default)]
-    apparent_temperature: Option<f64>,
-    #[serde(default)]
-    weather_code: Option<i32>,
-    #[serde(default)]
-    is_day: Option<i32>,
-    #[serde(default)]
-    wind_speed_10m: Option<f64>,
-    #[serde(default)]
-    wind_gusts_10m: Option<f64>,
-    #[serde(default)]
-    wind_direction_10m: Option<f64>,
-    #[serde(default)]
-    relative_humidity_2m: Option<f64>,
-    #[serde(default)]
-    precipitation: Option<f64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct DailyData {
-    time: Vec<String>,
-    #[serde(default)]
-    weather_code: Vec<Option<i32>>,
-    #[serde(default)]
-    temperature_2m_max: Vec<Option<f64>>,
-    #[serde(default)]
-    temperature_2m_min: Vec<Option<f64>>,
-    #[serde(default)]
-    apparent_temperature_max: Vec<Option<f64>>,
-    #[serde(default)]
-    apparent_temperature_min: Vec<Option<f64>>,
-    #[serde(default)]
-    precipitation_sum: Vec<Option<f64>>,
-    #[serde(default)]
-    precipitation_probability_max: Vec<Option<f64>>,
-    #[serde(default)]
-    wind_speed_10m_max: Vec<Option<f64>>,
-    #[serde(default)]
-    wind_gusts_10m_max: Vec<Option<f64>>,
-    #[serde(default)]
-    uv_index_max: Vec<Option<f64>>,
-    #[serde(default)]
-    sunrise: Vec<Option<String>>,
-    #[serde(default)]
-    sunset: Vec<Option<String>>,
-}
 
 #[derive(Clone)]
 pub struct WeatherData {
@@ -131,386 +20,22 @@ pub struct WeatherData {
     pub time: String,
 }
 
-/* ── The report the phone reads ────────────────────────────────────────────
- *
- * Plain data, serialised straight down `/api/weather`. The field names are
- * short because there are a hundred and sixty-eight hours in it and the phone
- * is often on mobile data; they are documented here, which is the only place
- * they need to be.
- *
- * Every timestamp is **local to the forecast's own place**, in Open-Meteo's
- * `YYYY-MM-DDTHH:MM` shape, and is passed through as text. The page slices it
- * rather than parsing it: a bare date-time string is read as the *reader's*
- * local time by every JavaScript engine, which is the one thing it must not
- * mean here.
- */
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Hour {
-    /// Local time at the place, `YYYY-MM-DDTHH:MM`.
-    pub t: String,
-    /// Temperature, °C.
-    pub temp: f64,
-    /// What it feels like, °C — wind chill and humidity folded in.
-    pub feels: f64,
-    /// WMO weather code.
-    pub code: i32,
-    /// The symbol to draw it with — `/weather/<sym>.svg`. Chosen here rather
-    /// than on the phone so the page can only ever ask for a picture this
-    /// binary actually carries: a code the page mapped by itself and got wrong
-    /// would be a broken image, once an hour, on somebody else's screen.
-    pub sym: &'static str,
-    /// Whether the sun is up in this hour.
-    pub day: bool,
-    /// Chance of precipitation, per cent.
-    pub pop: i32,
-    /// How much precipitation, millimetres.
-    pub mm: f64,
-    /// Wind, metres per second, and the gusts with it.
-    pub wind: f64,
-    pub gust: f64,
-    /// Where the wind comes *from*, degrees clockwise from north.
-    pub dir: i32,
-    /// UV index.
-    pub uv: f64,
-    /// Relative humidity, per cent.
-    pub humidity: i32,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Day {
-    /// `YYYY-MM-DD`, local to the place.
-    pub date: String,
-    pub code: i32,
-    /// The day's symbol, always the daylight variant of it.
-    pub sym: &'static str,
-    pub high: f64,
-    pub low: f64,
-    pub feels_high: f64,
-    pub feels_low: f64,
-    /// Millimetres over the whole day, and the highest hourly chance in it.
-    pub mm: f64,
-    pub pop: i32,
-    pub wind: f64,
-    pub gust: f64,
-    pub uv: f64,
-    /// Local `YYYY-MM-DDTHH:MM`, or empty where the sun does not do it — a
-    /// polar summer has no sunset and the page says so rather than showing a
-    /// time that never comes.
-    pub sunrise: String,
-    pub sunset: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Now {
-    pub temp: f64,
-    pub feels: f64,
-    pub code: i32,
-    pub sym: &'static str,
-    pub day: bool,
-    pub wind: f64,
-    pub gust: f64,
-    pub dir: i32,
-    pub humidity: i32,
-    /// Precipitation in the last hour, millimetres.
-    pub mm: f64,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Report {
-    /// The nearest marked city to the coordinate, so the reader can tell at a
-    /// glance that the forecast is for where they think it is.
-    pub place: String,
-    pub latitude: f32,
-    pub longitude: f32,
-    /// The place's own zone, and its offset from UTC in seconds.
-    pub timezone: String,
-    pub utc_offset_seconds: i64,
-    /// When this was fetched, seconds since the epoch. The page turns it into
-    /// "as of 14:03" whenever the answer is no longer fresh.
-    pub fetched_at: u64,
-    pub now: Option<Now>,
-    pub hours: Vec<Hour>,
-    pub days: Vec<Day>,
-}
-
-/// The last report fetched, for whoever serves the forecast.
-///
-/// A process-global behind a mutex, set by the thread that fetches and read
-/// by other threads, so a request for the weather never has to reach the UI
-/// thread or the board. An `Arc` so
-/// a worker can take a reference and let go of the lock before it starts
-/// writing bytes down a slow link.
-static REPORT: Mutex<Option<Arc<Report>>> = Mutex::new(None);
-
-/// What a reader of the forecast is served. `None` until the first fetch lands, and then
-/// never `None` again — a fetch that fails leaves the last good answer in
-/// place, because a forecast an hour old is worth far more than no forecast.
-pub fn latest_report() -> Option<Arc<Report>> {
-    REPORT.lock().unwrap_or_else(|held| held.into_inner()).clone()
-}
-
-fn publish_report(report: Report) {
-    *REPORT.lock().unwrap_or_else(|held| held.into_inner()) = Some(Arc::new(report));
-}
-
-enum WeatherCommand {
-    SetCoordinates([f32; 2]),
-    Stop,
-}
-
-pub struct WeatherService {
-    pub data: Arc<RwLock<Vec<Vec<WeatherData>>>>,
-    pub version: Arc<AtomicU64>,
-    tx: Sender<WeatherCommand>,
-}
-
-impl WeatherService {
-    pub fn set_coordinates(&self, coords: [f32; 2]) {
-        let _ = self.tx.send(WeatherCommand::SetCoordinates(coords));
-    }
-}
-
-impl Drop for WeatherService {
-    fn drop(&mut self) {
-        let _ = self.tx.send(WeatherCommand::Stop);
-    }
-}
-
-/// A value from one of the parallel arrays, or a stand-in when the API left it
-/// out. Reading past the end is the same case as a `null` in it, and both mean
-/// "not published for this hour" rather than "something is wrong".
-fn at(values: &[Option<f64>], index: usize, missing: f64) -> f64 {
-    values.get(index).copied().flatten().unwrap_or(missing)
-}
-
-fn fetch_weather_once(
-    client: &Client,
-    coordinates: [f32; 2],
-) -> Result<(Vec<Vec<WeatherData>>, Report), Box<dyn std::error::Error>> {
-    let url = format!(
-        "https://api.open-meteo.com/v1/forecast\
-        ?latitude={}&longitude={}\
-        &current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,wind_gusts_10m,wind_direction_10m,relative_humidity_2m,precipitation\
-        &hourly=temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,relative_humidity_2m\
-        &daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,uv_index_max,sunrise,sunset\
-        &wind_speed_unit=ms&timezone=auto&forecast_days={}",
-        coordinates[0], coordinates[1], FORECAST_DAYS
-    );
-
-    let resp = client
-        .get(&url)
-        .header(USER_AGENT, "egui-weather-app")
-        .send()?
-        .error_for_status()?;
-
-    let bytes = resp.bytes()?;
-    let json = serde_json::from_slice::<WeatherResponse>(&bytes)?;
-
-    let mut new_data = vec![vec![]; 24];
-
-    for i in 0..json.hourly.time.len() {
-        let item = WeatherData {
-            time: {
-                let input = json.hourly.time.get(i).cloned().unwrap_or_default();
-                NaiveDateTime::parse_from_str(&input, "%Y-%m-%dT%H:%M")?.format("%H:%M").to_string()
-            },
-            temp: *json.hourly.temperature_2m.get(i).unwrap_or(&0.0),
-            weather_code: *json.hourly.weather_code.get(i).unwrap_or(&0),
-            is_day: *json.hourly.is_day.get(i).unwrap_or(&0),
-        };
-
-        new_data[i % 24].push(item);
-    }
-
-    Ok((new_data, build_report(&json, coordinates)))
-}
-
-/// Turn one answer into the report the phone reads.
-///
-/// Nothing here can fail: a short or half-null response yields a shorter
-/// report, not an error. The desktop column is stricter (`ui.rs` refuses a
-/// shape it cannot reshape into its grid) because it indexes blindly; this
-/// walks what it was given.
-fn build_report(json: &WeatherResponse, coordinates: [f32; 2]) -> Report {
-    let hourly = &json.hourly;
-    let mut hours = Vec::with_capacity(hourly.time.len());
-    for (i, t) in hourly.time.iter().enumerate() {
-        let temp = hourly.temperature_2m.get(i).copied().unwrap_or(0.0);
-        let code = hourly.weather_code.get(i).copied().unwrap_or(0);
-        let day = hourly.is_day.get(i).copied().unwrap_or(1) == 1;
-        hours.push(Hour {
-            t: t.clone(),
-            temp,
-            // Falls back to the real temperature, which is what "feels like"
-            // means when nothing is making it feel like anything else.
-            feels: at(&hourly.apparent_temperature, i, temp),
-            code,
-            sym: sky_symbol(code, day),
-            day,
-            pop: at(&hourly.precipitation_probability, i, 0.0).round() as i32,
-            mm: at(&hourly.precipitation, i, 0.0),
-            wind: at(&hourly.wind_speed_10m, i, 0.0),
-            gust: at(&hourly.wind_gusts_10m, i, 0.0),
-            dir: at(&hourly.wind_direction_10m, i, 0.0).round() as i32,
-            uv: at(&hourly.uv_index, i, 0.0),
-            humidity: at(&hourly.relative_humidity_2m, i, 0.0).round() as i32,
+/// The report's hours as the column's grid: `grid[hour of day][day]`, in the
+/// order the report lists them (today's `fetch_weather_once` reshape). An
+/// hour whose time does not read as `YYYY-MM-DDTHH:MM` gives an empty grid,
+/// which the column shows as broken, as it did a bad answer.
+pub fn grid(report: &taskdeck_core::weather::Report) -> Vec<Vec<WeatherData>> {
+    let mut grid = vec![vec![]; 24];
+    for (i, hour) in report.hours.iter().enumerate() {
+        let Ok(time) = NaiveDateTime::parse_from_str(&hour.t, "%Y-%m-%dT%H:%M") else { return Vec::new() };
+        grid[i % 24].push(WeatherData {
+            time: time.format("%H:%M").to_string(),
+            temp: hour.temp,
+            weather_code: hour.code,
+            is_day: i32::from(hour.day),
         });
     }
-
-    let mut days = Vec::new();
-    if let Some(daily) = &json.daily {
-        for (i, date) in daily.time.iter().enumerate() {
-            let high = at(&daily.temperature_2m_max, i, 0.0);
-            let low = at(&daily.temperature_2m_min, i, 0.0);
-            let code = daily.weather_code.get(i).copied().flatten().unwrap_or(0);
-            days.push(Day {
-                date: date.clone(),
-                code,
-                // A whole day is drawn as its daylight self: a week list of
-                // moons would say only that the nights are dark.
-                sym: sky_symbol(code, true),
-                high,
-                low,
-                feels_high: at(&daily.apparent_temperature_max, i, high),
-                feels_low: at(&daily.apparent_temperature_min, i, low),
-                mm: at(&daily.precipitation_sum, i, 0.0),
-                pop: at(&daily.precipitation_probability_max, i, 0.0).round() as i32,
-                wind: at(&daily.wind_speed_10m_max, i, 0.0),
-                gust: at(&daily.wind_gusts_10m_max, i, 0.0),
-                uv: at(&daily.uv_index_max, i, 0.0),
-                sunrise: daily.sunrise.get(i).cloned().flatten().unwrap_or_default(),
-                sunset: daily.sunset.get(i).cloned().flatten().unwrap_or_default(),
-            });
-        }
-    }
-
-    let now = json.current.as_ref().map(|current| {
-        let temp = current.temperature_2m.unwrap_or(0.0);
-        let code = current.weather_code.unwrap_or(0);
-        let day = current.is_day.unwrap_or(1) == 1;
-        Now {
-            temp,
-            feels: current.apparent_temperature.unwrap_or(temp),
-            code,
-            sym: sky_symbol(code, day),
-            day,
-            wind: current.wind_speed_10m.unwrap_or(0.0),
-            gust: current.wind_gusts_10m.unwrap_or(0.0),
-            dir: current.wind_direction_10m.unwrap_or(0.0).round() as i32,
-            humidity: current.relative_humidity_2m.unwrap_or(0.0).round() as i32,
-            mm: current.precipitation.unwrap_or(0.0),
-        }
-    });
-
-    Report {
-        place: nearest_city(coordinates[0], coordinates[1])
-            .map(|city| city.name.to_string())
-            .unwrap_or_default(),
-        latitude: coordinates[0],
-        longitude: coordinates[1],
-        timezone: json.timezone.clone(),
-        utc_offset_seconds: json.utc_offset_seconds,
-        fetched_at: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|since| since.as_secs())
-            .unwrap_or(0),
-        now,
-        hours,
-        days,
-    }
-}
-
-/// How far ahead one fetch reaches.
-///
-/// Three, once: the desktop column shows at most three days and asked for
-/// exactly what it drew. The phone's view is a week, and a week costs one
-/// request rather than two — the desktop's reshape wants the first three days
-/// of the answer and is unbothered by what follows them.
-const FORECAST_DAYS: u32 = 7;
-
-pub fn get_weather(initial_coordinates: [f32; 2], wake: Wake) -> WeatherService {
-    const REFRESH_INTERVAL: Duration = Duration::from_secs(600);
-    const MAX_RETRIES: u32 = 3;
-
-    let data = Arc::new(RwLock::new(vec![vec![]]));
-    let data_clone = Arc::clone(&data);
-
-    let version = Arc::new(AtomicU64::new(0));
-    let version_clone = Arc::clone(&version);
-
-    let (tx, rx): (Sender<WeatherCommand>, Receiver<WeatherCommand>) = channel();
-
-    thread::spawn(move || {
-        let client = match Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-        {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("Failed to build HTTP client: {}", e);
-                return;
-            }
-        };
-
-        let mut coordinates = initial_coordinates;
-
-        loop {
-            let mut success = false;
-
-            for attempt in 0..MAX_RETRIES {
-                match fetch_weather_once(&client, coordinates) {
-                    Ok((new_data, report)) => {
-                        if let Ok(mut w) = data_clone.write() {
-                            *w = new_data;
-                        }
-                        // Published before the wake, so whoever the wake brings
-                        // round finds the new report rather than the old one.
-                        publish_report(report);
-                        version_clone.fetch_add(1, Ordering::Relaxed);
-
-                        wake();
-
-                        #[cfg(debug_assertions)] {
-                            println!("Weather thread updating!");
-                        }
-
-                        success = true;
-                        break;
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "Weather fetch failed (attempt {}): {}",
-                            attempt + 1,
-                            e
-                        );
-
-                        let backoff = Duration::from_secs(2u64.pow(attempt));
-                        thread::sleep(backoff);
-                    }
-                }
-            }
-
-            if !success {
-                eprintln!("Weather update failed after retries; keeping old data");
-            }
-
-            match rx.recv_timeout(REFRESH_INTERVAL) {
-                Ok(WeatherCommand::SetCoordinates(c)) => {
-                    coordinates = c;
-                    continue;
-                }
-                Ok(WeatherCommand::Stop) => break,
-                Err(_) => {}
-            }
-        }
-    });
-
-    WeatherService {
-        data,
-        version,
-        tx,
-    }
+    grid
 }
 
 // SVG Weather Symbol File Naming Reference
@@ -1093,83 +618,6 @@ mod tests {
         assert!(symbol_svg("01d").is_some());
     }
 
-    /// A response with holes in it is a shorter report, never an error: the
-    /// probability model is missing at some stations, the UV index stops a few
-    /// days out, and `current` is a block the API can decline to send. None of
-    /// that is a reason to leave the phone with no forecast at all.
-    #[test]
-    fn a_half_null_answer_still_builds_a_report() {
-        let json = serde_json::json!({
-            "timezone": "Europe/Helsinki",
-            "utc_offset_seconds": 10800,
-            "hourly": {
-                "time": ["2026-09-10T00:00", "2026-09-10T01:00"],
-                "temperature_2m": [11.0, 10.5],
-                "weather_code": [3, 61],
-                "is_day": [0, 0],
-                "apparent_temperature": [9.4, null],
-                "precipitation_probability": [null, 70],
-                "precipitation": [0.0, 1.2],
-                "uv_index": [],
-            },
-            "daily": {
-                "time": ["2026-09-10"],
-                "weather_code": [61],
-                "temperature_2m_max": [15.1],
-                "temperature_2m_min": [9.2],
-                "precipitation_sum": [3.2],
-                "precipitation_probability_max": [null],
-                "sunrise": ["2026-09-10T06:32"],
-                "sunset": [null],
-            },
-        });
-        let wire: WeatherResponse = serde_json::from_value(json).expect("the shape is the API's");
-        let report = build_report(&wire, [60.17, 24.94]);
-
-        assert_eq!(report.place, "Helsinki");
-        assert_eq!(report.utc_offset_seconds, 10800);
-        assert_eq!(report.hours.len(), 2);
-        // No apparent temperature published for this hour: it feels like what
-        // it is, rather than like absolute zero.
-        assert_eq!(report.hours[1].feels, 10.5);
-        assert_eq!(report.hours[0].pop, 0);
-        assert_eq!(report.hours[1].pop, 70);
-        // Asked for and answered with nothing at all.
-        assert_eq!(report.hours[0].uv, 0.0);
-        // The symbol travels with the hour, so the page never maps a code.
-        assert_eq!(report.hours[0].sym, "04");
-        assert_eq!(report.hours[1].sym, "46");
-        assert_eq!(report.days.len(), 1);
-        assert_eq!(report.days[0].feels_high, 15.1, "falls back on the real high");
-        assert_eq!(report.days[0].sunrise, "2026-09-10T06:32");
-        assert!(report.days[0].sunset.is_empty(), "a sunset that never comes is not a time");
-        assert!(report.now.is_none(), "no current block was sent");
-    }
-
-    /// The report carries the place's own clock, not the reader's: the
-    /// timestamps are passed through as the API wrote them and the offset says
-    /// what they mean.
-    #[test]
-    fn hours_keep_the_places_own_local_time() {
-        let json = serde_json::json!({
-            "timezone": "Pacific/Auckland",
-            "utc_offset_seconds": 43200,
-            "hourly": {
-                "time": ["2026-09-10T13:00"],
-                "temperature_2m": [17.0],
-                "weather_code": [0],
-                "is_day": [1],
-            },
-        });
-        let wire: WeatherResponse = serde_json::from_value(json).expect("the shape is the API's");
-        let report = build_report(&wire, [-36.85, 174.76]);
-        assert_eq!(report.hours[0].t, "2026-09-10T13:00");
-        assert!(report.hours[0].day);
-        assert_eq!(report.hours[0].sym, "01d", "the sun is up in Auckland at one");
-        assert_eq!(report.timezone, "Pacific/Auckland");
-        assert!(report.days.is_empty(), "no daily block was sent");
-    }
-
     #[test]
     fn nearest_city_finds_the_obvious_one() {
         let helsinki = nearest_city(60.17, 24.94).expect("the list is not empty");
@@ -1208,5 +656,34 @@ mod tests {
 
         assert_eq!(round.name, "Oulu");
         assert_eq!(flat.name, "Kuopio", "the flat answer, kept here to show they differ");
+    }
+
+    /// The column's grid from the published report (desktop decision D5):
+    /// hour `i` goes to row `i % 24`, its time as `HH:MM`.
+    #[test]
+    fn the_grid_from_the_report() {
+        let hour = |t: &str, temp: f64, code: i32, day: bool| taskdeck_core::weather::Hour {
+            t: t.into(), temp, feels: temp, code, sym: "04", day, pop: 0, mm: 0.0, wind: 0.0, gust: 0.0, dir: 0, uv: 0.0, humidity: 0,
+        };
+        let mut hours = Vec::new();
+        for d in 0..3 {
+            for h in 0..24 {
+                hours.push(hour(&format!("2026-11-{:02}T{h:02}:00", 29 + d % 2), f64::from(h), d, h > 8 && h < 16));
+            }
+        }
+        let report = taskdeck_core::weather::Report {
+            place: String::new(), latitude: 60.17, longitude: 24.94, timezone: "UTC".into(), utc_offset_seconds: 0,
+            fetched_at: 0, now: None, hours, days: Vec::new(),
+        };
+        let g = grid(&report);
+        assert_eq!(g.len(), 24);
+        assert!(g.iter().all(|row| row.len() == 3));
+        assert_eq!(g[10][2].time, "10:00");
+        assert_eq!(g[10][2].weather_code, 2);
+        assert_eq!(g[10][2].is_day, 1);
+        assert_eq!(g[3][0].is_day, 0);
+        let mut bad = report.clone();
+        bad.hours[0].t = "10:00".into();
+        assert!(grid(&bad).is_empty());
     }
 }

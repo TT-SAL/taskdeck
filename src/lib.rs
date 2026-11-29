@@ -31,6 +31,5 @@ pub mod sheet_print;
 /// The window handle types capture exclusion reads, as winit re-exports them.
 #[cfg(all(feature = "desk", any(windows, target_os = "macos")))]
 pub(crate) use winit::raw_window_handle as rwh;
-pub mod ics;
 pub mod subscriptions;
 pub mod panic_abort;

@@ -132,6 +132,13 @@ their own, the owner's rule of 2026-11-29:
 - **The "Shared picture" row of "not available yet" dropped** (85c3d56, in stage `device`'s pull
   request "device: the phone's own picture"; `src/deck_sync.rs`): the owner removed the board's
   shared picture on 2026-11-29 (plan §3.5); each desktop keeps its own background, as today.
+- **The calendars and the weather from the device runtime** (9a024bf, in stage `device`'s pull
+  request "device: fetchers"; `src/deck.rs`, `src/ui.rs`, `src/main.rs`, `src/subscriptions.rs`,
+  `src/weather.rs`): the app reads the overlay and the weather report from `Published` through its
+  mirror; today's fetch threads (`subscriptions::Feeds`, `weather::get_weather`), `src/ics.rs` and
+  the root package's `reqwest` (with the 30 packages only it pulled in) are gone; a feed's own name
+  is adopted by the device (DEV-ICS-008). The desktop's own background picture stays. Decision D5 is
+  done. Only data sources changed in `ui.rs` (DOCUMENTATION.md §14 untouched).
 
 ## Token ledger
 
@@ -191,8 +198,9 @@ headless_flows`); and `scripts/ci/stage.sh device` when `device`'s paths change.
   11, after `recovery`), backup destinations and status (task 11). Their rows say "not available
   yet". The board's shared picture was removed by the owner on 2026-11-29 (each desktop keeps its own
   background, as today); its row is gone (below, "Changes by the device session").
-- **Kept, by the owner's decision 3:** today's weather and calendars threads, until `device`'s
-  fetchers exist (task 6); then the desktop drops them and its own overlay (notes.md lead-1, b1-3).
+- **Done by `device` (9a024bf, 2026-11-29):** today's weather and calendars threads are gone; the
+  desktop reads the overlay and the report from the device runtime (decision D5's end; notes.md
+  lead-1, b1-3).
 - **Never run outside tests and CI:** the SYNC screens were never driven by hand; Windows Hello,
   Touch ID, capture exclusion, printing and the DPAPI and Keychain stores have only been compiled
   and unit-tested by CI. The rehearsal (plan §1.4) is their first real run.

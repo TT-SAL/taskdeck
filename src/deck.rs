@@ -217,6 +217,8 @@ pub struct Deck {
     refused: Option<String>,
     /// What the refreshes since the last `take_changes` changed.
     pending: Refreshed,
+    /// The mirror adopted a new overlay since `take_overlay_change`.
+    overlay_moved: bool,
     /// The change counters and mode last looked at (the SYNC section's).
     seen_changes: Changes,
     seen_mode: Option<Mode>,
@@ -263,14 +265,14 @@ impl Deck {
     /// open writes nothing and gives an empty board that refuses edits.
     pub fn open(options: OpenOptions) -> (Deck, Vec<String>) {
         let data_dir = options.data_dir.clone();
-        // The calendars cache is the UI's own (D5): read as today.
-        let overlay = subscriptions::read_overlay(&data_dir).unwrap_or_default();
+        // The overlay is the facade's (D5): taken from its view in `refresh`.
+        let overlay = Overlay::default();
         let mut mirror = Board::from_parts(Vec::new(), String::new(), PathBuf::new());
         // The phone watches this version; it starts at the clock so a restart
         // never hands out a number a page already holds (as today's board did).
         mirror.seed_version(clock_version());
         mirror.replace(Vec::new(), Some(Vec::new()), String::new(), Vec::new(), overlay);
-        let mut deck = Deck { device: None, mirror, sids: HashMap::new(), seen_view: None, archive_print: None, refused: None, pending: Refreshed::default(), seen_changes: Changes::default(), seen_mode: None, identity: None, warnings: Vec::new(), data_dir };
+        let mut deck = Deck { device: None, mirror, sids: HashMap::new(), seen_view: None, archive_print: None, refused: None, pending: Refreshed::default(), overlay_moved: false, seen_changes: Changes::default(), seen_mode: None, identity: None, warnings: Vec::new(), data_dir };
         let mut messages = Vec::new();
         match Device::open(options) {
             Ok((device, report)) => {
@@ -350,11 +352,18 @@ impl Deck {
     }
 
     /// Rebuilds the mirror when the view's version moved (or at the first
-    /// call). The overlay stays the UI's (D5).
+    /// call), and adopts the facade's overlay when it moved (D5: the device
+    /// runtime fetches the calendars, `device.md` §13.1).
     pub fn refresh(&mut self) -> Refreshed {
         let Some(device) = &self.device else { return Refreshed::default() };
         let (changes, mode) = (device.changes(), device.mode());
         let seen = self.seen_changes;
+        if changes.overlay != seen.overlay || self.seen_view.is_none() {
+            let fresh = overlay_from(device.view().overlay());
+            if self.mirror.adopt_overlay(fresh) {
+                self.overlay_moved = true;
+            }
+        }
         let sync = self.seen_mode != Some(mode)
             || (changes.status, changes.pairing, changes.notices, changes.banners, changes.ops)
                 != (seen.status, seen.pairing, seen.notices, seen.banners, seen.ops);
@@ -491,15 +500,24 @@ impl Deck {
         Ok(())
     }
 
-    /// Puts a freshly fetched overlay in the mirror and keeps it in
-    /// `subscribed_cache.json` as today (D5). True when it differed.
-    pub fn adopt_overlay(&mut self, fresh: Overlay) -> bool {
-        if self.mirror.adopt_overlay(fresh) {
-            let _ = subscriptions::save_overlay(self.mirror.overlay(), &self.data_dir);
-            true
-        } else {
-            false
-        }
+    /// Whether the overlay the mirror shows moved since the last call (the
+    /// facade wrote `subscribed_cache.json` or `overlay.tdk` itself, D5).
+    pub fn take_overlay_change(&mut self) -> bool {
+        self.refresh();
+        std::mem::take(&mut self.overlay_moved)
+    }
+
+    /// The weather counter of the facade (`Changes::weather`, §17.3).
+    pub fn weather_version(&self) -> u64 {
+        self.device.as_ref().map_or(0, |d| d.changes().weather)
+    }
+
+    /// The forecast column's grid from the facade's report (`device.md`
+    /// §13.2, `Published::weather`); empty with no report.
+    pub fn weather_grid(&self) -> Vec<Vec<crate::weather::WeatherData>> {
+        let Some(device) = &self.device else { return Vec::new() };
+        let view = device.view();
+        view.weather().map(|(report, _, _)| crate::weather::grid(report)).unwrap_or_default()
     }
 
     /* ─────────────────────────── the notepad ─────────────────────────── */
@@ -740,6 +758,13 @@ pub fn board_error(error: &DeviceError) -> BoardError {
         },
     };
     BoardError { status, message }
+}
+
+/// The facade's overlay as today's display type: the two have the same
+/// serde form (today's `subscribed_cache.json`, `core.md` §14.6), so the
+/// conversion goes through it; one that does not convert is empty.
+fn overlay_from(o: &taskdeck_core::overlay::Overlay) -> Overlay {
+    serde_json::to_value(o).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -39,8 +39,10 @@ WebView 133), on the real device runtime (`crates/taskdeck-android` on `backend-
   as CI artifacts (`taskdeck-release-unsigned`, `taskdeck-rehearsal`, 14 days).
 
 **What does not work yet, or was not built** (the prototype's limits; none blocks the flows above):
-- **Pictures and weather** answer "not available yet" (`503`): `device` has not built the blobs, the
-  look dials, the own picture or the fetchers (notes j1-2).
+- **Pictures and weather: built by `device` on 2026-11-29** (its M2 and M3): the own picture and the
+  look dials through the facade (the rows changed by `device`'s commit cf61b51, below), the weather
+  and the calendars from its fetchers; the phone needed no change for those. Not yet run on the
+  emulator as a flow of their own.
 - **Trust roots below API 34:** the device ignores `TrustRoots::Bundled` (notes lead-1); a phone on
   Android 8 to 13 verifies the relay against its own, possibly old, system roots.
 - **Not tested on a device:** `BiometricPrompt` (no strong biometric on the emulator), Doze, a
@@ -168,8 +170,9 @@ time in a path; the milestones are serial, each one pull request.
 - **`device`, done (stage `device`'s M2, 2026-11-29):** `set_look_dials`, `set_own_picture`,
   `clear_own_picture` (`device.md` §14.3), and the reminder leads readable (`reminder_leads()`,
   `DeviceStatus.reminder_leads`; notes s3-2). The board's shared picture was removed by the owner on
-  2026-11-29 (`set_shared_picture` is gone; the phone keeps only its own picture). Still to come
-  from `device`: the fetchers (stage `device`'s M3), so `weather()` and the synced overlay fill.
+  2026-11-29 (`set_shared_picture` is gone; the phone keeps only its own picture). The fetchers
+  (stage `device`'s M3): `weather()` and the overlay fill, on the phone in the foreground and in a
+  background run as `device.md` §13 says; no change in this stage's paths was needed.
 
 ## Changes by the device session
 

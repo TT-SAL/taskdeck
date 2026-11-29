@@ -53,6 +53,27 @@ const HISTORY: &str = "history.tdk";
 const DRAFT: &str = "draft.tdk";
 /// `own-picture.tdk` (device.md §6.1, §14.3, kind 19).
 const OWN_PICTURE: &str = "own-picture.tdk";
+/// `overlay.tdk` (device.md §6.1, §13.1, kind 6).
+const OVERLAY: &str = "overlay.tdk";
+/// `weather.tdk` (device.md §6.1, §13.2, kind 14).
+const WEATHER: &str = "weather.tdk";
+/// The overlay's plaintext is at most 16,777,216 bytes (device.md §6.4.10).
+pub(crate) const OVERLAY_MAX: usize = 16_777_216;
+
+/// `feed-<subscription id>.tdk` (device.md §6.1, kind 16).
+pub(crate) fn feed_name(id: u64) -> String {
+    format!("feed-{id}.tdk")
+}
+
+/// The subscription id of a `feed-<id>.tdk` name.
+fn feed_id(name: &str) -> Option<u64> {
+    let d = name.strip_prefix("feed-")?.strip_suffix(".tdk")?;
+    if d.is_empty() || !d.bytes().all(|b| b.is_ascii_digit()) || (d.len() > 1 && d.starts_with('0')) {
+        return None;
+    }
+    d.parse().ok()
+}
+
 /// `unsent.tdk` (device.md §6.1, §18.4).
 pub const UNSENT_TDK: &str = "unsent.tdk";
 
@@ -189,6 +210,13 @@ pub struct Opened {
     pub draft: Option<codec::StoredDraft>,
     /// `own-picture.tdk`, when present and valid (device.md §6.4.14, §14.3).
     pub(crate) own_picture: Option<crate::picture::Stored>,
+    /// `overlay.tdk`, when present and valid (device.md §6.4.10, §13.1).
+    pub(crate) overlay: Option<taskdeck_core::overlay::Overlay>,
+    /// `weather.tdk`, when present and valid (device.md §6.4.12, §13.2).
+    pub(crate) weather: Option<crate::fetch::weather::Stored>,
+    /// Each valid `feed-<id>.tdk`: its id, URL hash and `fetched_ms`
+    /// (device.md §13.1.2 step 8: the last good fetch starts from it).
+    pub(crate) feeds: Vec<(u64, [u8; 32], i64)>,
 }
 
 impl Opened {
@@ -378,6 +406,58 @@ impl IdentityStore {
             self.failed = true;
         }
         r
+    }
+
+    /// Writes `overlay.tdk` (device.md §6.4.10, §13.1.3) by the replace
+    /// procedure: the overlay's compact `serde_json` bytes.
+    pub(crate) fn write_overlay(&mut self, o: &taskdeck_core::overlay::Overlay) -> Result<(), DeviceError> {
+        if self.failed {
+            return Err(err(WRITE_FAILED));
+        }
+        let b = serde_json::to_vec(o).map_err(|_| err(WRITE_FAILED))?;
+        if b.len() > OVERLAY_MAX {
+            return Err(err(WRITE_FAILED));
+        }
+        self.replace_sealed(OVERLAY, crate::store::KIND_OVERLAY, &[&b[..]]).map(|_| ())
+    }
+
+    /// Writes `weather.tdk` (device.md §6.4.12, §13.2) by the replace procedure.
+    pub(crate) fn write_weather(&mut self, w: &crate::fetch::weather::Stored) -> Result<(), DeviceError> {
+        if self.failed {
+            return Err(err(WRITE_FAILED));
+        }
+        let b = w.encode()?;
+        self.replace_sealed(WEATHER, crate::store::KIND_WEATHER, &[&b[..]]).map(|_| ())
+    }
+
+    /// Writes `feed-<id>.tdk` (device.md §6.4.10, §13.1.2 step 8) by the
+    /// replace procedure.
+    pub(crate) fn write_feed(&mut self, f: &crate::fetch::ics::FeedBody) -> Result<(), DeviceError> {
+        if self.failed {
+            return Err(err(WRITE_FAILED));
+        }
+        let b = Zeroizing::new(f.encode()?);
+        self.replace_sealed(&feed_name(f.sub_id), crate::store::KIND_FEED, &[&b[..]]).map(|_| ())
+    }
+
+    /// `feed-<id>.tdk` read back; `None` when absent or unreadable.
+    pub(crate) fn read_feed(&self, id: u64) -> Option<crate::fetch::ics::FeedBody> {
+        let p = self.path(&feed_name(id));
+        if !self.files.exists(&p) {
+            return None;
+        }
+        let bytes = self.files.read(&p).ok()?;
+        let f = taskdeck_seal::open_file(&self.key, kind(crate::store::KIND_FEED), &self.board, &self.dev, &bytes).ok()?;
+        if !matches!(f.tail, FileTail::Clean) || f.records.len() != 1 {
+            return None;
+        }
+        crate::fetch::ics::FeedBody::decode(&f.records[0]).ok().filter(|b| b.sub_id == id)
+    }
+
+    /// Removes `feed-<id>.tdk` (device.md §7.5: its subscription is gone
+    /// or its URL hash changed).
+    pub(crate) fn remove_feed(&mut self, id: u64) -> Result<(), DeviceError> {
+        self.remove(&feed_name(id))
     }
 
     /// Removes `own-picture.tdk` (device.md §6.3 **remove**, §14.3
@@ -925,6 +1005,48 @@ impl IdentityStore {
             }
         };
 
+        // overlay.tdk, the feed-*.tdk files, weather.tdk (§7.4): one that
+        // does not open is removed, treated as absent and reported.
+        let overlay = match rd.replace_file(OVERLAY, crate::store::KIND_OVERLAY).and_then(|b| {
+            b.map(|b| {
+                if b.len() > OVERLAY_MAX {
+                    return Err(codec::fmt());
+                }
+                serde_json::from_slice::<taskdeck_core::overlay::Overlay>(&b).map_err(|_| codec::fmt())
+            })
+            .transpose()
+        }) {
+            Ok(o) => o,
+            Err(e) if e.code == WRITE_FAILED => return Err(e),
+            Err(_) => {
+                rd.drop_damaged(OVERLAY, crate::store::KIND_OVERLAY)?;
+                None
+            }
+        };
+        let mut feeds = Vec::new();
+        for n in &names {
+            let Some(id) = feed_id(n) else { continue };
+            match rd.replace_file(n, crate::store::KIND_FEED).and_then(|b| {
+                b.map(|b| crate::fetch::ics::FeedBody::decode(&b)).transpose()
+            }) {
+                Ok(Some(f)) if f.sub_id == id => feeds.push((id, f.url_hash, f.fetched_ms)),
+                Ok(None) => {}
+                Err(e) if e.code == WRITE_FAILED => return Err(e),
+                _ => rd.drop_damaged(n, crate::store::KIND_FEED)?,
+            }
+        }
+        let weather = match rd
+            .replace_file(WEATHER, crate::store::KIND_WEATHER)
+            .and_then(|b| b.map(|b| crate::fetch::weather::Stored::decode(&b)).transpose())
+        {
+            Ok(w) => w,
+            Err(e) if e.code == WRITE_FAILED => return Err(e),
+            Err(_) => {
+                rd.drop_damaged(WEATHER, crate::store::KIND_WEATHER)?;
+                None
+            }
+        };
+
         let mut session = [0u8; 16];
         OsEntropy.fill(&mut session).map_err(|_| err(WRITE_FAILED))?;
         let loaded = Loaded {
@@ -957,7 +1079,7 @@ impl IdentityStore {
             settings,
             outbox_minter,
         };
-        Ok(Opened { store, loaded, history, identity, warnings: rd.warnings, draft, own_picture })
+        Ok(Opened { store, loaded, history, identity, warnings: rd.warnings, draft, own_picture, overlay, weather, feeds })
     }
 }
 

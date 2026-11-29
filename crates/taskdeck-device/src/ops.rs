@@ -22,6 +22,9 @@ pub(crate) enum PlatformEvent {
     Resume,
     /// A background run starts or ends (§10.9).
     Background(bool),
+    /// devicectl's `fetch_now` (§19.2): both fetchers at once.
+    #[cfg(feature = "test-trust")]
+    FetchNow,
     Zone(taskdeck_core::time::TableZone),
 }
 
@@ -127,11 +130,14 @@ impl Runtime {
             }
             PlatformEvent::Resume => self.resume(),
             PlatformEvent::Background(on) => {
+                self.background_run = on;
                 self.net.submit(Job::Background(on));
                 if on && self.synced.is_some() {
                     self.tick_now();
                 }
             }
+            #[cfg(feature = "test-trust")]
+            PlatformEvent::FetchNow => self.fetch_now(),
             PlatformEvent::Zone(z) => {
                 self.zone = Arc::new(DeviceZone::Table(z));
                 self.dirty.view = true;
