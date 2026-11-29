@@ -8,7 +8,7 @@ your worktree holds M1's commits; the lead merges any CI fix of M1 into your bra
 ## Where
 
 - Worktree `/home/user/taskdeck-m2`, local branch `device-m2` (made by the lead). Never push.
-- `CARGO_TARGET_DIR=/home/user/td-target/m2`.
+- `CARGO_TARGET_DIR=/home/user/td-target/m1` (the device crate's warm directory: one device builder at a time).
 - **Paths:** `crates/taskdeck-device/`, `tests/e2e/`, `docs/sync/status/device/fit.md` (entries
   `p1-<n>`); spec text in `docs/sync/spec/device.md`, `docs/sync/spec/bridge.md` and `CHANGES.md` as
   item 1 says; and, each in a commit of its own with its area as the subject's first word:
