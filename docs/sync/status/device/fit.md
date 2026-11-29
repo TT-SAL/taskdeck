@@ -737,3 +737,107 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Done here: nothing; the test checks `Closed` and `RePair`.
 - Proposed fix: engine.md §28.7: a refused login after following a `Fence` raises only `Closed`.
 - Evidence: `wire::reset_trust_whole` (laptop status after the code)
+
+## t1-1. Requests sent before `device.tdk` exists
+- Kind: decision
+- Where: device.md §10.8, §16 `requests`; `net/link.rs` `Budget::load`, `runtime.rs` `start_synced`, `write_requests`
+- Says / does: §10.8 counts every relay request; a create (§18.1 steps 3, 8) and a join (§18.3) send requests before the identity's `device.tdk` exists.
+- Done here: the budget lives in `Link`, made at `open` in every mode, so those requests are counted and limited in memory. When an identity becomes active (`start_synced`: an open, the end of a create or a join) the count is the larger of the in-memory count and the stored count plus 100 (same UTC day); it is written at the next multiple of 100 and at `shutdown`.
+- Proposed fix: device.md §10.8, one sentence: "Requests sent before the identity exists are counted in memory and carried into its count when it becomes active."
+- Evidence: `net::link::tests::budget_load_adds_a_hundred`, `transport::reconnect_after_an_outage`
+
+## t1-2. A push before the `register` answer loses `PairRegistered`
+- Kind: engine-fault
+- Where: engine.md §28.4 step 4; `taskdeck-sync` `engine/ops.rs` `pair_entry_done` (sets `opx.pair = None`) and `carried_done` (looks the pairing up in `opx.pair`)
+- Says / does: over a socket the relay pushes the `DeviceAdded` frame that `admin/register` stored as soon as it commits; relay.md §11.4 orders a result before its push only for socket appends, not for an HTTPS admin answer. When the push is applied first, `pair_entry_done(None)` drops the pairing, and the later `AdminResult` finds none: no `PairRegistered`, so E never posts slot D and both ends time out (`seal/pair_timeout`). Over HTTPS polling the answer always comes first.
+- Done here: while an `Admin` request is out over HTTPS, `taskdeck-net` holds its events and delivers them after the answer (`Link::set_admin_busy`, `socket::Ctx::back`), which restores the HTTPS order. No engine change (E1 works in that crate).
+- Proposed fix: engine: `pair_entry_done` keeps the pairing until its carried answer was handled (or `carried_done` reports from the applied entry when the pairing is already gone), with a simulator case of a push before the admin answer.
+- Evidence: `transport::socket_push_on_the_worker` without the hold: wrangler log `admin/register 200`, then `DELETE …/pair/<tid>` and no `POST …/d`; both pairings `aborted seal/pair_timeout`
+
+## t1-3. Which clock the backoff and the socket's timers use
+- Kind: decision
+- Where: device.md §10.7, §10.10, §11.1 item 5; `net/mod.rs` `Worker::on_connect`, `net/socket.rs`
+- Says / does: §10.7 gives waits in ms without naming a clock.
+- Done here: the backoff waits on the device's `mono_ms` (the injected clock under `test-trust`, so a test moves it as it moves ticks; the https thread looks at an injected clock every 20 ms). Timeouts, the 30,000 ms ping and the 75,000 ms silence are real time (`Instant`), like ureq's own timeouts: they measure the network.
+- Proposed fix: device.md §10.7: "waits are in `mono_ms` (§8.1)"; §10.10: "real time".
+- Evidence: `transport::reconnect_after_an_outage`
+
+## t1-4. Flow requests of a phone outside the foreground
+- Kind: decision
+- Where: device.md §10.9, DEV-NET-013; `net/mod.rs` `Job::Raw`
+- Says / does: DEV-NET-013 forbids relay requests while not in the foreground outside a background run; a create, a pairing or a re-pair sends requests from the flow's own calls, which the person makes in the visible app.
+- Done here: only the engine's session is held (its `Connect` and what follows). Flow requests (`Job::Raw`) go out in any state, through the budget. The joining device's engine, once synced, waits for the foreground like any other (the phone's app calls `set_foreground(true)` at `onStart`; the e2e test does the same before pairing).
+- Proposed fix: device.md §10.9: "flows started by a call of the visible app (§18) are not held".
+- Evidence: `transport::background_run_on_android`
+
+## t1-5. One `Hello` per 900,000 ms over the budget, and the engine's pause
+- Kind: spec-unclear
+- Where: device.md §10.8, DEV-BUDGET-001; engine.md §11.9 (`Disconnected { paused_until_ms: Some(t) }`: no request until `t`)
+- Says / does: over the budget every effect is answered `Disconnected { paused_until_ms: next 00:00 UTC }` except one `Hello` per 900,000 ms; but that answer makes the engine send nothing until 00:00 UTC, so it never emits the `Hello` the exception allows.
+- Done here: as written. A `Connect` over the budget goes through as `Connected { push: false }` (no login, no `caps`) when a `Hello` is open and a token with a known capability is stored; the `Hello` itself passes the budget once per 900,000 ms; everything else is refused. In practice the engine's pause wins.
+- Proposed fix: device.md §10.8: say whether the exception is for the runtime to use on its own (a `Hello` it sends to refresh the status) or drop it.
+- Evidence: `net::link::tests::budget_over_allows_one_hello_per_quarter_hour`
+
+## t1-6. tungstenite draws the masking keys from `rand`
+- Kind: misfit
+- Where: device.md DEV-GEN-003 (every random byte through `OsEntropy`); tungstenite 0.30 frame masking
+- Says / does: a WebSocket client masks every frame with 4 random bytes tungstenite draws from `rand`; they are not secrets (RFC 6455 §10.3) and the API offers no hook.
+- Done here: the `Sec-WebSocket-Key` is drawn through `OsEntropy` and set on the request; the masks stay tungstenite's.
+- Proposed fix: DEV-GEN-003: "except the WebSocket frame masks of tungstenite".
+- Evidence: `net/socket.rs` `open`
+
+## t1-7. A refused upgrade's body is what came with its headers
+- Kind: misfit
+- Where: device.md §10.6 (a JSON refusal of the upgrade), DEV-NET-020; tungstenite 0.30 `HandshakeError::Failure(Error::Http(resp))`
+- Says / does: tungstenite returns a non-101 answer with the bytes it had read past the headers as the body and gives the stream no more; a JSON error that arrived in a later segment parses as `device/bad_answer` (still `RelayRefused { req: None }` and `Disconnected { unreachable: false }`, only with another code).
+- Done here: nothing more; the relay's refusals are short and come in one write.
+- Proposed fix: none (or the upgrade read by the device itself before handing the stream to tungstenite).
+- Evidence: `net/socket.rs` `open`
+
+## t1-8. The socket's DNS lookup has no limit
+- Kind: misfit
+- Where: device.md §10.10 (DNS, TCP and TLS in 10,000 ms); `net/socket.rs` `tcp`
+- Says / does: `std` offers no timeout for `ToSocketAddrs`; TCP (`connect_timeout`) and TLS (socket timeouts) are bounded at 10,000 ms each. HTTPS keeps ureq's resolver limit.
+- Done here: nothing; a hung resolver delays only that `Connect` (and `shutdown`'s join, t1-10).
+- Proposed fix: none for the prototype; a resolver thread with a deadline in the hardening stage.
+- Evidence: `net/socket.rs` `tcp`
+
+## t1-9. An upgrade refused `token_stale`
+- Kind: decision
+- Where: device.md §10.3 case 2, §10.6 (a JSON refusal of the upgrade ends the `Connect`)
+- Says / does: §10.3 logs in on any `401 relay/token_stale`; §10.6 lists every JSON error of the upgrade as a refused `Connect`.
+- Done here: as for any request, `token_stale` on the upgrade is a login on the https thread and one more upgrade with the new token (`Job::Relogin { reopen: true }`); a second one ends the `Connect` as §10.6 states. A close with 4003 is a login, then `Disconnected { unreachable: false }`.
+- Proposed fix: device.md §10.6: name the upgrade's `token_stale` in the `token_stale` row.
+- Evidence: `net/mod.rs` `Worker::relogin`
+
+## t1-10. `shutdown` may wait for a socket being opened
+- Kind: misfit
+- Where: device.md §17.2 (returns within 10,000 ms), DEV-THREAD-003 (every thread joined)
+- Says / does: `taskdeck-net` opens a socket on its own thread: TCP and TLS up to 10,000 ms each, the upgrade and the welcome up to 20,000 ms; `shutdown` joins it, so a relay that stalls an open can make `shutdown` take longer than 10,000 ms (as an HTTPS request in flight on `taskdeck-https` already could).
+- Done here: nothing.
+- Proposed fix: the hardening stage: interruptible opens (a socket closed from `shutdown`).
+- Evidence: `net/mod.rs` `Worker::stop_socket`
+
+## t1-11. HTTPS on the device's own rustls configuration
+- Kind: decision
+- Where: device.md §10.1, DEV-NET-002; `net/tls.rs` `Connect`, `net/http.rs` `Client::new`
+- Says / does: ureq offers the WebPKI roots only with its feature `rustls-webpki-roots` (which would change `Cargo.lock`) and takes no `ClientConfig`.
+- Done here: the agent is built with `Agent::with_parts` and a connector chain TCP, then the device's TLS connector (`ureq::unversioned::transport`), which wraps the stream in a `rustls::ClientConnection` of the run's `ClientConfig`; the socket uses the same `ClientConfig`. No proxy or other TLS connector is in the chain. `ureq::unversioned` may change in a later ureq: the pin (`=3.5.2`) holds it.
+- Proposed fix: none.
+- Evidence: `net::tls::tests::bundled_roots_are_webpki_roots`
+
+## t1-12. A socket `error` of `429 relay/budget` carries no `until`
+- Kind: spec-silent
+- Where: relay.md §11.3 (`0x88 error`: req, status, code), device.md §10.6 (`429 relay/budget` as JSON: `until` from the body)
+- Says / does: the socket's error message has no `until`.
+- Done here: a socket `error` with status 429 or 507 is `RelayRefused { req, until: next 00:00 UTC }`, the day the relay's budget ends.
+- Proposed fix: device.md §10.6: say so for the socket.
+- Evidence: `net/socket.rs` `message`
+
+## t1-13. `TrustRoots::Extra` on Android
+- Kind: decision
+- Where: device.md §11.1 item 2; `net/tls.rs`
+- Says / does: `rustls-platform-verifier` takes extra roots everywhere but on Android.
+- Done here: with `test-trust`, `Extra(pem)` adds the anchor to the platform verifier on desktops (`Verifier::new_with_extra_roots`); on Android it is the platform verifier alone. devicectl's `--trust-pem` stays "not built yet".
+- Proposed fix: none.
+- Evidence: `net/tls.rs` `Tls::new`

@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ureq::config::AutoHeaderValue;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{Connector, TcpConnector};
 use zeroize::Zeroizing;
 
 use super::wire;
@@ -68,37 +69,50 @@ pub(crate) enum Fail {
 }
 
 pub(crate) struct Client {
-    agent: ureq::Agent,
+    /// `None` when the run's TLS configuration could not be built: every
+    /// request then fails as unreachable.
+    agent: Option<ureq::Agent>,
+}
+
+/// §10.10: a body's limit, either direction: 20,000 ms plus one second per
+/// 64 KiB, so that a transfer runs at no less than 64 KiB/s.
+pub(crate) fn body_timeout(bytes: usize) -> Duration {
+    Duration::from_millis(20_000 + (bytes as u64 * 1_000).div_ceil(65_536))
 }
 
 impl Client {
-    pub(crate) fn new() -> Client {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .build();
-        let agent = ureq::Agent::config_builder()
+    /// An agent whose TLS is the device's own rustls connection with the
+    /// configuration of the run (`tls.rs`, DEV-NET-002): TCP, then TLS, no
+    /// proxy connector and no other TLS provider in the chain (DEV-NET-003).
+    /// The timeouts are those of §10.10; a body's own limit is set per
+    /// request from its size.
+    pub(crate) fn new(tls: Option<Arc<rustls::ClientConfig>>) -> Client {
+        let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .proxy(None)
             .max_redirects(0)
             .user_agent(USER_AGENT)
             .accept(AutoHeaderValue::None)
             .accept_encoding("identity")
-            .tls_config(tls)
             .timeout_resolve(Some(Duration::from_millis(10_000)))
             .timeout_connect(Some(Duration::from_millis(10_000)))
             .timeout_recv_response(Some(Duration::from_millis(20_000)))
             .timeout_send_body(Some(Duration::from_millis(20_000 + 16_000)))
             .timeout_recv_body(Some(Duration::from_millis(20_000 + 16_000)))
-            .build()
-            .new_agent();
+            .build();
+        let agent = tls.map(|tls| {
+            let connector = ().chain(TcpConnector::default()).chain(super::tls::Connect { config: tls });
+            ureq::Agent::with_parts(config, connector, DefaultResolver::default())
+        });
         Client { agent }
     }
 
     /// Performs one request and reads its answer.
     pub(crate) fn perform(&self, req: &Req) -> Result<Resp, Fail> {
         let url = format!("{}{}", origin_for(&req.host)?, req.path);
+        let Some(agent) = self.agent.as_ref() else { return Err(Fail::Unreachable) };
+        let send_limit = body_timeout(req.body.as_ref().map_or(0, Vec::len));
+        let recv_limit = body_timeout(req.limit);
         let auth: Zeroizing<String> = Zeroizing::new(match &req.auth {
             Auth::Token(t) => format!("Bearer {}", t.as_str()),
             Auth::Door(d) => format!("Door {}", crate::strict_json::hex(d)),
@@ -108,7 +122,8 @@ impl Client {
         let proof = req.proof.as_ref().map(|p| Zeroizing::new(crate::strict_json::hex(&p[..])));
         let result = match req.method {
             Method::Get | Method::Delete => {
-                let mut b = if req.method == Method::Get { self.agent.get(&url) } else { self.agent.delete(&url) };
+                let b = if req.method == Method::Get { agent.get(&url) } else { agent.delete(&url) };
+                let mut b = b.config().timeout_recv_body(Some(recv_limit)).build();
                 b = b.header("Authorization", auth.as_str());
                 if let Some(p) = &proof {
                     b = b.header("X-TD-Proof", p.as_str());
@@ -116,7 +131,8 @@ impl Client {
                 b.call()
             }
             Method::Post | Method::Put => {
-                let mut b = if req.method == Method::Post { self.agent.post(&url) } else { self.agent.put(&url) };
+                let b = if req.method == Method::Post { agent.post(&url) } else { agent.put(&url) };
+                let mut b = b.config().timeout_send_body(Some(send_limit)).timeout_recv_body(Some(recv_limit)).build();
                 b = b.header("Authorization", auth.as_str()).header("Content-Type", "application/octet-stream");
                 if let Some(p) = &proof {
                     b = b.header("X-TD-Proof", p.as_str());
@@ -162,6 +178,15 @@ mod tests {
 
     /// DEV-NET-001, DEV-TRUST-004: a relay is reached over `https`; only
     /// `test-trust` reaches a loopback host over `http` (§11.1 item 1).
+    /// DEV-NET-015, §10.10: 20,000 ms plus one second per 64 KiB.
+    #[test]
+    fn body_timeouts() {
+        assert_eq!(body_timeout(0), Duration::from_millis(20_000));
+        assert_eq!(body_timeout(1), Duration::from_millis(20_001));
+        assert_eq!(body_timeout(65_536), Duration::from_millis(21_000));
+        assert_eq!(body_timeout(1_048_576), Duration::from_millis(36_000));
+    }
+
     #[test]
     fn origins() {
         assert_eq!(origin_for("relay.example").as_deref(), Ok("https://relay.example"));

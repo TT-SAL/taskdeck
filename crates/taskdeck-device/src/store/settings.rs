@@ -87,6 +87,26 @@ impl DeviceSettings {
         }
     }
 
+    /// `requests` (§16, §10.8): `(utc_day, count)`, or `None` when absent
+    /// or not of the table's form (then the count starts from this process's).
+    pub fn requests(&self) -> Option<(u64, u32)> {
+        let o = self.other.get("requests")?.as_object()?;
+        if o.len() != 2 {
+            return None;
+        }
+        let count = o.get("count")?.as_u64().filter(|c| *c <= 1_000_000)?;
+        let day = o.get("day")?.as_u64().filter(|d| *d <= MAX_INT)?;
+        Some((day, u32::try_from(count).ok()?))
+    }
+
+    /// Replaces `requests` (§16); a count above the table's range is held at it.
+    pub fn set_requests(&mut self, day: u64, count: u32) {
+        let mut o = Map::new();
+        o.insert("count".into(), Value::Number(Number::from(count.min(1_000_000))));
+        o.insert("day".into(), Value::Number(Number::from(day.min(MAX_INT))));
+        self.other.insert("requests".into(), Value::Object(o));
+    }
+
     fn to_value(&self) -> Result<Value, DeviceError> {
         let mut m = Map::new();
         for (k, v) in &self.other {
@@ -276,5 +296,27 @@ pub(crate) fn max_minter(a: Option<IdMinter>, b: Option<IdMinter>) -> Option<IdM
             next_item: a.next_item.max(b.next_item),
             next_block: a.next_block.max(b.next_block),
         }),
+    }
+}
+
+#[cfg(test)]
+mod requests_tests {
+    use super::*;
+
+    /// §16 `requests`, §10.8: `(utc_day, count)` written and read back in
+    /// the record's canonical encoding; a value not of the table's form reads
+    /// as absent.
+    #[test]
+    fn requests_round_trip() {
+        let mut s = DeviceSettings::new("desk");
+        assert_eq!(s.requests(), None);
+        s.set_requests(20_421, 4_200);
+        let back = DeviceSettings::from_bytes(&s.to_bytes().unwrap()).unwrap();
+        assert_eq!(back.requests(), Some((20_421, 4_200)));
+        assert_eq!(back, s);
+        s.set_requests(20_422, 2_000_000);
+        assert_eq!(s.requests(), Some((20_422, 1_000_000)), "held at the table's range");
+        s.other.insert("requests".into(), serde_json::json!({"count": 5, "day": 1, "x": 0}));
+        assert_eq!(s.requests(), None);
     }
 }

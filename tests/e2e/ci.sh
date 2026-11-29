@@ -21,6 +21,27 @@ if [[ -z "$major" || "$major" -lt 22 ]]; then
 fi
 echo "node $(node --version 2>&1)"
 
+# The socket's test runs the Worker under the pinned wrangler (relay.md §11;
+# tests/e2e/harness/worker.rs). A wrangler that cannot be installed fails the
+# step: that test is never skipped.
+echo "::group::device e2e: wrangler"
+if ! bash scripts/dev-setup.sh relay; then
+    echo "::endgroup::"
+    echo "device e2e: FAILED: wrangler could not be installed (bash scripts/dev-setup.sh relay)"
+    exit 1
+fi
+tools="${TASKDECK_TOOLS_HOME:-$HOME/.taskdeck-tools}"
+# shellcheck disable=SC1091
+[[ -f "$tools/env.sh" ]] && . "$tools/env.sh"
+if [[ -z "${TASKDECK_WRANGLER:-}" || ! -x "${TASKDECK_WRANGLER:-}" ]]; then
+    echo "::endgroup::"
+    echo "device e2e: FAILED: wrangler is not installed after scripts/dev-setup.sh relay"
+    exit 1
+fi
+export TASKDECK_WRANGLER
+echo "wrangler: $TASKDECK_WRANGLER"
+echo "::endgroup::"
+
 echo "::group::device e2e: the suite"
 # One test at a time: each test starts its own standby relays and several
 # devicectl processes, which race for CPU when they run side by side.
