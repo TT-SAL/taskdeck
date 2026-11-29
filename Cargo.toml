@@ -12,7 +12,6 @@ members = [
     "crates/taskdeck-backup",
     "crates/taskdeck-recover",
     "crates/taskdeck-android",
-    "fixtures/generator",
 ]
 default-members = ["."]
 # A standalone package unpacked under target/ (an older build for the legacy
@@ -96,12 +95,6 @@ path = "src/main.rs"
 # desktop app without the toolkit to draw it.
 required-features = ["desk"]
 
-# The headless host: the board, the phone view and the feed, and no window.
-# For the always-on box in the cupboard; see SERVER.md.
-[[bin]]
-name = "taskdeck-server"
-path = "src/server_main.rs"
-
 # The desktop's headless flows (stage desktop): the code paths the screens
 # call (`src/deck.rs`), on the test key store and loopback trust.
 [[test]]
@@ -119,11 +112,10 @@ required-features = ["desk"]
 # `desk` is the window: egui, wgpu, winit and the allocator that only `main.rs`
 # installs. It is on by default, so an ordinary `cargo build` is unchanged.
 #
-# Turning it off (`--no-default-features --bin taskdeck-server`) drops about a
-# hundred crates and, more to the point, drops `winit` — which on Android pulls
-# `android-activity`, a crate that refuses to compile outside a real Android
-# app. The headless server had no use for any of it and could not be built for
-# a phone or a small ARM box because of it.
+# Turning it off (`--no-default-features`) drops about a hundred crates and,
+# more to the point, drops `winit` — which on Android pulls `android-activity`,
+# a crate that refuses to compile outside a real Android app. The library and
+# its tests have no use for any of it.
 [features]
 default = ["desk"]
 desk = [
@@ -175,9 +167,6 @@ emath = { version = "0.35.0", optional = true }
 # Linux build works from a bare toolchain like the Windows and macOS ones do.
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 image = { version = "0.25", features = ["avif"] }
-# Already in the tree under `image` (via `png`); named here so the phone server
-# can gzip what it serves. The page is 127 KB of text and compresses to 37.
-flate2 = "1.1"
 tempfile = "3.20.0"
 # Installed by `main.rs` alone. Optional so the headless build does not carry a
 # C allocator it never asks for — one fewer thing needing a cross-toolchain.
@@ -187,15 +176,6 @@ toml_edit = "0.23.7"
 
 palette = "0.7.6"
 kmeans_colors = "0.7.1"
-
-# The phone view (`phone.rs`): a small blocking HTTP server on its own thread,
-# in the same shape as the weather thread — no async runtime enters the tree.
-tiny_http = "0.12"
-# Paints the phone link as a QR code — in Settings on the desktop, and in the
-# terminal from `taskdeck-server --print-link`, so it is not desk-only. Render
-# features off: the matrix is drawn as glyphs or by egui's painter, never turned
-# into an image.
-qrcode = { version = "0.14", default-features = false }
 
 # Device authentication before membership changes (DEV-FACADE-003) and
 # capture exclusion while a pairing code or a recovery seed shows

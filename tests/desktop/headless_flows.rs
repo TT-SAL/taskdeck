@@ -466,8 +466,8 @@ fn create_a_board_on_the_standby() {
 /// copy of `fixtures/legacy-main/small` (a folder of the older `main` build)
 /// is A's data folder; Create defaults to it, the report shows its counts
 /// before the sheet, the board is created with the imported items, the
-/// plain files are set aside untouched in `pre-sync-*`, the phone view's
-/// key is deleted, and B pairs and holds the imported items.
+/// plain files are set aside untouched in `pre-sync-*`, and B pairs and
+/// holds the imported items.
 #[test]
 fn create_from_this_folder() {
     let standby = Standby::start();
@@ -479,8 +479,6 @@ fn create_from_this_folder() {
         let entry = entry.expect("a fixture entry");
         std::fs::copy(entry.path(), data.join(entry.file_name())).expect("copy a fixture file");
     }
-    let token = "0123456789abcdef0123456789abcdef";
-    task_deck::initialization::write_config_value(&data.join("userconfig.toml"), "phone_token", token).expect("a phone token");
     let mut imported = 0;
     let mut a = create_with(root.path(), &standby, |r| {
         let r = r.expect("an import report");
@@ -489,10 +487,8 @@ fn create_from_this_folder() {
         assert!(line.starts_with(&format!("{} tasks, {} events", r.items_task, r.items_event)), "{line}");
     });
     assert_eq!(imported, 19, "MIGRATION.json: today's open of legacy-main/small gives 19 items");
-    // After `finish`: where the files went, and the phone token deleted.
-    let (folder, deleted) = deck_sync::after_create_from_folder(a.deck.data_dir());
-    deleted.expect("the phone token deleted");
-    let folder = folder.expect("a pre-sync folder");
+    // After `finish`: where the files went.
+    let folder = deck_sync::after_create_from_folder(a.deck.data_dir()).expect("a pre-sync folder");
     assert!(folder.starts_with("pre-sync-"), "{folder}");
     let aside = data.join(&folder);
     for name in ["read_at_startup.json", "archived.jsonl", "notepad_text.json"] {
@@ -500,8 +496,6 @@ fn create_from_this_folder() {
         assert!(!data.join(name).exists(), "{name} no longer in the data folder");
     }
     assert!(aside.join("userconfig.toml").exists() && aside.join("colorschemes.json").exists(), "copied for an old build");
-    let config = std::fs::read_to_string(data.join("userconfig.toml")).expect("the config");
-    assert!(!config.contains(token), "the phone token is deleted: {config}");
     assert_eq!(a.device().mode(), Mode::Synced);
     a.deck.refresh();
     let names = |deck: &Deck| {

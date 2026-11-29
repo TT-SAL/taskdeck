@@ -163,11 +163,10 @@ impl AppDirs {
     }
 
     /// The same locations, creating nothing. For a look at where a setup keeps
-    /// its files that must leave no trace of itself: `taskdeck-server
-    /// --print-link` may run as another user beside the service, and folders
-    /// it created would be that user's, where the service's should be. A path
-    /// that does not exist simply fails to read later, which is the right
-    /// answer for a look.
+    /// its files that must leave no trace of itself: a look as another user
+    /// must not create folders that would be that user's. A path that does
+    /// not exist simply fails to read later, which is the right answer for a
+    /// look.
     pub fn locate() -> Self {
         let root = resolve_root();
         Self { data: root.join(DATA_DIR_NAME), images: root.join(IMAGES_DIR_NAME), root }

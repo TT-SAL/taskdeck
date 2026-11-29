@@ -81,7 +81,6 @@ is_no_ci() {
     shopt -u nocasematch
     case "$1" in
         docs/sync/status/* | docs/sync/research/* | docs/sync/runbooks/*) return 0 ;;
-        deploy/*) return 0 ;;     # today's server's install script and unit file; no job reads them
         LICENSE | .gitignore) return 0 ;;
         */*) return 1 ;;          # below: files at the repository root only
         *.md | *.png) return 0 ;;
@@ -125,11 +124,7 @@ classify() {
         # the requirement map against their sections, stages and §2 rows.
         docs/sync/spec/* | fixtures/* | scripts/* | crates/* | build.rs | SYNC.md | SYNC_PLAN.md) mark foundation ;;
     esac
-    # The generator's code is foundation's alone; the fixture data is core's.
-    case "$p" in
-        fixtures/generator/*) ;;
-        crates/taskdeck-core/* | fixtures/*) mark core ;;
-    esac
+    case "$p" in crates/taskdeck-core/* | fixtures/*) mark core ;; esac
     case "$p" in crates/taskdeck-seal/* | docs/sync/vectors/*) mark seal ;; esac
     case "$p" in crates/taskdeck-sync/*) mark engine ;; esac
     # What the engine's tests read from elsewhere: the relay's published cases
@@ -288,10 +283,6 @@ main() {
             if [[ ${ON[$d]} == true ]]; then ON[device]=true; fi
         done
         if [[ ${ON[device]} == true ]]; then ON[android]=true; ON[root]=true; fi
-        # Last, after root may have been set above: the fixture generator links
-        # the root package, and the foundation job checks the committed
-        # fixtures against what it writes.
-        if [[ ${ON[root]} == true ]]; then ON[foundation]=true; fi
     fi
 
     local oses="$LINUX_OS"

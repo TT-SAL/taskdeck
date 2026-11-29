@@ -1,9 +1,23 @@
 # Stage `desktop`: status
 
-**State: in progress** (wave 3). Not final. Lead: the session on branch
-`claude/great-sagan-uqm3xf`, started 2026-11-28 after "device: facade" (TT-SAL/taskdeck#47)
-merged and while stage `device` is stopped after its milestone (`docs/sync/status/device.md`).
-This file is the stage's memory: rewritten as things change, not appended to.
+**State: every task of plan §6.9 built and merged, prototype grade; not final** (wave 3), as of
+2026-11-29, the last milestone (M5) merged as 1aee349. The owner's decisions of 2026-11-28 (below) leave hardening to a later
+stage, so this file does not say `final`. Lead: the session on branch `claude/great-sagan-uqm3xf`,
+started 2026-11-28 after "device: facade" (TT-SAL/taskdeck#47) merged; `device` ran in parallel in
+its own session and has stopped at its budget (`docs/sync/status/device.md`). Budget: **3.59 M of
+4 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change, not
+appended to.
+
+**What works now** (each merged with CI green on Windows, macOS and Linux): the app on the device
+facade with no sync configured, as today (M1, #50); Settings → SYNC part one, creating, pairing with
+the code and the six digits, devices, revoke and replace, status, banners, notices, the notes merge,
+the clock prompt, with Windows Hello or Touch ID and capture exclusion (M2, #54); part two, alarms and
+adopt, the halted view and Skip, restore, purge, move, follow, reset trust, the printed sheet, and the
+platform key stores in release builds (M3, #55); the import check, "Create board from this folder"
+and "Export legacy" (M4, #59, with #58 in `device`'s paths); the old phone server, client, server
+binary and fixture generator removed (M5, #60). The headless flows create, pair, edit, revoke, restore,
+create from this folder and export run against `relay/standby.js` through the code paths the
+screens call.
 
 ## How this stage is run (the owner's decisions of 2026-11-28)
 
@@ -118,12 +132,14 @@ time (plan §6.9: the stage is serial).
 | W2a (wf_4c7c4770-934): B2a, the facade's operations in `device`'s paths; **discarded** (decision D6) | 1 | 0.24 M | 0.29 M | 0.29 M | 1.30 M |
 | W2 (wf_a82b096d-583): B2 alone (no continuation needed) | 1 | 0.29 M | 0.66 M (cache writes 0.57 M) | 0.66 M | 1.96 M |
 | W3 (wf_33753397-64d): B3 alone (no continuation needed) | 1 | 0.24 M | 0.52 M (cache writes 0.46 M) | 0.52 M | 2.48 M |
-| W4 (wf_3923aff2-846): B4 alone, in a worktree beside M3's CI (no continuation needed) | 1 | 0.28 M | 0.86 M (cache writes 0.79 M) | 0.86 M | **3.34 M** |
+| W4 (wf_3923aff2-846): B4 alone, in a worktree beside M3's CI (no continuation needed) | 1 | 0.28 M | 0.86 M (cache writes 0.79 M) | 0.86 M | 3.34 M |
+| W5 (wf_3a0fda7a-306): B5 alone, `sonnet` at `high`, in a worktree beside M4's pull requests | 1 | 0.21 M | 0.25 M (cache writes 0.21 M) | 0.25 M | **3.59 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_3a0fda7a-306 | W5: B5 (`sonnet`, `high`), brief `m5-remove-old-code.md`, in a worktree | done (18 min, 76 tool uses) | 871653c: `src/phone.rs`, `src/phone.html`, `src/phone_sw.js` (the phone view, its server, the feed, the token, the QR code) and their settings rows, fields and calls; `src/sync.rs` and the server settings; `src/server_main.rs`, its `[[bin]]`, CI's server build step and `deploy/`; `tiny_http`, `qrcode`, `flate2` from the root (`Cargo.lock` lost `ascii`, `chunked_transfer`, `httpdate`, `qrcode`, `taskdeck-fixtures`, `tiny_http`, nothing added); `fixtures/generator/` and `scripts/regen-fixtures.sh` (the committed fixtures stay; `scripts/check-fixtures.sh` now checks them against `MANIFEST.sha256`, and the foundation gate's row says so; `changes.sh` drops the generator's rules and `root` no longer marks `foundation`). Kept, by the owner's decision 3: the weather and calendars threads (their `Wake` is now `deck_sync::Wake`). The lead dropped the foundation gate's `server-build` row, which built the removed binary. `bash scripts/gate-lib.sh removed-modules` passes |
 | wf_3923aff2-846 | W4: B4, brief `m4-import.md`, in a worktree | done (38 min, 125 tool uses; B4b not needed) | Part A, dea64c1 (16f0651 after `device`'s #56): `Device::export_legacy` (§18.7: an absolute, new or empty target outside the data folder, `device/export_target`; the four plain files by `local.rs`'s writers, `colorschemes.json` with the board palette under "200000", `userconfig.toml`; the replace procedure), devicectl's row, `CreateFlow::import_report`, and the crate test of DEV-EXPORT-001. Part B, 1220146: `TaskDeck --import-check <folder>` (`src/import_check.rs`: counts, kinds, ids and the genesis SHA-256; exit 0, 1 with the failure, 2 without a folder); "Create board from this folder" as Create's default when the folder holds a board, the import's counts above the sheet, the `pre-sync-*` folder named after it, the phone token deleted (SYNC.md §9 step 6); "Export legacy" in the SYNC section on a worker thread. Tests: `the_import_check_on_every_legacy_fixture` (`tests/desktop/import_check.rs`, every fixture of `boards/`, `legacy-main/`, `legacy-other/`: the import's verdict, the SHA-256 repeated, no board text in the output), `create_from_this_folder`, `export_legacy_from_a_synced_board`. Findings b4-1 to b4-6 |
 | wf_33753397-64d | W3: B3, brief `m3-sync-part-two.md` | done (20 min, 78 tool uses; B3b not needed) | 712041a: release builds hand the facade `platform_key_store()` (DPAPI, the login Keychain; `NoKeyStore` only on Linux) and offer Create and Join there (b3-1); `SyncFlows` gains adopt, skip, `use_this_copy`, `restore_to`, purge, `move_board`, `follow_address` and `reset_trust` (each "auth" call authenticated first, each operation waited off the UI thread, `Done::OpEnded`), with `dismiss_alarm`, the three warning acknowledgements and `enter_move_code` as plain calls; the halted view with Skip and Use this copy, the alarms with their evidence and Adopt (the fingerprint typed), the warnings, the move code, restore to a point, purge history with the retention wording of SYNC.md §4.7 (also in the archive's Forget dialog), move, follow a move, reset trust, and "not available yet" rows for the recovery-key change, backups and the shared picture; the recovery sheet printed from memory through the system's dialog (`src/sheet_print.rs`: `PrintDlgW` and GDI on Windows, `NSPrintOperation` on macOS, none on Linux), its seed no longer selectable. Tests: `restore_to_a_point_on_two_desktops`, the key store's unit test, the printed sheet's lines. Purge, move, follow and reset trust are wired without a headless test (`device`'s W5 runs them end to end). Findings b3-1 to b3-5 |
 | wf_a82b096d-583 | W2: B2, brief `m2-sync-settings.md` | done (25 min, 100 tool uses; B2b not needed) | 016cc53: `src/deck_sync.rs` (`SyncFlows`: the long and "auth" calls on worker threads that wake the event loop: `begin_create` with the empty board, `finish`, `pair_start`, `revoke` and replace to the end of `wait_op`, `forget_identity`; a `Verifier` first: Windows Hello, Touch ID, `Approve` for tests and Linux test builds, `NoVerifier` for Linux release builds; `join`, `join_sas`, `pair_confirm`, `pair_cancel`, `re_pair`, `confirm_sheet`, `ack_banner`, `dismiss_notice`, `confirm_clock`, `confirm_rejoin` as plain calls; the A-04 notice lines with "This device's" (DEV-FACADE-010), the banner lines (SYNC.md §5.3 step 6 for a device added), the sync line, last seen, the clock line, the Rejoin line, the rules blockers); `Deck::take_changes` also follows status, pairing, notices, banners, operations and the mode; the notes merge; the SYNC section of Settings in `ui.rs` (local-only: Create, Join; synced: status, fingerprint, clock, Rejoin, rules blockers, banners, notices, the notes merge, devices with Revoke and Replace, Pair a device; key lost or stopped: pair again, forget) in place of the server rows, the sheets full screen; capture exclusion and authentication in `src/platform_auth.rs` (applied once a frame before the frame is presented); the panic hook spares the `taskdeck-sync` thread. Tests: `create_a_board_on_the_standby`, `pair_a_second_desktop`, `edit_on_two_synced_desktops`, `revoke_the_second_desktop` (against `relay/standby.js`, a manual test clock per device), two unit tests, the panic hook's child run. CI: the synced flows run on Linux only; Windows and macOS run the local-only flow. Findings b2-1 to b2-6. The lead put `src/initialization.rs` and `src/lib.rs` back in CRLF (B2's edit had rewritten both whole) |
@@ -134,11 +150,24 @@ time (plan §6.9: the stage is serial).
 
 | Pull request | What | On day-planner |
 |---|---|---|
-| (next) | M4: the import (task 4): `--import-check`, "Create board from this folder", "Export legacy" | open |
+| TT-SAL/taskdeck#60 | M5: the old code removed (task 5); CI green on the pull-request run (`gate`); the push run's relay job met the timing case of notes.md lead-2 once | 1aee349 |
+| TT-SAL/taskdeck#59 | M4: the import (task 4): `--import-check` with its test over every legacy fixture, "Create board from this folder", "Export legacy"; CI green | babdd84 |
 | TT-SAL/taskdeck#58 | `device`'s paths: `export_legacy` and `CreateFlow::import_report` (B4's part A), noted in `device.md`; CI green (the `device`, desktop and foundation jobs; core, seal, engine, relay and supply skipped as the rules say) | 88b646a |
 | TT-SAL/taskdeck#55 | M3: Settings → SYNC, part two (task 3), with the platform key stores in release builds; CI green on all 29 jobs (the print code's first compile on Windows and macOS) | 5a7607d |
 | TT-SAL/taskdeck#54 | M2: Settings → SYNC, part one (task 2), with `day-planner` (#53) merged in; CI green on all 29 jobs (the synced flows on Linux, the local-only flow on Windows and macOS; `src/platform_auth.rs` compiled on both) | ab1f373 |
 | TT-SAL/taskdeck#50 | M1: the app on the facade (task 1), with its CI rules (`device` marks `root`, `tests/desktop/**` marks `root`, the desktop job runs the headless flows); CI green on all 29 jobs, the headless flow on the three systems | 2ae6f22 |
+
+## Trying the app (plan §6.9 item 6)
+
+The lead ran the M4 build of `TaskDeck` under Xvfb in the container (2026-11-28, 23:35 UTC), on a
+copy of the made-up board `fixtures/boards/small` (`TASKDECK_HOME` pointing at a scratch folder;
+`libxkbcommon-x11-0` and Mesa's software Vulkan driver installed for it). It started on the facade
+in local-only mode and drew the board's tasks, calendar and notes as today; the weather service was
+refused by the forecast host (429, shared address) and said so. Settings → SYNC showed "The board is
+on this computer only" and, on this Linux build without `test-trust`, "This build cannot keep keys
+on this system, so it cannot create or join a board", with "Export legacy" below. Screenshots:
+`docs/sync/status/desktop/screens/` (`wall-local-only.png`, `settings-sync-local-only.png`). Not a
+gate (plan §6.9 item 6); no flow was driven through the window.
 
 ## Gate
 
@@ -147,9 +176,29 @@ read by the lead; `cargo test --locked --lib` and `cargo clippy --locked --lib -
 root package; the headless flows (`cargo test --locked -p task_deck --features test-trust --test
 headless_flows`); and `scripts/ci/stage.sh device` when `device`'s paths change.
 
+## What is left (for the owner, and for the hardening stage)
+
+- **Not built, because the facade does not offer it yet:** the recovery-key change (`device`'s task
+  11, after `recovery`), backup destinations and status (task 11), uploading the shared picture
+  (task 7). Their rows say "not available yet".
+- **Kept, by the owner's decision 3:** today's weather and calendars threads, until `device`'s
+  fetchers exist (task 6); then the desktop drops them and its own overlay (notes.md lead-1, b1-3).
+- **Never run outside tests and CI:** the SYNC screens were never driven by hand; Windows Hello,
+  Touch ID, capture exclusion, printing and the DPAPI and Keychain stores have only been compiled
+  and unit-tested by CI. The rehearsal (plan §1.4) is their first real run.
+- **Limits recorded in notes.md:** Linux release builds keep no keys, so they cannot create or join
+  (b1-1, b2-1, by design in `device.md` §12.2); Linux has no capture exclusion or print dialog (b2-4,
+  b3-2); the systems' print dialogs offer print-to-PDF (b3-3); egui keeps non-zeroized undo copies of
+  secret fields (b2-5); the facade has no call for "the old relay is gone" during a move (b3-4), no
+  name for a join's or a create's set-aside folder (b2-3, b4-3); the copy of `userconfig.toml` in
+  `pre-sync-*` keeps the old phone token (b4-4).
+- **The gate** (`scripts/gates/desktop.gate`): its rows pass except `spec-coverage` (not chased, the
+  owner's decision 2) and the `recover` flow of `headless-flows` (the recovery tool is `recovery`'s
+  and `device`'s task 11).
+
 ## Open questions for the owner
 
-None yet.
+None. The owner was told at 3 million (2026-11-28, after M4) where the stage was.
 
 ## Commands
 

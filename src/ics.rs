@@ -1,6 +1,6 @@
 //! Reading somebody else's calendar.
 //!
-//! The inverse of `phone::calendar_feed`, and deliberately not its equal. That
+//! The inverse of the old phone view's calendar feed, and deliberately not its equal. That
 //! function writes a format this program controls; this one reads a file
 //! fetched from an https URL a user pasted, which is to say **input nobody in
 //! this repository wrote**. So it is built the other way round: everything is
@@ -332,7 +332,7 @@ fn split_line(line: &str) -> Option<Line> {
 }
 
 /// Reverse RFC 5545 §3.3.11 escaping in a TEXT value — the inverse of
-/// `phone::escape_text`.
+/// the old phone feed's `escape_text`.
 ///
 /// An unknown escape is kept exactly as written: a name is a label on a
 /// calendar cell, and a stray backslash on it is better than a mangled word.
@@ -1464,7 +1464,7 @@ mod tests {
 
     #[test]
     fn a_summary_comes_back_the_way_our_own_feed_would_have_escaped_it() {
-        // The exact inverse of `phone::escape_text`.
+        // The exact inverse of the old phone feed's `escape_text`.
         assert_eq!(unescape_text(r"a\;b\,c\\d\ne"), "a;b,c\\d\ne");
         // An escape this does not know is kept as written rather than eaten.
         assert_eq!(unescape_text(r"50\% and a trailing \"), r"50\% and a trailing \");

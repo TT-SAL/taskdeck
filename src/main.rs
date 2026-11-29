@@ -3,7 +3,7 @@
 use mimalloc::MiMalloc;
 use std::sync::Arc;
 
-use task_deck::{color, deck::{self, Deck}, initialization::{self, App, Config, get_check_and_set_config}, paths::AppDirs, phone, subscriptions, sync, tasks, ui::{TaskApp, TaskAppConfig}, weather::get_weather};
+use task_deck::{color, deck::{self, Deck}, deck_sync, initialization::{self, App, Config, get_check_and_set_config}, paths::AppDirs, subscriptions, tasks, ui::{TaskApp, TaskAppConfig}, weather::get_weather};
 use winit::event_loop::{ControlFlow, EventLoop};
 
 #[global_allocator]
@@ -40,33 +40,15 @@ async fn run() {
     // which differs per platform — see `paths`).
     let dirs = AppDirs::resolve();
 
-    let Config { start_in_fullscreen, coordinates, background, enable_fps_counter, window_size_startup, calendar_weeks_to_show, selected_monitor_name, mut selected_colorscheme_id, three_day_weather, background_image_tint_percent, background_blur_percent, background_light_percent, ui_scale_percent, phone_server_enabled, phone_server_port, mut phone_token, phone_bind_address, phone_public_url: _, frame_cap_fps, server_url, server_token: _ } = get_check_and_set_config(&dirs.config_file());
+    let Config { start_in_fullscreen, coordinates, background, enable_fps_counter, window_size_startup, calendar_weeks_to_show, selected_monitor_name, mut selected_colorscheme_id, three_day_weather, background_image_tint_percent, background_blur_percent, background_light_percent: _, ui_scale_percent, frame_cap_fps } = get_check_and_set_config(&dirs.config_file());
 
     // Collected non-fatal startup recovery messages (e.g. quarantined corrupt
     // files), surfaced in the error window once the UI is up.
     let mut startup_errors: Vec<String> = Vec::new();
 
-    // The phone view's token is minted once and then kept: it is the secret in
-    // the link on the phone, and a link that changed at every start would be
-    // no link at all. Minted whether or not the view is on, so turning it on
-    // later in Settings has a link to show straight away.
-    if phone_token.is_empty() {
-        phone_token = phone::generate_token();
-        if let Err(e) = initialization::write_config_value(&dirs.config_file(), "phone_token", phone_token.clone()) {
-            startup_errors.push(format!(
-                "Could not save the phone view's key, so the phone link will change at the next start:\n{e}"
-            ));
-        }
-    }
-
-    // The phone view's request queue. Its thread sends; the UI thread serves
-    // (`TaskApp::serve_phone_requests`), woken through the same proxy the
-    // weather thread uses.
-    let (phone_tx, phone_rx) = std::sync::mpsc::channel();
-
-    // Wakes the event loop from another thread: the weather thread, the phone
-    // view's server, and the sync engine all use it.
-    let wake: phone::Wake = {
+    // Wakes the event loop from another thread: the weather thread, the
+    // calendars thread and the device runtime all use it.
+    let wake: deck_sync::Wake = {
         let proxy = proxy.clone();
         Arc::new(move || {
             let _ = proxy.send_event(());
@@ -122,22 +104,6 @@ async fn run() {
     // settled, since the board's palette is read from them. The facade takes
     // the folder's lock itself; a second TaskDeck on it is warned about, as
     // before.
-    //
-    // This copy is no longer a client of a `taskdeck-server` (decision D4):
-    // a configured server is said once, and the folder opens as its own board.
-    if !server_url.is_empty() {
-        startup_errors.push(format!(
-            "This TaskDeck no longer keeps a copy of the board at {server_url}: the server setting is ignored, and this folder opens as its own board."
-        ));
-    }
-    // A folder that was a server's replica is its own board again, as when
-    // no server was set: the marker goes, and an outbox of edits meant for
-    // that server is set aside.
-    match sync::forget_replica(&dirs.data) {
-        Ok(Some(note)) => startup_errors.push(note),
-        Ok(None) => {}
-        Err(why) => startup_errors.push(format!("Could not close this folder's replica state:\n{why}")),
-    }
     let (board, problems) = Deck::open(deck::options(&dirs.data));
     startup_errors.extend(problems);
     if let Some(device) = board.device() {
@@ -165,7 +131,6 @@ async fn run() {
         three_day_weather,
         background_image_tint_percent,
         background_blur_percent,
-        background_light_percent,
         ui_scale_percent,
         weather_service: get_weather(coordinates, Arc::clone(&wake)),
         calendars,
@@ -174,12 +139,6 @@ async fn run() {
         } else {
             Some(startup_errors.join("\n\n"))
         },
-        phone_enabled: phone_server_enabled,
-        phone_port: phone_server_port,
-        phone_bind: phone_bind_address,
-        phone_token,
-        phone_tx,
-        phone_rx,
         event_proxy: proxy,
         frame_cap_fps,
     };
