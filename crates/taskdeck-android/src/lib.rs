@@ -31,6 +31,8 @@ mod device_backend;
 #[cfg(feature = "backend-device")]
 mod facade_json;
 #[cfg(feature = "backend-device")]
+mod page_events;
+#[cfg(feature = "backend-device")]
 pub mod reminders;
 #[cfg(feature = "backend-device")]
 pub use device_backend::{AndroidKeyStore, DeviceBackend, PageFacade};

@@ -542,6 +542,21 @@ impl DeviceBackend {
                 no_args(args)?;
                 Ok(d.status().to_json().unwrap_or(Value::Null))
             }
+            // The watcher's event data (bridge.md §5.4; notes p2b-1): three names beyond §11.4.
+            "sync_data" => {
+                no_args(args)?;
+                let view = d.view();
+                Ok(crate::page_events::sync_data(&d.status(), view.pending_marks()))
+            }
+            "changed_data" => {
+                no_args(args)?;
+                Ok(json!({ "version": d.view().version() }))
+            }
+            "notices_data" => {
+                no_args(args)?;
+                let view = d.view();
+                Ok(crate::page_events::notices_data(&d.status(), view.notices()))
+            }
             "set_foreground" => {
                 let mut o = args_obj(args)?;
                 let visible = o.bool("visible").ok_or_else(bad_args)?;

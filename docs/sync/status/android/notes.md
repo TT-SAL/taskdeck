@@ -253,3 +253,83 @@ Entry shape:
   "then a space, `/` or `>`" in §9.5 is U+0020 only, so `<b\t>` is refused (`tt-policy.json`)
 - Done here: as read
 - Proposed fix: none
+
+## p2b-1. Three `call` names beyond §11.4's table, for the watcher
+- Kind: spec-silent
+- Where: `bridge.md` §5.4 (the sync data, the notices data, `changed`'s `version`), §11.4, BRIDGE-EVT-002, -003
+- Says / does: §5.4's tables need `Published::pending_marks()`, `Published::notices()` and
+  `Published::version()`, which no `call` row returns, and the page cannot reach `call`
+- Done here: `call` takes `sync_data`, `notices_data` and `changed_data` (each `{}` only), which build
+  §5.4's two tables and `{"version": Published::version()}` in Rust;
+  `crates/taskdeck-android/src/page_events.rs`, `device_backend.rs` `call_table`. Without an engine
+  (local-only, key lost) the counts are 0, the flags false, `devices` is `{}`
+- Proposed fix: spec change: add the three rows to §11.4's table (stage `android`)
+
+## p2b-2. Messages the spec leaves open on the shell's side
+- Kind: spec-silent
+- Where: `bridge.md` §5.2 steps 6 and 7, §5.3, §6.4.7, §17
+- Says / does: no message for `409 bridge/no_ready`, `503 bridge/busy`, `429 bridge/busy`, nor for a
+  `POST /api/screen` body that names no screen
+- Done here: "The page asked before it was ready.", "TaskDeck is busy. Try again in a moment.", and
+  `400 bridge/bad_body` "That is not a screen."; `500 bridge/too_large` uses the Rust side's "That
+  answer is too large for the phone." (`BridgeRouter.kt`)
+- Proposed fix: none (or add them to §17)
+
+## p2b-3. `onReceivedSslError` is left to the platform
+- Kind: misfit
+- Where: `bridge.md` §9.3 (`onReceivedSslError` → `handler.cancel()`), BRIDGE-GEN-008
+- Says / does: overriding it names `android.net.http.SslError`, a package GEN-008 says the shell never
+  uses; `WebViewClient`'s own `onReceivedSslError` is `handler.cancel()`
+- Done here: not overridden (`WebViewSetup.kt`); the answer is §9.3's. No TLS load can happen anyway
+  (`blockNetworkLoads`, every request answered by the asset handler)
+- Proposed fix: spec change: §9.3 to say "not overridden (the platform cancels)"
+
+## p2b-4. §21's Kotlin signatures, as built
+- Kind: decision
+- Where: `bridge.md` §21 (`WebViewSetup.configure(webView)`, `PageBridge(webView)`)
+- Says / does: the clients of §9.3 need the asset handler, the bridge and the activity (renderer gone,
+  the photo picker, the location permission, the screens)
+- Done here: `WebViewSetup.configure(webView, assets, bridge, host: PageHost)`,
+  `PageBridge(webView, host: BridgeHost)`; `PageBridge.coreReady(state)` and `onCounters(counters)`
+  added for the core host's answer and the watcher. JSON in the shell is `Json.kt` (strict as README
+  §5.3, plain Kotlin so the JVM unit tests run it; Android's `org.json` is a stub there)
+- Proposed fix: none (or §21 to show the parameters)
+
+## p2b-5. `hello` of a failed core has no `sync`
+- Kind: spec-unclear
+- Where: `bridge.md` §5.4 (`hello`'s `sync`, "absent in `echo`"), §5.8
+- Says / does: with `Failed(code)` the core is not open and there is no sync data to build
+- Done here: `{"mode": "failed", "code", "api", "flavour": "full"}` without `sync`, and no `sync` or
+  `notices` event follows it (`PageBridge.hello`)
+- Proposed fix: spec change: "absent in `echo` and with `failed`"
+
+## p2b-6. `HEAD` and `OPTIONS`: §5.2 step 4 or §6.6
+- Kind: spec-wrong
+- Where: `bridge.md` §5.2 (`method` is `"GET"` or `"POST"`; step 4 answers `400 bridge/envelope`),
+  §6.6 ("every `HEAD` and `OPTIONS`" is `404 bridge/no_route`), BRIDGE-ROUTE-008
+- Says / does: a `req` with `HEAD` fails step 4 before the router could answer §6.6's 404
+- Done here: the shell's step 4 lets `HEAD` and `OPTIONS` through (without a body) and the router has no
+  row for them: `404 bridge/no_route`; any other method is the 400 (`PageEnvelope.kt`). `Native.request`
+  is never given them, and refuses them with its 400 if it were
+- Proposed fix: spec change: §5.2's `method` row to admit `HEAD` and `OPTIONS` "answered by §6.6"
+
+## p2b-7. The harness's TLS listener is a TCP listener
+- Kind: decision
+- Where: `bridge.md` §10.1 (a listener on 127.0.0.1:47813 "speaking TLS with a self-signed certificate")
+- Says / does: making a self-signed certificate inside the test needs a certificate builder that the
+  platform does not offer and §12.4's test dependencies do not include
+- Done here: `ExfiltrationTest`'s third listener accepts and records every TCP connection on 47813, which
+  every `https:` or `wss:` attempt must make before any TLS byte: the pass (zero accepted connections)
+  is the same
+- Proposed fix: none (or §10.1 to say "a TCP listener; a TLS handshake is not needed to observe it")
+
+## p2b-8. `PAGE_GUARD`'s observer removes the page's own policy `<meta>`
+- Kind: spec-unclear
+- Where: `bridge.md` §9.6 step 3 ("a `meta` with an `http-equiv` attribute"; "the observer never touches
+  the page's own nodes"), S-01
+- Says / does: S-01's `<meta http-equiv="Content-Security-Policy">` is such a `meta`; the observer,
+  registered at document start, sees the parser insert it and removes it
+- Done here: step 3 as written (`android/page/guard.js`): a policy from a `<meta>` holds from its
+  insertion, before the observer's callback runs, and is not lifted by the removal; the header carries
+  the whole policy anyway (§7.2)
+- Proposed fix: spec change: step 3 to say "except the page's own policy `<meta>`", or to accept it
