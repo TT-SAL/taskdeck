@@ -34,7 +34,6 @@ use taskdeck_device::{Changes, Device, DeviceError, IdentityInfo, KeyStore, Mode
 
 use crate::archive::{Archived, Outcome};
 use crate::board::{Board, BoardError, Command, Kind, Reply};
-use crate::phone::{self, PhoneReply};
 use crate::subscriptions::{self, Overlay, Subscription};
 use crate::tasks::{Active, Recurrence, Session};
 
@@ -501,11 +500,6 @@ impl Deck {
         } else {
             false
         }
-    }
-
-    /// The phone's queries, answered from the mirror (`phone::answer_query`).
-    pub fn answer_query(&mut self, palette: [[u8; 4]; 6], ranked: Option<Vec<u64>>, command: &Command, now: DateTime<Local>) -> PhoneReply {
-        phone::answer_query(&mut self.mirror, palette, ranked, command, now)
     }
 
     /* ─────────────────────────── the notepad ─────────────────────────── */

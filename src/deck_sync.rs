@@ -513,15 +513,9 @@ pub fn import_summary(flow: &CreateFlow) -> Option<String> {
 /// After a board was created from this folder (`device.md` §18.2, SYNC.md
 /// §9 step 6): the folder the facade set the plain files aside in
 /// (`pre-sync-<stamp>`; it does not return the name, notes.md b4-3, so the
-/// newest such folder), and the phone view's token deleted from
-/// `userconfig.toml` ("Deleting the phone token is `desktop`'s"): every
-/// link made with it stops working, and the next start mints a new one.
-/// The error is the line to show when the token could not be deleted.
-pub fn after_create_from_folder(data_dir: &std::path::Path) -> (Option<String>, Result<(), String>) {
-    let folder = newest_folder(data_dir, "pre-sync-");
-    let token = crate::initialization::write_config_value(&data_dir.join("userconfig.toml"), "phone_token", String::new())
-        .map_err(|e| format!("The phone view's key could not be deleted: {e}"));
-    (folder, token)
+/// newest such folder).
+pub fn after_create_from_folder(data_dir: &std::path::Path) -> Option<String> {
+    newest_folder(data_dir, "pre-sync-")
 }
 
 /// The folder a join set the plain files aside in (`local-<stamp>`,
@@ -611,7 +605,7 @@ fn reason(code: &str) -> String {
     }
 }
 
-/// `describe({op, id: target})` (phone.html's `describe`).
+/// `describe({op, id: target})` of the phone page's script.
 fn describe(op: Option<&str>, target: Option<u64>, name: &dyn Fn(u64) -> Option<String>) -> String {
     let who = match target {
         Some(id) => name(id).map_or_else(|| format!("#{id}"), |n| format!("“{n}”")),

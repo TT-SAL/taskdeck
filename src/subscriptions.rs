@@ -45,7 +45,7 @@ use std::{
 use chrono::{Local, NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 
-use crate::{ics, phone::Wake, planner};
+use crate::{deck_sync::Wake, ics, planner};
 
 /* ─────────────────────────────── The bounds ──────────────────────────────── */
 
@@ -947,14 +947,22 @@ mod tests {
     /// A calendar server of our own, so the whole path — request, body cap,
     /// parse, overlay — is exercised without reaching the network.
     fn serving(body: &'static str) -> (u16, std::thread::JoinHandle<()>) {
-        let server = tiny_http::Server::http("127.0.0.1:0").expect("a port");
-        let port = server.server_addr().to_ip().expect("an address").port();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
         let handle = std::thread::spawn(move || {
-            if let Ok(request) = server.recv() {
-                let response = tiny_http::Response::from_string(body).with_header(
-                    tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/calendar"[..]).expect("a header"),
+            if let Ok((mut stream, _)) = listener.accept() {
+                // Read the request up to the blank line that ends its headers,
+                // then answer once and close.
+                let mut seen = Vec::new();
+                let mut byte = [0u8; 1];
+                while !seen.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
+                    seen.push(byte[0]);
+                }
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
                 );
-                let _ = request.respond(response);
+                let _ = stream.write_all(response.as_bytes());
             }
         });
         (port, handle)

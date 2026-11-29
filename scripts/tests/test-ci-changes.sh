@@ -52,22 +52,22 @@ for p in Cargo.lock Cargo.toml rust-toolchain.toml .github/workflows/ci.yml \
 done
 
 echo "-- root: what the root package compiles, embeds or reads"
-for p in src/main.rs src/phone.html src/notes.md resources.rc icon.ico icon.png noback.png \
+for p in src/main.rs src/deck.rs src/notes.md resources.rc icon.ico icon.png noback.png \
     1920px-Blue_Marble_2002.png fonts/DejaVuSans.ttf fonts/LICENSES/dejavu.txt \
     images/pexels-francesco-ungaro-1525041.jpg weather_svgs_2/04.svg; do
-    paths "root (and so foundation): $p" "root foundation" "$p"
+    paths "root alone: $p" "root" "$p"
 done
 paths "root and foundation: build.rs (check-build-date.sh checks it)" "root foundation" build.rs
 paths "root: the release-panic check (desktop runs it on every OS)" "root foundation" scripts/check-release-panic.sh
 paths "root: the panic probe" "root foundation" crates/panic-probe/src/main.rs
 paths "root: the panic probe's manifest" "root supply foundation" crates/panic-probe/Cargo.toml
-paths "root: the desktop's headless flows (a root test target)" "root foundation" tests/desktop/headless_flows.rs
+paths "root: the desktop's headless flows (a root test target)" "root" tests/desktop/headless_flows.rs
 
 echo "-- supply"
 paths "supply: deny.toml" "supply" deny.toml
 paths "supply: .cargo/audit.toml" "supply" .cargo/audit.toml
 paths "supply: a member's Cargo.toml" "root supply foundation core device recovery android" crates/taskdeck-core/Cargo.toml
-paths "supply: a Cargo.toml outside crates/" "root supply foundation device relay android" relay/Cargo.toml
+paths "supply: a Cargo.toml outside crates/" "root supply device relay android" relay/Cargo.toml
 paths "supply: scripts/supply-chain.sh" "supply foundation" scripts/supply-chain.sh
 paths "supply: scripts/cooldown.sh" "supply foundation" scripts/cooldown.sh
 paths "supply: scripts/cooldown.py" "supply foundation" scripts/cooldown.py
@@ -79,14 +79,10 @@ paths "foundation: a spec" "foundation" docs/sync/spec/core.md
 paths "foundation: SYNC.md (spec lint reads it)" "foundation" SYNC.md
 paths "foundation: SYNC_PLAN.md (spec lint reads it)" "foundation" SYNC_PLAN.md
 paths "foundation: fixtures also mean core" "root foundation core device recovery android" fixtures/boards/small.json
-paths "foundation only: the fixture generator's code" "foundation" fixtures/generator/src/main.rs
-paths "foundation only: the fixture generator's case variant" "foundation" Fixtures/Generator/src/main.rs
-paths "foundation and supply: the fixture generator's manifest" "supply foundation" fixtures/generator/Cargo.toml
-paths "the generator's code next to fixture data marks core again" "root foundation core device recovery android" \
-    fixtures/generator/src/main.rs fixtures/snapshots/x.json
-# Whatever marks root marks foundation: the generator links the root package,
-# and the foundation job checks the fixtures against what it writes.
-paths "root marks foundation: src/board.rs" "root foundation" src/board.rs
+paths "the fixtures manifest is fixture data: foundation and core" "root foundation core device recovery android" fixtures/MANIFEST.sha256
+# Nothing links the root package into the foundation job any more (the fixture
+# generator did, and is gone): a change to it marks root alone.
+paths "root alone: src/board.rs" "root" src/board.rs
 paths "foundation: a script" "foundation" scripts/check-build-date.sh
 paths "foundation: a script test" "foundation" scripts/tests/run.sh
 paths "foundation: any crate" "foundation" crates/other/src/main.rs
@@ -98,13 +94,13 @@ paths "shared: any file directly under crates/" "$ALL" crates/rustfmt.toml
 echo "-- one path per stage area, with what builds on it"
 paths "core" "root foundation core device recovery android" crates/taskdeck-core/src/lib.rs
 paths "seal" "root foundation seal device recovery android" crates/taskdeck-seal/src/lib.rs
-paths "seal: vectors also mean relay" "root foundation seal device recovery relay android" docs/sync/vectors/frame.json
+paths "seal: vectors also mean relay" "root seal device recovery relay android" docs/sync/vectors/frame.json
 paths "engine, and the recovery tool whose device links it" "root foundation engine device recovery android" crates/taskdeck-sync/src/lib.rs
 paths "device, and the recovery tool that links it" "root foundation device recovery android" crates/taskdeck-device/src/lib.rs
 paths "device: e2e tests, the source of the crate's test target e2e (as the crate)" "root foundation device recovery android" tests/e2e/pairing.rs
 paths "recovery: backup, and the device that links it" "root foundation device recovery android" crates/taskdeck-backup/src/lib.rs
 paths "recovery: recover, and the device" "root foundation device recovery android" crates/taskdeck-recover/src/main.rs
-paths "relay, and the device whose e2e tests use it" "root foundation device relay android" relay/relay-core.js
+paths "relay, and the device whose e2e tests use it" "root device relay android" relay/relay-core.js
 # The desktop app links the device runtime: device marks root, and root then
 # marks foundation (the order of the propagation in changes.sh).
 paths "device marks root, which marks foundation" "root foundation device recovery android" crates/taskdeck-device/src/local.rs
@@ -116,12 +112,11 @@ paths "android: the forked page" "android" android/page/index.html
 echo "-- paths that need no CI"
 for p in docs/sync/status/foundation.md docs/sync/status/foundation/briefs/ci.md \
     docs/sync/research/R1.md docs/sync/runbooks/restore.md README.md \
-    LICENSE taskdeck_example_main.png .gitignore deploy/install.sh deploy/taskdeck-server.service \
-    deploy/NOTES.md; do
+    LICENSE taskdeck_example_main.png .gitignore; do
     paths "no CI: $p" "none" "$p"
 done
 paths "docs-only change: nothing but changes and gate" "none" \
-    README.md docs/sync/status/foundation.md docs/sync/research/R4.md LICENSE .gitignore deploy/install.sh
+    README.md docs/sync/status/foundation.md docs/sync/research/R4.md LICENSE .gitignore
 paths "no changed path at all" "none"
 
 echo "-- unknown paths are fail safe"
@@ -131,24 +126,24 @@ for p in .github/dependabot.yml docs/README.md docs/sync/other.md \
 done
 paths "a nested .md is not a root .md" "$ALL" tests/NOTES.md
 paths "a nested .png is not a root .png" "$ALL" docs/shot.png
-paths "docs plus one unknown path" "$ALL" README.md docs/sync/status/x.md deploy/install.sh Makefile
-paths "mixed areas add up" "root foundation device relay android" README.md src/ui.rs relay/x.js
-paths "a CRLF line still matches" "root foundation" $'src/ui.rs\r'
+paths "docs plus one unknown path" "$ALL" README.md docs/sync/status/x.md Makefile
+paths "mixed areas add up" "root device relay android" README.md src/ui.rs relay/x.js
+paths "a CRLF line still matches" "root" $'src/ui.rs\r'
 
 echo "-- case variants: one file on Windows and macOS file systems"
 for p in 1920px-blue_marble_2002.png 1920px-blue_Marble_2002.png ICON.png Noback.PNG Fonts/x.ttf SRC/main.rs; do
-    paths "root: the case variant $p" "root foundation" "$p"
+    paths "root: the case variant $p" "root" "$p"
 done
 paths "shared: the case variant SCRIPTS/DEV-SETUP.SH" "$ALL" SCRIPTS/DEV-SETUP.SH
-for p in Deploy/install.sh docs/sync/Status/x.md README.MD license; do
+for p in Docs/sync/status/x.md docs/sync/Status/x.md README.MD license; do
     paths "the no-CI list keeps case: $p" "$ALL" "$p"
 done
 
 echo "-- wide, oses and [ci full]"
-EV=push paths "push: narrow" "root foundation" src/ui.rs
+EV=push paths "push: narrow" "root" src/ui.rs
 verdict "push: wide=false" "$(value_of wide "$LAST")" "false"
 verdict "push: Linux only" "$(value_of oses "$LAST")" '["ubuntu-latest"]'
-EV=pull_request paths "pull request: still only what changed" "root foundation" src/ui.rs
+EV=pull_request paths "pull request: still only what changed" "root" src/ui.rs
 verdict "pull request: wide=true" "$(value_of wide "$LAST")" "true"
 verdict "pull request: three systems" "$(value_of oses "$LAST")" '["ubuntu-latest","windows-latest","macos-latest"]'
 EV=pull_request paths "pull request, docs only: nothing" "none" README.md
@@ -207,8 +202,8 @@ git_case() {
     LAST="$out"
     verdict "$name" "$(on_areas "$out")" "$want"
 }
-git_case "push: the diff before..after" "root foundation" CI_EVENT=push CI_BEFORE="$A" CI_AFTER="$B"
-git_case "push: after defaults to HEAD" "root foundation" CI_EVENT=push CI_BEFORE="$A"
+git_case "push: the diff before..after" "root" CI_EVENT=push CI_BEFORE="$A" CI_AFTER="$B"
+git_case "push: after defaults to HEAD" "root" CI_EVENT=push CI_BEFORE="$A"
 git_case "push: a docs-only push runs nothing" "none" CI_EVENT=push CI_BEFORE="$B" CI_AFTER="$C"
 git_case "push: before all zeros means everything" "$ALL" \
     CI_EVENT=push CI_BEFORE=0000000000000000000000000000000000000000 CI_AFTER="$C"
@@ -231,12 +226,12 @@ git_case "another event means everything" "$ALL" CI_EVENT=workflow_dispatch CI_B
 g mv src/a.rs docs-a.md 2>/dev/null || mv "$REPO/src/a.rs" "$REPO/docs-a.md"
 g add -A && g commit -qm move
 D="$(g rev-parse HEAD)"
-git_case "push: a rename counts its old path too" "root foundation" CI_EVENT=push CI_BEFORE="$C" CI_AFTER="$D"
+git_case "push: a rename counts its old path too" "root" CI_EVENT=push CI_BEFORE="$C" CI_AFTER="$D"
 # Odd file names are neither quoted nor split.
 mkdir -p "$REPO/src/odd dir" && echo x >"$REPO/src/odd dir/ü näme.rs"
 g add -A && g commit -qm odd
 E="$(g rev-parse HEAD)"
-git_case "push: a path with spaces and non-ASCII letters" "root foundation" CI_EVENT=push CI_BEFORE="$D" CI_AFTER="$E"
+git_case "push: a path with spaces and non-ASCII letters" "root" CI_EVENT=push CI_BEFORE="$D" CI_AFTER="$E"
 
 # Pull requests: the checkout is the merge commit, base first.
 g checkout -q -b feature "$C"
@@ -244,7 +239,7 @@ mkdir -p "$REPO/relay" && echo x >"$REPO/relay/x.js"
 g add -A && g commit -qm feature
 g checkout -q day-planner
 g merge -q --no-ff -m merge feature
-git_case "pull request: the merge commit's changes against its base" "root foundation device relay android" CI_EVENT=pull_request
+git_case "pull request: the merge commit's changes against its base" "root device relay android" CI_EVENT=pull_request
 verdict "pull request: wide" "$(value_of wide "$LAST")" "true"
 g checkout -q feature
 git_case "pull request: a HEAD with one parent means everything" "$ALL" CI_EVENT=pull_request

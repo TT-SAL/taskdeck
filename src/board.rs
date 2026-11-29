@@ -9,7 +9,7 @@
 //!
 //! Nothing in this module knows about egui, windows, threads or HTTP. That is
 //! what lets it be unit-tested against a temporary directory, and what lets
-//! `taskdeck-server` run it on a machine with no screen.
+//! it run on a machine with no screen.
 //!
 //! ## Why commands
 //!
