@@ -32,6 +32,24 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += packagedAbis }
+        manifestPlaceholders["appLabel"] = "TaskDeck"
+    }
+
+    // The rehearsal APK's throwaway key (bridge.md §12.1, plan §6.10 item 7): made by
+    // `android/ci.sh rehearsal` in a temporary directory outside the repository for each build, and
+    // handed over in environment variables only. Without them the rehearsal APK is built unsigned.
+    val rehearsalStore = providers.environmentVariable("TASKDECK_REHEARSAL_KEYSTORE").orNull
+    val rehearsalPassword = providers.environmentVariable("TASKDECK_REHEARSAL_PASSWORD").orNull
+    signingConfigs {
+        if (rehearsalStore != null && rehearsalPassword != null) {
+            create("rehearsal") {
+                storeFile = file(rehearsalStore)
+                storeType = "PKCS12"
+                storePassword = rehearsalPassword
+                keyAlias = "rehearsal"
+                keyPassword = rehearsalPassword
+            }
+        }
     }
 
     flavorDimensions += "backend"
@@ -48,6 +66,15 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // The rehearsal APK (§12.1): the release build under app.taskdeck.phone.rehearsal, beside a
+        // release install, with the same Rust build (no test-trust, no feature arguments).
+        create("rehearsal") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".rehearsal"
+            manifestPlaceholders["appLabel"] = "TaskDeck rehearsal"
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.findByName("rehearsal")
+        }
     }
 
     compileOptions {
@@ -57,6 +84,11 @@ android {
 
     packaging {
         jniLibs { useLegacyPackaging = false }
+    }
+
+    // bridge.md §19: the JVM unit tests read the crate's vector families as resources.
+    sourceSets {
+        getByName("test") { resources.directories += "../../crates/taskdeck-android/tests/vectors" }
     }
 
     // BuildConfig.PAGE_CSP (bridge.md §9.4, BRIDGE-CSP-001), written from checkPageCsp's output.
@@ -248,7 +280,8 @@ androidComponents {
 androidComponents {
     onVariants { variant ->
         val cap = variant.name.replaceFirstChar { it.uppercase() }
-        val isRelease = variant.buildType == "release"
+        // fullRelease and the rehearsal APK share one Rust build: --release, no features.
+        val isRelease = variant.buildType == "release" || variant.buildType == "rehearsal"
         val rust = tasks.register<CargoNdkTask>("buildRust$cap") {
             group = "build"
             description = "cargo ndk build of libtaskdeck.so for ${variant.name}"

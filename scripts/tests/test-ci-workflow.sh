@@ -111,7 +111,7 @@ for job in order:
         st = "\n".join(s)
         for m in re.finditer(r"uses: ([^@\s]+)@(\S+)(.*)", st):
             check(f"{job} step {n}: {m.group(1)} is allowed",
-                  m.group(1) in ("actions/checkout", "reactivecircus/android-emulator-runner"), m.group(1))
+                  m.group(1) in ("actions/checkout", "actions/upload-artifact", "reactivecircus/android-emulator-runner"), m.group(1))
             check(f"{job} step {n}: pinned by commit with the version in a comment",
                   re.fullmatch(r"[0-9a-f]{40}", m.group(2)) is not None and re.match(r"\s+# v\d", m.group(3)),
                   m.group(0))

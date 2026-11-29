@@ -4,8 +4,9 @@ package app.taskdeck.phone
  * The `watcher` thread (bridge.md §4.4): created by the core host once the core is open, it loops on
  * `Native.waitForChange(since, 60000)` and hands each change of the counters to the current page's
  * bridge, which turns them into events (§5.4), and to the native screens shown now, which refresh on
- * the `status`, `banners` and `pairing` counters (§13.1). It makes no facade write. Milestone M4 adds
- * the reminder rescheduling (§15.3) and the sync-problem notifications (§15.7) at the marked place.
+ * the `status`, `banners` and `pairing` counters (§13.1). It makes no facade write of its own: a move
+ * of `view` asks for the debounced reminder reschedule (§15.3, on the `reminders` thread), a move of
+ * `status` runs the sync-problem check (§15.7).
  */
 object Watcher {
     /** The bridge of the WebView shown now, or `null`. */
@@ -15,6 +16,8 @@ object Watcher {
     val screens: MutableSet<(Map<String, Long>) -> Unit> = java.util.concurrent.CopyOnWriteArraySet()
 
     @Volatile private var thread: Thread? = null
+    private var lastView: Long? = null
+    private var lastStatus: Long? = null
 
     /** Starts the thread once per process; call after `CoreHost.ensureOpen` returned `Open`. */
     @Synchronized
@@ -48,7 +51,22 @@ object Watcher {
                     // A screen that went away mid-change.
                 }
             }
-            // --- M4: the reminder reschedule (§15.3) and the sync-problem notifications (§15.7) go here.
+            // §15.3: the view moved, a debounced reschedule; §15.7: the status moved, the sync check.
+            val app = Reminders.app ?: continue
+            val view = c["view"]
+            if (view != lastView) {
+                lastView = view
+                Reminders.viewChanged(app)
+            }
+            val status = c["status"]
+            if (status != lastStatus) {
+                lastStatus = status
+                try {
+                    SyncProblems.check(app)
+                } catch (e: RuntimeException) {
+                    // The next change checks again.
+                }
+            }
         }
     }
 }

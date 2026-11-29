@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- bridge.md §12.2 (permissions), §12.3 (manifest), §9.2 (meta-data); AlarmReceiver and ActionReceiver of §4.2 come with M4. -->
+<!-- bridge.md §12.2 (permissions), §12.3 (manifest), §9.2 (meta-data), §4.2 (the components). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -24,7 +24,7 @@
         tools:replace="android:networkSecurityConfig"
         android:hasFragileUserData="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="TaskDeck"
+        android:label="${appLabel}"
         android:supportsRtl="true">
 
         <!-- bridge.md §9.2: no Safe Browsing lookups and no metrics leave the WebView (BRIDGE-WV-003). -->
@@ -66,6 +66,16 @@
             android:name=".SyncJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- bridge.md §15.4, §15.5: the alarm chain and the notification actions; usable before the first unlock. -->
+        <receiver
+            android:name=".AlarmReceiver"
+            android:exported="false"
+            android:directBootAware="true" />
+        <receiver
+            android:name=".ActionReceiver"
+            android:exported="false"
+            android:directBootAware="true" />
 
         <!-- bridge.md §12.3, BRIDGE-MAN-002: exported for these six actions; every other is ignored. -->
         <receiver

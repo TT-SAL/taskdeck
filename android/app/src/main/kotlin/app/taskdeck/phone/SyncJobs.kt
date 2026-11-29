@@ -89,7 +89,13 @@ class SyncJobService : JobService() {
         val zone = ZoneBuilder.text(ZoneId.systemDefault().rules, System.currentTimeMillis())
         Native.call("set_zone", "{\"zone\":$zone}")
         Native.call("background_sync", "{\"budget_ms\":$budget}")
-        // --- M4: the reminder reschedule (§15.3) and the sync-problem check (§15.7) go here.
+        // §15.7, then §15.3 at the end of every job run.
+        try {
+            SyncProblems.check(app)
+            Reminders.reschedule(app)
+        } catch (e: Exception) {
+            // An unwritable store: the next event reschedules.
+        }
         jobFinished(params, false)
     }
 

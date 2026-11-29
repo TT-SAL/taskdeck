@@ -650,6 +650,15 @@ Decisions the lead took that the owner may want to overrule:
 Changes to this stage's paths after its exit, each in a small pull request of its own (SYNC_PLAN.md
 §3.2, §3.3).
 
+- **2026-11-29, by stage `android`'s lead: `scripts/tests/test-ci-workflow.sh`, `scripts/ci/README.md`.**
+  The owner asked `android` (decisions of 2026-11-29, `docs/sync/status/android.md`) for the
+  unsigned release APK as a CI artifact and a rehearsal APK; keeping a file of a job needs GitHub's
+  own `actions/upload-artifact`, which the workflow checker refused (it allowed only
+  `actions/checkout` and the emulator runner). It is added to the checker's list and to the
+  README's rule, pinned by commit like the others (`cf430e030ddbb5b0abf93d22962f4752f3646cd9`,
+  v7.0.2, 2026-10-07), and used only by the `android` job's two upload steps. It rides in the
+  pull request that needs it (the owner's decision 7 for that stage: a small CI change may).
+
 - **2026-11-28, by stage `device`'s lead: `scripts/ci/changes.sh`, `scripts/ci/README.md`,
   `scripts/tests/test-ci-changes.sh`.** `device` builds its end-to-end suite as a test target of
   `taskdeck-device` whose source is under `tests/e2e/` (`[[test]] path = "../../tests/e2e/main.rs"`,
