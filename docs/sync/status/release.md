@@ -1,0 +1,201 @@
+# Stage `release`: status
+
+**State (2026-11-29): started; not final.** Lead: the session on branch
+`claude/determined-carson-uh60hc`. The owner's decisions of 2026-11-29 (below) set the stage's goal:
+the owner's rehearsal (plan §1.4) on their own machines, with a made-up board only. Budget: **0 of
+1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
+not appended to. A fresh session resumes from it alone.
+
+## How this stage is run (the owner's decisions of 2026-11-29)
+
+The owner's instructions for this stage, given when it started. They override SYNC_PLAN.md §6.11
+where they differ; everything else of plan §3 holds.
+
+**Goal: the rehearsal of plan §1.4 on the owner's own machines:** Windows, macOS and Android
+against a test relay of the owner's own, with a made-up board only. After it comes a full hardening
+stage (fixes, backups, the security pass), and only then do the owner's legacy board and private
+calendars move in.
+
+- **Nothing in this stage creates a board from the owner's legacy folders, and the new app must
+  never read, move or write the legacy data folders:** it runs with a data folder of its own on each
+  desktop (`TASKDECK_HOME` or the portable layout; if neither is safe on macOS, the smallest fix is
+  added).
+- **Prototype grade:** edge cases and minor things are ignored unless they would be very expensive
+  to redo later.
+
+**In this order:**
+1. **Release builds as CI artifacts from `day-planner`:** the Windows app, the macOS app bundle,
+   the unsigned release APK (built already) and the relay bundle (`relay/deploy.sh --dry-run`).
+   Every release binary is proved to lack test-trust as `device.md` §11.2 says (`cargo tree`, the
+   marker scan, both positive controls). **Done properly.**
+2. **macOS:** what the Keychain store needs to keep working across updates (one local signing
+   identity, `device.md` §12.4, SYNC.md §8): a script the owner runs once on the Mac to create the
+   identity, and to sign each new build.
+3. **Android:** a script the owner runs on their computer to make the release signing key once and
+   to sign each unsigned APK with it. The key never enters a session or the repository.
+4. **Runbooks in `docs/sync/runbooks/`,** short and literal, for the owner: the rehearsal (deploy a
+   test relay; install the three apps, each desktop with its own data folder; create a made-up
+   board; print a test recovery sheet; pair; try an edit each way, offline edits, revoke and
+   re-pair, a public calendar feed, the weather, the phone's own picture, background sync with the
+   phone locked; note what goes wrong in a form the owner can hand back; then delete the test relay
+   and the test data); install and update per platform; deploying a relay; a lost or stolen device.
+   An agent follows every step that can run in a container, literally.
+5. **README:** getting started on the new system; SERVER.md and MOBILE.md marked as history.
+
+**Not now:** the cutover runbook (written after hardening), any legacy import, the signed-tag
+release workflow and attestations, nightly jobs, the measurement script, the other runbooks, the
+documentation rewrite.
+
+**Rules:**
+- Plan §3.4 holds in full; agents never deploy, never touch a real relay, never handle the owner's
+  keys.
+- A change in another stage's paths is a commit of its own, noted in both status files.
+- Specs change only for a format, protocol, crypto rule or cross-crate API.
+- One pull request per milestone, merged by the lead when `gate` is green.
+- One builder per milestone (`opus`, `high` or `medium` by difficulty), `sonnet` (`high`) for
+  mechanical work, never `max`; no separate verify, security or exit-review agents.
+- **Budget: 1.5 million agent tokens,** booked by `device.md`'s ledger method (its decision L5: per
+  workflow, the higher of the workflow's own report and the sum over its agents' transcripts of
+  input, cache writes and output). At 1 million the owner is told where the stage is; at 1.5
+  million the stage stops and reports.
+- The lead asks the owner only about what plan §3.5 lists; otherwise it decides, records the
+  decision here, and keeps going.
+
+## The plan of work
+
+Briefs: `docs/sync/status/release/briefs/` (rules common to all in its `README.md`). Milestones in
+this order, each one pull request merged on a green `gate`. Each builder works in a worktree of its
+own (`/home/user/taskdeck-<id>`, local branch `release-<id>`) and never pushes; the lead pushes
+(R7).
+
+| Milestone | Owner's item | Agent | What | Check | Pull request |
+|---|---|---|---|---|---|
+| M0 | — | the lead | this file: the owner's decisions and the plan (status only, R9) | `changes`, `gate` | "release: the owner's decisions of 2026-11-29 and the plan of work" |
+| M1 | 1 | B1 (`opus`, `high`) | `.github/workflows/release.yml`; the proof in `scripts/release/` (`cargo tree`, the marker scan, both positive controls) and its tests; `scripts/mac-bundle.sh`; the relay bundle (`relay:` commit); the desktops' own data folder (`desktop:` commit, R2) | the workflow's run on the pull request: four artifacts, each scanned, both controls passing in the same run; the scripts' tests in the container | "release: the builds" |
+| M2 | 2, 3 | B2 (`opus`, `medium`) | `scripts/release/mac-sign.sh`: the "TaskDeck Local" identity once, each build signed and installed; a self-test on CI's macOS runner, with the Keychain measured across two builds. `scripts/release/apk-sign.sh`: the release key once, each unsigned APK signed and checked against the key's fingerprint; a self-test on the APK the workflow built, with a throwaway key | the self-tests in the workflow's run; `apk-sign.sh` in the container with a throwaway key | "release: the signing scripts" |
+| M3 | 4, 5 | B3 (`sonnet`, `high`) | the runbooks (the rehearsal, the report form, install and update on Windows, macOS and Android, deploying a relay, a lost or stolen device); README's getting started; SERVER.md and MOBILE.md marked as history; every container step run literally, its output recorded | the record of the literal run | "release: the runbooks" |
+
+## Decisions (with reasons)
+
+- **R1. The milestones follow the owner's order, three builders for five items.** Item 1 is its own
+  milestone (the largest, and security-critical). Items 2 and 3 are one (two owner-run signing
+  scripts of the same shape, each with a self-test in the release workflow M1 writes). Items 4 and
+  5 are one (documentation, written against what M1 and M2 built). Each agent costs about 83,000
+  tokens before it does anything (`device.md`), and the budget is 1.5 M.
+- **R2. The desktops' own data folder: the per-user folder's name fixed at build time, and a
+  look before the first start.** Today (`src/paths.rs`) the app takes `TASKDECK_HOME`; else the
+  project root under `target/`; else the executable's folder when it holds `taskdeck_data/` or
+  `images/`, or is writable and not inside a macOS bundle (the portable layout); else the per-user
+  folder, `%APPDATA%\TaskDeck` or `~/Library/Application Support/TaskDeck`, which is where a legacy
+  app installed as a bundle or in a read-only place keeps its board (README, "Getting started").
+  On Windows the portable layout is safe: the rehearsal's build is unzipped into a new folder of its
+  own and keeps `taskdeck_data\` there. **On macOS neither is safe:** a bundle never takes the
+  portable layout and always ends at `~/Library/Application Support/TaskDeck`; an app started from
+  Finder or the Dock gets no `TASKDECK_HOME` (only `launchctl setenv`, which would redirect the
+  legacy app too if it reads the variable); and a quarantined bundle started where it was unzipped
+  runs translocated, from a random read-only path. The smallest fix (a `desktop:` commit in M1):
+  - the per-user folder's name is fixed when building, by `TASKDECK_USER_DIR_NAME`; unset, it stays
+    `TaskDeck` (`taskdeck` on Linux), so every other build, the resolution order and the cutover
+    later (the app opening the folder the legacy app used) are unchanged. The release workflow
+    builds both desktop apps with `TaskDeck Rehearsal`: on macOS the data then lives in
+    `~/Library/Application Support/TaskDeck Rehearsal` wherever the bundle sits, translocated or
+    not; on Windows the fallback behind the portable layout is `%APPDATA%\TaskDeck Rehearsal`;
+  - `TaskDeck --data-folder` prints the folder the app would use and creates nothing, so the
+    runbook checks it before the first start. The two ways left to a legacy folder, a
+    `TASKDECK_HOME` set for the whole account and (Windows) unzipping into the legacy app's own
+    folder, are what that check catches.
+  - Not taken: `taskdeck_data/` beside the `.app` (it falls back to the legacy folder when the
+    bundle is moved or translocated); `LSEnvironment` in the bundle's `Info.plist` (Launch Services
+    caches it, and a stale cache falls back silently); refusing a folder that holds legacy files
+    (the cutover needs the app to open that folder later).
+  The keys are not in the data folder: DPAPI's under `%LOCALAPPDATA%\TaskDeck\keys\`
+  (DEV-KEY-003), the Keychain's as items `TaskDeck storage key` (DEV-KEY-004). Neither is a legacy
+  folder (the legacy app keeps nothing there); the rehearsal's cleanup removes them.
+- **R3. The CI artifacts are the rehearsal's builds.** Release profile, no test-trust, built from
+  `day-planner`, the desktop apps with the folder name of R2; the macOS bundle is
+  `TaskDeck Rehearsal.app`, identifier `app.taskdeck.desktop.rehearsal`, so it cannot replace a
+  legacy `TaskDeck.app` beside it and the Dock tells the two apart. The builds the owner keeps after
+  the cutover come from the signed-tag release workflow, which is not built now. The phone takes the
+  unsigned release APK (`app.taskdeck.phone`), signed by the owner's own release key (owner's item
+  3), not the rehearsal APK of stage `android` (its throwaway key changes with every build, so no
+  build could update the last); the rehearsal's data on the phone goes when the app is uninstalled
+  at the end.
+- **R4. `taskdeck-recover` is not built or scanned in this stage.** It is not among the owner's four
+  artifacts, and stage `recovery` has not merged (its crate is the skeleton). `device.md` §11.2 item
+  2's other binaries are all scanned.
+- **R5. The release workflow is `.github/workflows/release.yml`, and it does only what the owner
+  asked now:** it builds and checks on pushes to `day-planner`, on demand (`workflow_dispatch`), and
+  on pull requests that change release's files (the dry run); it publishes nothing (no release, no
+  tag, no attestation). The owner downloads the artifacts of the newest green run on `day-planner`.
+- **R6. Only the last job uploads what the owner downloads.** The build jobs hand their files to a
+  `verify` job, which scans every file of every artifact and runs both positive controls in the
+  same run (DEV-TRUST-003), then uploads the four artifacts with their SHA-256s, also on the run's
+  summary page. A run whose check failed leaves the owner nothing to take.
+- **R7. One branch, pull requests in sequence; builders in worktrees, never pushing; the lead
+  pushes** (as `device` L1 and L11, `android` D2, D3 and D5). After a squash merge, `day-planner` is
+  merged back into the branch instead of rewriting it.
+- **R8. Agents.** B1 `opus` at `high` (the hardest, security-critical); B2 `opus` at `medium`; B3
+  `sonnet` at `high` (documentation). B3 also runs every runbook step that can run in a container,
+  literally, and records what each printed: the owner's "an agent follows every step" with one
+  builder per milestone, so no second agent.
+- **R9. The owner's decisions and this plan go up first, alone** (as `device` L12): a status-only
+  pull request needs no CI job but `changes` and `gate`, and a reclaimed container then loses
+  nothing of them.
+- **R10. The owner runs the signing scripts on the Mac.** Both are bash, written for macOS's bash
+  3.2 and its own tools (`security`, `codesign`, `ditto`; for the APK a JDK and Android's
+  build-tools); the APK script also runs on Linux, where its self-test runs. Windows would need Git
+  Bash and the build-tools' `.bat` wrappers, which nothing here can test.
+- **R11. The relay bundle comes from `relay/deploy.sh --dry-run`,** which gains `--outdir <dir>` to
+  keep it (a `relay:` commit). Its deploy and secret modes are unchanged and still refuse to run in
+  CI and in a cloud session; `relay/README.md`'s "CI never runs it" becomes "CI runs only
+  `--dry-run`, which uploads nothing".
+
+## Gate
+
+`scripts/gates/release.gate`. This stage builds only part of it (the owner's "not now"), so it does
+not reach `final`:
+- `verifier-tests` (`bash scripts/tests/run.sh`): the proof's tests are among them (M1);
+- `runbooks` (`bash scripts/release/check-runbooks.sh`): not written; under the owner's model an
+  agent follows the steps (R8), and its record stands in this file;
+- `dry-run`: the release workflow's run on a pull request (M1, M2);
+- `nightly`: not now;
+- `spec-coverage`: release owns one clause, DEV-TRUST-003, cited by the proof's tests (M1);
+- `no-unimplemented`, `no-skipped-tests`: hold.
+
+What the lead runs for each pull request: the CI jobs it triggers and the release workflow's run,
+read by the lead; `bash scripts/tests/run.sh`; the root package's `cargo test --locked --lib` when
+`src/` changes; `bash relay/test/run.sh core` when `relay/` changes.
+
+## Token ledger
+
+Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is; at 1.5 M it stops.
+
+| Workflow | Agents | Report | Transcripts | Booked | Running total |
+|---|---|---|---|---|---|
+
+## Workflows
+
+| Run | Workflow | State | Result |
+|---|---|---|---|
+
+## Pull requests
+
+| Pull request | What | On day-planner |
+|---|---|---|
+
+## Changes in other stages' paths (this session)
+
+Each a commit of its own, its subject naming the area, noted in that stage's status file too.
+
+## Open questions for the owner
+
+None.
+
+## Commands
+
+- The scripts' tests: `bash scripts/tests/run.sh`
+- The release workflow: `.github/workflows/release.yml` (its run on a pull request is the dry run)
+- The clause index: `python3 docs/sync/status/foundation/tools/clause-index.py docs/sync/spec <file
+  outside the repository>`
+- Tokens of a finished workflow: `python3 docs/sync/status/foundation/tools/tokens.py
+  <transcript dir>/journal.jsonl`
