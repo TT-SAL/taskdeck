@@ -46,6 +46,13 @@ until it works end to end; the check is one test per major flow.
   run there costs half an hour.
 - Cargo: the default `target/` unless your brief says otherwise. Every cargo command takes
   `--locked`.
+- **Tokens are this stage's budget, and most of them are cache writes.** A pause of more than a
+  few minutes between your turns makes your whole context be written to the cache again. So: a
+  command that may run longer than 4 minutes (a cold cargo build, a Gradle build, `android/ci.sh`)
+  runs with `run_in_background`, and you check on it with a short command (`tail -3` of its log)
+  about every 3 minutes until it ends; never block on one in the foreground. Read only what you
+  need: pipe build and test output through `tail`, `grep` or `head`, never dump a whole log or a
+  whole large file into your context, and do not re-read a file you just wrote.
 
 ## Writing
 

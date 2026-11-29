@@ -31,7 +31,9 @@ mod device_backend;
 #[cfg(feature = "backend-device")]
 mod facade_json;
 #[cfg(feature = "backend-device")]
-pub use device_backend::{AndroidKeyStore, DeviceBackend, PageFacade, reminders};
+pub mod reminders;
+#[cfg(feature = "backend-device")]
+pub use device_backend::{AndroidKeyStore, DeviceBackend, PageFacade};
 
 use serde_json::Value;
 use strict::Obj;

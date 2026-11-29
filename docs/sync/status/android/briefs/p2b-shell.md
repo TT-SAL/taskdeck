@@ -17,6 +17,21 @@ page and in `GET /api/state`, and survives the process being killed; the exfiltr
 passes (BRIDGE-HARN-001; a paired board comes in M3); at API 26 (WebView 58), the start-up check
 shows the update screen and creates no WebView (BRIDGE-WV-002).
 
+## Before you start: what M1 left you
+
+- `CoreHost.ensureOpenAsync(context) { state -> }` opens on the `lifecycle` thread;
+  `CoreHost.lifecycle` runs `set_foreground`, `notify_resume` and `set_zone`; the zone argument of
+  `set_zone` is `{"zone": <ZoneBuilder.text(...)>}`. `KeyVault.attach(context)` is done by the app.
+- The Rust rows answer already (`crates/taskdeck-android/src/device_backend.rs`); `facade_json.rs`
+  serialises `DeviceStatus` by §11.4.1; the picture rows answer `503 bridge/not_built` (notes j1-2).
+- `android/ci.sh instrumented` runs every instrumented test, then `ProcessDeathTest#b_…` again after
+  `am force-stop`; add your own second-run tests the same way, at the marked place.
+- Gradle: regenerate `android/gradle/verification-metadata.xml` from an **empty** Gradle home when
+  you add a dependency (`android/README.md`, notes g1-4); you should need none. Maven Central may
+  answer 429 through the container's proxy: retry (G1's flags are in `android/README.md`).
+- The `reads` check of CI (`bash scripts/ci/reads.sh`) refuses a `#[path]` in a Rust file that also
+  holds an inline `mod … { }`; run it before you commit Rust.
+
 ## Read
 
 `bridge.md` §4.2, §4.4, §5 in full, §6 in full, §7 in full, §8.4, §9 in full, §10 in full, §12.2 and

@@ -76,6 +76,16 @@ time in a path; the milestones are serial, each one pull request.
 - **D2. One branch, pull requests in sequence** (as `device` L1). The session pushes only to
   `claude/sleepy-mayer-16xp7u`; a pull request "of its own" (a change in `device`'s paths) is the
   branch's only commits at that moment, put first at integration.
+- **D3. A milestone's builders start while the previous milestone's pull request is in CI**, in a
+  git worktree of their own (`/home/user/taskdeck-m<n>`, a local branch `android-m<n>`), committing
+  there and never pushing; the lead pushes their commits to the session's branch once the previous
+  pull request has merged, merging what CI's fixes changed. Reason: one CI round with the emulator
+  takes the better part of an hour, and the owner asked for speed; one branch per session (D2)
+  means the next milestone's commits cannot go up while the previous pull request is open without
+  joining it. The risk, work held only in the container for that hour, is accepted.
+- **D4. Agents keep their context in the prompt cache** (`briefs/README.md`): W1 booked 1.73 M, its
+  cache writes 1.49 M of it; long builds run in the background with a short check every few
+  minutes, and logs are read through `tail` and `grep`.
 
 ## Needed from other stages
 
@@ -91,11 +101,13 @@ time in a path; the milestones are serial, each one pull request.
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
+| W1 (wf_cdf40613-7b8): G1 0.32 M (`sonnet`), J1 1.41 M (cache writes 1.24 M); no continuation needed | 2 | 0.67 M | 1.73 M | 1.73 M | **1.73 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_cdf40613-7b8 | W1: G1 ∥ J1, briefs `g1-gradle.md`, `j1-jni.md` | done (49 min, 256 tool uses) | G1 (5febdb0, 76454b4): the Gradle project (Gradle 9.6.1 with its checksum, AGP 9.5.2, built-in Kotlin with `kotlin-stdlib` 2.2.10, `androidx.webkit` 1.18.0, the verifier's AAR 0.2.0 vendored as a Maven layout, 241 components verified by SHA-256, the tamper check failing the build), the `full` flavour with `fullDebug` (`--features test-trust`, cargo `dev`) and `fullRelease` (cargo `--release`, R8), 16 KB pages, the manifest of §12.2 and §12.3, `android/ci.sh` (`unit`, `link`, `apk-size`, `emulator-build`, `instrumented <api>`), the emulator job building before the boot and running the instrumented tests (60 min). Release APK 13.75 MB. J1 (f466f0d, 204d451, 35cbee9): the nine entry points and `JNI_OnLoad` under `catch_unwind`, strict UTF-16 strings, the envelope, `open`, the zone, the Rust routes (1 to 5, 8 to 11, the 17 verbs, §6.6's refusals, the request-key cache, §6.5's mapping), every `call` row with §11.4.1's serialiser, `callSecret` zeroed, `reminders`; `AndroidKeyStore` and `ld.wrap`; `KeyVault`, `CoreHost`, `ZoneBuilder`, `OpenConfig`, `TaskDeckApp`. 32 Rust tests, 8 JVM tests; instrumented `KeyVaultTest`, `CoreHostTest`, `BeforeOpenTest`, `ProcessDeathTest` (two runs around `am force-stop`), `LibraryLoadsTest`, first run in CI. Findings j1-1 to j1-11, g1-1 to g1-4. The lead moved `reminders` into its own file (the `reads` check refuses a `#[path]` beside an inline module) |
 
 ## Pull requests
 

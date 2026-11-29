@@ -10,7 +10,8 @@ files below; nothing else. Stage only your own files by name.
 
 `android/page/index.html`: the fork base changed exactly as `bridge.md` §8.2 (S-01 to S-20) and §8.3
 (A-01 to A-09) state, nothing else (BRIDGE-FORK-001, -002, -003; BRIDGE-GEN-009: `src/phone.html` is
-never edited). A reviewer reads `diff -u src/phone.html android/page/index.html` and finds every
+never edited; `desktop` has removed it from the tree, so the fork base comes from git history). A
+reviewer reads `diff -u <(git show 1cfff2f:src/phone.html) android/page/index.html` and finds every
 hunk belongs to exactly one item.
 
 ## Read
@@ -19,7 +20,8 @@ hunk belongs to exactly one item.
 `req`, `res`, `ev`), §5.8 (the panel texts), §6.2 and §6.3 (the routes and verbs the page calls),
 §8 in full, §9.4 (the policy and its hash), §9.5 (`ttHtml`), §19 (the two vector files you write),
 README §7 (`docs/sync/spec/README.md`, the vector format). The fork base's lines as §8 names them,
-in parts (`sed -n`), never the whole file at once.
+in parts (`git show 1cfff2f:src/phone.html | sed -n …`, or `sed -n` on your copy), never the whole
+file at once.
 
 ## What to build
 
