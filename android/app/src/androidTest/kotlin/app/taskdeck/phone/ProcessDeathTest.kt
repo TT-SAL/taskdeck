@@ -29,13 +29,15 @@ class ProcessDeathTest {
         val r = Bridge.quickAdd(name)
         assertEquals(r.toString(), 200, r.getInt("status"))
         marker.writeText(name)
+        File(marker.path + ".pid").writeText(android.os.Process.myPid().toString())
     }
 
     @Test
     fun b_editSurvivesDeath() {
         val afterDeath = InstrumentationRegistry.getArguments().getString("afterDeath") == "true"
         if (afterDeath) {
-            assertEquals("a fresh process opens nothing by itself", CoreState.Closed, CoreHost.state())
+            val before = File(marker.path + ".pid").readText().trim().toInt()
+            assertTrue("a fresh process: pid $before before, ${android.os.Process.myPid()} now", android.os.Process.myPid() != before)
         }
         assertTrue("the first run recorded a name", marker.exists())
         val name = marker.readText()

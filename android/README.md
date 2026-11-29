@@ -30,8 +30,8 @@ Every variant also runs `checkPageCsp` (bridge.md §9.4, BRIDGE-CSP-002: the pag
 | `unit` | `./gradlew testFullDebugUnitTest`; `cargo test --locked -p taskdeck-android --features test-trust`; `TZ=UTC LANG=en_GB.UTF-8 node --test android/page/test/*.test.mjs` (Node 22 takes files, not a folder) |
 | `link` | the three ABIs' `libtaskdeck.so` (dev profile) built; every `LOAD` segment aligned to at least `0x4000` (`llvm-readelf -lW`; BRIDGE-PLAT-001, -002) |
 | `apk-size` | `assembleFullRelease` with the three ABIs; APK under 25,000,000 bytes; `zipalign -c -P 16 -v 4`; `aapt2 dump permissions` equals the eight permissions of §12.2 (BRIDGE-PERM-001) |
-| `emulator-build` | `assembleFullDebug` and `assembleFullDebugAndroidTest`, x86_64 only (the emulator job, before the emulator boots) |
-| `instrumented <api>` | on a running emulator: installs both APKs, `am instrument -w -r` (leaving out `@RecentWebView` tests below API 30); fails unless the output holds `OK (<n> tests)`, n > 0; then, each after `am force-stop`, the second halves of the process-death pairs (`ProcessDeathTest`, and from API 30 `PageFlowTest`) |
+| `emulator-build` | `assembleFullDebug` and `assembleFullDebugAndroidTest`, x86_64 only, and `taskdeck-devicectl` (the emulator job, before the emulator boots) |
+| `instrumented <api>` | on a running emulator: installs both APKs, `am instrument -w -r` (leaving out `@RecentWebView` tests below API 30); fails unless the output holds `OK (<n> tests)`, n > 0; then, each after `am force-stop`, the second halves of the process-death pairs (`ProcessDeathTest`, and from API 30 `PageFlowTest`); then the end-to-end driver `node android/e2e/driver.mjs --api <api>` (Node 22): the standby on the host through `adb reverse`, a `taskdeck-devicectl` desk, the `@HostDriven` steps of `E2eSteps` (left out of the runs above): a pairing, an edit both ways, from API 30 `ExfiltrationTest` again on the paired board, a revoke |
 
 ## CI
 

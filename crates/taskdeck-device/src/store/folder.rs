@@ -78,11 +78,30 @@ pub fn take_lock(data_dir: &Path) -> Lock {
     else {
         return Lock::Unsupported;
     };
+    lock_file(f)
+}
+
+/// The exclusive `try_lock` of §5.2.
+#[cfg(not(target_os = "android"))]
+fn lock_file(f: File) -> Lock {
     match f.try_lock() {
         Ok(()) => Lock::Held(f),
         Err(TryLockError::WouldBlock) => Lock::Contended,
         Err(TryLockError::Error(_)) => Lock::Unsupported,
     }
+}
+
+/// Android: the standard library has no file locking there (`File::try_lock`
+/// answers `Unsupported` for `target_os = "android"`, std 1.97
+/// `sys/fs/unix.rs`), which made every `join` on a phone fail with
+/// `device/folder_unlockable` (DEV-LOCK-002). The one-writer rule holds on the
+/// phone without it: the app runs in exactly one process (bridge.md §4.1,
+/// BRIDGE-PROC-001), a process opens a data folder once (DEV-THREAD-009), and
+/// no other app can read app-private storage. The open file is kept as the
+/// held lock. (Stage `android`, notes lead-3.)
+#[cfg(target_os = "android")]
+fn lock_file(f: File) -> Lock {
+    Lock::Held(f)
 }
 
 /// Whether another process holds a folder's `.lock` (DEV-LOCK-004):

@@ -409,6 +409,19 @@ pull requests of its own (the owner's decision of 2026-11-28):
   create flow keeps the import's report (`Call::GenesisBoard` returns it beside the bytes), so
   `CreateFlow::import_report` answers. Test: `local_tests::export_legacy_writes_todays_files_that_import_back_dev_export_001`.
 
+## Changes by the android session
+
+`android` (its status file `docs/sync/status/android.md`) changes this stage's paths only in small
+commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that stage):
+
+- **The data folder's lock on Android** (a182b47, in TT-SAL/taskdeck#64): Rust's standard library
+  has no file locking for `target_os = "android"` (`File::try_lock` answers `Unsupported`), so
+  `take_lock` gave `Lock::Unsupported` and every `join` on a phone was refused with
+  `device/folder_unlockable` (DEV-LOCK-002). On Android the open `.lock` file is now kept as the
+  held lock without an OS lock; the one-writer rule holds through the app's single process
+  (`bridge.md` §4.1, BRIDGE-PROC-001) and DEV-THREAD-009. Other platforms are unchanged. Spec text
+  due at the consolidation: DEV-LOCK-001's Android exception (android notes lead-3).
+
 ## Open questions for the owner
 
 None yet.

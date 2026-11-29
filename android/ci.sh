@@ -7,8 +7,9 @@
 #   bash android/ci.sh unit               the JVM unit tests, the crate's tests with test-trust, the page's Node tests
 #   bash android/ci.sh link               libtaskdeck.so for the three ABIs links with 16 KB pages
 #   bash android/ci.sh apk-size           the release APK: size, zipalign, the eight permissions
-#   bash android/ci.sh emulator-build     the fullDebug APK and its test APK, x86_64 only
-#   bash android/ci.sh instrumented <api> install both APKs on the running emulator and run the tests
+#   bash android/ci.sh emulator-build     the fullDebug APK and its test APK, x86_64 only, and taskdeck-devicectl
+#   bash android/ci.sh instrumented <api> install both APKs on the running emulator, run the tests, then the
+#                                         end-to-end driver (android/e2e/driver.mjs)
 #
 # Plain on purpose: this is the stage's hook, not a checker of other code.
 set -euo pipefail
@@ -127,6 +128,22 @@ step_emulator_build() {
     ensure_tools
     export_page_flags
     gradle -Ptaskdeck.abis=x86_64 assembleFullDebug assembleFullDebugAndroidTest
+    # M3: the desk of the end-to-end driver (device.md §19), on the host.
+    cargo build --locked -p taskdeck-device --features test-trust --bin taskdeck-devicectl
+}
+
+# Node 22 or later (node:sqlite, for the standby), found as relay/ci.sh finds it.
+ensure_node22() {
+    local major
+    major="$(node --version 2>/dev/null | sed -n 's/^v\([0-9][0-9]*\)\..*/\1/p')"
+    if [[ -z "$major" || "$major" -lt 22 ]]; then
+        local dir
+        for dir in "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}"/node/2[2-9].*/x64/bin; do
+            [[ -x "$dir/node" ]] && PATH="$dir:$PATH"
+        done
+        export PATH
+    fi
+    echo "node $(node --version)"
 }
 
 # Runs on the emulator job, after the emulator booted; adb is the runner's. No ensure_tools here: the
@@ -153,16 +170,22 @@ step_instrumented() {
         run_instrumentation "$api" "$runner" -e afterDeath true \
             -e class app.taskdeck.phone.PageFlowTest#b_theEditIsOnThePageAfterDeath
     fi
-    # --- Later milestones add steps here: M3 the
-    # --- host's relay and `adb reverse`. Each step goes through run_instrumentation (or a variant of it).
+    # M3: the owner's flows end to end (android/e2e/driver.mjs): the host's standby through `adb reverse`, a
+    # taskdeck-devicectl desk, the phone's E2eSteps one `am instrument` run per step; a pairing, an edit both
+    # ways, the exfiltration harness again on the paired board (API 30 and later), a revoke.
+    ensure_node22
+    node android/e2e/driver.mjs --api "$api"
+    # --- M4 adds its steps here. Each step goes through run_instrumentation (or a variant of it).
 }
 
 # One `am instrument` run; fails unless it ends with `OK (<n> tests)`, n > 0.
 run_instrumentation() {
     local api="$1" runner="$2"; shift 2
-    local filter=()
-    # Below API 30 the emulator's WebView is too old for the page: tests marked @RecentWebView are left out.
-    if ((api < 30)); then filter=(-e notAnnotation app.taskdeck.phone.RecentWebView); fi
+    # The driver's steps (@HostDriven) run only from android/e2e/driver.mjs. Below API 30 the emulator's WebView
+    # is too old for the page: tests marked @RecentWebView are left out too (one comma-separated list).
+    local skip=app.taskdeck.phone.HostDriven
+    if ((api < 30)); then skip="$skip,app.taskdeck.phone.RecentWebView"; fi
+    local filter=(-e notAnnotation "$skip")
     local out
     out="$(mktemp)"
     adb shell am instrument -w -r ${filter[@]+"${filter[@]}"} "$@" "$runner" 2>&1 | tee "$out" || true

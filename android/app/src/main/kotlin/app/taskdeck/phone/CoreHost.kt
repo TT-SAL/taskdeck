@@ -28,6 +28,8 @@ object CoreHost {
     private val lock = ReentrantLock()
     @Volatile private var state: CoreState = CoreState.Closed
     @Volatile private var platformDone = false
+    /** Tests only: set by [closeForTest] so that no other thread (a job, a receiver) opens the core again. */
+    @Volatile private var heldClosed = false
 
     /**
      * The `lifecycle` thread (bridge.md §4.4): `ensureOpen` from the activity and the platform
@@ -39,6 +41,7 @@ object CoreHost {
 
     /** §4.3's four steps. Blocks: never on the Android main thread (BRIDGE-PROC-006). */
     fun ensureOpen(context: Context): CoreState {
+        if (heldClosed) return CoreState.Closed
         // Step 1.
         state.let { if (it is CoreState.Open || it is CoreState.Failed) return it }
         // Step 2: the data folder is in credential-encrypted storage.
@@ -47,6 +50,7 @@ object CoreHost {
         // Step 3: another thread's open is waited for, at most 20,000 ms.
         if (!lock.tryLock(OPEN_WAIT_MS, TimeUnit.MILLISECONDS)) return CoreState.Failed("bridge/open_timeout")
         try {
+            if (heldClosed) return CoreState.Closed
             state.let { if (it is CoreState.Open || it is CoreState.Failed) return it }
             // Step 4.
             state = CoreState.Opening
@@ -63,6 +67,12 @@ object CoreHost {
             }
             if (result.optBoolean("ok", false)) {
                 state = CoreState.Open
+                // bridge.md §14.2: the periodic job after each successful open, when it is not pending.
+                try {
+                    Jobs.ensurePeriodic(app)
+                } catch (e: RuntimeException) {
+                    // The scheduler refused (too many jobs); the next open tries again.
+                }
                 return CoreState.Open
             }
             val code = result.optString("code", "bridge/panic")
@@ -91,6 +101,7 @@ object CoreHost {
     fun closeForTest(): String {
         lock.lock()
         try {
+            heldClosed = true
             val r = Native.close()
             state = CoreState.Closed
             return r
@@ -98,4 +109,10 @@ object CoreHost {
             lock.unlock()
         }
     }
+
+    /** Tests only: ends [closeForTest]'s hold; the next [ensureOpen] opens the core again. */
+    fun releaseForTest() {
+        heldClosed = false
+    }
+
 }

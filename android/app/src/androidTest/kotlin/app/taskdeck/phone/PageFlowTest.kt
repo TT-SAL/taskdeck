@@ -41,6 +41,7 @@ class PageFlowTest {
             val after = Bridge.request("GET", "/api/state").getJSONObject("body").getLong("version")
             assertTrue("the published version moved: $before -> $after", after > before)
             marker.writeText(name)
+            File(marker.path + ".pid").writeText(android.os.Process.myPid().toString())
             assertEquals(AssetRules.PAGE_URL, page.js("location.href")?.trim('"'))
         }
     }
@@ -49,7 +50,8 @@ class PageFlowTest {
     fun b_theEditIsOnThePageAfterDeath() {
         val afterDeath = InstrumentationRegistry.getArguments().getString("afterDeath") == "true"
         if (afterDeath) {
-            assertEquals("a fresh process opens nothing by itself", CoreState.Closed, CoreHost.state())
+            val before = File(marker.path + ".pid").readText().trim().toInt()
+            assertTrue("a fresh process: pid $before before, ${android.os.Process.myPid()} now", android.os.Process.myPid() != before)
         }
         assertTrue("the first run recorded a name", marker.exists())
         val name = marker.readText()
