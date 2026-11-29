@@ -187,6 +187,22 @@ their own, the owner's rule of 2026-11-29:
   s3-2). The page's "Use the desk's picture" button now only removes the phone's own picture; its
   words are left for the consolidation (`bridge.md` §8; device fit p1-1, p1-2).
 
+## Changes by the release session
+
+`release` (its status file `docs/sync/status/release.md`) changed this stage's paths in a commit of
+its own, the owner's rule of 2026-11-29 for that stage:
+
+- **The Devices screen opens Pair to join a board, and Health** (8c458f4, in stage `release`'s pull
+  request "release: the signing scripts"; `DevicesModel.kt`, `Screens.kt`, `DevicesModelTest.kt`):
+  writing the rehearsal's runbook found no way for a phone that holds no board to reach the Pair
+  screen's join flow (the page opens only Devices, `bridge.md` §8; the Devices screen offered Pair
+  only in re-pair mode), and none to Health. The Devices screen now offers "Join a board" (opens
+  `PairActivity` in join mode) while the phone is unpaired (no engine, mode not `key_lost`), and
+  "Open Health" always: navigation only, no call, no authentication. JVM test
+  `anUnpairedPhoneJoinsFromHereAndEveryPhoneOpensHealth`. Spec text due at the consolidation:
+  §13.1's table and BRIDGE-SCREEN-001 gain the two rows (release finding m3-2, flagged to the
+  owner).
+
 ## Token ledger
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
