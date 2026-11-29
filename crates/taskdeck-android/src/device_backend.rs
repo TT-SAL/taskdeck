@@ -854,9 +854,18 @@ fn status_error(status: u8) -> KeyStoreError {
 /// The length of `ld.wrap`: `iv[12] ‖ ciphertext[32] ‖ tag[16]` (bridge.md §11.5).
 const WRAP_LEN: usize = 60;
 
-/// `fsync` of a directory.
+/// `fsync` of a directory (Android, and the Linux and macOS hosts of the tests). Windows cannot
+/// open a directory as a file; there the host tests run without it.
 fn sync_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::File::open(dir)?.sync_all()
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 /// Creates `dir` when it is missing, then syncs its parent (bridge.md §11.5).
