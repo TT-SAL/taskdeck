@@ -2,7 +2,10 @@ package app.taskdeck.phone
 
 import android.content.Context
 
-/** The nine entry points of `libtaskdeck.so` (bridge.md §11.2, §21). */
+/**
+ * The nine entry points of `libtaskdeck.so` (bridge.md §11.2, §21). Strings in, strings out: every
+ * result is one JSON text. None but [changes] may run on the Android main thread (BRIDGE-PROC-006).
+ */
 object Native {
     @JvmStatic external fun initPlatform(context: Context): String
     @JvmStatic external fun open(config: String): String
