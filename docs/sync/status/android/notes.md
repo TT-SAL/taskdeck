@@ -160,3 +160,33 @@ Entry shape:
   verification. Maven Central also answered 429 once from the container's proxy (a retry passed).
 - Done here: the metadata is regenerated with an empty `GRADLE_USER_HOME` (see `android/README.md`)
 - Proposed fix: none
+
+## j1-11. `build_id` from the package, not `BuildConfig`
+- Kind: decision
+- Where: `bridge.md` §11.3 (`build_id` = `BuildConfig.VERSION_NAME`)
+- Says / does: AGP 9 generates no `BuildConfig` unless `buildFeatures.buildConfig` is on, and the
+  build file is G1's
+- Done here: `PackageManager.getPackageInfo(packageName, 0).versionName`, the same value;
+  `android/app/src/main/kotlin/app/taskdeck/phone/OpenConfig.kt`
+- Proposed fix: none
+
+## j1-12. The device name is made to fit `seal.md` §5.5
+- Kind: spec-silent
+- Where: `bridge.md` §11.3 (`device_name`)
+- Says / does: §11.3 cuts the platform's name to 64 bytes; a name with a control character would
+  still be refused by `open` (`bridge/bad_args`), and the phone could not open its board
+- Done here: control characters and unpaired surrogates dropped, cut at a scalar boundary, and
+  "Android phone" when nothing is left; `OpenConfig.deviceName`
+- Proposed fix: spec change (say so in §11.3)
+
+## j1-13. The process-death pair and the state before `open`
+- Kind: decision
+- Where: brief j1 item 7; `bridge.md` §11.2 (`close`, tests only), BRIDGE-JNI-002
+- Says / does: an instrumentation run's test order is not fixed, and the first run cannot leave
+  a test out without changing G1's filter
+- Done here: `ProcessDeathTest` orders its two methods by name; the second (`b_…`) also passes in
+  the first run and runs alone after `am force-stop` with `-e afterDeath true`, where it first
+  asserts the fresh process's core is `Closed`. `BeforeOpenTest` closes the core with
+  `CoreHost.closeForTest()` (`Native.close`) before it checks the answers before `open`, and
+  opens it again after, so it holds in any order
+- Proposed fix: none

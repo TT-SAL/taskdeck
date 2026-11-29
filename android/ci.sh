@@ -134,7 +134,13 @@ step_instrumented() {
     adb install -r -t -g "$app"
     adb install -r -t -g "$test"
     run_instrumentation "$api" "$runner"
-    # --- Later milestones add steps here: J1 a second run after `am force-stop app.taskdeck.phone`, M3 the
+    # J1: the process-death pair (ProcessDeathTest). The first run made an edit with a unique name;
+    # after the process is killed, a fresh run of the second half alone must open the core again and
+    # still see it.
+    adb shell am force-stop app.taskdeck.phone
+    run_instrumentation "$api" "$runner" -e afterDeath true \
+        -e class app.taskdeck.phone.ProcessDeathTest#b_editSurvivesDeath
+    # --- Later milestones add steps here: M3 the
     # --- host's relay and `adb reverse`. Each step goes through run_instrumentation (or a variant of it).
 }
 
