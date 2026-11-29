@@ -95,9 +95,12 @@ Follow every step of every runbook that can run in this Linux container, exactly
 record each in your report: the step, the command, what it printed (a line), and whether that is
 what the runbook says the owner sees. Steps that need Windows, macOS, a phone, a Cloudflare account
 or a printer are listed as not runnable here. A step that does not work as written is fixed in the
-runbook and run again. Never run `deploy.sh` without `--dry-run` except to see its refusal in a
-cloud session; never `wrangler login`. For a step that asks for a password at the terminal, give it
-on standard input and say so.
+runbook and run again. Never run `deploy.sh` without `--dry-run`, not even to see it refuse (its
+deploy, `--open` and `--close` steps are "not runnable here"); never `wrangler login`. For a step
+that asks for a password at the terminal, give it on standard input and say so. Where the runbooks
+say what macOS asks after an update, write it as M2's measurement in `release.md` gives it; when
+that row has no measurement yet, write the sentence once, end it with `<!-- lead: the Keychain
+measurement -->`, and the lead puts the measured answer in.
 
 ## Done means
 
