@@ -218,7 +218,7 @@ impl Device {
     pub fn open(options: OpenOptions) -> Result<(Device, OpenReport), DeviceError> {
         #[cfg(feature = "test-trust")]
         std::hint::black_box(TEST_TRUST_MARKER);
-        let OpenOptions { data_dir, platform, key_store, zone, trust: _, build_id, default_device_name, .. } = options;
+        let OpenOptions { data_dir, platform, key_store, zone, trust, build_id, default_device_name, .. } = options;
         #[cfg(feature = "test-trust")]
         let (test_clock, test_files) = (options.clock, options.files);
         let (desktop, android_api) = match platform {
@@ -301,7 +301,7 @@ impl Device {
             ZoneSource::Table(t) => runtime::DeviceZone::Table(t),
         });
         let (tx, rx) = std::sync::mpsc::channel();
-        let net = std::sync::Arc::new(runtime::Net::new(tx.clone(), clock.clone()));
+        let net = std::sync::Arc::new(runtime::Net::new(tx.clone(), clock.clone(), trust, desktop));
         let shared = std::sync::Arc::new(runtime::Shared {
             published: std::sync::Mutex::new(std::sync::Arc::new(Published::empty(mode, zone.clone()))),
             changes: std::sync::Mutex::new(Changes::default()),
@@ -516,17 +516,18 @@ impl Device {
         self.inner.shared.view()
     }
 
-    /// The device status (device.md §17.8), from the published view. The
-    /// socket, the request budget, the weather, the picture and backups are
-    /// not built yet: they show as absent.
+    /// The device status (device.md §17.8), from the published view, the
+    /// socket's state and today's request count (§10.8). The weather, the
+    /// picture and backups are not built yet: they show as absent.
     pub fn status(&self) -> DeviceStatus {
         let p = self.view();
+        let link = self.inner.net.link();
         DeviceStatus {
             engine: p.status.clone(),
             mode: p.mode,
             relay_address: p.relay_address.clone(),
-            socket_open: false,
-            requests_today: 0,
+            socket_open: link.socket_open(),
+            requests_today: link.budget().today(self.inner.clock.wall_ms()),
             weather_age_ms: None,
             picture: PictureStatus::None,
             backup: BackupStatus {
@@ -778,10 +779,22 @@ impl Device {
         self.platform(ops::PlatformEvent::Resume)
     }
 
-    /// Syncs within a budget (device.md §17.9).
+    /// Syncs within a budget (device.md §17.9, §10.9): a background run lets
+    /// one `Connect` through over HTTPS only, and returns when the engine is
+    /// `Live` with nothing queued, or when `budget_ms` (at most 600,000) has
+    /// passed (DEV-NET-014); then `Connect` is held again.
     pub fn background_sync(&self, budget_ms: u32) -> Result<BackgroundOutcome, DeviceError> {
         let budget = std::time::Duration::from_millis(u64::from(budget_ms.min(600_000)));
         let deadline = std::time::Instant::now() + budget;
+        self.platform(ops::PlatformEvent::Background(true))?;
+        let r = self.background_wait(deadline);
+        let end = self.platform(ops::PlatformEvent::Background(false));
+        let o = r?;
+        end?;
+        Ok(o)
+    }
+
+    fn background_wait(&self, deadline: std::time::Instant) -> Result<BackgroundOutcome, DeviceError> {
         self.notify_resume()?;
         let outcome = |s: &Option<taskdeck_sync::Status>| match s {
             Some(st) => BackgroundOutcome {

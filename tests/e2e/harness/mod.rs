@@ -1,5 +1,6 @@
 //! The harness of the end-to-end suite (device.md §19, §20.1): the standby
-//! relay on loopback (`standby.rs`), a `taskdeck-devicectl` process driven by
+//! relay on loopback (`standby.rs`), the Worker under `wrangler dev`
+//! (`worker.rs`), a `taskdeck-devicectl` process driven by
 //! the protocol of §19.2 (`ctl.rs`), and a minimal HTTP client (`http.rs`).
 //!
 //! Scenario tests are written with `Standby` and `Ctl` alone. Helpers are
@@ -10,11 +11,13 @@ mod ctl;
 mod http;
 mod node;
 mod standby;
+mod worker;
 
 pub use ctl::{Board, Ctl, CtlError, CtlOptions, PairStart, Sheet, Source, redact};
 pub use http::{HttpReply, http_get, http_request};
 pub use node::find_node;
 pub use standby::Standby;
+pub use worker::{Worker, find_wrangler};
 
 /// The device under test: `taskdeck-devicectl`, built with `test-trust` for
 /// this test target (`required-features`), which Cargo then places beside it.

@@ -88,7 +88,7 @@ impl Clock {
 
     /// Whether the clock is injected: it moves without waking the thread,
     /// so the loop looks at it every few milliseconds.
-    fn injected(&self) -> bool {
+    pub(crate) fn injected(&self) -> bool {
         #[cfg(feature = "test-trust")]
         if self.test.is_some() {
             return true;
@@ -154,33 +154,54 @@ impl Shared {
     }
 }
 
-/// The lazily started thread `taskdeck-https` (device.md §4.2).
+/// The lazily started thread `taskdeck-https` (device.md §4.2), which starts
+/// `taskdeck-net` at the first socket; and what both share (`Link`: the
+/// request budget, the backoff, the socket's state), which lives from `open`
+/// so that requests sent before an identity exists are counted (§10.8).
 pub(crate) struct Net {
     inner: Mutex<NetInner>,
+    link: Arc<crate::net::Link>,
 }
 
 struct NetInner {
     tx: Option<Sender<Job>>,
     join: Option<std::thread::JoinHandle<()>>,
+    /// The sync thread's channel, for the pairing machine's replies.
     to_sync: Option<Sender<Msg>>,
     clock: Clock,
+    trust: Option<crate::TrustRoots>,
+    desktop: bool,
 }
 
 impl Net {
-    pub(crate) fn new(to_sync: Sender<Msg>, clock: Clock) -> Net {
-        Net { inner: Mutex::new(NetInner { tx: None, join: None, to_sync: Some(to_sync), clock }) }
+    pub(crate) fn new(to_sync: Sender<Msg>, clock: Clock, trust: crate::TrustRoots, desktop: bool) -> Net {
+        let to_link = to_sync.clone();
+        let sink: net::Sink = Box::new(move |b| to_link.send(Msg::Net(b)).is_ok());
+        Net {
+            inner: Mutex::new(NetInner { tx: None, join: None, to_sync: Some(to_sync), clock, trust: Some(trust), desktop }),
+            link: Arc::new(crate::net::Link::new(sink)),
+        }
+    }
+
+    pub(crate) fn link(&self) -> &crate::net::Link {
+        &self.link
     }
 
     /// Queues a job, starting the thread at the first one.
     pub(crate) fn submit(&self, job: Job) -> bool {
         let Ok(mut g) = self.inner.lock() else { return false };
         if g.tx.is_none() {
-            let Some(to_sync) = g.to_sync.clone() else { return false };
-            let clock = g.clock.clone();
+            let Some(trust) = g.trust.take() else { return false };
             let (tx, rx) = std::sync::mpsc::channel();
-            let sink: net::Sink = Box::new(move |b| to_sync.send(Msg::Net(b)).is_ok());
-            let wall: net::WallClock = Box::new(move || clock.wall_ms());
-            let join = std::thread::Builder::new().name("taskdeck-https".into()).spawn(move || net::run(rx, sink, wall));
+            let start = net::Start {
+                rx,
+                me: tx.clone(),
+                link: self.link.clone(),
+                clock: g.clock.clone(),
+                tls: crate::net::tls::Tls::new(&trust).map(|t| t.config),
+                desktop: g.desktop,
+            };
+            let join = std::thread::Builder::new().name("taskdeck-https".into()).spawn(move || net::run(start));
             match join {
                 Ok(j) => {
                     g.tx = Some(tx);
@@ -192,11 +213,13 @@ impl Net {
         g.tx.as_ref().is_some_and(|tx| tx.send(job).is_ok())
     }
 
-    /// Closes the queue and joins the thread (DEV-THREAD-003).
+    /// Stops the threads and joins them (DEV-THREAD-003).
     pub(crate) fn stop(&self) {
         let join = match self.inner.lock() {
             Ok(mut g) => {
-                g.tx = None;
+                if let Some(tx) = g.tx.take() {
+                    let _ = tx.send(Job::Stop);
+                }
                 g.to_sync = None;
                 g.join.take()
             }
@@ -204,6 +227,18 @@ impl Net {
         };
         if let Some(j) = join {
             let _ = j.join();
+        }
+    }
+}
+
+impl Drop for Net {
+    /// The https thread holds its own queue's sender (for `taskdeck-net`),
+    /// so it is told to stop rather than left to see the queue close.
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.inner.lock()
+            && let Some(tx) = g.tx.take()
+        {
+            let _ = tx.send(Job::Stop);
         }
     }
 }
@@ -482,6 +517,9 @@ impl Runtime {
             (None, None) => None,
         };
         let tokens = opened.store.settings().tokens.clone();
+        let session = opened.loaded.session;
+        // DEV-BUDGET-002: today's stored count plus 100.
+        self.net.link().budget().load(opened.store.settings().requests(), self.clock.wall_ms());
         let minter = opened.store.minter();
         let Opened { store, loaded, draft, .. } = opened;
         let engine = Engine::new(CoreMachine::new(), sealer, Config {});
@@ -491,7 +529,7 @@ impl Runtime {
         self.mode = Mode::Synced;
         self.conn += 1;
         self.tick_at = None;
-        self.net.submit(Job::Configure(Some(Box::new(NetConfig { board, dev, keys, tokens }))));
+        self.net.submit(Job::Configure(Some(Box::new(NetConfig { board, dev, keys, tokens, session }))));
         self.identities = store::identities(&*self.files, &self.data_dir);
         self.dirty.view = true;
         self.dirty.status = true;
@@ -653,7 +691,10 @@ impl Runtime {
                     self.net.submit(Job::Effect { conn, effect: Effect::Connect { relay } });
                 }
                 Effect::Disconnect => {
-                    // Answers of requests already sent are discarded (§10.5).
+                    // The socket closes; answers of requests already sent
+                    // are discarded (§10.5).
+                    let conn = self.conn;
+                    self.net.submit(Job::Effect { conn, effect: Effect::Disconnect });
                     self.conn += 1;
                 }
                 e @ (Effect::Hello | Effect::Read { .. } | Effect::Append { .. } | Effect::Admin { .. } | Effect::Blob { .. }) => {
@@ -745,6 +786,8 @@ impl Runtime {
                 let _ = ack.send(ok);
             }
             Msg::Net(Back::RegisterToken { dev, token }) => self.pair.register_token(dev, token),
+            Msg::Net(Back::Requests { day, count }) => self.write_requests(Some((day, count))),
+            Msg::Net(Back::Slot { tid }) => self.pair.slot_notice(tid),
             Msg::Pair(p) => self.pair_net(p),
             Msg::Call(c) => self.call(c),
         }
@@ -935,6 +978,8 @@ impl Runtime {
         let reply = reply.unwrap_or(tx);
         self.exiting = Some((reply, std::time::Instant::now()));
         self.pair.cancel_all();
+        // §10.8: the request count is written at `shutdown`.
+        self.write_requests(None);
         // §17.2: the notes draft is flushed before the engine's shutdown.
         self.flush_draft_at_exit();
         if self.synced.is_some() {
@@ -943,6 +988,24 @@ impl Runtime {
         } else {
             self.exit_now(Ok(()));
         }
+    }
+
+    /// Writes the request count `(utc_day, count)` (or today's, when
+    /// `None`) to `device.tdk` (§10.8). Before an identity exists the count
+    /// stays in memory (fit.md t1-1).
+    fn write_requests(&mut self, at: Option<(i64, u32)>) {
+        let (day, count) = match at {
+            Some(a) => a,
+            None => self.net.link().budget().snapshot(self.clock.wall_ms()),
+        };
+        let Some(s) = self.synced.as_mut() else { return };
+        let Ok(day) = u64::try_from(day) else { return };
+        if s.store.settings().requests() == Some((day, count)) {
+            return;
+        }
+        let mut settings = s.store.settings().clone();
+        settings.set_requests(day, count);
+        let _ = s.store.write_settings(settings);
     }
 
     fn check_exit(&mut self) {

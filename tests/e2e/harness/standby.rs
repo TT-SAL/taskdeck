@@ -54,6 +54,7 @@ pub struct Standby {
     log: PathBuf,
     clock_file: PathBuf,
     clock_offset: i64,
+    standby_js: PathBuf,
     _root: tempfile::TempDir,
 }
 
@@ -90,25 +91,23 @@ impl Standby {
                 probe.local_addr().unwrap().port()
             };
             let host = format!("127.0.0.1:{port}");
-            let stderr = std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap();
-            let mut child = Command::new(&node)
-                .args(["--input-type=module", "-e", LAUNCHER])
-                .env("TD_STANDBY_JS", &standby_js)
-                .env("TD_TOKEN_KEY", &token_key)
-                .env("TD_CREATE_SECRET", &create_secret)
-                .env("TD_RELAY_ORIGIN", format!("https://{host}"))
-                .env("TD_DATA_DIR", &data_dir)
-                .env("TD_LISTEN", &host)
-                .env("TD_CLOCK_FILE", &clock_file)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(stderr)
-                .spawn()
-                .unwrap_or_else(|e| panic!("start {}: {e}", node.display()));
+            let mut child = launch(&node, &standby_js, &token_key, &create_secret, &data_dir, &clock_file, &log, &host);
             match read_url(&mut child) {
                 Ok(url) => {
                     assert_eq!(url, format!("http://{host}"), "the standby listens elsewhere than asked");
-                    return Standby { child: Some(child), url, host, token_key, create_secret, data_dir, log, clock_file, clock_offset: 0, _root: root };
+                    return Standby {
+                        child: Some(child),
+                        url,
+                        host,
+                        token_key,
+                        create_secret,
+                        data_dir,
+                        log,
+                        clock_file,
+                        clock_offset: 0,
+                        standby_js,
+                        _root: root,
+                    };
                 }
                 Err(why) => {
                     let _ = child.kill();
@@ -215,6 +214,35 @@ impl Standby {
     }
 }
 
+impl Standby {
+    /// Starts the standby again after [`Standby::stop`], on the same port
+    /// with the same keys and data (an outage ends). The port may be taken
+    /// for a moment after the stop: the start is tried for a few seconds.
+    pub fn restart(&mut self) {
+        assert!(self.child.is_none(), "the standby is running");
+        let node = find_node();
+        let end = Instant::now() + START_TIMEOUT;
+        let mut last = String::new();
+        while Instant::now() < end {
+            let mut child = launch(&node, &self.standby_js, &self.token_key, &self.create_secret, &self.data_dir, &self.clock_file, &self.log, &self.host);
+            match read_url(&mut child) {
+                Ok(url) => {
+                    assert_eq!(url, self.url, "the standby listens elsewhere than before");
+                    self.child = Some(child);
+                    return;
+                }
+                Err(why) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    last = why;
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+        }
+        panic!("the standby did not start again on {}: {last}", self.host);
+    }
+}
+
 impl Drop for Standby {
     fn drop(&mut self) {
         self.stop();
@@ -223,6 +251,26 @@ impl Drop for Standby {
             eprintln!("--- standby ({}) stderr ---\n{log}--- end of standby stderr ---", self.host);
         }
     }
+}
+
+/// Starts the launcher for `host`.
+#[allow(clippy::too_many_arguments)]
+fn launch(node: &Path, standby_js: &Path, token_key: &str, create_secret: &str, data_dir: &Path, clock_file: &Path, log: &Path, host: &str) -> Child {
+    let stderr = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+    Command::new(node)
+        .args(["--input-type=module", "-e", LAUNCHER])
+        .env("TD_STANDBY_JS", standby_js)
+        .env("TD_TOKEN_KEY", token_key)
+        .env("TD_CREATE_SECRET", create_secret)
+        .env("TD_RELAY_ORIGIN", format!("https://{host}"))
+        .env("TD_DATA_DIR", data_dir)
+        .env("TD_LISTEN", host)
+        .env("TD_CLOCK_FILE", clock_file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(stderr)
+        .spawn()
+        .unwrap_or_else(|e| panic!("start {}: {e}", node.display()))
 }
 
 /// Reads the one line the launcher prints, under a timeout, or says why not.

@@ -350,7 +350,8 @@ pub(crate) fn upload_genesis(
         let mut answer = Err(Fail::Unreachable);
         for attempt in 0..3 {
             if attempt > 0 {
-                std::thread::sleep(Duration::from_millis(1_000));
+                // Full jitter, as a `Connect` after `attempt` failures (§10.7).
+                std::thread::sleep(Duration::from_millis(inner.net.link().retry_wait(attempt)));
             }
             let req = Req {
                 method,
@@ -578,7 +579,8 @@ pub(crate) fn post_create(
     let mut answer = Err(Fail::Unreachable);
     for attempt in 0..3 {
         if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(1_000));
+            // Full jitter, as a `Connect` after `attempt` failures (§10.7).
+            std::thread::sleep(Duration::from_millis(inner.net.link().retry_wait(attempt)));
         }
         let req = Req {
             method: Method::Post,

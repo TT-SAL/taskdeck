@@ -178,6 +178,17 @@ impl Pairing {
     }
 
     /// At shutdown: the machines end with the process (engine.md §28.4).
+    /// The socket's `slot` notice (§18.3): E reads slot B now rather than
+    /// at its next 2,000 ms poll.
+    pub(crate) fn slot_notice(&mut self, tid: [u8; 16]) {
+        if let Pairing::E(e) = self
+            && e.tid == tid
+            && e.polling
+        {
+            e.poll_at = 0;
+        }
+    }
+
     pub(crate) fn cancel_all(&mut self) {
         match self {
             Pairing::E(e) if !ended(&e.state) => {
