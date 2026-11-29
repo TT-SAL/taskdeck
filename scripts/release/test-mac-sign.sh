@@ -121,7 +121,7 @@ grep -q com.example.other "$work/other/TaskDeck Rehearsal.app/Contents/Info.plis
 echo "ok: refused, left untouched"
 
 step "status"
-bash "$script" status "$app"
+perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 60 bash "$script" status "$app"
 
 step "a second throwaway identity"
 export TASKDECK_SIGN_KEYCHAIN="$work/two.keychain-db"
@@ -213,7 +213,7 @@ echo "$r_create"; echo "$r_n"; echo "$r_n1"; echo "$r_other"
 st() { printf '%s\n' "$1" | sed -n 's/.*OSStatus \(-\{0,1\}[0-9]*\).*/\1/p'; }
 
 step "the item's ACL and partition list"
-security dump-keychain -a "$work/measure.keychain-db" 2>&1 || true
+perl -e 'alarm shift @ARGV; exec @ARGV or die "exec: $!\n"' 30 security dump-keychain -a "$work/measure.keychain-db" 2>&1 || true
 
 step "results (for the lead to record)"
 echo "measure: build N creates and reads the item: create OSStatus $(st "$r_create"), read OSStatus $(st "$r_n")"
