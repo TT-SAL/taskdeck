@@ -22,6 +22,10 @@ crate-type = ["cdylib"]
 default = ["backend-device"]
 backend-echo = []
 backend-device = ["dep:taskdeck-core", "dep:taskdeck-device", "dep:chrono", "dep:rustls-platform-verifier"]
+# Test-only trust (device.md §11, DEV-TRUST-001; plan §3.4): a relay on
+# loopback for the end-to-end tests. Only the Gradle `fullDebug` variant enables
+# it (bridge.md §12.1); `fullRelease` and the rehearsal APK never do.
+test-trust = ["backend-device", "taskdeck-device/test-trust"]
 
 # bridge.md §12.4, "taskdeck-android".
 [dependencies]
