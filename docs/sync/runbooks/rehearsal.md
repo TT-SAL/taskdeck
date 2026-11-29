@@ -164,10 +164,11 @@ git log -1 --format=%H
 24. **Pair the phone: the code on the Mac.** Repeat step 21 on the Mac (a new address and code).
 
 25. **Pair the phone: open the way.** On the phone open TaskDeck, tap **Tray**, then **Devices and
-    sync**. You should see a section **Sync** and a section **Reminders**, and a way to join a board
-    (a button **Join** or **Pair this phone**). **Stop** for the phone if there is no such way: write
-    "no way to join on the phone" and what the screen shows, and skip every step below that needs
-    the phone (write "skipped: no phone" for each).
+    sync**. You should see a section **Sync** with `This phone holds a board of its own and syncs
+    with nothing.`, and a section **Join a board** with a button **Join a board**. Tap it. **Stop**
+    for the phone if the button is not there: write "no Join a board on the phone" and what the
+    screen shows, and skip every step below that needs the phone (write "skipped: no phone" for
+    each).
 
 26. **Pair the phone: join.** On the phone's screen `Pair this phone`: type the **address** into
     `Relay address` and the **code** into `Pairing code` exactly as the Mac shows, `This phone's
@@ -273,11 +274,11 @@ sync line says (the desktop's: Settings, SYNC, `Now:`; the phone's: its top line
     from a background sync. Write: is the rename of step 43 there (yes or no), and the top line
     (`Not synced since` and a time).
 
-45. **The Health screen.** On the phone tap **Tray**, **Devices and sync**, and look for a way to
-    open **Health**. If you find it, you should see lines `Notifications:`, `Exact alarms:`,
-    `Battery optimisation:`, `Standby bucket:` and `WebView:` with a name and a version. Write each
-    line and the phone's Android version (the phone's Settings, About phone). **Stop** if there is no
-    way to open Health: write it and write the Android version.
+45. **The Health screen.** On the phone tap **Tray**, **Devices and sync**, scroll to the end, and
+    in the section **Health** tap **Open Health**. You should see lines `Notifications:`, `Exact
+    alarms:`, `Battery optimisation:`, `Standby bucket:` and `WebView:` with a name and a version.
+    Write each line and the phone's Android version (the phone's Settings, About phone). **Stop** if
+    there is no **Open Health**: write it and write the Android version.
 
 46. **Airplane mode off.** Turn airplane mode **off** on the phone. You should see the top line go
     to `Synced` and a time within a minute.
