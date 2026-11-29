@@ -67,24 +67,3 @@ object OpenConfig {
         "{\"data_dir\":${Json.quote(dataDir)},\"api\":$api,\"build_id\":${Json.quote(buildId)}," +
             "\"device_name\":${Json.quote(deviceName)},\"trust\":${Json.quote(trust(api))},\"zone\":$zone}"
 }
-
-/** JSON text written by hand where `org.json` is not at hand (the JVM unit tests). */
-object Json {
-    /** A JSON string literal of `s` (RFC 8259 §7). */
-    fun quote(s: String): String {
-        val b = StringBuilder(s.length + 2)
-        b.append('"')
-        for (c in s) {
-            when (c) {
-                '"' -> b.append("\\\"")
-                '\\' -> b.append("\\\\")
-                '\n' -> b.append("\\n")
-                '\r' -> b.append("\\r")
-                '\t' -> b.append("\\t")
-                else -> if (c < ' ') b.append("\\u").append(Integer.toHexString(c.code).padStart(4, '0')) else b.append(c)
-            }
-        }
-        b.append('"')
-        return b.toString()
-    }
-}

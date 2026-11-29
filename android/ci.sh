@@ -4,7 +4,7 @@
 #
 #   bash android/ci.sh                    unit, link and apk-size in turn (the stage job); each runs even
 #                                         if one failed; exit 1 if any failed
-#   bash android/ci.sh unit               the JVM unit tests, and the crate's tests with test-trust
+#   bash android/ci.sh unit               the JVM unit tests, the crate's tests with test-trust, the page's Node tests
 #   bash android/ci.sh link               libtaskdeck.so for the three ABIs links with 16 KB pages
 #   bash android/ci.sh apk-size           the release APK: size, zipalign, the eight permissions
 #   bash android/ci.sh emulator-build     the fullDebug APK and its test APK, x86_64 only
@@ -47,6 +47,9 @@ step_unit() {
     ensure_tools
     gradle testFullDebugUnitTest
     cargo test --locked -p taskdeck-android --features test-trust
+    # The page's pure functions and the fork's text checks (bridge.md §19; P2a).
+    # (Node 22 takes files or globs, not a folder.)
+    TZ=UTC LANG=en_GB.UTF-8 node --test android/page/test/*.test.mjs
 }
 
 step_link() {
@@ -143,6 +146,13 @@ step_instrumented() {
     adb shell am force-stop app.taskdeck.phone
     run_instrumentation "$api" "$runner" -e afterDeath true \
         -e class app.taskdeck.phone.ProcessDeathTest#b_editSurvivesDeath
+    # P2b: the page's pair (PageFlowTest), on a recent WebView only. The first run added an item through
+    # the page; after the process is killed, the page of a fresh process must show it again.
+    if ((api >= 30)); then
+        adb shell am force-stop app.taskdeck.phone
+        run_instrumentation "$api" "$runner" -e afterDeath true \
+            -e class app.taskdeck.phone.PageFlowTest#b_theEditIsOnThePageAfterDeath
+    fi
     # --- Later milestones add steps here: M3 the
     # --- host's relay and `adb reverse`. Each step goes through run_instrumentation (or a variant of it).
 }

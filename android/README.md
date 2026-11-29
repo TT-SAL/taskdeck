@@ -1,6 +1,6 @@
 # android/
 
-The Android app: the Gradle project, the Kotlin shell (`app/src/main/kotlin/app/taskdeck/phone/`), the hardened WebView, the forked phone page (`android/page/`, later milestones) and the vendored platform-verifier component (`vendor/`). The JNI library it loads is `crates/taskdeck-android`.
+The Android app: the Gradle project, the Kotlin shell (`app/src/main/kotlin/app/taskdeck/phone/`), the hardened WebView, the forked phone page (`android/page/`: `index.html`, `guard.js`, its Node tests in `test/`) and the vendored platform-verifier component (`vendor/`). The JNI library it loads is `crates/taskdeck-android`.
 
 - Owner: stage `android` (which took in `android-shell`), SYNC_PLAN.md §4. Spec: `docs/sync/spec/bridge.md` (§12 for everything here).
 - Namespace, Kotlin package and `applicationId` of the `full` flavour: `app.taskdeck.phone`. `minSdk` 26, `targetSdk` 36, `compileSdk` 37. One flavour dimension `backend` with the single flavour `full` (status file, decision D1: no `echo` flavour). Variants: `fullDebug`, `fullRelease` (unsigned, R8 on).
@@ -20,16 +20,18 @@ From the repository root, once: `eval "$(bash scripts/dev-setup.sh --env)"` (aft
 
 Each variant has a task `buildRust<Variant>`: `cargo ndk --platform 26 -t <abi>… -o app/build/rustJniLibs/<variant> build --locked -p taskdeck-android` from the repository root, with `CARGO_TARGET_<TRIPLE>_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"` (16 KB pages) for the three Android targets only. Its output directory is a generated `jniLibs` source of the variant; the task is up to date when no file under `crates/`, and no `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml`, changed. `.cargo/` is foundation's and untouched.
 
+Every variant also runs `checkPageCsp` (bridge.md §9.4, BRIDGE-CSP-002: the page's one inline `<script>` hashed, the `<meta>` policy compared with §9.4's, the header policy written into `BuildConfig.PAGE_CSP`) and `pageAssets` (`android/page/index.html`, `guard.js` and the 28 sky symbols of §7.3 from `weather_svgs_2/` into the APK's assets `page/`; a missing symbol fails the build).
+
 `android/ci.sh` (run from anywhere; Linux only, other systems exit 0):
 
 | Mode | What |
 |---|---|
 | none | `unit`, `link`, `apk-size` in turn, each run even if one failed (the stage job, through `scripts/ci/stage.sh android`) |
-| `unit` | `./gradlew testFullDebugUnitTest`; `cargo test --locked -p taskdeck-android --features test-trust` |
+| `unit` | `./gradlew testFullDebugUnitTest`; `cargo test --locked -p taskdeck-android --features test-trust`; `TZ=UTC LANG=en_GB.UTF-8 node --test android/page/test/*.test.mjs` (Node 22 takes files, not a folder) |
 | `link` | the three ABIs' `libtaskdeck.so` (dev profile) built; every `LOAD` segment aligned to at least `0x4000` (`llvm-readelf -lW`; BRIDGE-PLAT-001, -002) |
 | `apk-size` | `assembleFullRelease` with the three ABIs; APK under 25,000,000 bytes; `zipalign -c -P 16 -v 4`; `aapt2 dump permissions` equals the eight permissions of §12.2 (BRIDGE-PERM-001) |
 | `emulator-build` | `assembleFullDebug` and `assembleFullDebugAndroidTest`, x86_64 only (the emulator job, before the emulator boots) |
-| `instrumented <api>` | on a running emulator: installs both APKs, `am instrument -w -r` (leaving out `@RecentWebView` tests below API 30); fails unless the output holds `OK (<n> tests)`, n > 0 |
+| `instrumented <api>` | on a running emulator: installs both APKs, `am instrument -w -r` (leaving out `@RecentWebView` tests below API 30); fails unless the output holds `OK (<n> tests)`, n > 0; then, each after `am force-stop`, the second halves of the process-death pairs (`ProcessDeathTest`, and from API 30 `PageFlowTest`) |
 
 ## CI
 

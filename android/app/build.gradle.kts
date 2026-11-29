@@ -1,3 +1,6 @@
+import com.android.build.api.variant.BuildConfigField
+import java.security.MessageDigest
+import java.util.Base64
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -55,6 +58,9 @@ android {
     packaging {
         jniLibs { useLegacyPackaging = false }
     }
+
+    // BuildConfig.PAGE_CSP (bridge.md §9.4, BRIDGE-CSP-001), written from checkPageCsp's output.
+    buildFeatures { buildConfig = true }
     // One universal APK: no splits are configured (the default), and no bundle is built.
 }
 
@@ -125,6 +131,117 @@ abstract class CargoNdkTask @Inject constructor(private val execOps: ExecOperati
                     "-C link-arg=-Wl,-z,max-page-size=16384")
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The page (bridge.md §7.2, §7.3, §9.4, §9.6): copied into the APK's assets `page/`, and its policy
+// checked against its one inline script by every build.
+// ---------------------------------------------------------------------------------------------
+
+// §9.4's policy, without `frame-ancestors 'none'` (the page's <meta>, S-01); `%H` is the script hash.
+val metaPolicy = "default-src 'none'; script-src 'sha256-%H'; style-src 'unsafe-inline'; img-src 'self' blob:; " +
+    "font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; " +
+    "worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; " +
+    "trusted-types taskdeck"
+
+/** checkPageCsp (BRIDGE-CSP-002): fails unless the <meta> policy is §9.4's with the script's hash. */
+abstract class CheckPageCspTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val page: RegularFileProperty
+    @get:Input abstract val template: Property<String>
+    @get:OutputFile abstract val headerPolicy: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        val bytes = page.get().asFile.readBytes()
+        // Byte positions: ISO-8859-1 maps each byte to one char.
+        val text = String(bytes, Charsets.ISO_8859_1)
+        val open = "<script>"
+        val first = text.indexOf(open)
+        if (first < 0 || text.indexOf(open, first + 1) >= 0) throw GradleException("checkPageCsp: the page must hold exactly one <script> without attributes")
+        val start = first + open.length
+        val end = text.indexOf("</script>", start)
+        if (end < 0) throw GradleException("checkPageCsp: the page's <script> is not closed")
+        val hash = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(start, end)))
+        val want = template.get().replace("%H", hash)
+        val meta = Regex("<meta http-equiv=\"Content-Security-Policy\" content=\"([^\"]*)\">").findAll(text).toList()
+        if (meta.size != 1) throw GradleException("checkPageCsp: the page must hold exactly one Content-Security-Policy <meta>")
+        val got = meta[0].groupValues[1]
+        if (got != want) {
+            throw GradleException("checkPageCsp: the page's <meta> policy is not bridge.md §9.4's for its script (sha256-$hash):\n  has  $got\n  want $want")
+        }
+        headerPolicy.get().asFile.writeText("$want; frame-ancestors 'none'")
+    }
+}
+
+/** The page, PAGE_GUARD and the 28 sky symbols into `page/` (§7.2, §7.3, §9.6). */
+abstract class PageAssetsTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val pageDir: DirectoryProperty
+    @get:Internal abstract val skyDir: DirectoryProperty
+    @get:Input abstract val stems: ListProperty<String>
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val skyFiles: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        val page = File(out, "page/weather")
+        page.mkdirs()
+        for (name in listOf("index.html", "guard.js")) {
+            val src = pageDir.file(name).get().asFile
+            if (!src.isFile) throw GradleException("page assets: android/page/$name is missing")
+            src.copyTo(File(out, "page/$name"))
+        }
+        for (stem in stems.get()) {
+            val src = skyDir.file("$stem.svg").get().asFile
+            if (!src.isFile) throw GradleException("page assets: weather_svgs_2/$stem.svg is missing (bridge.md §7.3)")
+            src.copyTo(File(page, "$stem.svg"))
+        }
+    }
+}
+
+// bridge.md §7.3, in its order; the same set as AssetRules.SKY_STEMS.
+val skyStems = listOf(
+    "01d", "01n", "02d", "02n", "03d", "03n", "04", "15", "46", "09", "10", "47", "48", "49",
+    "13", "50", "40d", "40n", "05d", "05n", "41d", "41n", "44d", "44n", "45d", "45n", "22", "11",
+)
+
+val checkPageCsp = tasks.register<CheckPageCspTask>("checkPageCsp") {
+    group = "verification"
+    description = "bridge.md §9.4: the page's <meta> policy carries its script's hash"
+    page.set(rootProject.layout.projectDirectory.file("page/index.html"))
+    template.set(metaPolicy)
+    headerPolicy.set(layout.buildDirectory.file("pageCsp/header-policy.txt"))
+}
+
+val pageAssets = tasks.register<PageAssetsTask>("pageAssets") {
+    group = "build"
+    description = "the page, PAGE_GUARD and the 28 sky symbols into the APK's assets page/"
+    val repo = rootProject.layout.projectDirectory.dir("..")
+    pageDir.set(rootProject.layout.projectDirectory.dir("page"))
+    skyDir.set(repo.dir("weather_svgs_2"))
+    stems.set(skyStems)
+    skyFiles.from(skyStems.map { repo.file("weather_svgs_2/$it.svg") })
+    outputDir.set(layout.buildDirectory.dir("pageAssets"))
+    dependsOn(checkPageCsp)
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(pageAssets, PageAssetsTask::outputDir)
+        variant.buildConfigFields?.put(
+            "PAGE_CSP",
+            checkPageCsp.flatMap { it.headerPolicy }.map { f ->
+                BuildConfigField("String", "\"" + f.asFile.readText() + "\"", "bridge.md §9.4, with frame-ancestors")
+            },
+        )
     }
 }
 

@@ -1,0 +1,506 @@
+{
+ "spec": "bridge.md §9.5",
+ "note": "ttHtml(input) returns `expected`. `input` is passed as it stands (a JSON null, number, object or array is not a string). `input_repeat` stands for a string of `unit` repeated `count` times; `expected_same` says the result is that same string.",
+ "cases": [
+  {
+   "name": "s1-null",
+   "input": null,
+   "expected": ""
+  },
+  {
+   "name": "s1-number",
+   "input": 5,
+   "expected": ""
+  },
+  {
+   "name": "s1-object",
+   "input": {
+    "a": 1
+   },
+   "expected": ""
+  },
+  {
+   "name": "s1-array",
+   "input": [
+    "<b>x</b>"
+   ],
+   "expected": ""
+  },
+  {
+   "name": "s1-empty-string",
+   "input": "",
+   "expected": ""
+  },
+  {
+   "name": "s1-plain-text",
+   "input": "Light rain, 60%",
+   "expected": "Light rain, 60%"
+  },
+  {
+   "name": "s1-exactly-262144-units",
+   "input_repeat": {
+    "unit": "a",
+    "count": 262144
+   },
+   "expected_same": true
+  },
+  {
+   "name": "s1-262145-units",
+   "input_repeat": {
+    "unit": "a",
+    "count": 262145
+   },
+   "expected": ""
+  },
+  {
+   "name": "s2-b-then-space",
+   "input": "<b x=\"1\">y</b>",
+   "expected": "<b x=\"1\">y</b>"
+  },
+  {
+   "name": "s2-b-then-slash",
+   "input": "<b/>",
+   "expected": "<b/>"
+  },
+  {
+   "name": "s2-b-then-gt",
+   "input": "<b>y</b>",
+   "expected": "<b>y</b>"
+  },
+  {
+   "name": "s2-i-then-space",
+   "input": "<i x=\"1\">y</i>",
+   "expected": "<i x=\"1\">y</i>"
+  },
+  {
+   "name": "s2-i-then-slash",
+   "input": "<i/>",
+   "expected": "<i/>"
+  },
+  {
+   "name": "s2-i-then-gt",
+   "input": "<i>y</i>",
+   "expected": "<i>y</i>"
+  },
+  {
+   "name": "s2-svg-then-space",
+   "input": "<svg x=\"1\">y</svg>",
+   "expected": "<svg x=\"1\">y</svg>"
+  },
+  {
+   "name": "s2-svg-then-slash",
+   "input": "<svg/>",
+   "expected": "<svg/>"
+  },
+  {
+   "name": "s2-svg-then-gt",
+   "input": "<svg>y</svg>",
+   "expected": "<svg>y</svg>"
+  },
+  {
+   "name": "s2-text-then-space",
+   "input": "<text x=\"1\">y</text>",
+   "expected": "<text x=\"1\">y</text>"
+  },
+  {
+   "name": "s2-text-then-slash",
+   "input": "<text/>",
+   "expected": "<text/>"
+  },
+  {
+   "name": "s2-text-then-gt",
+   "input": "<text>y</text>",
+   "expected": "<text>y</text>"
+  },
+  {
+   "name": "s2-circle-then-space",
+   "input": "<circle x=\"1\">y</circle>",
+   "expected": "<circle x=\"1\">y</circle>"
+  },
+  {
+   "name": "s2-circle-then-slash",
+   "input": "<circle/>",
+   "expected": "<circle/>"
+  },
+  {
+   "name": "s2-circle-then-gt",
+   "input": "<circle>y</circle>",
+   "expected": "<circle>y</circle>"
+  },
+  {
+   "name": "s2-line-then-space",
+   "input": "<line x=\"1\">y</line>",
+   "expected": "<line x=\"1\">y</line>"
+  },
+  {
+   "name": "s2-line-then-slash",
+   "input": "<line/>",
+   "expected": "<line/>"
+  },
+  {
+   "name": "s2-line-then-gt",
+   "input": "<line>y</line>",
+   "expected": "<line>y</line>"
+  },
+  {
+   "name": "s2-polyline-then-space",
+   "input": "<polyline x=\"1\">y</polyline>",
+   "expected": "<polyline x=\"1\">y</polyline>"
+  },
+  {
+   "name": "s2-polyline-then-slash",
+   "input": "<polyline/>",
+   "expected": "<polyline/>"
+  },
+  {
+   "name": "s2-polyline-then-gt",
+   "input": "<polyline>y</polyline>",
+   "expected": "<polyline>y</polyline>"
+  },
+  {
+   "name": "s2-rect-then-space",
+   "input": "<rect x=\"1\">y</rect>",
+   "expected": "<rect x=\"1\">y</rect>"
+  },
+  {
+   "name": "s2-rect-then-slash",
+   "input": "<rect/>",
+   "expected": "<rect/>"
+  },
+  {
+   "name": "s2-rect-then-gt",
+   "input": "<rect>y</rect>",
+   "expected": "<rect>y</rect>"
+  },
+  {
+   "name": "s2-closing-svg",
+   "input": "<svg viewBox=\"0 0 10 10\"></svg>",
+   "expected": "<svg viewBox=\"0 0 10 10\"></svg>"
+  },
+  {
+   "name": "s2-many-tags",
+   "input": "<b>1</b> · <i>2</i> · <b>3</b>",
+   "expected": "<b>1</b> · <i>2</i> · <b>3</b>"
+  },
+  {
+   "name": "s2-text-without-angle",
+   "input": "a > b and c & d",
+   "expected": "a > b and c & d"
+  },
+  {
+   "name": "s2-miss-br",
+   "input": "<br>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-script",
+   "input": "<script>x</script>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-img",
+   "input": "<img alt=\"x\">",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-bold",
+   "input": "<bold>x</bold>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-i2",
+   "input": "<i2>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-svgx",
+   "input": "<svgx>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-tspan",
+   "input": "<tspan>x</tspan>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-textarea",
+   "input": "<textarea>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-lonely-lt",
+   "input": "a < b",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-lt-at-end",
+   "input": "<",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-empty-tag",
+   "input": "<>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-double-slash",
+   "input": "<//b>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-tag-at-end-b",
+   "input": "x<b",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-tag-at-end-svg",
+   "input": "<svg",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-uppercase-b",
+   "input": "<B>x</B>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-uppercase-svg",
+   "input": "<SVG>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-tab-after-name",
+   "input": "<b\t>x</b>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-newline-after-name",
+   "input": "<b\n>x</b>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-comment",
+   "input": "<!-- x -->",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-pi",
+   "input": "<?x?>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-space-before-name",
+   "input": "< b>x</b>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-g",
+   "input": "<g>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-path",
+   "input": "<path d=\"M0 0\"/>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-defs",
+   "input": "<defs></defs>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-a",
+   "input": "<a>x</a>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-good-then-bad",
+   "input": "<b>1</b><br>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-bad-then-good",
+   "input": "<br><b>1</b>",
+   "expected": ""
+  },
+  {
+   "name": "s2-miss-good-then-lt",
+   "input": "<b>1</b> < 2",
+   "expected": ""
+  },
+  {
+   "name": "s3-javascript",
+   "input": "<b>javascript:alert(1)</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-javascript-mixed-case",
+   "input": "<b>JavaScript:x</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-url",
+   "input": "<i style=\"background:url(x)\">y</i>",
+   "expected": ""
+  },
+  {
+   "name": "s3-url-upper",
+   "input": "<i style=\"background:URL(x)\">y</i>",
+   "expected": ""
+  },
+  {
+   "name": "s3-url-space",
+   "input": "<i style=\"background:url (x)\">y</i>",
+   "expected": ""
+  },
+  {
+   "name": "s3-url-newline",
+   "input": "<i style=\"background:url\n(x)\">y</i>",
+   "expected": ""
+  },
+  {
+   "name": "s3-href",
+   "input": "<b>href</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-href-attr",
+   "input": "<svg href=\"x\"></svg>",
+   "expected": ""
+  },
+  {
+   "name": "s3-href-upper",
+   "input": "<b>HREF</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-src-eq",
+   "input": "<b src=x>y</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-src-space-eq",
+   "input": "<b SRC = x>y</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-xlink",
+   "input": "<svg xlink:foo=\"1\"></svg>",
+   "expected": ""
+  },
+  {
+   "name": "s3-xlink-upper",
+   "input": "<svg XLINK=\"1\"></svg>",
+   "expected": ""
+  },
+  {
+   "name": "s3-import",
+   "input": "<i style=\"@import x\">y</i>",
+   "expected": ""
+  },
+  {
+   "name": "s3-onclick",
+   "input": "<b onclick=1>y</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-onload-space",
+   "input": "<svg onload = 1></svg>",
+   "expected": ""
+  },
+  {
+   "name": "s3-onerror-upper",
+   "input": "<b ONERROR=1>y</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-on-after-newline",
+   "input": "<b x\nonclick=1>y</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-xhref-has-no-word-boundary",
+   "input": "<b>xhref</b>",
+   "expected": "<b>xhref</b>"
+  },
+  {
+   "name": "s3-hrefx-has-no-word-boundary",
+   "input": "<b>hrefx</b>",
+   "expected": "<b>hrefx</b>"
+  },
+  {
+   "name": "s3-src-without-eq",
+   "input": "<b>src</b>",
+   "expected": "<b>src</b>"
+  },
+  {
+   "name": "s3-one-eq-not-on-handler",
+   "input": "<b>one=1</b>",
+   "expected": "<b>one=1</b>"
+  },
+  {
+   "name": "s3-on-eq-no-letters",
+   "input": "<b>x on=y</b>",
+   "expected": "<b>x on=y</b>"
+  },
+  {
+   "name": "s3-url-word",
+   "input": "<b>url</b>",
+   "expected": "<b>url</b>"
+  },
+  {
+   "name": "s3-javascript-without-colon",
+   "input": "<b>javascript</b>",
+   "expected": "<b>javascript</b>"
+  },
+  {
+   "name": "s3-import-without-at",
+   "input": "<b>import</b>",
+   "expected": "<b>import</b>"
+  },
+  {
+   "name": "s3-on-without-space-before",
+   "input": "<b>button=1</b>",
+   "expected": "<b>button=1</b>"
+  },
+  {
+   "name": "s3-style-attr",
+   "input": "<rect style=\"fill:var(--w-sun);opacity:0.9\"/>",
+   "expected": "<rect style=\"fill:var(--w-sun);opacity:0.9\"/>"
+  },
+  {
+   "name": "caller-readout-temperature",
+   "input": "<b>14°</b> · feels 12° · Light rain · 60% 1.2mm · NW 5 m/s (9) · UV 3",
+   "expected": "<b>14°</b> · feels 12° · Light rain · 60% 1.2mm · NW 5 m/s (9) · UV 3"
+  },
+  {
+   "name": "caller-readout-minimal",
+   "input": "<b>-3°</b> · Clear · N 1 m/s",
+   "expected": "<b>-3°</b> · Clear · N 1 m/s"
+  },
+  {
+   "name": "caller-readout-escaped-name",
+   "input": "<b>7°</b> · Rain &amp; sleet · SW 4 m/s",
+   "expected": "<b>7°</b> · Rain &amp; sleet · SW 4 m/s"
+  },
+  {
+   "name": "caller-legend-sun",
+   "input": "<i style=\"background:var(--w-sun)\"></i>temperature",
+   "expected": "<i style=\"background:var(--w-sun)\"></i>temperature"
+  },
+  {
+   "name": "caller-legend-rain",
+   "input": "<i style=\"background:var(--w-rain)\"></i>chance of rain",
+   "expected": "<i style=\"background:var(--w-rain)\"></i>chance of rain"
+  },
+  {
+   "name": "caller-legend-day",
+   "input": "<i style=\"background:var(--edge-2)\"></i>your day",
+   "expected": "<i style=\"background:var(--edge-2)\"></i>your day"
+  },
+  {
+   "name": "caller-chart-svg",
+   "input": "<svg viewBox=\"0 0 345.00 150\" width=\"345.00\" height=\"150\" role=\"img\" aria-label=\"The next day's temperature, chance of rain and plan\"><rect x=\"0.00\" y=\"0\" width=\"14.78\" height=\"96\" style=\"fill:rgba(0,0,0,0.28)\"/><rect x=\"14.38\" y=\"0\" width=\"14.78\" height=\"8\" style=\"fill:var(--w-cloud);opacity:0.7\"/><line x1=\"86.25\" x2=\"86.25\" y1=\"8\" y2=\"96\" style=\"stroke:var(--edge-2)\" stroke-width=\"1\" stroke-dasharray=\"2 3\"/><text x=\"89.25\" y=\"19\" style=\"fill:var(--muted);font:700 9px var(--mono-stack);letter-spacing:0.1em\">TUE</text><line x1=\"0\" x2=\"345.00\" y1=\"96\" y2=\"96\" style=\"stroke:var(--line)\" stroke-width=\"1\"/><rect x=\"2.59\" y=\"80.00\" width=\"9.20\" height=\"16.00\" rx=\"1\" style=\"fill:var(--w-rain);opacity:0.5\"/><polyline points=\"7.19,60.00 21.97,58.20\" fill=\"none\" style=\"stroke:rgba(4,6,8,0.6)\" stroke-width=\"5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><polyline points=\"7.19,60.00 21.97,58.20\" fill=\"none\" style=\"stroke:var(--w-sun)\" stroke-width=\"2.5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><circle cx=\"7.19\" cy=\"60.00\" r=\"2.5\" style=\"fill:var(--w-sun);stroke:rgba(4,6,8,0.6)\" stroke-width=\"1.5\"/><text x=\"7.19\" y=\"53.00\" text-anchor=\"start\" style=\"fill:var(--text);font:700 11px var(--mono-stack)\">14°</text><text x=\"7.19\" y=\"110\" text-anchor=\"middle\" style=\"fill:var(--muted);font:600 10px var(--mono-stack)\">09</text><rect x=\"0\" y=\"118\" width=\"345.00\" height=\"24\" rx=\"3\" style=\"fill:var(--edge);opacity:0.6\"/><rect x=\"40.00\" y=\"118\" width=\"80.00\" height=\"24\" rx=\"3\" style=\"fill:#d97b3a;opacity:0.9\"/><text x=\"44.00\" y=\"128\" style=\"fill:#0f1113;font:700 10px -apple-system,system-ui,sans-serif\">Lecture &amp; lab</text><line id=\"wxNowLine\" x1=\"100.00\" x2=\"100.00\" y1=\"0\" y2=\"100\" opacity=\"1\" style=\"stroke:var(--now)\" stroke-width=\"2\"/><circle id=\"wxNowDot\" cx=\"100.00\" cy=\"100\" r=\"3\" opacity=\"1\" style=\"fill:var(--now)\"/><line id=\"wxMark\" x1=\"0\" x2=\"0\" y1=\"0\" y2=\"96\" opacity=\"0\" style=\"stroke:var(--text)\" stroke-width=\"1.5\" stroke-dasharray=\"3 3\"/></svg>",
+   "expected": "<svg viewBox=\"0 0 345.00 150\" width=\"345.00\" height=\"150\" role=\"img\" aria-label=\"The next day's temperature, chance of rain and plan\"><rect x=\"0.00\" y=\"0\" width=\"14.78\" height=\"96\" style=\"fill:rgba(0,0,0,0.28)\"/><rect x=\"14.38\" y=\"0\" width=\"14.78\" height=\"8\" style=\"fill:var(--w-cloud);opacity:0.7\"/><line x1=\"86.25\" x2=\"86.25\" y1=\"8\" y2=\"96\" style=\"stroke:var(--edge-2)\" stroke-width=\"1\" stroke-dasharray=\"2 3\"/><text x=\"89.25\" y=\"19\" style=\"fill:var(--muted);font:700 9px var(--mono-stack);letter-spacing:0.1em\">TUE</text><line x1=\"0\" x2=\"345.00\" y1=\"96\" y2=\"96\" style=\"stroke:var(--line)\" stroke-width=\"1\"/><rect x=\"2.59\" y=\"80.00\" width=\"9.20\" height=\"16.00\" rx=\"1\" style=\"fill:var(--w-rain);opacity:0.5\"/><polyline points=\"7.19,60.00 21.97,58.20\" fill=\"none\" style=\"stroke:rgba(4,6,8,0.6)\" stroke-width=\"5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><polyline points=\"7.19,60.00 21.97,58.20\" fill=\"none\" style=\"stroke:var(--w-sun)\" stroke-width=\"2.5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><circle cx=\"7.19\" cy=\"60.00\" r=\"2.5\" style=\"fill:var(--w-sun);stroke:rgba(4,6,8,0.6)\" stroke-width=\"1.5\"/><text x=\"7.19\" y=\"53.00\" text-anchor=\"start\" style=\"fill:var(--text);font:700 11px var(--mono-stack)\">14°</text><text x=\"7.19\" y=\"110\" text-anchor=\"middle\" style=\"fill:var(--muted);font:600 10px var(--mono-stack)\">09</text><rect x=\"0\" y=\"118\" width=\"345.00\" height=\"24\" rx=\"3\" style=\"fill:var(--edge);opacity:0.6\"/><rect x=\"40.00\" y=\"118\" width=\"80.00\" height=\"24\" rx=\"3\" style=\"fill:#d97b3a;opacity:0.9\"/><text x=\"44.00\" y=\"128\" style=\"fill:#0f1113;font:700 10px -apple-system,system-ui,sans-serif\">Lecture &amp; lab</text><line id=\"wxNowLine\" x1=\"100.00\" x2=\"100.00\" y1=\"0\" y2=\"100\" opacity=\"1\" style=\"stroke:var(--now)\" stroke-width=\"2\"/><circle id=\"wxNowDot\" cx=\"100.00\" cy=\"100\" r=\"3\" opacity=\"1\" style=\"fill:var(--now)\"/><line id=\"wxMark\" x1=\"0\" x2=\"0\" y1=\"0\" y2=\"96\" opacity=\"0\" style=\"stroke:var(--text)\" stroke-width=\"1.5\" stroke-dasharray=\"3 3\"/></svg>"
+  }
+ ]
+}
