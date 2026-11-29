@@ -20,6 +20,8 @@ use crate::{CoreMachine, DeviceError};
 pub(crate) enum PlatformEvent {
     Foreground(bool),
     Resume,
+    /// A background run starts or ends (§10.9).
+    Background(bool),
     Zone(taskdeck_core::time::TableZone),
 }
 
@@ -113,15 +115,23 @@ impl Runtime {
     pub(crate) fn platform_call(&mut self, event: PlatformEvent, reply: Sender<Result<(), DeviceError>>) {
         match event {
             PlatformEvent::Foreground(visible) => {
-                // §10.9: no socket is built yet, so the foreground only
-                // decides whether a resume polls now.
+                // §10.9: on `true` the next `Connect` goes through and skips
+                // the backoff (`notify_resume`); on `false` on Android the
+                // transport closes the socket and holds every `Connect`.
                 let was = self.foreground;
                 self.foreground = visible;
+                self.net.submit(Job::Foreground(visible));
                 if visible && !was {
                     self.resume();
                 }
             }
             PlatformEvent::Resume => self.resume(),
+            PlatformEvent::Background(on) => {
+                self.net.submit(Job::Background(on));
+                if on && self.synced.is_some() {
+                    self.tick_now();
+                }
+            }
             PlatformEvent::Zone(z) => {
                 self.zone = Arc::new(DeviceZone::Table(z));
                 self.dirty.view = true;

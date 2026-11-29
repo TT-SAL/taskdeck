@@ -8,7 +8,7 @@ rules: `README.md` beside this file.
 ## Where
 
 - Worktree `/home/user/taskdeck-m4`, local branch `device-m4` (made by the lead). Never push.
-- `CARGO_TARGET_DIR=/home/user/td-target/m4`.
+- `CARGO_TARGET_DIR=/home/user/td-target/m1` (the device crate's warm directory: one device builder at a time).
 - **Paths:** `crates/taskdeck-device/`, `tests/e2e/`, `docs/sync/status/device/fit.md` (entries
   `h1-<n>`), `docs/sync/status/device/w5-compaction-duty.rs.txt` (removed once its test is back);
   `docs/sync/spec/device.md` and `CHANGES.md` for a format or the facade's API; `relay/standby.js`

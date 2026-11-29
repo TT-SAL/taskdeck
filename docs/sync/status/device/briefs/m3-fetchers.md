@@ -8,7 +8,7 @@ is in CI: your worktree holds its commits; the lead merges any CI fix into your 
 ## Where
 
 - Worktree `/home/user/taskdeck-m3`, local branch `device-m3` (made by the lead). Never push.
-- `CARGO_TARGET_DIR=/home/user/td-target/m3`.
+- `CARGO_TARGET_DIR=/home/user/td-target/m1` (the device crate's warm directory: one device builder at a time).
 - **Paths:** `crates/taskdeck-device/`, `tests/e2e/`, `docs/sync/status/device/fit.md` (entries
   `x1-<n>`); `docs/sync/spec/device.md` and `CHANGES.md` only for a format or the facade's API;
   and, in a commit of its own with the subject starting `desktop:`, the root package (`src/`, and

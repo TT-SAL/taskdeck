@@ -5,15 +5,23 @@
 //! DEV-NET-011). It does no file I/O: a token it learns is made durable by
 //! the sync thread before it is used (DEV-LOGIN-001).
 //!
-//! Not built yet (stage plan, noted in `fit.md`): the socket thread, backoff
-//! with jitter (a `Connect` after a failed one waits a fixed second instead,
-//! skipped once after `notify_resume`), and the request budget.
+//! It owns the session of each `Connect`: the backoff before acting on it
+//! (§10.7, `link.rs`), the hold of a phone in the background (§10.9), the
+//! login and `caps`, and the choice between the socket (the thread
+//! `taskdeck-net`, `socket.rs`, when the relay pushes and the device is in
+//! the foreground, DEV-NET-008) and HTTPS polling. Every request to a relay,
+//! of every kind, and every socket message sent pass the one request budget
+//! of §10.8 (`Link::admit`).
 
 pub(crate) mod http;
+pub(crate) mod link;
+pub(crate) mod socket;
+pub(crate) mod tls;
 pub(crate) mod wire;
 
-use std::collections::BTreeMap;
-use std::sync::mpsc::{Receiver, Sender};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use taskdeck_core::command::LogCommand;
@@ -23,8 +31,10 @@ use taskdeck_sync::{
 };
 use zeroize::Zeroizing;
 
-pub(crate) use http::{Auth, Fail, Method, Req, Resp};
+pub(crate) use http::{Auth, Fail, Method, Req, Resp, USER_AGENT};
+pub(crate) use link::{Link, next_midnight};
 
+use crate::runtime::Clock;
 use crate::store::RelayToken;
 use crate::strict_json::{Obj, hex};
 
@@ -34,6 +44,8 @@ pub(crate) struct NetConfig {
     pub(crate) dev: [u8; 16],
     pub(crate) keys: DeviceKeys,
     pub(crate) tokens: Vec<RelayToken>,
+    /// `Loaded.session`: the session of every socket hello (DEV-NET-006).
+    pub(crate) session: [u8; 16],
 }
 
 /// A reply to a request that is not an engine effect.
@@ -41,7 +53,8 @@ pub(crate) type Reply = Box<dyn FnOnce(Result<Resp, Fail>) + Send>;
 
 /// A job for the thread `taskdeck-https`.
 pub(crate) enum Job {
-    /// The active identity (after an open, a create or a join); `None` drops it.
+    /// The active identity (after an open, a create or a join); `None` drops
+    /// it. The backoff starts again (§10.7: no wait after a reset).
     Configure(Option<Box<NetConfig>>),
     /// An engine effect of connection generation `conn`.
     Effect { conn: u64, effect: Effect },
@@ -52,8 +65,18 @@ pub(crate) enum Job {
     /// `move_board`), held for its `Door` and `Seed`; `None` wipes it.
     MoveSecret(Option<(String, Zeroizing<String>)>),
     /// `notify_resume` (device.md §17.9, §10.7): the next `Connect` skips
-    /// the retry delay once.
+    /// the backoff once.
     Resume,
+    /// `set_foreground` (§10.9).
+    Foreground(bool),
+    /// A background run starts (`true`) or ends (§10.9).
+    Background(bool),
+    /// From `taskdeck-net`: the socket of `conn` was closed with 4003
+    /// (`reopen: false`: login, then `Disconnected`), or its upgrade was
+    /// refused `token_stale` (`reopen: true`: login, then one more upgrade).
+    Relogin { conn: u64, reopen: bool },
+    /// `shutdown`: the socket thread is stopped and joined, then this one.
+    Stop,
 }
 
 /// What the transport hands the sync thread.
@@ -65,55 +88,91 @@ pub(crate) enum Back {
     StoreToken { token: RelayToken, ack: Sender<bool> },
     /// The token of a `register` answer, for the pairing machine (§18.3).
     RegisterToken { dev: [u8; 16], token: Zeroizing<String> },
+    /// The request count to write to `device.tdk` (§10.8).
+    Requests { day: i64, count: u32 },
+    /// The socket's `slot` notice, for the pairing machine (§18.3).
+    Slot { tid: [u8; 16] },
 }
 
-/// The sink the transport sends to; `false` when the sync thread is gone.
-pub(crate) type Sink = Box<dyn Fn(Back) -> bool + Send>;
+/// The sink the network threads send to; `false` when the sync thread is gone.
+pub(crate) type Sink = Box<dyn Fn(Back) -> bool + Send + Sync>;
 
-/// The device clock, for "next 00:00 UTC" (device.md §10.6).
-pub(crate) type WallClock = Box<dyn Fn() -> i64 + Send>;
+/// How the thread starts.
+pub(crate) struct Start {
+    pub(crate) rx: Receiver<Job>,
+    /// This thread's own queue, for `taskdeck-net`.
+    pub(crate) me: Sender<Job>,
+    pub(crate) link: Arc<Link>,
+    pub(crate) clock: Clock,
+    /// The run's TLS configuration (`None`: it could not be built).
+    pub(crate) tls: Option<Arc<rustls::ClientConfig>>,
+    /// Desktops are in the foreground; Android is not until told (DEV-NET-017).
+    pub(crate) desktop: bool,
+}
 
-/// The thread's body: performs jobs until the channel closes.
-pub(crate) fn run(rx: Receiver<Job>, sink: Sink, wall: WallClock) {
+/// A `Connect` waiting for its backoff (§10.7) or, on Android, for the
+/// foreground or a background run (§10.9).
+struct Pending {
+    conn: u64,
+    relay: RelayTarget,
+    due: u64,
+}
+
+/// The thread's body: performs jobs until `Stop` or the channel closes.
+pub(crate) fn run(s: Start) {
+    let Start { rx, me, link, clock, tls, desktop } = s;
     let mut w = Worker {
-        client: http::Client::new(),
+        client: http::Client::new(tls.clone()),
+        tls,
         cfg: None,
         tokens: BTreeMap::new(),
-        sink,
-        wall,
-        dead_gen: None,
-        connect_failed: false,
+        link,
+        clock,
+        me,
+        sock: None,
+        conn: 0,
+        socket_conn: None,
         target: None,
         move_secret: None,
+        desktop,
+        foreground: desktop,
+        bg: None,
+        pending: None,
+        held: VecDeque::new(),
+        reopened: None,
+        hello_now: std::cell::Cell::new(false),
     };
-    while let Ok(job) = rx.recv() {
-        match job {
-            Job::Configure(cfg) => {
-                w.tokens = cfg.as_ref().map(|c| c.tokens.iter().map(|t| (t.host.clone(), t.clone())).collect()).unwrap_or_default();
-                w.cfg = cfg;
-                w.dead_gen = None;
+    loop {
+        if w.ready() {
+            if let Some(p) = w.pending.take() {
+                w.connect(p.conn, &p.relay);
             }
-            Job::Effect { conn, effect } => {
-                if w.dead_gen == Some(conn) {
-                    // The session of this generation ended unreachable; its
-                    // later requests are not sent (their answers would be
-                    // discarded, device.md §10.5 `Disconnect`).
-                    continue;
+            w.replay();
+            continue;
+        }
+        let job = match w.pending.as_ref() {
+            Some(p) if w.allowed() => {
+                let d = if w.clock.injected() { 20 } else { p.due.saturating_sub(w.clock.mono_ms()).clamp(1, 1_000) };
+                match rx.recv_timeout(Duration::from_millis(d)) {
+                    Ok(j) => j,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
-                w.effect(conn, effect);
             }
-            Job::Raw { req, reply } => {
-                let r = w.raw(req);
-                reply(r);
-            }
-            Job::MoveSecret(s) => w.move_secret = s,
-            Job::Resume => w.connect_failed = false,
+            _ => match rx.recv() {
+                Ok(j) => j,
+                Err(_) => break,
+            },
+        };
+        if !w.job(job) {
+            break;
         }
     }
+    w.stop_socket();
 }
 
 /// The outcome of one exchange as §10.6 classifies it before its code.
-enum Outcome {
+pub(crate) enum Outcome {
     /// A relay answer with a 2xx status, or a refusal body the caller reads.
     Answer(Resp),
     /// A JSON refusal of the relay (`X-TD-Relay` present).
@@ -128,70 +187,190 @@ enum Outcome {
     Insecure,
 }
 
-const BAD_ANSWER: &str = "device/bad_answer";
-const INSECURE: &str = "device/insecure_url";
-const TOKEN_STALE: &str = "relay/token_stale";
+pub(crate) const BAD_ANSWER: &str = "device/bad_answer";
+pub(crate) const INSECURE: &str = "device/insecure_url";
+pub(crate) const TOKEN_STALE: &str = "relay/token_stale";
 /// No create secret is held for the new relay of a move.
 const NO_SECRET: &str = "device/create_secret";
 /// The new relay of a move did not answer.
 const UNREACHABLE: &str = "device/relay_unreachable";
 
-fn refusal(status: u16, code: &str) -> RelayRefusal {
+pub(crate) fn refusal(status: u16, code: &str) -> RelayRefusal {
     RelayRefusal { status, code: code.to_string(), until: None, head: None, index: None }
 }
 
-fn next_midnight(wall_ms: i64) -> i64 {
-    (wall_ms.div_euclid(86_400_000) + 1) * 86_400_000
+/// An answer classified by relay.md §14.5 first (DEV-NET-011).
+pub(crate) fn classify(resp: Resp, wall_ms: i64) -> Outcome {
+    if !resp.relay {
+        if resp.status == 429 {
+            return Outcome::Disconnect { unreachable: false, paused_until_ms: Some(next_midnight(wall_ms)) };
+        }
+        return Outcome::Disconnect { unreachable: true, paused_until_ms: None };
+    }
+    if (200..300).contains(&resp.status) || !resp.json {
+        return Outcome::Answer(resp);
+    }
+    let Some(mut r) = wire::parse_refusal(resp.status, &resp.body) else { return Outcome::Bad };
+    match (r.status, r.code.as_str()) {
+        (503, "relay/object_unavailable" | "relay/misconfigured") | (408, "relay/slow") => {
+            Outcome::Disconnect { unreachable: true, paused_until_ms: None }
+        }
+        (507, _) => {
+            r.until = Some(next_midnight(wall_ms));
+            Outcome::Paused(r)
+        }
+        _ => Outcome::Refused(r),
+    }
 }
 
 struct Worker {
     client: http::Client,
+    tls: Option<Arc<rustls::ClientConfig>>,
     cfg: Option<Box<NetConfig>>,
     tokens: BTreeMap<String, RelayToken>,
-    sink: Sink,
-    wall: WallClock,
-    dead_gen: Option<u64>,
-    connect_failed: bool,
+    link: Arc<Link>,
+    clock: Clock,
+    me: Sender<Job>,
+    /// The thread `taskdeck-net`, started at the first socket.
+    sock: Option<(Sender<socket::Cmd>, std::thread::JoinHandle<()>)>,
+    /// The generation of the latest `Connect`.
+    conn: u64,
+    /// The generation whose session runs on the socket.
+    socket_conn: Option<u64>,
     target: Option<RelayTarget>,
     move_secret: Option<(String, Zeroizing<String>)>,
+    desktop: bool,
+    foreground: bool,
+    /// A background run: the `Connect`s it still lets through (one).
+    bg: Option<u8>,
+    pending: Option<Pending>,
+    /// Effects queued behind a pending `Connect`, in order.
+    held: VecDeque<Job>,
+    /// The session whose upgrade was already retried after a login.
+    reopened: Option<u64>,
+    /// A `Hello`'s request is being sent (the budget's one exception).
+    hello_now: std::cell::Cell<bool>,
 }
 
 impl Worker {
     fn send(&self, conn: u64, event: Event<LogCommand>) {
-        let _ = (self.sink)(Back::Event { conn, event: Box::new(event) });
+        let _ = self.link.send(Back::Event { conn, event: Box::new(event) });
     }
 
     fn board_path(&self) -> Option<String> {
         self.cfg.as_ref().map(|c| format!("/v1/b/{}", hex(&c.board)))
     }
 
-    /// One exchange, classified by relay.md §14.5 first (DEV-NET-011).
+    /// §10.9: whether a `Connect` may go out now.
+    fn allowed(&self) -> bool {
+        self.desktop || self.foreground || self.bg.is_some_and(|n| n > 0)
+    }
+
+    fn ready(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| self.allowed() && self.clock.mono_ms() >= p.due)
+    }
+
+    /// The jobs queued behind a `Connect`, until another one is pending.
+    fn replay(&mut self) {
+        while self.pending.is_none() {
+            let Some(j) = self.held.pop_front() else { break };
+            if !self.job(j) {
+                break;
+            }
+        }
+    }
+
+    fn job(&mut self, job: Job) -> bool {
+        match job {
+            Job::Stop => return false,
+            Job::Configure(cfg) => {
+                self.close_socket();
+                self.tokens = cfg.as_ref().map(|c| c.tokens.iter().map(|t| (t.host.clone(), t.clone())).collect()).unwrap_or_default();
+                self.cfg = cfg;
+                self.pending = None;
+                self.held.clear();
+                self.conn = 0;
+                self.reopened = None;
+                self.link.clear_dead();
+                self.link.backoff().reset();
+            }
+            Job::Effect { conn, effect } => {
+                if matches!(effect, Effect::Disconnect) && self.pending.as_ref().is_some_and(|p| p.conn == conn) {
+                    // A `Connect` the engine took back before it was acted on.
+                    self.pending = None;
+                    self.link.end(conn, self.clock.mono_ms());
+                    return true;
+                }
+                if self.pending.is_some() {
+                    self.held.push_back(Job::Effect { conn, effect });
+                    return true;
+                }
+                if !matches!(effect, Effect::Connect { .. }) && self.link.is_dead(conn) {
+                    // The session of this generation ended; its later
+                    // requests are not sent (their answers would be
+                    // discarded, device.md §10.5 `Disconnect`).
+                    return true;
+                }
+                self.effect(conn, effect);
+            }
+            Job::Raw { req, reply } => {
+                let r = self.raw(req);
+                reply(r);
+            }
+            Job::MoveSecret(s) => self.move_secret = s,
+            Job::Resume => match self.pending.as_mut() {
+                // The waiting `Connect` goes now: the skip is spent on it.
+                Some(p) => p.due = 0,
+                None => self.link.backoff().resume(),
+            },
+            Job::Foreground(v) => {
+                self.foreground = v;
+                if !v && self.bg.is_none() {
+                    self.quiet();
+                }
+            }
+            Job::Background(on) => {
+                if on {
+                    self.bg = Some(1);
+                } else if self.bg.take().is_some() {
+                    self.quiet();
+                }
+            }
+            Job::Relogin { conn, reopen } => self.relogin(conn, reopen),
+        }
+        true
+    }
+
+    /// §10.9: on Android out of the foreground and outside a background
+    /// run, the socket closes and the session ends `Disconnected {
+    /// unreachable: false }`; the next `Connect` is held (DEV-NET-013).
+    fn quiet(&mut self) {
+        if self.desktop || self.foreground || self.conn == 0 || self.pending.is_some() || self.link.is_dead(self.conn) {
+            return;
+        }
+        self.close_socket();
+        let conn = self.conn;
+        self.link.end(conn, self.clock.mono_ms());
+        self.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
+    }
+
+    /// One exchange through the budget (§10.8), classified by relay.md
+    /// §14.5 first (DEV-NET-011). `hello` marks a `Hello`'s request, the one
+    /// request let through over the budget every 900,000 ms.
+    fn exchange_as(&self, req: &Req, hello: bool) -> Outcome {
+        let wall = self.clock.wall_ms();
+        if let Err(until) = self.link.admit(wall, hello) {
+            return Outcome::Disconnect { unreachable: false, paused_until_ms: Some(until) };
+        }
+        match self.client.perform(req) {
+            Ok(r) => classify(r, self.clock.wall_ms()),
+            Err(Fail::Unreachable) => Outcome::Disconnect { unreachable: true, paused_until_ms: None },
+            Err(Fail::Insecure) => Outcome::Insecure,
+        }
+    }
+
     fn exchange(&self, req: &Req) -> Outcome {
-        let resp = match self.client.perform(req) {
-            Ok(r) => r,
-            Err(Fail::Unreachable) => return Outcome::Disconnect { unreachable: true, paused_until_ms: None },
-            Err(Fail::Insecure) => return Outcome::Insecure,
-        };
-        if !resp.relay {
-            if resp.status == 429 {
-                return Outcome::Disconnect { unreachable: false, paused_until_ms: Some(next_midnight((self.wall)())) };
-            }
-            return Outcome::Disconnect { unreachable: true, paused_until_ms: None };
-        }
-        if (200..300).contains(&resp.status) || !resp.json {
-            return Outcome::Answer(resp);
-        }
-        let Some(mut r) = wire::parse_refusal(resp.status, &resp.body) else { return Outcome::Bad };
-        match (r.status, r.code.as_str()) {
-            (503, "relay/object_unavailable" | "relay/misconfigured") | (408, "relay/slow") => {
-                Outcome::Disconnect { unreachable: true, paused_until_ms: None }
-            }
-            (507, _) => {
-                r.until = Some(next_midnight((self.wall)()));
-                Outcome::Paused(r)
-            }
-            _ => Outcome::Refused(r),
-        }
+        self.exchange_as(req, self.hello_now.get())
     }
 
     /// An exchange with the stored token of `host`: a `401 relay/token_stale`
@@ -309,7 +488,7 @@ impl Worker {
     /// Hands the token to the sync thread and waits until it is durable.
     fn store_token(&mut self, t: RelayToken) -> Result<(), Outcome> {
         let (ack, wait) = std::sync::mpsc::channel();
-        if !(self.sink)(Back::StoreToken { token: t.clone(), ack }) {
+        if !self.link.send(Back::StoreToken { token: t.clone(), ack }) {
             return Err(Outcome::Bad);
         }
         match wait.recv_timeout(Duration::from_secs(30)) {
@@ -325,12 +504,43 @@ impl Worker {
 
     fn effect(&mut self, conn: u64, effect: Effect) {
         match effect {
-            Effect::Connect { relay } => self.connect(conn, &relay),
-            Effect::Disconnect => {}
+            Effect::Connect { relay } => self.on_connect(conn, relay),
+            Effect::Disconnect => {
+                if conn == self.conn {
+                    self.close_socket();
+                    if !self.link.is_dead(conn) {
+                        self.link.end(conn, self.clock.mono_ms());
+                    }
+                }
+            }
             Effect::Hello => self.hello(conn),
-            Effect::Read { req, after, limit } => self.read(conn, req, after, limit),
-            Effect::Append { req, frames } => self.append(conn, req, frames),
-            Effect::Admin { req, op } => self.admin(conn, req, op),
+            Effect::Read { req, after, limit } => {
+                if self.socket_conn == Some(conn) {
+                    self.sock_send(socket::Cmd::Read { conn, req, after, limit });
+                } else {
+                    self.read(conn, req, after, limit);
+                }
+            }
+            Effect::Append { req, frames } => {
+                if self.socket_conn == Some(conn) {
+                    match wire::batch(&frames) {
+                        Some(batch) => {
+                            let n = frames.len();
+                            self.sock_send(socket::Cmd::Append { conn, req, batch, n });
+                        }
+                        None => self.fail(conn, Some(req), Outcome::Bad),
+                    }
+                } else {
+                    self.append(conn, req, frames);
+                }
+            }
+            Effect::Admin { req, op } => {
+                // The answer goes to the engine before any socket event that
+                // follows it (fit.md t1-2).
+                self.link.set_admin_busy(self.socket_conn.is_some());
+                self.admin(conn, req, op);
+                self.link.set_admin_busy(false);
+            }
             Effect::Blob { req, op } => self.blob(conn, req, op),
             _ => {}
         }
@@ -345,7 +555,10 @@ impl Worker {
     fn fail(&mut self, conn: u64, req: Option<u64>, o: Outcome) {
         match o {
             Outcome::Disconnect { unreachable, paused_until_ms } => {
-                self.dead_gen = Some(conn);
+                if self.socket_conn == Some(conn) {
+                    self.close_socket();
+                }
+                self.link.end(conn, self.clock.mono_ms());
                 self.send(conn, Event::Disconnected { unreachable, paused_until_ms });
             }
             Outcome::Refused(r) | Outcome::Paused(r) => self.send(conn, Event::RelayRefused { req, refusal: r }),
@@ -356,42 +569,77 @@ impl Worker {
         }
     }
 
-    /// `Connect` (§10.5): the fixed retry delay after a failed one, login
-    /// when no token is stored for the host (with the target's door), `caps`
-    /// when the token has no `push`; then `Connected { push: false }`: no
-    /// socket is built yet, so every relay is polled over HTTPS.
+    // ------------------------------------------------------------ the session
+
+    /// A `Connect` (§10.5): the previous session's socket closes, and the
+    /// `Connect` waits for its backoff (§10.7), and on Android for the
+    /// foreground or a background run (§10.9).
+    fn on_connect(&mut self, conn: u64, relay: RelayTarget) {
+        self.close_socket();
+        self.conn = conn;
+        let now = self.clock.mono_ms();
+        let wait = self.link.connect_wait(conn, now);
+        self.pending = Some(Pending { conn, relay, due: now.saturating_add(wait) });
+    }
+
+    /// A `Connect` that cannot go on (§10.6): a refusal as `RelayRefused {
+    /// req: None }` then `Disconnected { unreachable: false }` (DEV-NET-020);
+    /// no answer as its `Disconnected`. Either way a failure (§10.7).
+    fn end_connect(&mut self, conn: u64, o: Outcome) {
+        self.close_socket();
+        self.link.end(conn, self.clock.mono_ms());
+        match o {
+            Outcome::Disconnect { unreachable, paused_until_ms } => {
+                self.send(conn, Event::Disconnected { unreachable, paused_until_ms });
+            }
+            other => {
+                let r = match other {
+                    Outcome::Refused(r) | Outcome::Paused(r) => r,
+                    Outcome::Insecure => refusal(0, INSECURE),
+                    _ => refusal(0, BAD_ANSWER),
+                };
+                self.send(conn, Event::RelayRefused { req: None, refusal: r });
+                self.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
+            }
+        }
+    }
+
+    /// Acting on a `Connect` (§10.5), its wait over: login when no token is
+    /// stored for the host (with the target's door), `caps` when the token
+    /// has no `push` (DEV-NET-018); then the socket when the relay pushes and
+    /// the device is in the foreground (DEV-NET-008), else `Connected {
+    /// push: false }` and HTTPS. A background run's `Connect` is HTTPS only
+    /// (DEV-NET-014). Over the budget only the one `Hello` goes (§10.8).
     fn connect(&mut self, conn: u64, relay: &RelayTarget) {
         self.target = Some(relay.clone());
-        if self.connect_failed {
-            std::thread::sleep(Duration::from_millis(1_000));
+        self.reopened = None;
+        let background = !self.desktop && !self.foreground;
+        if background && let Some(n) = self.bg.as_mut() {
+            *n = n.saturating_sub(1);
         }
         let host = relay.host.clone();
-        let end = |w: &mut Worker, o: Outcome| {
-            w.connect_failed = true;
-            match o {
-                Outcome::Disconnect { unreachable, paused_until_ms } => {
-                    w.dead_gen = Some(conn);
-                    w.send(conn, Event::Disconnected { unreachable, paused_until_ms });
-                }
-                other => {
-                    let r = match other {
-                        Outcome::Refused(r) | Outcome::Paused(r) => r,
-                        Outcome::Insecure => refusal(0, INSECURE),
-                        _ => refusal(0, BAD_ANSWER),
-                    };
-                    w.send(conn, Event::RelayRefused { req: None, refusal: r });
-                    w.dead_gen = Some(conn);
-                    w.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
-                }
-            }
+        let wall = self.clock.wall_ms();
+        let over = {
+            let mut b = self.link.budget();
+            b.over(wall).then(|| b.hello_open(wall))
         };
-        if !self.tokens.contains_key(&host)
-            && let Err(o) = self.login(&host, Some(relay.door)) {
-                return end(self, o);
+        match over {
+            Some(true) if self.tokens.get(&host).is_some_and(|t| t.push.is_some()) => {
+                return self.send(conn, Event::Connected { push: false });
             }
+            Some(_) => {
+                return self.end_connect(conn, Outcome::Disconnect { unreachable: false, paused_until_ms: Some(next_midnight(wall)) });
+            }
+            None => {}
+        }
+        if !self.tokens.contains_key(&host)
+            && let Err(o) = self.login(&host, Some(relay.door))
+        {
+            return self.end_connect(conn, o);
+        }
         let needs_caps = self.tokens.get(&host).is_some_and(|t| t.push.is_none());
         if needs_caps {
-            let Some(base) = self.board_path() else { return end(self, Outcome::Bad) };
+            let Some(base) = self.board_path() else { return self.end_connect(conn, Outcome::Bad) };
             let h = host.clone();
             let build = move |a: Auth| Req {
                 method: Method::Get,
@@ -405,17 +653,95 @@ impl Worker {
             let push = match self.with_token(&host, &build) {
                 Ok(Outcome::Answer(r)) if r.status == 200 => parse_caps(&r.body),
                 Ok(Outcome::Answer(_)) => None,
-                Ok(o) | Err(o) => return end(self, o),
+                Ok(o) | Err(o) => return self.end_connect(conn, o),
             };
-            let Some(push) = push else { return end(self, Outcome::Bad) };
-            let Some(mut t) = self.tokens.get(&host).cloned() else { return end(self, Outcome::Bad) };
+            let Some(push) = push else { return self.end_connect(conn, Outcome::Bad) };
+            let Some(mut t) = self.tokens.get(&host).cloned() else { return self.end_connect(conn, Outcome::Bad) };
             t.push = Some(push);
             if let Err(o) = self.store_token(t) {
-                return end(self, o);
+                return self.end_connect(conn, o);
             }
         }
-        self.connect_failed = false;
-        self.send(conn, Event::Connected { push: false });
+        let push = self.tokens.get(&host).and_then(|t| t.push) == Some(true);
+        if push && !background {
+            self.open_socket(conn, &host);
+        } else {
+            self.send(conn, Event::Connected { push: false });
+        }
+    }
+
+    /// Hands the socket of `conn` to `taskdeck-net` (§10.5 `Connect`).
+    fn open_socket(&mut self, conn: u64, host: &str) {
+        let (Some(cfg), Some(t)) = (self.cfg.as_ref(), self.tokens.get(host)) else {
+            return self.end_connect(conn, Outcome::Bad);
+        };
+        let open = socket::Open { conn, host: host.to_string(), board: cfg.board, token: t.token.clone(), session: cfg.session };
+        self.socket_conn = Some(conn);
+        if !self.sock_send(socket::Cmd::Open(Box::new(open))) {
+            self.socket_conn = None;
+            self.end_connect(conn, Outcome::Disconnect { unreachable: true, paused_until_ms: None });
+        }
+    }
+
+    /// A command for `taskdeck-net`, started at the first one.
+    fn sock_send(&mut self, cmd: socket::Cmd) -> bool {
+        if self.sock.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx = socket::Ctx {
+                link: self.link.clone(),
+                clock: self.clock.clone(),
+                tls: self.tls.clone(),
+                jobs: self.me.clone(),
+                held: Default::default(),
+            };
+            match std::thread::Builder::new().name("taskdeck-net".into()).spawn(move || socket::run(rx, ctx)) {
+                Ok(j) => self.sock = Some((tx, j)),
+                Err(_) => return false,
+            }
+        }
+        self.sock.as_ref().is_some_and(|(tx, _)| tx.send(cmd).is_ok())
+    }
+
+    fn close_socket(&mut self) {
+        if let Some(conn) = self.socket_conn.take() {
+            self.sock_send(socket::Cmd::Close { conn });
+            self.link.set_socket_open(false);
+        }
+    }
+
+    /// Stops and joins `taskdeck-net` (DEV-THREAD-003).
+    fn stop_socket(&mut self) {
+        if let Some((tx, j)) = self.sock.take() {
+            let _ = tx.send(socket::Cmd::Stop);
+            drop(tx);
+            let _ = j.join();
+        }
+    }
+
+    /// §10.3 case 2 on the socket: the close 4003 logs in, then the session
+    /// ends `Disconnected { unreachable: false }` (§10.6); an upgrade refused
+    /// `token_stale` logs in and is sent once more.
+    fn relogin(&mut self, conn: u64, reopen: bool) {
+        if conn != self.conn || self.link.is_dead(conn) || self.pending.is_some() {
+            return;
+        }
+        let Some(host) = self.host() else { return };
+        let door = self.target.as_ref().map(|t| t.door);
+        let login = self.login(&host, door);
+        if !reopen {
+            self.socket_conn = None;
+            self.link.end(conn, self.clock.mono_ms());
+            return self.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
+        }
+        self.socket_conn = None;
+        match login {
+            Ok(()) if self.reopened != Some(conn) => {
+                self.reopened = Some(conn);
+                self.open_socket(conn, &host);
+            }
+            Ok(()) => self.end_connect(conn, Outcome::Refused(refusal(401, TOKEN_STALE))),
+            Err(o) => self.end_connect(conn, o),
+        }
     }
 
     fn get_with_token(&mut self, path: String, limit: usize) -> Result<Outcome, Outcome> {
@@ -442,9 +768,15 @@ impl Worker {
 
     fn hello(&mut self, conn: u64) {
         let Some(base) = self.board_path() else { return };
-        match self.get_with_token(format!("{base}/hello"), wire::JSON_MAX) {
+        self.hello_now.set(true);
+        let out = self.get_with_token(format!("{base}/hello"), wire::JSON_MAX);
+        self.hello_now.set(false);
+        match out {
             Ok(Outcome::Answer(r)) if r.status == 200 && r.json => match wire::parse_hello(&r.body) {
-                Some(w) => self.send(conn, Event::Welcome(w)),
+                Some(w) => {
+                    self.link.backoff().welcome(conn, self.clock.mono_ms());
+                    self.send(conn, Event::Welcome(w))
+                }
                 None => self.fail(conn, None, Outcome::Bad),
             },
             Ok(Outcome::Answer(_)) => self.fail(conn, None, Outcome::Bad),
@@ -669,7 +1001,7 @@ impl Worker {
                         })
                         .map(|(seq, chain, token)| {
                             if let Some(dev) = register_dev {
-                                let _ = (self.sink)(Back::RegisterToken { dev, token });
+                                let _ = self.link.send(Back::RegisterToken { dev, token });
                             }
                             AdminOk { seq: Some(seq), chain: Some(chain), token: true, ..admin_ok() }
                         }),
@@ -868,10 +1200,11 @@ impl Worker {
                 Ok(o) | Err(o) => o,
             }
         } else {
-            {
-                let r = self.client.perform(&req)?;
-                return Ok(r)
+            // Through the budget like every relay request (§10.8).
+            if self.link.admit(self.clock.wall_ms(), false).is_err() {
+                return Err(Fail::Unreachable);
             }
+            return self.client.perform(&req);
         };
         match out {
             Outcome::Answer(r) => Ok(r),
