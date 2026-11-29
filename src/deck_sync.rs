@@ -969,11 +969,10 @@ pub fn move_code_line(status: &taskdeck_device::MoveStatus) -> Option<String> {
     Some(line)
 }
 
-/// What is not offered by the facade yet (`device` tasks 7 and 11).
+/// What is not offered by the facade yet (`device` task 11, and the recovery key change).
 pub const NOT_YET: &[(&str, &str)] = &[
     ("Recovery key", "changing the recovery key is not available yet"),
     ("Backups", "backup destinations and their status are not available yet"),
-    ("Shared picture", "uploading the shared picture is not available yet"),
 ];
 
 #[cfg(test)]
