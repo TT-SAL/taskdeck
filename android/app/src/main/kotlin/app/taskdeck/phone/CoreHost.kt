@@ -73,6 +73,8 @@ object CoreHost {
                 } catch (e: RuntimeException) {
                     // The scheduler refused (too many jobs); the next open tries again.
                 }
+                // bridge.md §15.3, §15.5: the reminder queue and the chain after each open.
+                Reminders.afterOpen(app)
                 return CoreState.Open
             }
             val code = result.optString("code", "bridge/panic")

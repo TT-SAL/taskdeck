@@ -62,13 +62,30 @@ class MainActivity : Activity(), BridgeHost, PageHost {
 
     private fun openCore() {
         CoreHost.ensureOpenAsync(this) { state ->
-            if (state is CoreState.Open) Watcher.ensureStarted()
+            if (state is CoreState.Open) {
+                Watcher.ensureStarted()
+                runOnUiThread { askNotificationsOnce() }
+            }
             bridge?.coreReady(state)
         }
     }
 
+    /**
+     * bridge.md §12.2: `POST_NOTIFICATIONS` asked once, on API 33 and later, the first time this
+     * activity starts with the core open (the `shell` preference `notifications_asked`); afterwards
+     * only from the Health screen. Main thread.
+     */
+    private fun askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33 || isFinishing || isDestroyed) return
+        if (ShellPrefs.notificationsAsked(this)) return
+        ShellPrefs.setNotificationsAsked(this)
+        if (checkSelfPermission(NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        requestPermissions(arrayOf(NOTIFICATIONS), NOTIFICATIONS_REQUEST)
+    }
+
     override fun onStart() {
         super.onStart()
+        started = true
         // BRIDGE-WV-001: the check again at every onStart, before any WebView is created.
         val ok = WebViewCheck.passes(this)
         if (!ok && shown != Shown.UPDATE) {
@@ -83,6 +100,7 @@ class MainActivity : Activity(), BridgeHost, PageHost {
     }
 
     override fun onStop() {
+        started = false
         unregisterNetwork()
         platform(visible = false)
         super.onStop()
@@ -322,6 +340,11 @@ class MainActivity : Activity(), BridgeHost, PageHost {
 
     companion object {
         private const val PICK_REQUEST = 0x7d02
+        private const val NOTIFICATIONS_REQUEST = 0x7d03
+        private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+
+        /** True between onStart and onStop (bridge.md §15.7: no sync-problem notification while shown). */
+        @Volatile var started = false
 
         /** Finds a view of [v]'s tree whose text contains [text]; for the instrumented tests. */
         fun findText(v: View, text: String): TextView? {

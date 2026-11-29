@@ -7,6 +7,8 @@
 #   bash android/ci.sh unit               the JVM unit tests, the crate's tests with test-trust, the page's Node tests
 #   bash android/ci.sh link               libtaskdeck.so for the three ABIs links with 16 KB pages
 #   bash android/ci.sh apk-size           the release APK: size, zipalign, the eight permissions
+#   bash android/ci.sh rehearsal          the rehearsal APK (app.taskdeck.phone.rehearsal), signed with a throwaway
+#                                         key made for this build and deleted after it; apksigner verifies it
 #   bash android/ci.sh emulator-build     the fullDebug APK and its test APK, x86_64 only, and taskdeck-devicectl
 #   bash android/ci.sh instrumented <api> install both APKs on the running emulator, run the tests, then the
 #                                         end-to-end driver (android/e2e/driver.mjs)
@@ -124,6 +126,62 @@ step_apk_size() {
     return "$bad"
 }
 
+# bridge.md §12.1, plan §6.10 item 7: the rehearsal APK. The keystore and its password exist only for this
+# build, in a temporary directory outside the repository; they reach keytool and Gradle in environment
+# variables only, are never printed, and are deleted at the end, whatever happened.
+step_rehearsal() {
+    ensure_tools
+    export_page_flags
+    local dir
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/taskdeck-rehearsal.XXXXXX")"
+    case "$dir" in "$root"/*) echo "rehearsal: the key directory must lie outside the repository"; rm -rf "$dir"; return 1 ;; esac
+    chmod 700 "$dir"
+    # shellcheck disable=SC2064 # $dir is expanded now on purpose.
+    trap "rm -rf '$dir'" RETURN
+    local pass
+    pass="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    local bad=0
+    TASKDECK_REHEARSAL_PASSWORD="$pass" keytool -genkeypair -noprompt -keystore "$dir/rehearsal.p12" \
+        -storetype PKCS12 -storepass:env TASKDECK_REHEARSAL_PASSWORD -alias rehearsal -keyalg EC -groupname secp256r1 \
+        -sigalg SHA256withECDSA -validity 30 -dname "CN=TaskDeck rehearsal (throwaway)" >/dev/null 2>&1 ||
+        { echo "rehearsal: keytool failed"; return 1; }
+    TASKDECK_REHEARSAL_KEYSTORE="$dir/rehearsal.p12" TASKDECK_REHEARSAL_PASSWORD="$pass" \
+        gradle assembleFullRehearsal || bad=1
+    local apk="$root/android/app/build/outputs/apk/full/rehearsal/app-full-rehearsal.apk"
+    local bt
+    bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+    if ((bad == 0)); then
+        if [[ ! -f "$apk" ]]; then
+            echo "rehearsal: $apk is missing"
+            bad=1
+        elif "$bt/apksigner" verify --min-sdk-version 26 "$apk" >/dev/null 2>&1; then
+            echo "rehearsal: apksigner verifies $apk"
+        else
+            echo "rehearsal: apksigner does not verify $apk"
+            bad=1
+        fi
+    fi
+    if ((bad == 0)); then
+        local badging
+        badging="$("$bt/aapt2" dump badging "$apk")"
+        if grep -q "^package: name='app.taskdeck.phone.rehearsal'" <<<"$badging" &&
+            grep -q "^application-label:'TaskDeck rehearsal'" <<<"$badging"; then
+            echo "rehearsal: app.taskdeck.phone.rehearsal, labelled TaskDeck rehearsal"
+        else
+            echo "rehearsal: the package or its label is not the rehearsal's"
+            bad=1
+        fi
+    fi
+    # Nothing of the key may stay behind in the build's own files.
+    if grep -rqaF "$pass" "$root/android/app/build" "$root/android/.gradle" 2>/dev/null; then
+        echo "rehearsal: the build left the keystore password in its files"
+        bad=1
+    fi
+    rm -rf "$dir"
+    [[ ! -e "$dir" ]] || { echo "rehearsal: the key directory was not deleted"; bad=1; }
+    return "$bad"
+}
+
 step_emulator_build() {
     ensure_tools
     export_page_flags
@@ -175,7 +233,7 @@ step_instrumented() {
     # ways, the exfiltration harness again on the paired board (API 30 and later), a revoke.
     ensure_node22
     node android/e2e/driver.mjs --api "$api"
-    # --- M4 adds its steps here. Each step goes through run_instrumentation (or a variant of it).
+    # M4's reminder tests (RemindersTest) run in the ordinary run above.
 }
 
 # One `am instrument` run; fails unless it ends with `OK (<n> tests)`, n > 0.
@@ -221,10 +279,11 @@ case "$mode" in
     unit) step_unit ;;
     link) step_link ;;
     apk-size) step_apk_size ;;
+    rehearsal) step_rehearsal ;;
     emulator-build) step_emulator_build ;;
     instrumented) step_instrumented "$@" ;;
     *)
-        echo "usage: bash android/ci.sh [unit|link|apk-size|emulator-build|instrumented <api>]" >&2
+        echo "usage: bash android/ci.sh [unit|link|apk-size|rehearsal|emulator-build|instrumented <api>]" >&2
         exit 2
         ;;
 esac

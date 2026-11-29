@@ -118,7 +118,7 @@ already installed when it runs.
 
 - `permissions: contents: read`; no secrets; no caches of any kind (a release
   must never read a cache a test job wrote, V1-4);
-- only `actions/checkout` and the emulator runner, each pinned by full commit
+- only `actions/checkout`, the emulator runner and `actions/upload-artifact` (the `android` job keeps the release and rehearsal APKs, stage `android`), each pinned by full commit
   SHA with the version in a comment;
 - `timeout-minutes` on every job, `fail-fast: false` on every matrix, and the
   `concurrency` group that cancels superseded pull-request runs, never push
