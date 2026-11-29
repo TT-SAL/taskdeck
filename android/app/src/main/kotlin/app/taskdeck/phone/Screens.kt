@@ -321,6 +321,8 @@ class DevicesActivity : NativeScreen("Devices and sync", secure = true) {
         when (a.kind) {
             DevicesModel.Kind.CALL -> call(a, emptyMap())
             DevicesModel.Kind.OPEN_REPAIR -> startActivity(Intent(this, PairActivity::class.java).putExtra(PairActivity.EXTRA_RE_PAIR, true))
+            DevicesModel.Kind.OPEN_PAIR -> startActivity(Intent(this, PairActivity::class.java))
+            DevicesModel.Kind.OPEN_HEALTH -> startActivity(Intent(this, HealthActivity::class.java))
             DevicesModel.Kind.ADD_DEVICE -> AdminClient.authed(this, "pair_start", emptyMap()) { r ->
                 @Suppress("UNCHECKED_CAST")
                 if (r is CallResult.Ok) sheet = r.value as? Map<String, Any?>

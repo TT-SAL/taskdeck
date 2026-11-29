@@ -16,6 +16,10 @@ object DevicesModel {
         CALL,
         /** Opens the Pair screen in re-pair mode. */
         OPEN_REPAIR,
+        /** Opens the Pair screen to join a board: an unpaired phone's way there. */
+        OPEN_PAIR,
+        /** Opens the Health screen. */
+        OPEN_HEALTH,
         /** The "add a device" flow: `pair_start` (auth), then the sheet. */
         ADD_DEVICE,
         /** Asks for [Action.inputs], then `call`s with them added to [Action.args]. */
@@ -40,6 +44,9 @@ object DevicesModel {
         "checked snapshot? Changes not yet sent stay queued and are sent after the rebuild."
     const val FROM_DESKTOP = "Do this from a desktop."
     const val RESTART = "Close TaskDeck and open it again."
+    const val JOIN_LINE = "On a desktop that holds the board, choose Pair a device; then join here with the " +
+        "address and the code it shows, and the six digits after."
+    const val HEALTH_LINE = "Notifications, exact alarms, battery optimisation and the WebView version."
 
     /** The request count is shown above this many (§13.1). */
     const val REQUESTS_SHOWN_ABOVE = 4_000L
@@ -110,6 +117,13 @@ object DevicesModel {
         }
         out += Section("Sync", sync)
 
+        // An unpaired phone joins a board from here: §13.1 lists the Pair screen's join flow and no
+        // way to reach it on a phone that holds no board yet, nor one to the Health screen (spec text
+        // due at the consolidation; stage release, finding m3-2).
+        if (e == null && mode != "key_lost") {
+            out += Section("Join a board", listOf(JOIN_LINE), listOf(Action("Join a board", Kind.OPEN_PAIR)))
+        }
+
         if (e != null) {
             val devs = list(e["devices"]).mapNotNull { obj(it) }
             out += Section(
@@ -173,6 +187,7 @@ object DevicesModel {
         )
 
         identities(identities, mode, api, zone, out)
+        out += Section("Health", listOf(HEALTH_LINE), listOf(Action("Open Health", Kind.OPEN_HEALTH)))
         return out
     }
 

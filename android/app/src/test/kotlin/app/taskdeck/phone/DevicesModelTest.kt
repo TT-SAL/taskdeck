@@ -172,6 +172,24 @@ class DevicesModelTest {
     }
 
     @Test
+    fun anUnpairedPhoneJoinsFromHereAndEveryPhoneOpensHealth() {
+        // Stage release, finding m3-2: the Pair screen's join flow and the Health screen are reached
+        // from the Devices screen.
+        val local: Map<String, Any?> = mapOf("mode" to "local_only", "engine" to null, "requests_today" to 0L, "pairing" to "idle", "device_name" to "phone")
+        val keyLost: Map<String, Any?> = local + ("mode" to "key_lost")
+        fun kinds(s: Map<String, Any?>, api: Int) = actions(DevicesModel.build(s, emptyList(), api, utc)).map { it.kind }
+        for (api in listOf(26, 36)) {
+            assertTrue("an unpaired phone joins, API $api", DevicesModel.Kind.OPEN_PAIR in kinds(local, api))
+            assertFalse("a synced phone has its board", DevicesModel.Kind.OPEN_PAIR in kinds(status(), api))
+            assertFalse("a lost key forgets its copy first", DevicesModel.Kind.OPEN_PAIR in kinds(keyLost, api))
+            for (s in listOf(local, keyLost, status())) assertTrue("Health, API $api", DevicesModel.Kind.OPEN_HEALTH in kinds(s, api))
+        }
+        val join = DevicesModel.build(local, emptyList(), 26, utc).single { it.title == "Join a board" }
+        assertEquals(listOf(DevicesModel.JOIN_LINE), join.lines)
+        assertTrue("navigation calls nothing", join.actions.all { it.call == null && !it.auth })
+    }
+
+    @Test
     fun noDesktopOnlyOperation() {
         // BRIDGE-SCREEN-001: §13.1's desktop-only list reaches no call.
         val everything = status(
