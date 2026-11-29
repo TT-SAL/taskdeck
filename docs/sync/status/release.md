@@ -1,7 +1,7 @@
 # Stage `release`: status
 
-**State (2026-11-29): every item of the owner's list built; M0, M1 and M2 merged (TT-SAL/taskdeck#74,
-#75, #76), M3 (the runbooks and the README) up as "release: the runbooks"; not final** (the
+**State (2026-11-29): every item of the owner's list built and merged: M0 to M3 (TT-SAL/taskdeck#74,
+#75, #76, #77; `day-planner` at 7fec061); not final** (the
 nightly jobs, the signed-tag workflow and the other runbooks are the owner's "not now"). Lead: the
 session on branch `claude/determined-carson-uh60hc`. The owner's decisions of 2026-11-29 (below)
 set the stage's goal: the owner's rehearsal (plan §1.4) on their own machines, with a made-up board
@@ -253,6 +253,7 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#77 | M3, "release: the runbooks": the eight runbooks, README's "Getting started with sync", SERVER.md and MOBILE.md as history, the stage's report. Documentation only: `changes` and `gate` green at the first run | 7fec061 |
 | TT-SAL/taskdeck#76 | M2, "release: the signing scripts": `mac-sign.sh`, `apk-sign.sh`, their self-tests in `release.yml`, the `android:` fix 8c458f4 (m3-2). Seven rounds: the macOS self-test's three fixes (m2-7 the search list, m2-8 codesign pre-authorised in the test mode with time limits, m2-9 the locked keychain's settings), the engine's seeds red in three, the relay's slow-body bound and a slow API 36 emulator once each; merged on round 7, every job of `ci.yml` and the release workflow green | 2902aa2 |
 | TT-SAL/taskdeck#75 | M1, "release: the builds": `release.yml`, the proof, `mac-bundle.sh`, the `relay:`, `desktop:` and `scripts:` commits. Round 1: the release workflow green at once (the four builds, the shapes, the scan; its controls cancelled by the next push); `gate` red from the engine's seed 14940337513401812398 (e-1). Round 2 (a status commit): green on all 29 jobs (the engine's seeds passed on three systems, the desktop matrix, both emulators) and the release workflow green end to end, both positive controls passing | 4bc1a9e |
 | TT-SAL/taskdeck#74 | M0: the owner's decisions and the plan (status only) | 843ae7a |
