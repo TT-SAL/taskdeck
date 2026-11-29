@@ -393,3 +393,19 @@ Entry shape:
   when `engine.queued > 0` (`MainActivity.platform`); the periodic job is scheduled inside
   `CoreHost.ensureOpen` right after a successful `open`
 - Proposed fix: none
+
+## lead-2. The app's own periodic job opens the core during the instrumented runs
+- Kind: decision
+- Where: M3's `CoreHost.ensureOpen` (`Jobs.ensurePeriodic` after each open, `bridge.md` §14.2);
+  M1's `BeforeOpenTest`, `ProcessDeathTest`, M2's `PageFlowTest`; TT-SAL/taskdeck#64, API 26 run
+- Says / does: on the API 26 image the periodic job runs at once; its worker's `ensureOpen` reopened
+  the core between `CoreHost.closeForTest()` and the test's own direct `Native.close()`, which then
+  closed the job's core while `CoreHost` still said `Open`: every later test met a closed core (9
+  of 20 failed). After `am force-stop` a fresh process may likewise be opened by the job before a
+  test runs, so "a fresh process opens nothing by itself" no longer holds (BRIDGE-PROC-004 forbids
+  only `TaskDeckApp.onCreate` from opening)
+- Done here: `closeForTest()` holds the core closed until `releaseForTest()` (`ensureOpen` answers
+  `Closed` meanwhile; tests only); the two post-death checks prove a fresh process by its process id
+  instead. Also: API 35 and later give every `EditText` an input filter of their own, so
+  BRIDGE-CODE-002's check is a pasted address accepted whole, not "no filters"
+- Proposed fix: none

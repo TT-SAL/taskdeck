@@ -62,7 +62,11 @@ class ScreensTest {
                 val address = all(root, EditText::class.java).first { it.hint == "Relay address" }
                 assertFalse(address is SecretField)
                 assertTrue(address.isLongClickable)
-                assertEquals(0, address.filters.size)
+                // A pasted address arrives as one edit of many characters, through every filter the
+                // field has (API 35 and later give every EditText a filter of their own).
+                val pasted = "https://relay.example.test/door-0123456789"
+                address.text.replace(0, address.text.length, pasted)
+                assertEquals(pasted, address.text.toString())
                 assertNotNull("Join", MainActivity.findText(root, "Join"))
                 // The device name comes from status().device_name.
                 val name = all(root, EditText::class.java).first { it.hint == "This phone's name" }
