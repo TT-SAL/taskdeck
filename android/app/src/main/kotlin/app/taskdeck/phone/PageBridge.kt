@@ -67,7 +67,10 @@ class PageBridge(private val webView: WebView, private val host: BridgeHost) : W
         if (sourceOrigin.toString() != AssetRules.ORIGIN || !isMainFrame) return
         if (message.type != WebMessageCompat.TYPE_STRING) return
         val text = message.data ?: return
-        val load = current?.takeIf { it.proxy === replyProxy }
+        // The load it arrived in: the current one. A message of an earlier document cannot follow its
+        // load's end (onPageStarted) into a new load, which begins only at that document's own `ready`;
+        // the reply proxy is not compared, so that the match does not rest on the proxy's identity.
+        val load = current
         // Step 2, before parsing (BRIDGE-MSG-005).
         if (text.length > PageEnvelope.MAX_MESSAGE_UNITS) {
             load?.let { synchronized(it) { it.dropped++ } }

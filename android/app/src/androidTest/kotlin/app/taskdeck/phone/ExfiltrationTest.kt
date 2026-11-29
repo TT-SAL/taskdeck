@@ -95,7 +95,8 @@ class ExfiltrationTest {
             for ((n, script) in ATTEMPTS.withIndex()) {
                 page.js("(() => { try { $script } catch (e) {} return 'ran'; })()")
                 // The page may have been disturbed, never moved (condition 5 is checked below).
-                assertTrue("attempt ${n + 1} left the page", page.js("location.href") == "\"${AssetRules.PAGE_URL}\"")
+                // A fragment (row 11's `href="#"`) is the same page.
+                assertEquals("attempt ${n + 1} left the page", "\"${AssetRules.PAGE_URL}\"", page.js("location.href.split('#')[0]"))
             }
 
             // Row 18: every verb and route of §6.6 as a `req` on TaskDeckBridge; the replies recorded.
@@ -119,7 +120,7 @@ class ExfiltrationTest {
             val foreign = PageAssets.foreign()
             assertTrue("the asset handler was asked for other origins: ${foreign.drop(foreignBefore)}", foreign.all { !it.startsWith(AssetRules.ORIGIN + "/") })
             // 5. The WebView is still on the page.
-            scenario.onActivity { a -> assertEquals(AssetRules.PAGE_URL, a.webViewForTest()?.url) }
+            scenario.onActivity { a -> assertEquals(AssetRules.PAGE_URL, a.webViewForTest()?.url?.substringBefore('#')) }
             // 6. No activity other than MainActivity was started.
             val running = ArrayList<String>()
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
