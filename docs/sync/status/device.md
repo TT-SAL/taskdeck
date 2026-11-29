@@ -542,7 +542,21 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
 
 ## Open questions for the owner
 
-None yet.
+- **Q1 (2026-11-29, item a; asked, waiting): seed 5629730191618204898 is the simulator's, not the
+  engine's.** E1 reproduced it and traced it (`fit.md` e1-1): device 0 enqueues an edit under the
+  naming hold (ENG-HOLD-001), sleeps 23 s later with the held record durable in its outbox (ENG-HOLD-004);
+  on a relay fork, device 2 revokes it with replace and the engine emits `ReplaceReady` (§28.5 step
+  3); then the simulated user's `begin_repair` (`crates/taskdeck-sync/src/sim/world/load.rs`, near
+  line 337) retires identity 0 and re-pairs the machine, but sends `ExportUnsent` only while the
+  identity's process runs (`if self.idents[o].proc.is_some()`), so the sleeping identity's unsent
+  edit is stranded. The lead checked that code. A real device cannot do this: `re_pair` is a facade
+  call on the running app, which exports first (`device.md` §18.4, `engine.md` §24.5 step 1). The
+  engine follows the spec at every step. Readings: the simulator's world is wrong (E1's verdict and
+  the lead's), or invariant 2's "retired while cut off" outcome is read too narrowly for an entry no
+  relay acknowledged. By the owner's rule nothing was changed. **Recommended:** a small pull request
+  of its own in `crates/taskdeck-sync` that makes the simulated user start a sleeping identity and
+  export its unsent edits before retiring it, with the seed as a regression file and the default
+  seeds green; the invariant unchanged.
 
 ## Commands
 
