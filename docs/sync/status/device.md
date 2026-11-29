@@ -1,20 +1,106 @@
 # Stage `device`: status
 
-**State: stopped at the budget** (5.04 M of the owner's 5 M, decision 7; 2026-11-28). Not final.
-After the milestone ("device: first sync", "device: facade") it went on under the owner's model of
-2026-11-28 (below) with operations (#51), the genesis snapshot and key stores (#52, #53) and the
-wire check (W5, stopped by the lead's budget guard, its green work integrated). Both parts of
-the milestone are merged: "device: first sync" (TT-SAL/taskdeck#45, with its spec changes #44 and
-#46) and "device: facade" (TT-SAL/taskdeck#47, with #48). The rest of the stage has not started.
-Plan §1.2 starts wave 3 when "device: facade" is merged: `desktop` and `release` can start, and
-`android` once `android-shell` is merged. Lead: the session on
-branch `claude/optimistic-lovelace-6z2f55`. Started 2026-11-28 while stage `engine` is paused before
-its exit (its code is merged, its session paused; `docs/sync/status/engine.md`). This file is the
-stage's memory: rewritten as things change, not appended to.
+**State: resumed on 2026-11-29 with a new budget (4 M agent tokens), prototype grade; not final.**
+Lead: the session on branch `claude/nifty-ramanujan-r9ovs2`. The earlier session (branch
+`claude/optimistic-lovelace-6z2f55`) stopped at its budget on 2026-11-28 (5.04 M of 5 M) after the
+milestone ("device: first sync" TT-SAL/taskdeck#45, "device: facade" #47), operations (#51), the
+genesis snapshot and key stores (#52, #53) and the wire check (#56). Waves 3 (`desktop`, `android`)
+have built every task on that facade, prototype grade (`desktop.md`, `android.md`). Stage `engine`
+is paused before its exit; stage `recovery` has not merged. This file is the stage's memory:
+rewritten as things change, not appended to.
 
-## How this stage is run (the owner's decisions of 2026-11-27)
+## How this stage is run (the owner's decisions of 2026-11-29)
 
-These override SYNC_PLAN.md where they differ; everything else of plan §3 holds.
+These override SYNC_PLAN.md and the earlier decisions below (2026-11-27 and 2026-11-28) where they
+differ; everything else of plan §3 holds.
+
+**Goal:** the device runtime complete for daily use on all three apps, so that the owner's
+rehearsal is worth running, prototype grade. Hardening comes in a later stage.
+
+**A feature removed by the owner (plan §3.5): the board's shared picture.**
+- Each desktop keeps its own background, as today; the phone keeps only its own picture
+  (`device.md` §14.3).
+- Neither §14.1 nor §14.2 is built. The facade's `set_shared_picture` and `clear_shared_picture`
+  are removed, with their spec text (a cross-crate API). The device ignores the engine's
+  `ReuploadPicture`.
+- `core`'s `set_picture` and `seal`'s picture blob stay in place, unused.
+- Desktop's "not available yet" upload row is removed (a small change in `desktop`'s paths).
+- The page's "Use the desk's picture" button now only removes the phone's own picture. Its words are
+  left for the consolidation (`bridge.md` §8 governs them); logged in `fit.md`.
+
+1. **Done properly:** anything costly to reverse or security-critical:
+   - the fetchers' handling of untrusted input: size and parse limits on ICS; the address guard
+     (private, loopback and link-local addresses refused; redirects followed by hand, each hop
+     checked again); no `Referer` and no cookies; errors that never contain a URL (subscription URLs
+     are credentials);
+   - the phone's own picture: JPEG only, decoded under limits inside `catch_unwind`, re-encoded,
+     never uploaded (DEV-PIC-005);
+   - TLS: bundled roots through `webpki-roots` where `bridge.md` §12.6 asks for them (Android below
+     API 34), the platform verifier otherwise, never test-trust in a release build;
+   - backoff with jitter and the request budgets of §10.7 and §10.8, so that no device, however it
+     misbehaves, can use up the relay's free plan;
+   - the socket's authentication; wire and on-disk formats.
+   Plan §3.4 holds in full.
+2. **Everything else: build until it works end to end.** The agents' check is one test per flow in
+   `tests/e2e` against `relay/standby.js`, and the Worker under `wrangler dev` in CI for the socket.
+   No separate verify, security or exit-review agents, no clause-coverage chasing, no new checker
+   scripts, no budgets.
+3. **Order.** The lead cuts the milestones; one writer at a time in a crate.
+   - a. The engine's failing simulator seed 5629730191618204898 (`android.md`, "Needed from other
+     stages", with the command that reproduces it), beside b, since it is another crate. If the
+     engine is wrong: a fix in a small pull request of its own in `crates/taskdeck-sync`, with the
+     simulator's seeds green. **If the invariant is wrong: stop and ask the owner.**
+   - b. The transport (plan §6.7 task 4): backoff, budgets, foreground and background (§10.7 to
+     §10.9), and the socket. Then `TrustRoots::Bundled` with `webpki-roots` (android notes lead-1).
+   - c. The phone's own picture and `set_look_dials` (§14.3, §17.12), and the android rows that call
+     them (android j1-2, a small change in `android`'s paths).
+   - d. The fetchers (task 6): ICS and weather, feeding the overlay and `weather()` in both modes.
+   - e. The fetchers wired into the apps, each a small change in that stage's paths: `desktop` drops
+     today's fetch threads (its D5); the phone's weather and calendars follow from the facade.
+   - f. The harness clock, so `w5-compaction-duty` goes back into the suite. Then f7-5 (a protocol
+     question: the spec changes if the fix needs it), f7-3 and f7-4, and the shortcuts of "Open"
+     that can lose or hide user data (the re-pair resubmit held only in memory; f4-14).
+   - g. Task 11 (backups) only if stage `recovery` has merged; otherwise it is listed.
+4. **A change in another stage's paths:** a commit of its own, its subject naming that area, noted
+   in both status files. Anything larger: listed here and told to the owner.
+5. **Specs:** findings are logged in `docs/sync/status/device/fit.md`; spec text changes only for a
+   format, protocol, crypto rule or cross-crate API.
+6. **One pull request per milestone;** a small CI or shared-file change may ride in the pull request
+   that needs it. The lead merges it when `gate` is green. Every device change also runs `android`'s
+   emulator jobs, the phone's pairing test against a devicectl desk among them; the lead reads them.
+7. **Agents:** one builder per milestone (`opus`, `high`), a continuation agent only if it stops;
+   `sonnet` (`high`) for mechanical work; never `max`. Stage `android`'s practices (its D3 to D5):
+   the next milestone's builder works in a worktree while the last pull request is in CI; builders
+   run long builds in the background and read logs through `tail`; the lead fixes small CI failures
+   itself; after a squash merge, `day-planner` is merged back into the branch instead of rewriting
+   it. Other sessions (`recovery`, `release`) may be running: `day-planner` is merged before each
+   workflow.
+8. **Budget: 4 million agent tokens**, booked by decision L5. At 3 million the owner is told where
+   the stage is; at 4 million the stage stops and reports what works, what does not, and what it
+   cost.
+
+The lead asks the owner only about what plan §3.5 lists; otherwise it decides, records the decision
+here, and keeps going.
+
+## The plan of work (2026-11-29)
+
+Briefs: `docs/sync/status/device/briefs/` (rules common to all in its `README.md`, rewritten for this
+session). Milestones in this order, each one pull request merged on a green `gate`; one writer at a
+time in a crate. Each builder works in a worktree of its own (`/home/user/taskdeck-<id>`, local
+branch `device-<id>`) and never pushes; the lead pushes (decision L11).
+
+| Milestone | Owner's item | Agent | What | Check | Pull request |
+|---|---|---|---|---|---|
+| E1 | a, and the engine half of f | E1 (`opus`, `high`), beside M1 | part A: seed 5629730191618204898 diagnosed; an engine fault fixed with a regression test and the default seeds green; an invariant at fault reported to the owner, nothing changed. Part B: f7-3 (a follow's candidate tried again), f7-4 (an own frame's seq raises the known head), f7-5 (a close told from a move on the same relay; `engine.md` §28.7), f7-6 if it falls out | the simulator's seeds and the engine's own tests | "engine: …", one per part, each of its own |
+| M1 | b | T1 (`opus`, `high`) | §10.7 backoff, §10.8 budget, §10.9 foreground and background, §10.10 timeouts, the socket; `TrustRoots::Bundled` (`webpki-roots`; the root `Cargo.toml` and `Cargo.lock` ride along) | e2e: an edit pushed over the socket on the Worker under `wrangler dev`; a reconnect after an outage and a background run on the standby | "device: transport" |
+| M2 | c, with android s3-2 | P1 (`opus`, `high`), beside M1's CI | the phone's own picture and the look dials (§14.3, §17.12); the reminder leads readable (android s3-2); `set_shared_picture` and `clear_shared_picture` removed with their spec text, `ReuploadPicture` ignored; android's rows (`android:` commit); desktop's upload row (`desktop:` commit) | e2e: an Android-platform devicectl sets, restarts with and clears its own picture; the desk never receives it | "device: the phone's own picture" |
+| M3 | d, e | X1 (`opus`, `high`) | §13's fetchers in both modes; `desktop` drops its fetch threads (`desktop:` commit); the phone follows from the facade | e2e against a loopback feed and weather server: events reach the overlay and the report `weather()`; redirects, a private address and an oversized body refused | "device: fetchers" |
+| M4 | f | H1 (`opus`, `high`) | the harness clock and `wire::compaction_duty` back; reset trust on the same relay end to end (after E1's part B); the re-pair resubmit made durable; a join's and a create's set-aside folder shown (f4-14; desktop notes b2-3, b4-3); local-only edits during a create from this folder (f6-9) | e2e, one per flow | "device: the open items" |
+| — | g | — | task 11 listed, not built: `recovery` has not merged | | |
+
+## How this stage was run before (the owner's decisions of 2026-11-27)
+
+These overrode SYNC_PLAN.md where they differed; the decisions of 2026-11-29 above override them.
 
 1. **Start although `engine` has not exited.** Its code is merged and its session is paused. The
    stage may change `crates/taskdeck-sync/` through small pull requests of their own, noted here
@@ -81,7 +167,7 @@ The lead may open pull requests from its branch into `day-planner` and merge the
 green. It asks the owner only about what plan §3.5 lists; otherwise it decides, records the decision
 here, and keeps going.
 
-## The plan of work
+## The plan of work of 2026-11-27 and 28 (done or superseded)
 
 All agents run on model `opus`, at most two at a time (plan §3.1), one writer at a time in a crate.
 Briefs: `docs/sync/status/device/briefs/` (rules common to all in its `README.md`). Every agent's
@@ -97,6 +183,28 @@ findings go to `docs/sync/status/device/fit.md` as they are met.
 | W2 | F4 (a continuation F4b only if F4 does not finish) | brief `f4-facade.md`: local-only mode over today's plain files (§9.1 to §9.3), the `Published` read queries (§17.5), the notes draft (§17.6), the facade calls `desktop`'s first task makes, devicectl's `snapshot`, and W1b's two code follow-ups | "device: facade"; one spec change |
 
 ## Decisions (with reasons)
+
+Decisions of the session of 2026-11-29 (L9 on); the earlier ones (L1 to L8) follow.
+
+- **L9. The engine's agent E1 also takes the engine half of item f** (f7-3, f7-4, f7-5, f7-6 are
+  engine behaviour, `engine.md` §12.2, §28), beside M1 and M2, because it is another crate and the
+  second agent slot would otherwise sit idle; its e2e tests (reset trust on the same relay) come in
+  M4, after its pull request merges. Part A (the seed) goes up as soon as it is committed, as a pull
+  request of its own; part B is a second one.
+- **L10. Items d and e are one milestone (M3), one builder:** the builder who wrote the fetchers
+  knows their API best, and `desktop`'s change (dropping its fetch threads) is a commit of its own in
+  that pull request. Item c takes android's note s3-2 (the reminder leads cannot be read back, a
+  device gap the owner named in the reading list) beside j1-2: both are rows of the phone's
+  settings.
+- **L11. Every builder works in a worktree and never pushes; the lead pushes** (android D3, D5): the
+  session has one branch, so a pull request "of its own" (the engine's) must be the branch's only
+  commits when it goes up. The lead pushes a worktree's commits when their pull request is next,
+  after merging `day-planner` into that branch. The risk, work held only in the container while it
+  waits, is accepted as `android` accepted it.
+- **L12. The owner's decisions and this plan went up first, alone** (a status-only pull request
+  needs no CI job but `changes` and `gate`), so that a reclaimed container loses nothing of them.
+- **L13. Task 11 (backups) is listed, not built:** stage `recovery` has not merged (it has no status
+  file; `crates/taskdeck-backup` is the skeleton), as the owner's item g says.
 
 - **L1. One branch, pull requests in sequence** (as `engine` L4). The session pushes only to its own
   branch, so a pull request "of its own" (a spec change, a change to `crates/taskdeck-sync/`, to
@@ -215,6 +323,16 @@ rebind, which the runtime now recomputes itself (f5-7).
 | **f1-5** | **crate, open** | **A genesis snapshot of a non-empty board is circular as `seal.md` stands** (its body at S = 1 needs `C_1` and the history record of seq 1, which contain the frame that names the body's hash). Proposed rule: a genesis snapshot carries a zero chain and an empty history, which the reader fills from `frame_1` (`seal.md` §20.4, §20.5, SEAL-BLOB-006, `blob.rs`, a vector). Only an empty board can be created until it is done; **"Create board from this folder" (`desktop`'s migration) needs it**, so it is due before that task |
 
 ## Token ledger
+
+### The budget of 2026-11-29: 4 M
+
+Booked by decision L5. At 3 M the owner is told where the stage is; at 4 M it stops.
+
+| Workflow | Agents | Report | Transcripts | Booked | Running total |
+|---|---|---|---|---|---|
+| (none yet) | | | | | 0 |
+
+### The earlier budget (2026-11-27 and 28): 5 M, spent
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
@@ -373,7 +491,7 @@ None of these blocks what is merged; each is listed with the fit entry that has 
   `crates/taskdeck-sync/` was made, so no simulator seed was run for this stage (#42, which touched
   every area, ran the engine job with its 50 default seeds, green).
 
-## What the lead would do next (not started)
+## What the earlier lead would have done next (superseded by the plan of 2026-11-29)
 
 In this order, under the owner's model of 2026-11-28 (prototype grade, formats and keys exact):
 
