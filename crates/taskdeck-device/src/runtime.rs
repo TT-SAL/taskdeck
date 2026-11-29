@@ -279,12 +279,16 @@ pub(crate) enum Call {
     Platform { event: crate::ops::PlatformEvent, reply: Sender<Result<(), DeviceError>> },
     /// The identity flows (§17.2, §18.1, §18.4).
     Identity(crate::flows::IdentityCall),
+    /// `set_own_picture`, `clear_own_picture`, `set_look_dials` (§17.12).
+    Picture(crate::picture::PictureCall),
 }
 
 /// A change of the per-device settings (§16).
 pub(crate) enum SettingsChange {
     WeatherPlace(crate::WeatherSource, Option<taskdeck_core::board::Home>),
     ReminderLeads(taskdeck_core::reminders::ReminderDefaults),
+    /// `set_look_dials` (§14.2, §16): `look`, each dial at most 100.
+    Look(u8, u8),
 }
 
 /// Where a submit's answer goes.
@@ -302,6 +306,8 @@ pub(crate) enum Msg {
     Call(Call),
     Net(Back),
     Pair(PairNet),
+    /// A `taskdeck-picture` thread's result (§14.3).
+    Picture(crate::picture::PictureDone),
 }
 
 /// An answer the engine owes a waiting `submit`.
@@ -320,6 +326,8 @@ pub(crate) struct Synced {
     /// The relay target of the latest `Connect`, else of `Loaded`.
     pub(crate) relay: Option<RelayTarget>,
     waiting: BTreeMap<u64, Waiting>,
+    /// `own-picture.tdk` as last written (§14.3).
+    pub(crate) own_picture: Option<crate::picture::Stored>,
 }
 
 /// What the loop changed since the last publish.
@@ -332,6 +340,7 @@ pub(crate) struct Dirty {
     pub(crate) pairing: bool,
     pub(crate) overlay: bool,
     pub(crate) ops: bool,
+    pub(crate) picture: bool,
 }
 
 /// How the sync thread starts.
@@ -406,6 +415,9 @@ pub(crate) struct Runtime {
     /// A re-pair's unsent commands, until resubmitted (§18.4).
     pub(crate) repair: Option<crate::ops::RePair>,
     pub(crate) repair_ticket: Option<u64>,
+    /// The picture calls waiting behind the running one (§17.12).
+    pub(crate) picture_queue: VecDeque<crate::picture::PictureCall>,
+    pub(crate) picture_job: Option<crate::picture::PictureJob>,
 }
 
 /// How long `shutdown` waits for the engine's `ReadyToExit` (§17.2: the
@@ -479,6 +491,8 @@ impl Runtime {
             foreground: s.desktop,
             repair: None,
             repair_ticket: None,
+            picture_queue: VecDeque::new(),
+            picture_job: None,
         };
         let mut init = Init { import: None, warnings: Vec::new() };
         if let Some(o) = s.opened {
@@ -521,11 +535,13 @@ impl Runtime {
         // DEV-BUDGET-002: today's stored count plus 100.
         self.net.link().budget().load(opened.store.settings().requests(), self.clock.wall_ms());
         let minter = opened.store.minter();
-        let Opened { store, loaded, draft, .. } = opened;
+        let Opened { store, loaded, draft, own_picture, .. } = opened;
         let engine = Engine::new(CoreMachine::new(), sealer, Config {});
         self.relay_address =
             relay.as_ref().map(|r| crate::net::wire::address_text(&r.host, &board, &r.door));
-        self.synced = Some(Box::new(Synced { engine, store, minter, board, dev, relay, waiting: BTreeMap::new() }));
+        self.synced =
+            Some(Box::new(Synced { engine, store, minter, board, dev, relay, waiting: BTreeMap::new(), own_picture }));
+        self.dirty.picture = true;
         self.mode = Mode::Synced;
         self.conn += 1;
         self.tick_at = None;
@@ -757,6 +773,9 @@ impl Runtime {
                 self.pair_registered(ticket, head, snapshot, added_seq);
             }
             Notification::PairFailed { ticket, code } => self.pair_failed(ticket, code),
+            // The shared picture was removed by the owner (plan §3.5, device.md
+            // §8.4): a re-upload changes nothing and shows nothing.
+            Notification::ReuploadPicture { .. } => {}
             Notification::ReadyToExit
                 if self.exiting.is_some() => {
                     self.exit_now(Ok(()));
@@ -789,6 +808,7 @@ impl Runtime {
             Msg::Net(Back::Requests { day, count }) => self.write_requests(Some((day, count))),
             Msg::Net(Back::Slot { tid }) => self.pair.slot_notice(tid),
             Msg::Pair(p) => self.pair_net(p),
+            Msg::Picture(done) => self.picture_done(done),
             Msg::Call(c) => self.call(c),
         }
     }
@@ -837,6 +857,7 @@ impl Runtime {
             Call::User { action, reply } => self.user_call(action, reply),
             Call::Platform { event, reply } => self.platform_call(event, reply),
             Call::Identity(c) => self.identity_call(c),
+            Call::Picture(c) => self.picture_call(c),
         }
     }
 
@@ -933,7 +954,7 @@ impl Runtime {
 
     /// `set_weather_place`, `set_reminder_leads` (§16, §17.12): `device.tdk`
     /// in synced mode, `device.json` in local-only mode.
-    fn change_settings(&mut self, change: SettingsChange) -> Result<(), DeviceError> {
+    pub(crate) fn change_settings(&mut self, change: SettingsChange) -> Result<(), DeviceError> {
         use serde_json::{Value, json};
         let mut settings = match (&self.synced, &self.plain) {
             (Some(s), _) => s.store.settings().clone(),
@@ -951,6 +972,14 @@ impl Runtime {
                     .ok_or_else(|| err("device/bad_place"))?;
                 settings.other.insert("weather_source".into(), Value::String("own".into()));
                 settings.other.insert("own_place".into(), json!({"lat": place.lat, "lon": place.lon}));
+            }
+            SettingsChange::Look(blur, light) => {
+                let (blur, light) = (blur.min(100), light.min(100));
+                if (blur, light) == crate::picture::DEFAULT_DIALS {
+                    settings.other.remove("look");
+                } else {
+                    settings.other.insert("look".into(), json!({"blur": blur, "light": light}));
+                }
             }
             SettingsChange::ReminderLeads(l) => {
                 let clamp = |m: u32| m.min(1_440);
@@ -1020,6 +1049,7 @@ impl Runtime {
         // durable already; nothing more is handed to the engine.
         if let Some((reply, _)) = self.exiting.take() {
             self.exit = true;
+            self.picture_stop();
             self.publish();
             let _ = reply.send(r);
         }
@@ -1049,7 +1079,7 @@ impl Runtime {
             self.dirty.status = true;
         }
         let d = std::mem::take(&mut self.dirty);
-        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay || d.ops) {
+        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay || d.ops || d.picture) {
             return false;
         }
         let sm = CoreMachine::new();
@@ -1075,6 +1105,7 @@ impl Runtime {
                 };
                 crate::draft::settings_into(&mut p, s.store.settings());
                 p.device_name = s.store.settings().device_name.clone();
+                p.picture.clone_from(&s.own_picture);
                 p.purge_preview = s.engine.purge_preview();
                 p.restore_targets = s.engine.restore_targets();
             }
@@ -1131,6 +1162,9 @@ impl Runtime {
         if d.ops {
             c.ops += 1;
         }
+        if d.picture {
+            c.picture += 1;
+        }
         drop(c);
         self.shared.changed.notify_all();
         true
@@ -1183,6 +1217,7 @@ fn refuse(c: Call, e: DeviceError) {
             let _ = reply.send(Err(e));
         }
         Call::Identity(c) => c.refuse(e),
+        Call::Picture(c) => c.refuse(e),
     }
 }
 

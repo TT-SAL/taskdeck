@@ -227,7 +227,7 @@ taskdeck_data/
       history.tdk                     kind 11
       overlay.tdk                     kind 6
       feed-<subscription id>.tdk      kind 16, one per subscription with a cached body
-      picture.tdk                     kind 13
+      picture.tdk                     kind 13, reserved: never written (the shared picture was removed, §14)
       own-picture.tdk                 kind 19, Android only, present only while the phone has its own picture
       weather.tdk                     kind 14
       draft.tdk                       kind 15, present only while a notes draft is unsaved
@@ -254,7 +254,7 @@ taskdeck_data/
 | 10 | `marker.tdk` | one | `SetMarker`; `ClearMarker` removes the file | §6.4.6 |
 | 11 | `history.tdk` | appended, one per control entry | the store (§8.3) | §6.4.8 |
 | 12 | `device.tdk` | one | the store (§16) | §16 |
-| 13 | `picture.tdk` | one | the store (§14.2) | §6.4.11 |
+| 13 | `picture.tdk` | one | reserved, never written (§14) | §6.4.11 |
 | 14 | `weather.tdk` | one | the store (§13.2) | §6.4.12 |
 | 15 | `draft.tdk` | one | the store (§17.6) | §6.4.13 |
 | 16 | `feed-<id>.tdk` | one | the store (§13.1) | §6.4.10 |
@@ -621,7 +621,7 @@ The runtime turns each `Notify` (`engine.md` §30.3) into a facade effect:
 | `ResubmitReport` | answers `re_pair` |
 | `ReplaceReady` | raises `status` |
 | `PurgeBackups { before_ms }` | records the offer; `delete_backups_before` acts on it (§15.6) |
-| `ReuploadPicture { epoch }` | a desktop that holds the clean picture re-uploads it (§14.1) |
+| `ReuploadPicture { epoch }` | ignored: it changes nothing and shows nothing (the shared picture was removed, §14) |
 | `RecoveryKeyChanged { key_fp }` | sets `backup.pin_needed = key_fp` (§15.5) |
 | `ReadyToExit` | ends `shutdown` (§17.2) |
 
@@ -1029,9 +1029,13 @@ The weather thread asks Open-Meteo about one place (SYNC.md §3, R1 §8):
 
 ## 14. Blobs and the shared picture
 
-Snapshot blobs (purposes 1 to 3) are the engine's: it emits `Blob` effects, the transport performs them (§10.5), and `taskdeck-seal` seals and opens them (`seal.md` §20, `engine.md` §19). This section is the shared picture (purpose 4), which the board names by `PictureRef` (`core.md` §6.9) and the device handles end to end. Only desktops upload it (SYNC.md §3); every device downloads it.
+Snapshot blobs (purposes 1 to 3) are the engine's: it emits `Blob` effects, the transport performs them (§10.5), and `taskdeck-seal` seals and opens them (`seal.md` §20, `engine.md` §19). This section was the shared picture (purpose 4), which the board names by `PictureRef` (`core.md` §6.9).
+
+**The shared picture was removed by the owner on 2026-11-29** (SYNC_PLAN.md §3.5): each desktop keeps its own background as today, and the phone shows only its own picture (§14.3). Neither §14.1 nor §14.2 is built: no device uploads, downloads or shows a shared picture, `set_shared_picture` and `clear_shared_picture` are gone from the facade, `Notify(ReuploadPicture)` is ignored (§8.4), `picture.tdk` (kind 13) is reserved and never written (its layout, §6.4.11, stays: §6.4.14 uses it), and `core`'s `set_picture` and `seal`'s picture blob stay in place, unused. What stays of §14.2: step 6's clean copy, step 7's look, step 8's id and its last paragraph's `set_look_dials`, which §14.3 uses. §14.1 and §14.2 are kept below for the record.
 
 ### 14.1 Upload (desktop)
+
+Removed by the owner on 2026-11-29 (§14): not built.
 
 `set_shared_picture(bytes)` (§17.12), on the picture thread and then the sync thread, in order:
 
@@ -1047,6 +1051,8 @@ After a purge (`Notify(ReuploadPicture { epoch })`), a desktop whose `picture.td
 
 ### 14.2 Download and processing (every device)
 
+Removed by the owner on 2026-11-29 (§14): not built, except steps 6 to 8 and the last paragraph, which §14.3 uses.
+
 When the published board's `picture` differs from `picture.tdk`'s reference, the device, in order:
 
 1. `GET …/blobs/<blob>`: the blob is complete, and its `size` and `parts` equal the reference's (`device/picture_blob` otherwise).
@@ -1060,14 +1066,14 @@ When the published board's `picture` differs from `picture.tdk`'s reference, the
 
 A failure keeps the previous picture, if any, sets the picture status to the code, and retries after 3,600,000 ms or when the reference changes. `set_look_dials(blur, light)` (§17.12) stores the dials in `device.tdk`'s `look`, re-makes step 7 from the stored clean picture (or §14.3's look while the phone shows its own picture), rewrites that picture's file, publishes, and then returns the id (step 8) of the look now shown, or none when no picture is shown.
 
-- **DEV-PIC-001** (device) A device MUST decode a synced picture only as JPEG, with `ImageFormat::Jpeg` and the limits of §14.2 step 5, and only after the checks of steps 1 to 4 have passed.
-- **DEV-PIC-002** (device) A device MUST re-encode every synced picture as §14.2 steps 6 and 7 state before any user interface or WebView receives it, and MUST NOT pass the opened blob bytes to either.
-- **DEV-PIC-003** (device) A desktop MUST decode an uploaded picture only as JPEG or PNG, chosen by its first bytes, under the limits of §14.1 step 3, and MUST upload only the re-encoded JPEG of §14.1 step 5.
-- **DEV-PIC-004** (device) A device MUST check the parts' size and SHA-256 against the board's `PictureRef` before it decrypts them.
+- **DEV-PIC-001** (withdrawn) The shared picture was removed by the owner on 2026-11-29 (§14); DEV-PIC-005 holds for the phone's own picture.
+- **DEV-PIC-002** (withdrawn) As DEV-PIC-001: the shared picture was removed (§14).
+- **DEV-PIC-003** (withdrawn) As DEV-PIC-001: the shared picture was removed (§14).
+- **DEV-PIC-004** (withdrawn) As DEV-PIC-001: the shared picture was removed (§14).
 
 ### 14.3 The phone's own picture (Android)
 
-The phone may show a picture of its own instead of the board's shared picture (SYNC.md §3: the phone's "own Look", ruling S29). `set_own_picture(bytes)` (§17.12), on the picture thread and then the sync thread, in order:
+The phone may show a picture of its own (SYNC.md §3: the phone's "own Look", ruling S29); it is the only picture a device shows (§14). `set_own_picture(bytes)` (§17.12), on the picture thread and then the sync thread, in order:
 
 1. The mode is synced (`device/needs_sync`); `bytes` is 1 to 6,291,456 bytes (`device/picture_too_large`) and starts with `FF D8 FF` (`device/picture_format`).
 2. Decode with `ImageReader::with_format(ImageFormat::Jpeg)` and the limits of §14.1 step 3, under `catch_unwind`; a failure or panic is `device/picture_decode`.
@@ -1075,7 +1081,7 @@ The phone may show a picture of its own instead of the board's shared picture (S
 4. Make its **look** with this device's dials as §14.2 step 7.
 5. Write `own-picture.tdk` (§6.4.14) and publish.
 
-`clear_own_picture()` removes `own-picture.tdk`; when the `blur` and `light` of `picture.tdk` differ from `device.tdk`'s `look`, it re-makes that picture's look as §14.2 step 7 and rewrites `picture.tdk`; then it publishes. `set_own_picture` and `clear_own_picture` each return, after the publish, the id (§14.2 step 8) of the look now shown: the own picture's after `set_own_picture`, the shared picture's or none after `clear_own_picture`. The publish raises `Changes.picture` (DEV-NOTIFY-001). While `own-picture.tdk` exists, `Published::picture()` returns its look; otherwise the shared picture's (§14.2). `set_look_dials(blur, light)` re-makes the look of the picture shown from its stored clean copy and rewrites its file. The own picture is never sealed as a blob, uploaded, or carried in an intent, a frame, a backup or the board.
+`clear_own_picture()` removes `own-picture.tdk`, then publishes. `set_own_picture` and `clear_own_picture` each return, after the publish, the id (§14.2 step 8) of the look now shown: the own picture's after `set_own_picture`, none after `clear_own_picture`. The publish raises `Changes.picture` (DEV-NOTIFY-001). While `own-picture.tdk` exists, `Published::picture()` returns its look; otherwise none, on every platform. `set_look_dials(blur, light)` stores the dials in `device.tdk`'s `look` (`device.json` in local-only mode, §16), re-makes the look of the picture shown from its stored clean copy on the picture thread, rewrites its file, publishes, and returns the id of the look now shown, or none when no picture is shown. The picture calls run one at a time, in the order they were made. The own picture is never sealed as a blob, uploaded, or carried in an intent, a frame, a backup or the board.
 
 - **DEV-PIC-005** (device) `set_own_picture` MUST accept only a JPEG (first bytes `FF D8 FF`) of 1 to 6,291,456 bytes, MUST decode it only with `ImageFormat::Jpeg` under the limits of §14.1 step 3, MUST keep only its re-encoded clean copy and look, in `own-picture.tdk`, and MUST NOT upload it or put it into any intent, frame, blob or backup.
 
@@ -1365,9 +1371,9 @@ A `submit` in synced mode runs on the sync thread, with no other engine input in
 | `behind_minutes(day, now)`, `next_free_start(day)`, `reflow_inputs(day)` | `read::…` | D |
 | `placements_for(item, day)` | `planner::placements_for` with the published board's live item of id `item` and the device zone (an empty result when no live item has that id) | D |
 | `archive_newest_first()`, `archive_by_day(from, days)` | `read::…`, `archive::…` | D, A |
-| `snapshot(from, days, now, ranked)` and `answer_snapshot(…)` | `snapshot::snapshot` with this view's overlay, `version`, `look` and `dials`: `look` is `Some(Look { id, aspect: 720.0 / 1560.0, top: format!("#{:02x}{:02x}{:02x}", top[0], top[1], top[2]) })`, `id` and `top` those of the `PictureView` that `picture()` returns (the phone's own picture while it has one, §14.3, else the shared one), and `None` when `picture()` returns `None`; `dials` is `Dials { blur, light }` from `device.tdk`'s `look` (§16) | A |
+| `snapshot(from, days, now, ranked)` and `answer_snapshot(…)` | `snapshot::snapshot` with this view's overlay, `version`, `look` and `dials`: `look` is `Some(Look { id, aspect: 720.0 / 1560.0, top: format!("#{:02x}{:02x}{:02x}", top[0], top[1], top[2]) })`, `id` and `top` those of the `PictureView` that `picture()` returns (the phone's own picture while it has one, §14.3), and `None` when `picture()` returns `None`; `dials` is `Dials { blur, light }` from `device.tdk`'s `look` (§16) | A |
 | `reminders(from, until)` | `reminders::reminders` with the leads of `device.tdk` | A |
-| `overlay()`, `weather()`, `picture()` | the per-device overlay, the latest report with its `fetched_ms` and the `WeatherSource` it was fetched for (`weather.tdk`'s `source`, §6.4.12, or the in-memory round's in local-only mode), the processed picture (`look` bytes, `id`, `top`): the phone's own picture while it has one (§14.3), else the shared one | D, A |
+| `overlay()`, `weather()`, `picture()` | the per-device overlay, the latest report with its `fetched_ms` and the `WeatherSource` it was fetched for (`weather.tdk`'s `source`, §6.4.12, or the in-memory round's in local-only mode), the processed picture (`look` bytes, `id`, `top`): the phone's own picture while it has one (§14.3), else none | D, A |
 | `pending_marks()` | `Engine::pending()`: "will be refused" marks (V3-6) | D, A |
 | `notices()` | `Engine::notices()` in its order, each `NoticeEntry`'s `seq`, `index` and `dismissed` copied unchanged and its `record` decoded as `core.md` §10.7 (a `Notice` or a `RefusalRecord` by its `kind`); empty in local-only mode | D, A |
 | `status()` | §17.8 | D, A |
@@ -1505,18 +1511,17 @@ The recovery sheet's data exists only inside a `CreateFlow` or `RecoveryChangeFl
 | `pin_recovery_fingerprint(typed)` | D | `()` | `device/fingerprint_mismatch` | auth | short | desktops |
 | `delete_backups_before(before_ms)` | D | the number of files deleted | — | auth | long: at most 60,000 ms | desktops |
 
-### 17.12 The shared picture, import and export
+### 17.12 The phone's own picture, settings, import and export
 
 | Call | Screens | Returns | Errors | Auth | Blocks | Platforms |
 |---|---|---|---|---|---|---|
-| `set_shared_picture(bytes)` | D | `Submitted` of the `set_picture` | `device/picture_too_large`, `device/picture_format`, `device/picture_decode`, `device/needs_sync`, the blob codes of `relay.md` §10.7 | — | long: at most 120,000 ms | desktops |
-| `clear_shared_picture()` | D | `Submitted` of `set_picture` with no picture | as `submit` | — | short | desktops |
 | `set_own_picture(bytes)` | A | `Option<String>`: the id of the own picture's new look, returned after it is published (§14.3) | `device/picture_too_large`, `device/picture_format`, `device/picture_decode`, `device/needs_sync` | — | long: at most 120,000 ms | Android |
-| `clear_own_picture()` | A | `Option<String>`: the id of the shared picture's look now shown, or `None` when the board has none, returned after the publish (§14.3) | `device/needs_sync` | — | short | Android |
+| `clear_own_picture()` | A | `Option<String>`: `None`, returned after the publish (§14.3) | `device/needs_sync` | — | short | Android |
 | `set_look_dials(blur, light)` | D, A | `Option<String>`: the id of the look now shown (§14.2 step 8), returned after the new look is published; `None` when no picture is shown | — | — | long: at most 5,000 ms | all |
 | `weather_place()` | A | `(WeatherSource, Option<Home>)`: `weather_source` and `own_place` of `device.tdk` (or `device.json`), from the published view | — | — | read | Android |
 | `set_weather_place(source, own_place)` | A | `()`: `Home` clears `own_place` and sets `weather_source` to `"home"`; `Own` stores the given place and sets `"own"`; the weather thread then fetches at once (§13.2) | `device/bad_place` (`Own` with no place, or a place outside −9,000 to 9,000 and −18,000 to 18,000) | — | short | Android |
-| `set_reminder_leads(event, block, due)` | A | `()` | — | — | short | Android |
+| `set_reminder_leads(event, block, due)` | A | `()`; read back by `reminder_leads()` and `status().reminder_leads` | — | — | short | Android |
+| `reminder_leads()` | A | `ReminderDefaults`: `reminders` of `device.tdk` (or `device.json`), the defaults when unset, from the published view | — | — | read | all |
 | `taskdeck_device::import_check(folder)` | D (`TaskDeck --import-check <folder>`) | `ImportCheck { report, genesis_sha256 }`: the report of `core.md` §15.4 and SHA-256 of the genesis canonical bytes in lowercase hex | `device/folder_locked`, `device/legacy_unreadable` | — | long | desktops |
 | `export_legacy(target)` | D | `()`: writes today's files from the pending view into `target` (§18.7) | `device/export_target`, `device/write_failed` | — | long | desktops |
 
@@ -1695,7 +1700,10 @@ Request: `{"id": u53, "cmd": string, ...arguments}`. Answer: `{"id": u53, "ok": 
 | `backup_now`, `backup_status`, `pin_fp` | `text` (pin) | | `BackupStatus` (`backup_status`) |
 | `set_destinations` | `destinations` | | |
 | `delete_backups_before` | `before_ms` | | `{"deleted": u32}` |
-| `set_picture` | `file` path | `set_shared_picture` | |
+| `set_own_picture` | `file` path | `set_own_picture` with the file's bytes | `{"look": id or null}` |
+| `clear_own_picture` | | `clear_own_picture` | `{"look": null}` |
+| `set_look_dials` | `blur`, `light` (0 to 100) | `set_look_dials` | `{"look": id or null}` |
+| `picture` | | `view().picture()` | `{"picture": null}`, or `{"picture": {"id": …, "top": "#rrggbb", "aspect_milli": …, "bytes": …, "sha256": hex32}}` (the look's length and SHA-256) |
 | `set_foreground` | `visible` | | |
 | `resume` | | `notify_resume` | |
 | `background_sync` | `budget_ms` | | `BackgroundOutcome` |
@@ -1879,10 +1887,10 @@ Codes the device returns from facade calls, puts in the open report, in statuses
 | ICS cadence; Android background | 600,000; 21,600,000 | ms | §13.1.1 |
 | subscription title adopted | 200 | scalars | DEV-ICS-008 |
 | weather request; body | 10,000; 1,048,576 | ms; bytes | DEV-WX-001 |
-| uploaded picture; the phone's own picture | 6,291,456 | bytes | DEV-PIC-003, DEV-PIC-005 |
-| upload decode | 20,000 × 20,000 pixels, 160,000,000 bytes | | DEV-PIC-003 |
-| synced picture | 4,194,304 bytes; 4,096 × 4,096 pixels; 67,108,864 bytes allocated | | DEV-PIC-001 |
-| shared picture size | 720 × 1,560 | pixels | DEV-PIC-002 |
+| the phone's own picture | 6,291,456 | bytes | DEV-PIC-005 |
+| its decode | 20,000 × 20,000 pixels, 160,000,000 bytes | | DEV-PIC-005 |
+| a stored clean copy or look | 4,194,304 bytes; decoded again under 4,096 × 4,096 pixels, 67,108,864 bytes allocated | | §6.4.14, §14.3 |
+| picture size | 720 × 1,560 | pixels | §14.3 |
 | picture retry | 3,600,000 | ms | §14.2 |
 | backup destinations | 4 | destinations | DEV-BKP-008 |
 | nightly kept; monthly kept; segments kept | 30; 12; 13 | files | DEV-BKP-008 |
@@ -2073,14 +2081,13 @@ impl Device {
     pub fn delete_backups_before(&self, before_ms: i64) -> Result<u32, DeviceError>;
 
     // ---------- picture, settings, export (§17.12)
-    pub fn set_shared_picture(&self, bytes: Vec<u8>) -> Result<Submitted, DeviceError>;
-    pub fn clear_shared_picture(&self) -> Result<Submitted, DeviceError>;
     pub fn set_look_dials(&self, blur: u8, light: u8) -> Result<Option<String>, DeviceError>;   // the id of the look shown
     pub fn set_own_picture(&self, bytes: Vec<u8>) -> Result<Option<String>, DeviceError>;   // §14.3, Android
     pub fn clear_own_picture(&self) -> Result<Option<String>, DeviceError>;
     pub fn weather_place(&self) -> (WeatherSource, Option<taskdeck_core::board::Home>);   // read
     pub fn set_weather_place(&self, source: WeatherSource, own_place: Option<taskdeck_core::board::Home>) -> Result<(), DeviceError>;
     pub fn set_reminder_leads(&self, leads: taskdeck_core::reminders::ReminderDefaults) -> Result<(), DeviceError>;
+    pub fn reminder_leads(&self) -> taskdeck_core::reminders::ReminderDefaults;   // read
     pub fn export_legacy(&self, target: &std::path::Path) -> Result<(), DeviceError>;
 }
 pub fn import_check(folder: &std::path::Path) -> Result<ImportCheck, DeviceError>;
@@ -2127,7 +2134,7 @@ pub enum NoticeRecord { Notice(taskdeck_core::apply::Notice), Refusal(taskdeck_c
 pub struct DeviceStatus { pub engine: Option<taskdeck_sync::Status>, pub mode: Mode, pub relay_address: Option<String>,
                           pub socket_open: bool, pub requests_today: u32, pub weather_age_ms: Option<i64>,
                           pub picture: PictureStatus, pub backup: BackupStatus, pub pairing: PairState,
-                          pub device_name: String }
+                          pub device_name: String, pub reminder_leads: taskdeck_core::reminders::ReminderDefaults }
 pub enum PictureStatus { None, Ready, Failed { code: &'static str } }
 pub struct Draft { pub text: String, pub base_rev: u64, pub edited_ms: i64 }
 pub struct NotesMerge { pub mine: String, pub theirs: String, pub base_rev: u64, pub current_rev: u64 }

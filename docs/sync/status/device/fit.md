@@ -841,3 +841,67 @@ Every case met while the real core, seal and relay are wired into the engine, or
 - Done here: with `test-trust`, `Extra(pem)` adds the anchor to the platform verifier on desktops (`Verifier::new_with_extra_roots`); on Android it is the platform verifier alone. devicectl's `--trust-pem` stays "not built yet".
 - Proposed fix: none.
 - Evidence: `net/tls.rs` `Tls::new`
+
+## p1-1. The page's "Use the desk's picture" now only removes the phone's own picture
+- Kind: decision
+- Where: bridge.md §8 (the page's words), §6.4.4 (`headers.clear`); the owner's decision of 2026-11-29 (plan §3.5)
+- Says / does: the button's words promise the desk's picture; there is none any more.
+- Done here: the route calls `clear_own_picture()`, which answers `None`; the page's words are left as they are for the consolidation.
+- Proposed fix: bridge.md §8: the button's words ("Remove my picture"), with the page fork.
+- Evidence: `crates/taskdeck-android/src/device_backend.rs` `background`
+
+## p1-2. bridge.md §6.4.4 still says the phone shows the shared picture after a clear
+- Kind: decision
+- Where: bridge.md §6.4.4 (the text after its table), §8
+- Says / does: after `clear` the phone "shows the shared picture again"; now it shows none.
+- Done here: left for the consolidation with p1-1 (§8 governs the page); §7.4 was changed because it named DEV-PIC-002, which is withdrawn.
+- Proposed fix: bridge.md §6.4.4: "then the page shows no picture".
+- Evidence: `docs/sync/spec/CHANGES.md`, the row of 2026-11-29
+
+## p1-3. A damaged `own-picture.tdk` is reported as `Quarantined`
+- Kind: decision
+- Where: device.md §7.4 (the last row of its table: "removed and treated as absent; reported"), §25 `OpenWarning`
+- Says / does: `OpenWarning` has no variant for a removed file.
+- Done here: the file is removed and reported as `Quarantined { kind: 19, file: "own-picture.tdk" }`; `store/identity_dir.rs` `Reader::drop_damaged`.
+- Proposed fix: none, or a `Removed { kind }` warning in §25 when the other cache files are built.
+- Evidence: `store::tests::own_picture_at_open`
+
+## p1-4. A JPEG cut inside its scan decodes
+- Kind: spec-silent
+- Where: device.md §14.3 step 2, DEV-PIC-005; the `image` crate's JPEG decoder
+- Says / does: the decoder fills a scan cut short and answers a picture; only a JPEG cut before its scan (or its headers) fails.
+- Done here: accepted: the result is re-encoded like any other (DEV-PIC-005 holds); the unit test refuses JPEGs cut at 3 bytes, 20 bytes and before `FF DA`.
+- Proposed fix: none.
+- Evidence: `picture::tests::dev_pic_005_png_and_truncated_jpeg_refused`
+
+## p1-5. How the reminder leads are read back
+- Kind: decision
+- Where: device.md §17.12, §25; android note s3-2
+- Says / does: `set_reminder_leads` stored the leads, and nothing read them back.
+- Done here: `DeviceStatus.reminder_leads` (so the phone's `status` carries them, as `reminder_leads: {event_lead_minutes, block_lead_minutes, due_lead_minutes}` by bridge.md §11.4.1) and `Device::reminder_leads()`; written into §17.12 and §25.
+- Proposed fix: none.
+- Evidence: `local::tests::look_dials_and_own_picture_in_local_only_mode`
+
+## p1-6. `top` is averaged before the look's encode
+- Kind: spec-unclear
+- Where: device.md §6.4.11 (`top`: "of `look`"), §14.2 step 7 (today's code, phone.rs:1630-1638)
+- Says / does: today averages the top eighth of the pixels handed to the encoder, not of the decoded `look` bytes; the two differ by the codec's error.
+- Done here: today's, as §14.2 step 7 asks ("reproduce today's look").
+- Proposed fix: §6.4.11: "the average RGB of the top eighth of the pixels `look` was encoded from".
+- Evidence: `picture.rs` `make_look`
+
+## p1-7. Withdrawing DEV-PIC-001 to DEV-PIC-004 reaches the requirement map
+- Kind: misfit
+- Where: `docs/sync/spec/README.md`'s requirement map (SYNC.md §3 row 10, §7 row 3), bridge.md §7.4
+- Says / does: spec-lint refuses a withdrawn id in the map or as live elsewhere.
+- Done here: those map rows now name DEV-PIC-005 (the one picture rule left), the desktop row names no picture clause; bridge.md §7.4 names DEV-PIC-005. Both in the CHANGES row.
+- Proposed fix: none.
+- Evidence: `bash scripts/spec-lint.sh`: ok
+
+## p1-8. How the picture calls run
+- Kind: decision
+- Where: device.md §4.2 (`taskdeck-picture`, "on demand"), §14.3, §17.12
+- Says / does: the spec names the thread and the steps, not how the calls are ordered.
+- Done here: the sync thread runs the three calls one at a time in arrival order (`picture_queue`); each job runs on a new `taskdeck-picture` thread whose whole body is under `catch_unwind` and whose result comes back through the sync thread's channel; the sync thread writes the file, publishes and answers. `shutdown` joins a running job and answers the queued calls `device/closed`. `set_look_dials` clamps each dial to 100; when re-making the look fails it keeps the look shown and answers its id. A job whose identity changed meanwhile is answered `device/needs_sync`. `aspect_milli` is 720 / 1560 rounded: 462.
+- Proposed fix: none.
+- Evidence: `picture.rs`; e2e `picture::own_picture_on_the_phone`

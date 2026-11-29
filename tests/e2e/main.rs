@@ -12,6 +12,7 @@ mod first_sync;
 mod genesis;
 mod notes;
 mod operations;
+mod picture;
 mod smoke;
 mod transport;
 mod wire;

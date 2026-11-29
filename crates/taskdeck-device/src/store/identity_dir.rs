@@ -51,6 +51,8 @@ const META: &str = "meta.tdk";
 const MARKER: &str = "marker.tdk";
 const HISTORY: &str = "history.tdk";
 const DRAFT: &str = "draft.tdk";
+/// `own-picture.tdk` (device.md §6.1, §14.3, kind 19).
+const OWN_PICTURE: &str = "own-picture.tdk";
 /// `unsent.tdk` (device.md §6.1, §18.4).
 pub const UNSENT_TDK: &str = "unsent.tdk";
 
@@ -185,6 +187,8 @@ pub struct Opened {
     pub warnings: Vec<OpenWarning>,
     /// `draft.tdk`, when present (device.md §6.4.13, §17.6).
     pub draft: Option<codec::StoredDraft>,
+    /// `own-picture.tdk`, when present and valid (device.md §6.4.14, §14.3).
+    pub(crate) own_picture: Option<crate::picture::Stored>,
 }
 
 impl Opened {
@@ -360,6 +364,33 @@ impl IdentityStore {
             vb32(&mut b, c)?;
         }
         self.replace_sealed(UNSENT_TDK, crate::store::KIND_UNSENT, &[&b[..]]).map(|_| ())
+    }
+
+    /// Writes `own-picture.tdk` (device.md §6.4.14, §14.3 step 5) by the
+    /// replace procedure.
+    pub(crate) fn write_own_picture(&mut self, p: &crate::picture::Stored) -> Result<(), DeviceError> {
+        if self.failed {
+            return Err(err(WRITE_FAILED));
+        }
+        let b = crate::picture::encode(p)?;
+        let r = self.replace_sealed(OWN_PICTURE, crate::store::KIND_OWN_PICTURE, &[&b[..]]).map(|_| ());
+        if r.is_err() {
+            self.failed = true;
+        }
+        r
+    }
+
+    /// Removes `own-picture.tdk` (device.md §6.3 **remove**, §14.3
+    /// `clear_own_picture`).
+    pub(crate) fn remove_own_picture(&mut self) -> Result<(), DeviceError> {
+        if self.failed {
+            return Err(err(WRITE_FAILED));
+        }
+        let r = self.remove(OWN_PICTURE);
+        if r.is_err() {
+            self.failed = true;
+        }
+        r
     }
 
     /// Removes `draft.tdk` (device.md §17.6): the draft's entry was applied
@@ -880,6 +911,20 @@ impl IdentityStore {
             }
         };
 
+        // own-picture.tdk (kind 19, §6.4.14): one that does not open is
+        // removed and treated as absent, and reported (§7.4).
+        let own_picture = match rd
+            .replace_file(OWN_PICTURE, crate::store::KIND_OWN_PICTURE)
+            .and_then(|b| b.map(|b| crate::picture::decode(&b)).transpose())
+        {
+            Ok(p) => p,
+            Err(e) if e.code == WRITE_FAILED => return Err(e),
+            Err(_) => {
+                rd.drop_damaged(OWN_PICTURE, crate::store::KIND_OWN_PICTURE)?;
+                None
+            }
+        };
+
         let mut session = [0u8; 16];
         OsEntropy.fill(&mut session).map_err(|_| err(WRITE_FAILED))?;
         let loaded = Loaded {
@@ -912,7 +957,7 @@ impl IdentityStore {
             settings,
             outbox_minter,
         };
-        Ok(Opened { store, loaded, history, identity, warnings: rd.warnings, draft })
+        Ok(Opened { store, loaded, history, identity, warnings: rd.warnings, draft, own_picture })
     }
 }
 
@@ -1014,6 +1059,15 @@ impl Reader {
 
     fn quarantine(&mut self, name: &str, kind: u8) -> Result<(), DeviceError> {
         quarantine(&*self.files, &self.dir, name, kind, self.now_ms, &mut self.warnings)
+    }
+
+    /// A damaged cache file (the last row of §7.4's table): removed, treated
+    /// as absent, and reported as `Quarantined` of its kind (fit.md p1-3).
+    fn drop_damaged(&mut self, name: &str, kind: u8) -> Result<(), DeviceError> {
+        self.files.remove(&self.dir.join(name)).map_err(io)?;
+        self.files.sync_dir(&self.dir).map_err(io)?;
+        self.warnings.push(OpenWarning::Quarantined { kind, file: name.to_string() });
+        Ok(())
     }
 
     /// A replace file's one record, `None` when absent; a file that does not
