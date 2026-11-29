@@ -1,10 +1,10 @@
 # Stage `release`: status
 
-**State (2026-11-29): M0 merged (TT-SAL/taskdeck#74); M1 up as TT-SAL/taskdeck#75 (its release
-workflow green at the first run, its `gate` held red by the engine's simulator seeds, below); M2
-built, waiting for M1; M3 building; not final.** Lead: the session on branch `claude/determined-carson-uh60hc`. The owner's decisions of
+**State (2026-11-29): M0 and M1 merged (TT-SAL/taskdeck#74, #75: the release workflow builds the
+four artifacts from `day-planner`); M2 up as "release: the signing scripts", with the `android:` fix
+m3-2; M3 built, waiting for M2; not final.** Lead: the session on branch `claude/determined-carson-uh60hc`. The owner's decisions of
 2026-11-29 (below) set the stage's goal: the owner's rehearsal (plan §1.4) on their own machines,
-with a made-up board only. Budget: **0.51 M of 1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
+with a made-up board only. Budget: **0.87 M of 1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
 not appended to. A fresh session resumes from it alone.
 
 ## How this stage is run (the owner's decisions of 2026-11-29)
@@ -167,6 +167,33 @@ What the lead runs for each pull request: the CI jobs it triggers and the releas
 read by the lead; `bash scripts/tests/run.sh`; the root package's `cargo test --locked --lib` when
 `src/` changes; `bash relay/test/run.sh core` when `relay/` changes.
 
+## The runbooks' literal run (B3, 2026-11-29)
+
+The owner's "an agent follows every step that can run in a container, literally" (R8). In this
+Linux container, in M3's worktree, with the Mac's Terminal commands run where they work on Linux and
+`HOME` pointed at a scratch folder for the APK steps (so the default paths were the real defaults):
+
+| Runbook, step | Command | What it printed | As the runbook says |
+|---|---|---|---|
+| rehearsal 2 | `echo "TASKDECK_HOME=[$TASKDECK_HOME]"`; the grep of the shell start-up files | `TASKDECK_HOME=[]`; nothing | yes |
+| rehearsal 7 | `git clone https://github.com/TT-SAL/taskdeck.git …`, `git checkout <sha>` | the clone; "detached HEAD"; the commit | yes |
+| deploy-relay 4 | `node --version` | `v22.23.5` | yes |
+| deploy-relay 5 to 8 | `cd scripts/wrangler`, `npm ci`, `export WRANGLER=…`, `"$WRANGLER" --version` | `added 82 packages`, `found 0 vulnerabilities`; `4.166.0` | yes |
+| deploy-relay 9 | `bash relay/deploy.sh --dry-run` | `Total Upload: 85.89 KiB / gzip: 22.82 KiB`, the BOARD binding, `--dry-run: exiting now.`, the bundle listed; exit 0 | yes |
+| deploy-relay 11, 12 | `NAME="td-$(openssl rand -hex 6)"`; the `ORIGIN` line | a name `deploy.sh` accepts; an upper-case placeholder failed `deploy.sh`'s rule, so the runbook now says "lowercase" (run again: passes) | after the fix |
+| install-android 2 | `java -version` | `openjdk version "21.0.13.1"` | yes |
+| install-android 3 | `bash scripts/release/apk-sign.sh tools` (twice) | the checksum matched the pin; sdkmanager's licences (`y` nine times, on standard input); `installed build-tools;37.0.0`; then "already in" | yes |
+| install-android 4 | `bash scripts/release/apk-sign.sh keygen` | through a pseudo-terminal: three password prompts, the keystore (folder 700, file 600) and its SHA-256 written. A pipe does not work (m3-1) | yes, at a terminal |
+| install-android 6 | `… status` | the keystore, `-rw-------`, the same SHA-256, the build-tools | yes |
+| install-android 9, 10 | `shasum -a 256 …/TaskDeck-unsigned.apk`; `… sign … --sha256 <it>` | `SHA-256 matches`, `package app.taskdeck.phone`, `unsigned`, `aligned`, the password prompt, `signed and verified: the signer is <keygen's SHA-256>`, the signed file and its hash; a wrong `--sha256`: `nothing signed`, exit 1 | yes |
+
+Not runnable here: rehearsal 3, 5, 8 to 53 (Windows, macOS, the phone, a Cloudflare account, a
+printer, the 40-minute wait); deploy-relay 1 to 3, 10, 13 to 20 (`wrangler login`, the deploy, the
+create secret, `--close`, `wrangler delete`); every step of install-windows, install-macos (macOS
+only: `mac-sign.sh` says so on Linux) and lost-device; install-android 5, 7, 8, 11 to 14 (the
+backup, the download, `adb`, the phone). `deploy.sh` ran only with `--dry-run`; `wrangler login`
+never ran; the throwaway key and its folder were deleted.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is; at 1.5 M it stops.
@@ -174,12 +201,14 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
 | W1 (wf_012dc720-f15): B1 alone (cache writes 0.24 M), no continuation | 1 | 0.24 M | 0.33 M | 0.33 M | 0.33 M |
-| W2 (wf_83d897ba-985): B2 alone (cache writes 0.12 M), beside M1's CI, no continuation | 1 | 0.17 M | 0.18 M | 0.18 M | **0.51 M** |
+| W2 (wf_83d897ba-985): B2 alone (cache writes 0.12 M), beside M1's CI, no continuation | 1 | 0.17 M | 0.18 M | 0.18 M | 0.51 M |
+| W3 (wf_199f1a0f-0ee): B3 alone, `sonnet` at `high` (cache writes 0.28 M), beside M1's CI, no continuation | 1 | 0.28 M | 0.36 M | 0.36 M | **0.87 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_199f1a0f-0ee | W3: B3 (`sonnet`, `high`; brief `m3-runbooks.md`, worktree `taskdeck-m3` on M1's and M2's commits), beside M1's CI | done (16 min, 101 tool uses; no continuation) | 1ccb4fe (the eight runbooks: `README.md`, `rehearsal.md` (53 steps), `rehearsal-report.md`, `install-windows.md`, `install-macos.md`, `install-android.md`, `deploy-relay.md`, `lost-device.md`), 579fc13 (README's "Getting started with sync", "On your phone" a pointer to the Android app; SERVER.md and MOBILE.md marked as history). The literal run (below, "The runbooks' literal run"). Findings m3-1 to m3-7; m3-2 fixed by the lead (an `android:` commit) |
 | wf_83d897ba-985 | W2: B2 (brief `m2-signing.md`, worktree `taskdeck-m2` on M1's commits), beside M1's CI | done (20 min, 43 tool uses; no continuation) | 85f5d44 (`scripts/release/mac-sign.sh`: `identity` once, `sign` each build, `status`; signs by the certificate's SHA-1 and checks the designated requirement names the identifier and only that hash; hardened runtime; installs into `~/Applications` replacing only the same identifier when not running; `--data-folder` must end in `TaskDeck Rehearsal` for the rehearsal's identifier. `scripts/release/test-mac-sign.sh`: the CI self-test and the Keychain measurement, a C probe built twice and once by a second identity), ec572bb (`scripts/release/apk-sign.sh`: `tools` (Google's command-line tools for Linux, Mac arm64 and Mac x86_64 pinned by SHA-256, `build-tools;37.0.0`), `keygen` (EC P-256, 30 years, `~/.taskdeck-signing/taskdeck-release.p12`, refusing git work trees and synced folders), `sign` (unsigned `app.taskdeck.phone` only, `zipalign -P 16`, the signer's SHA-256 against `<keystore>.sha256`), `status`; `scripts/release/test-apk-sign.sh`, 20 cases), cd06ec9 (`release.yml` runs both self-tests). Its checks here: the APK built (17,458,983 bytes, the eight permissions); `apk-sign.sh tools` in the test mode installed build-tools 37.0.0; `test-apk-sign.sh` 20 of 20 on that APK, made to fail by disabling the fingerprint comparison; `scripts/tests/run.sh` all passed; `bash -n` and `bash --posix -n` on the four scripts. **Nothing macOS has run yet**: the first run of the macOS self-test is M2's pull request. Findings m2-1 to m2-6 (below) |
 | wf_012dc720-f15 | W1: B1 (brief `m1-builds.md`, worktree `taskdeck-m1`) | done (27 min, 107 tool uses; no continuation) | 84b5355 (relay: `deploy.sh --dry-run --outdir`), b7663b7 (desktop: `TASKDECK_USER_DIR_NAME`, `--data-folder`), d43e7ff (release: `release.yml`; `scripts/release/` `builds.sh` (each build's arguments in one place), `feature-check.sh`, `scan-markers.py` (`absent`, `present`, `shape`), `controls.sh`, `build-desktop.sh`; `scripts/mac-bundle.sh`), ca9cde6 (scripts: `test-release-scan.sh` 50 cases, `test-release-features.sh` 34, each made to fail by a mutation of the code it tests). Its checks in the worktree: `scripts/tests/run.sh` all passed; the root package's library tests (197; 181 without the window) and the local-only headless flow; a bad `TASKDECK_USER_DIR_NAME` fails the build; the Linux release build with `TaskDeck Rehearsal`, copied into a read-only folder, prints `…/.local/share/TaskDeck Rehearsal` with `--data-folder` and creates nothing; the relay dry run keeps a bundle; the scan finds neither marker in that release binary; both positive controls pass; the feature check is clean for all six builds, and with `test-trust` put into the root's `default` for a moment it fails. Findings m1-1 to m1-8 (below) |
 
@@ -187,10 +216,17 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#75 | M1, "release: the builds": `release.yml`, the proof, `mac-bundle.sh`, the `relay:`, `desktop:` and `scripts:` commits. Round 1: the release workflow green at once (the four builds, the shapes, the scan; its controls cancelled by the next push); `gate` red from the engine's seed 14940337513401812398 (e-1). Round 2 (a status commit): green on all 29 jobs (the engine's seeds passed on three systems, the desktop matrix, both emulators) and the release workflow green end to end, both positive controls passing | 4bc1a9e |
+| TT-SAL/taskdeck#74 | M0: the owner's decisions and the plan (status only) | 843ae7a |
 
 ## Changes in other stages' paths (this session)
 
 Each a commit of its own, its subject naming the area, noted in that stage's status file too.
+
+- **`android:` 8c458f4** (M2's pull request; made by the lead, finding m3-2):
+  `DevicesModel.kt`, `Screens.kt`, `DevicesModelTest.kt`. A phone that holds no board had no way to
+  the Pair screen's join flow, and no phone any way to Health; the Devices screen now offers "Join a
+  board" while unpaired and "Open Health" always. Noted in `android.md`.
 
 - **`relay:` 84b5355** (M1): `relay/deploy.sh --dry-run` takes `--outdir <dir>` and keeps the
   bundle there (R11); without it, as before. The deploy, `--open` and `--close` modes are unchanged
@@ -259,6 +295,31 @@ Low unless marked; left as they are unless the line says otherwise.
   changed, and no commit is pushed only for new seeds. A red `gate` from them blocks a merge: one
   more round with this stage's own commits, then the owner decides (plan §3.5: merging past a red
   check would weaken the gate).
+- **m3-1.** `apk-sign.sh keygen` takes its password only at a terminal (its two keytool runs each
+  read the console; a pipe is used up by the first). A real Terminal works (checked through a
+  pseudo-terminal); the runbook never pipes it.
+- **m3-2 (fixed by the lead; spec text due at the consolidation; told to the owner).** A phone that
+  holds no board had no way to the Pair screen: the page opens only Devices (`bridge.md` §8, the
+  tray sheet, BRIDGE-FORK-002 lists no other button), the Devices screen offered Pair only in
+  re-pair mode (§13.1), and nothing opened Health. Without it the rehearsal cannot pair the phone.
+  The fix, in the native Devices screen rather than in the page: "Join a board" (opens Pair in join
+  mode) while the phone is unpaired, "Open Health" always; navigation only, no call, no
+  authentication (8c458f4, JVM test `anUnpairedPhoneJoinsFromHereAndEveryPhoneOpensHealth`).
+  §13.1's table and BRIDGE-SCREEN-001 ("exactly the actions of §13.1's table") get the two rows at
+  the consolidation: the lead reads the MUST as incomplete, not loosened (both rows open screens
+  §13.1 lists; nothing desktop-only is reachable), and flags it to the owner, who may reverse it. The
+  page was left alone, because a button there would be a difference BRIDGE-FORK-002 does not admit.
+- **m3-3.** The runbooks' screen words come from the code (`src/ui.rs`, `Screens.kt`,
+  `DevicesModel.kt`); no window was driven here.
+- **m3-4.** The owner installs wrangler with `npm ci` in `scripts/wrangler/` (`dev-setup.sh`
+  refuses wrangler outside CI and cloud sessions); its `node_modules` shows as untracked in the
+  owner's clone.
+- **m3-5 (left for the documentation rewrite).** README's other paragraphs still name the removed
+  `taskdeck-server` and the old phone view.
+- **m3-6.** `deploy.sh` deploys from the clone's `relay/`; the `taskdeck-relay` artifact is only the
+  dry run's proof.
+- **m3-7.** `deploy-relay.md`'s dashboard steps and what `wrangler delete` asks and removes come
+  from what is known, not from a run; the rehearsal confirms them.
 - **m1-9 (fixed by the lead).** The release workflow's relay job called `dev-setup.sh relay`, which
   stops when the runner's default Node is older than 22; it now first takes a Node 22 from the
   runner's tool cache, as `relay/ci.sh` does.
