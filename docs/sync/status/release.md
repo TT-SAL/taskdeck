@@ -289,7 +289,11 @@ Low unless marked; left as they are unless the line says otherwise.
   rollback with no alarm, its device retired but meeting a relay state of the reference log later)
   and **14940337513401812398** (the pull-request run, base 14940337513401812349 on all three
   systems; invariant 3: entries accepted 0 times, in their outboxes, acknowledged by no relay, the
-  family of the open seed 5629730191618204898). The engine job runs on this stage's pull requests
+  family of the open seed 5629730191618204898); TT-SAL/taskdeck#76's second round met
+  **2626537340951043333** (invariant 3, a retired device's entries acknowledged by no relay, the
+  same family) and **2626537340951043349** (invariant 2, an acknowledged entry lost to a relay
+  rollback), base 2626537340951043323. Three of the five runs of this stage's pull requests so far
+  met one. The engine job runs on this stage's pull requests
   because `.github/workflows/release.yml` marks every area (`test-ci-changes.sh` lists it so, on
   purpose: the rule stays). Under `device.md`'s rule the simulator and its invariants are not
   changed, and no commit is pushed only for new seeds. A red `gate` from them blocks a merge: one
@@ -320,6 +324,12 @@ Low unless marked; left as they are unless the line says otherwise.
   dry run's proof.
 - **m3-7.** `deploy-relay.md`'s dashboard steps and what `wrangler delete` asks and removes come
   from what is known, not from a run; the rehearsal confirms them.
+- **m2-7 (fixed by the lead).** The first run of the macOS self-test stopped at `identity`'s trial
+  signature: `codesign` answered "no identity found" for the new identity, with and without the
+  admin trust setting. `codesign` looks an identity up only in a keychain of the user's search list,
+  `--keychain` or not; `unlock()` now puts the signing keychain on that list (every keychain already
+  there kept) before each signature, and a refusal prints the list and the keychain's code-signing
+  identities (f89b547).
 - **m1-9 (fixed by the lead).** The release workflow's relay job called `dev-setup.sh relay`, which
   stops when the runner's default Node is older than 22; it now first takes a Node 22 from the
   runner's tool cache, as `relay/ci.sh` does.
