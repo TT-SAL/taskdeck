@@ -393,3 +393,82 @@ Entry shape:
   when `engine.queued > 0` (`MainActivity.platform`); the periodic job is scheduled inside
   `CoreHost.ensureOpen` right after a successful `open`
 - Proposed fix: none
+
+## r4-1. The keys counted in `more`
+- Kind: spec-unclear
+- Where: `bridge.md` §15.4 steps 5 and 6 ("add the posted keys to `notified`")
+- Says / does: past nine, the rest is one `<n> more reminders`; step 6 names only the posted keys, so
+  the rest would stay candidates at `max(fire_ms, now) = now` and fire again at once, nine at a time
+- Done here: every due key of the firing, those behind `more` too, is added to `notified`
+  (`Scheduler.fire`; vector `nine-and-more`)
+- Proposed fix: spec change (step 6: "the due keys")
+
+## r4-2. A firing or a reschedule when the core does not open
+- Kind: spec-silent
+- Where: `bridge.md` §15.3, §15.4 step 2 (`ensureOpen` may give `Failed` after the unlock)
+- Says / does: nothing for a core that cannot verify
+- Done here: a firing posts nothing and sets the next alarm at the first `upcoming` time at or after
+  `t + 540,000` (`Scheduler.skip`); a reschedule keeps the chain from `upcoming` as the locked step 1
+  does (`Reminders.reschedule`). The app's own background work (after an open, the watcher's quiet
+  period) never opens the core: it runs only while the core is open, so a test's `closeForTest` is
+  not undone behind it
+- Proposed fix: none
+
+## r4-3. "Submitted at most once" across a process death
+- Kind: decision
+- Where: `bridge.md` §15.5 ("Processing the queue"), BRIDGE-REM-005
+- Says / does: an action leaves the queue when its call succeeds or fails with a `core/` or `engine/`
+  code; a death between the call and the write would submit it again
+- Done here: the action is removed and the store written before `submit_intent`; on
+  `bridge/not_open`, `device/closed` (and `device/keystore_unavailable`, which leaves the core closed
+  for the next try, BRIDGE-PROC-008) it is put back first and the queue stops there; any other
+  failure posts `TaskDeck could not do that: <message>` (`Reminders.processQueue`). The same key and
+  action is queued once (`Scheduler.enqueue`)
+- Proposed fix: none
+
+## r4-4. `actions/upload-artifact` is not an allowed action
+- Kind: misfit
+- Where: brief r4 part B item 2; `scripts/ci/README.md` ("Rules for ci.yml": only `actions/checkout`
+  and the emulator runner); `scripts/tests/test-ci-workflow.sh` (`is allowed`)
+- Says / does: the brief asks for the two APKs as artifacts and for `scripts/tests/run.sh` to stay
+  green; the workflow checker fails on any third action, and `scripts/` is not this stage's to edit
+- Done here: the `android` job runs `bash android/ci.sh rehearsal` on `ubuntu-latest` after the
+  stage checks; no upload step. The pin is found and recorded (`android/README.md`):
+  `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2` (2026-10-07). The two
+  steps, ready for when the checker allows the action (both `if: matrix.os == 'ubuntu-latest'`):
+  `name: taskdeck-release-unsigned`, `path: android/app/build/outputs/apk/full/release/app-full-release-unsigned.apk`;
+  `name: taskdeck-rehearsal`, `path: android/app/build/outputs/apk/full/rehearsal/app-full-rehearsal.apk`;
+  each `retention-days: 14`, `if-no-files-found: error`
+- Proposed fix: foundation change (`actions/upload-artifact` in the checker's list and the README's
+  rule, then the two steps above in `ci.yml`)
+
+## r4-5. When the sync-problem notification is posted and cancelled
+- Kind: spec-unclear
+- Where: `bridge.md` §15.7
+- Says / does: post when `halted` or `stopped` "turns true" or the alarms grow; cancel "when both are
+  false". A job runs in a fresh process that has not seen the last state; and an alarm that grows
+  with both false would be posted and cancelled at once
+- Done here: the last state seen is the `shell` preference `sync_seen` (`halted,stopped,alarms`, no
+  board text); the cancel happens when both are false and the alarms did not grow in that check
+  (`SyncSeen.decide`). `halted` is `engine.halt` not null, `stopped` a non-empty `engine.stops`, the
+  alarms `engine.alarms`'s length, read from `status`
+- Proposed fix: spec change (name the fields of `status`; say "cancels when both are false and no
+  alarm was added")
+
+## r4-6. The locked step 1 of §15.3, and a snooze's place in the order
+- Kind: spec-silent
+- Where: `bridge.md` §15.3 step 1 ("schedule from `upcoming`"), §15.4 step 5 (order by `fire_ms`)
+- Says / does: neither which `upcoming` time step 1 takes nor the `fire_ms` a snoozed reminder sorts by
+- Done here: step 1 takes the first `upcoming` at or after `max(locked_until_ms, now − 60,000)`, at
+  the earliest `now`, the bound of the locked path (`Scheduler.lockedReschedule`); a snoozed reminder
+  sorts by its snooze's time (`Scheduler.due`)
+- Proposed fix: none
+
+## r4-7. `reminder-records.json` is not written
+- Kind: decision
+- Where: `bridge.md` §19 (`reminder-records.json`, `android`)
+- Says / does: the family needs a fixture board, a zone and a window through the facade
+- Done here: `record_json` keeps its host test (notes j1-9) and the instrumented `RemindersTest`
+  checks a real block's record (`at_ms`, `fire_ms` with a lead of 0); the family is left for a later
+  task
+- Proposed fix: none

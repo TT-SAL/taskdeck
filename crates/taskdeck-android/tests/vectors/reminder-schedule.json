@@ -1,0 +1,1354 @@
+{
+ "spec": "bridge.md §15.3, §15.4, §15.6 (the scheduling, a firing, the locked path), §19",
+ "note": "`op` reschedule: Scheduler.reschedule(reminders, store, now_ms) gives `alarm_ms` (T, null for none) and the DP store after. `fire`: Scheduler.fire(reminders, store, t_ms) gives `posted` (keys, in order) and `more`, then Scheduler.reschedule with the same reminders and now = t gives `alarm_ms` and the store after. `locked_reschedule` and `locked_fire`: the locked paths, from the store alone. Stores are reminders.json's text form (§15.6). Times are milliseconds; 1795953600000 is 2026-11-29T12:00:00Z.",
+ "cases": [
+  {
+   "name": "no-candidate",
+   "op": "reschedule",
+   "note": "§15.3 step 5",
+   "reminders": [],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795953600000,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "one-ahead",
+   "op": "reschedule",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": 1795954500000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795954500000,
+     "upcoming": [
+      1795954500000
+     ],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "missed-fires-at-once",
+   "op": "reschedule",
+   "note": "§15.3 step 6: T = max(fire_ms, now); upcoming holds only times at or after now",
+   "reminders": [
+    {
+     "at": "2026-11-29T11:50:00Z",
+     "fire_at": "2026-11-29T11:45:00Z",
+     "item": 12,
+     "key": "block:12:1:2026-11-29T11:50:00Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Stretch",
+     "sid": 1,
+     "at_ms": 1795953000000,
+     "fire_ms": 1795952700000,
+     "done": "{\"op\":\"complete\",\"id\":12}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":12,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": 1795953600000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795953600000,
+     "upcoming": [
+      1795954500000
+     ],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "notified-is-no-candidate",
+   "op": "reschedule",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    },
+    {
+     "at": "2026-11-29T12:30:00Z",
+     "fire_at": "2026-11-29T12:20:00Z",
+     "item": 9,
+     "key": "event:9:0:2026-11-29T12:30:00Z",
+     "kind": "event",
+     "minutes": 60,
+     "name": "Dentist",
+     "at_ms": 1795955400000,
+     "fire_ms": 1795954800000
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [
+     {
+      "key": "block:7:3:2026-11-29T12:20:00Z",
+      "fire_ms": 1795954500000
+     }
+    ],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": 1795954800000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795954800000,
+     "upcoming": [
+      1795954800000
+     ],
+     "notified": [
+      {
+       "key": "block:7:3:2026-11-29T12:20:00Z",
+       "fire_ms": 1795954500000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "notified-kept-24-hours",
+   "op": "reschedule",
+   "note": "§15.3 step 3: fire_ms < now - 86,400,000 is dropped",
+   "reminders": [],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [
+     {
+      "key": "old",
+      "fire_ms": 1795867199999
+     },
+     {
+      "key": "recent",
+      "fire_ms": 1795867200000
+     }
+    ],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [
+      {
+       "key": "recent",
+       "fire_ms": 1795867200000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "snooze-is-candidate",
+   "op": "reschedule",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [
+     {
+      "key": "block:7:3:2026-11-29T12:20:00Z",
+      "fire_ms": 1795954500000
+     }
+    ],
+    "snoozes": [
+     {
+      "key": "block:7:3:2026-11-29T12:20:00Z",
+      "fire_ms": 1795954200000
+     }
+    ],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": 1795954200000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795954200000,
+     "upcoming": [
+      1795954200000
+     ],
+     "notified": [
+      {
+       "key": "block:7:3:2026-11-29T12:20:00Z",
+       "fire_ms": 1795954500000
+      }
+     ],
+     "snoozes": [
+      {
+       "key": "block:7:3:2026-11-29T12:20:00Z",
+       "fire_ms": 1795954200000
+      }
+     ],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "snooze-of-gone-is-candidate",
+   "op": "reschedule",
+   "note": "§15.3 step 4: every DP snooze; the firing then posts nothing for it and removes it",
+   "reminders": [],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [
+     {
+      "key": "block:1:1:2026-11-29T12:00:00Z",
+      "fire_ms": 1795953900000
+     }
+    ],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": 1795953900000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795953900000,
+     "upcoming": [
+      1795953900000
+     ],
+     "notified": [],
+     "snoozes": [
+      {
+       "key": "block:1:1:2026-11-29T12:00:00Z",
+       "fire_ms": 1795953900000
+      }
+     ],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "upcoming-distinct",
+   "op": "reschedule",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    },
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 8,
+     "key": "block:8:4:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Read",
+     "sid": 4,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":8}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":8,\"session\":4,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T14:00:00Z",
+     "fire_at": "2026-11-29T14:00:00Z",
+     "item": 11,
+     "key": "due:11:0:2026-11-29T14:00:00Z",
+     "kind": "due",
+     "name": "Pay rent",
+     "at_ms": 1795960800000,
+     "fire_ms": 1795960800000,
+     "done": "{\"op\":\"complete\",\"id\":11}",
+     "tomorrow": "{\"op\":\"set_deadline\",\"id\":11,\"deadline\":\"2026-11-30T14:00\"}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": 1795954500000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795954500000,
+     "upcoming": [
+      1795954500000,
+      1795960800000
+     ],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "locked-from-upcoming",
+   "op": "locked_reschedule",
+   "note": "§15.3 step 1: the first upcoming at or after max(locked_until_ms, now - 60,000), at the earliest now",
+   "reminders": [],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795954500000,
+    "upcoming": [
+     1795953480000,
+     1795953570000,
+     1795954500000
+    ],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": 1795953600000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795953600000,
+     "upcoming": [
+      1795953480000,
+      1795953570000,
+      1795954500000
+     ],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "locked-after-window",
+   "op": "locked_reschedule",
+   "reminders": [],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795954500000,
+    "upcoming": [
+     1795953900000,
+     1795954500000
+    ],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": 1795954140000
+   },
+   "now_ms": 1795953600000,
+   "expected": {
+    "alarm_ms": 1795954500000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795954500000,
+     "upcoming": [
+      1795953900000,
+      1795954500000
+     ],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": 1795954140000
+    }
+   }
+  },
+  {
+   "name": "posts-the-window",
+   "op": "fire",
+   "note": "§15.4: the window is [t, t + 540,000)",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    },
+    {
+     "at": "2026-11-29T12:30:00Z",
+     "fire_at": "2026-11-29T12:20:00Z",
+     "item": 9,
+     "key": "event:9:0:2026-11-29T12:30:00Z",
+     "kind": "event",
+     "minutes": 60,
+     "name": "Dentist",
+     "at_ms": 1795955400000,
+     "fire_ms": 1795954800000
+    },
+    {
+     "at": "2026-11-29T14:00:00Z",
+     "fire_at": "2026-11-29T14:00:00Z",
+     "item": 11,
+     "key": "due:11:0:2026-11-29T14:00:00Z",
+     "kind": "due",
+     "name": "Pay rent",
+     "at_ms": 1795960800000,
+     "fire_ms": 1795960800000,
+     "done": "{\"op\":\"complete\",\"id\":11}",
+     "tomorrow": "{\"op\":\"set_deadline\",\"id\":11,\"deadline\":\"2026-11-30T14:00\"}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795954500000,
+    "upcoming": [
+     1795954500000,
+     1795954800000,
+     1795960800000
+    ],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795954500000,
+   "expected": {
+    "posted": [
+     "block:7:3:2026-11-29T12:20:00Z",
+     "event:9:0:2026-11-29T12:30:00Z"
+    ],
+    "more": 0,
+    "alarm_ms": 1795960800000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795960800000,
+     "upcoming": [
+      1795960800000
+     ],
+     "notified": [
+      {
+       "key": "block:7:3:2026-11-29T12:20:00Z",
+       "fire_ms": 1795954500000
+      },
+      {
+       "key": "event:9:0:2026-11-29T12:30:00Z",
+       "fire_ms": 1795954800000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "second-firing-posts-nothing",
+   "op": "fire",
+   "note": "BRIDGE-REM-002: each key at most once",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    },
+    {
+     "at": "2026-11-29T12:30:00Z",
+     "fire_at": "2026-11-29T12:20:00Z",
+     "item": 9,
+     "key": "event:9:0:2026-11-29T12:30:00Z",
+     "kind": "event",
+     "minutes": 60,
+     "name": "Dentist",
+     "at_ms": 1795955400000,
+     "fire_ms": 1795954800000
+    },
+    {
+     "at": "2026-11-29T14:00:00Z",
+     "fire_at": "2026-11-29T14:00:00Z",
+     "item": 11,
+     "key": "due:11:0:2026-11-29T14:00:00Z",
+     "kind": "due",
+     "name": "Pay rent",
+     "at_ms": 1795960800000,
+     "fire_ms": 1795960800000,
+     "done": "{\"op\":\"complete\",\"id\":11}",
+     "tomorrow": "{\"op\":\"set_deadline\",\"id\":11,\"deadline\":\"2026-11-30T14:00\"}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795960800000,
+    "upcoming": [
+     1795960800000
+    ],
+    "notified": [
+     {
+      "key": "block:7:3:2026-11-29T12:20:00Z",
+      "fire_ms": 1795954500000
+     },
+     {
+      "key": "event:9:0:2026-11-29T12:30:00Z",
+      "fire_ms": 1795954800000
+     }
+    ],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795954500000,
+   "expected": {
+    "posted": [],
+    "more": 0,
+    "alarm_ms": 1795960800000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795960800000,
+     "upcoming": [
+      1795960800000
+     ],
+     "notified": [
+      {
+       "key": "block:7:3:2026-11-29T12:20:00Z",
+       "fire_ms": 1795954500000
+      },
+      {
+       "key": "event:9:0:2026-11-29T12:30:00Z",
+       "fire_ms": 1795954800000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "nine-and-more",
+   "op": "fire",
+   "note": "§15.4 step 5: nine notifications, then `2 more reminders`; every due key is notified (notes r4-1)",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:06:40Z",
+     "fire_at": "2026-11-29T12:01:40Z",
+     "item": 110,
+     "key": "block:110:1:2026-11-29T12:06:40Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 10",
+     "sid": 1,
+     "at_ms": 1795954000000,
+     "fire_ms": 1795953700000,
+     "done": "{\"op\":\"complete\",\"id\":110}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":110,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:06:30Z",
+     "fire_at": "2026-11-29T12:01:30Z",
+     "item": 109,
+     "key": "block:109:1:2026-11-29T12:06:30Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 9",
+     "sid": 1,
+     "at_ms": 1795953990000,
+     "fire_ms": 1795953690000,
+     "done": "{\"op\":\"complete\",\"id\":109}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":109,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:06:20Z",
+     "fire_at": "2026-11-29T12:01:20Z",
+     "item": 108,
+     "key": "block:108:1:2026-11-29T12:06:20Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 8",
+     "sid": 1,
+     "at_ms": 1795953980000,
+     "fire_ms": 1795953680000,
+     "done": "{\"op\":\"complete\",\"id\":108}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":108,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:06:10Z",
+     "fire_at": "2026-11-29T12:01:10Z",
+     "item": 107,
+     "key": "block:107:1:2026-11-29T12:06:10Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 7",
+     "sid": 1,
+     "at_ms": 1795953970000,
+     "fire_ms": 1795953670000,
+     "done": "{\"op\":\"complete\",\"id\":107}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":107,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:06:00Z",
+     "fire_at": "2026-11-29T12:01:00Z",
+     "item": 106,
+     "key": "block:106:1:2026-11-29T12:06:00Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 6",
+     "sid": 1,
+     "at_ms": 1795953960000,
+     "fire_ms": 1795953660000,
+     "done": "{\"op\":\"complete\",\"id\":106}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":106,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:05:50Z",
+     "fire_at": "2026-11-29T12:00:50Z",
+     "item": 105,
+     "key": "block:105:1:2026-11-29T12:05:50Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 5",
+     "sid": 1,
+     "at_ms": 1795953950000,
+     "fire_ms": 1795953650000,
+     "done": "{\"op\":\"complete\",\"id\":105}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":105,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:05:40Z",
+     "fire_at": "2026-11-29T12:00:40Z",
+     "item": 104,
+     "key": "block:104:1:2026-11-29T12:05:40Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 4",
+     "sid": 1,
+     "at_ms": 1795953940000,
+     "fire_ms": 1795953640000,
+     "done": "{\"op\":\"complete\",\"id\":104}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":104,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:05:30Z",
+     "fire_at": "2026-11-29T12:00:30Z",
+     "item": 103,
+     "key": "block:103:1:2026-11-29T12:05:30Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 3",
+     "sid": 1,
+     "at_ms": 1795953930000,
+     "fire_ms": 1795953630000,
+     "done": "{\"op\":\"complete\",\"id\":103}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":103,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:05:20Z",
+     "fire_at": "2026-11-29T12:00:20Z",
+     "item": 102,
+     "key": "block:102:1:2026-11-29T12:05:20Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 2",
+     "sid": 1,
+     "at_ms": 1795953920000,
+     "fire_ms": 1795953620000,
+     "done": "{\"op\":\"complete\",\"id\":102}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":102,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:05:10Z",
+     "fire_at": "2026-11-29T12:00:10Z",
+     "item": 101,
+     "key": "block:101:1:2026-11-29T12:05:10Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 1",
+     "sid": 1,
+     "at_ms": 1795953910000,
+     "fire_ms": 1795953610000,
+     "done": "{\"op\":\"complete\",\"id\":101}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":101,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    },
+    {
+     "at": "2026-11-29T12:05:00Z",
+     "fire_at": "2026-11-29T12:00:00Z",
+     "item": 100,
+     "key": "block:100:1:2026-11-29T12:05:00Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Task 0",
+     "sid": 1,
+     "at_ms": 1795953900000,
+     "fire_ms": 1795953600000,
+     "done": "{\"op\":\"complete\",\"id\":100}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":100,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795953600000,
+   "expected": {
+    "posted": [
+     "block:100:1:2026-11-29T12:05:00Z",
+     "block:101:1:2026-11-29T12:05:10Z",
+     "block:102:1:2026-11-29T12:05:20Z",
+     "block:103:1:2026-11-29T12:05:30Z",
+     "block:104:1:2026-11-29T12:05:40Z",
+     "block:105:1:2026-11-29T12:05:50Z",
+     "block:106:1:2026-11-29T12:06:00Z",
+     "block:107:1:2026-11-29T12:06:10Z",
+     "block:108:1:2026-11-29T12:06:20Z"
+    ],
+    "more": 2,
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [
+      {
+       "key": "block:100:1:2026-11-29T12:05:00Z",
+       "fire_ms": 1795953600000
+      },
+      {
+       "key": "block:101:1:2026-11-29T12:05:10Z",
+       "fire_ms": 1795953610000
+      },
+      {
+       "key": "block:102:1:2026-11-29T12:05:20Z",
+       "fire_ms": 1795953620000
+      },
+      {
+       "key": "block:103:1:2026-11-29T12:05:30Z",
+       "fire_ms": 1795953630000
+      },
+      {
+       "key": "block:104:1:2026-11-29T12:05:40Z",
+       "fire_ms": 1795953640000
+      },
+      {
+       "key": "block:105:1:2026-11-29T12:05:50Z",
+       "fire_ms": 1795953650000
+      },
+      {
+       "key": "block:106:1:2026-11-29T12:06:00Z",
+       "fire_ms": 1795953660000
+      },
+      {
+       "key": "block:107:1:2026-11-29T12:06:10Z",
+       "fire_ms": 1795953670000
+      },
+      {
+       "key": "block:108:1:2026-11-29T12:06:20Z",
+       "fire_ms": 1795953680000
+      },
+      {
+       "key": "block:109:1:2026-11-29T12:06:30Z",
+       "fire_ms": 1795953690000
+      },
+      {
+       "key": "block:110:1:2026-11-29T12:06:40Z",
+       "fire_ms": 1795953700000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "same-time-by-key",
+   "op": "fire",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:00:00Z",
+     "fire_at": "2026-11-29T12:00:00Z",
+     "item": 5,
+     "key": "due:5:0:2026-11-29T12:00:00Z",
+     "kind": "due",
+     "name": "Call back",
+     "at_ms": 1795953600000,
+     "fire_ms": 1795953600000,
+     "done": "{\"op\":\"complete\",\"id\":5}",
+     "tomorrow": "{\"op\":\"set_deadline\",\"id\":5,\"deadline\":\"2026-11-30T14:00\"}"
+    },
+    {
+     "at": "2026-11-29T12:00:00Z",
+     "fire_at": "2026-11-29T12:00:00Z",
+     "item": 6,
+     "key": "block:6:1:2026-11-29T12:00:00Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Plan",
+     "sid": 1,
+     "at_ms": 1795953600000,
+     "fire_ms": 1795953600000,
+     "done": "{\"op\":\"complete\",\"id\":6}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":6,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795953600000,
+   "expected": {
+    "posted": [
+     "block:6:1:2026-11-29T12:00:00Z",
+     "due:5:0:2026-11-29T12:00:00Z"
+    ],
+    "more": 0,
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [
+      {
+       "key": "block:6:1:2026-11-29T12:00:00Z",
+       "fire_ms": 1795953600000
+      },
+      {
+       "key": "due:5:0:2026-11-29T12:00:00Z",
+       "fire_ms": 1795953600000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "snooze-posts-again",
+   "op": "fire",
+   "note": "§15.4 step 4: a snooze whose key is a record posts it, notified or not, and goes",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [
+     {
+      "key": "block:7:3:2026-11-29T12:20:00Z",
+      "fire_ms": 1795954500000
+     }
+    ],
+    "snoozes": [
+     {
+      "key": "block:7:3:2026-11-29T12:20:00Z",
+      "fire_ms": 1795955100000
+     }
+    ],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795955100000,
+   "expected": {
+    "posted": [
+     "block:7:3:2026-11-29T12:20:00Z"
+    ],
+    "more": 0,
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [
+      {
+       "key": "block:7:3:2026-11-29T12:20:00Z",
+       "fire_ms": 1795954500000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "snooze-of-gone-posts-nothing",
+   "op": "fire",
+   "note": "verify before notify: the snooze of a reminder that is gone posts nothing",
+   "reminders": [],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [
+     {
+      "key": "block:1:1:2026-11-29T12:00:00Z",
+      "fire_ms": 1795953660000
+     }
+    ],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795953600000,
+   "expected": {
+    "posted": [],
+    "more": 0,
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "snooze-after-window-stays",
+   "op": "fire",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:20:00Z",
+     "fire_at": "2026-11-29T12:15:00Z",
+     "item": 7,
+     "key": "block:7:3:2026-11-29T12:20:00Z",
+     "kind": "block",
+     "minutes": 30,
+     "name": "Write report",
+     "sid": 3,
+     "at_ms": 1795954800000,
+     "fire_ms": 1795954500000,
+     "done": "{\"op\":\"complete\",\"id\":7}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":7,\"session\":3,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":30}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [
+     {
+      "key": "block:7:3:2026-11-29T12:20:00Z",
+      "fire_ms": 1795955400000
+     }
+    ],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795953600000,
+   "expected": {
+    "posted": [],
+    "more": 0,
+    "alarm_ms": 1795954500000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795954500000,
+     "upcoming": [
+      1795954500000,
+      1795955400000
+     ],
+     "notified": [],
+     "snoozes": [
+      {
+       "key": "block:7:3:2026-11-29T12:20:00Z",
+       "fire_ms": 1795955400000
+      }
+     ],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "missed-within-the-hour",
+   "op": "fire",
+   "reminders": [
+    {
+     "at": "2026-11-29T11:50:00Z",
+     "fire_at": "2026-11-29T11:45:00Z",
+     "item": 12,
+     "key": "block:12:1:2026-11-29T11:50:00Z",
+     "kind": "block",
+     "minutes": 15,
+     "name": "Stretch",
+     "sid": 1,
+     "at_ms": 1795953000000,
+     "fire_ms": 1795952700000,
+     "done": "{\"op\":\"complete\",\"id\":12}",
+     "tomorrow": "{\"op\":\"move_block\",\"id\":12,\"session\":1,\"day\":\"2026-11-30\",\"start\":0,\"minutes\":15}"
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795953600000,
+   "expected": {
+    "posted": [
+     "block:12:1:2026-11-29T11:50:00Z"
+    ],
+    "more": 0,
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [
+      {
+       "key": "block:12:1:2026-11-29T11:50:00Z",
+       "fire_ms": 1795952700000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "gone-is-not-posted",
+   "op": "fire",
+   "note": "BRIDGE-REM-002: A was in upcoming, the recomputation no longer lists it",
+   "reminders": [
+    {
+     "at": "2026-11-29T12:30:00Z",
+     "fire_at": "2026-11-29T12:20:00Z",
+     "item": 9,
+     "key": "event:9:0:2026-11-29T12:30:00Z",
+     "kind": "event",
+     "minutes": 60,
+     "name": "Dentist",
+     "at_ms": 1795955400000,
+     "fire_ms": 1795954800000
+    }
+   ],
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795954500000,
+    "upcoming": [
+     1795954500000,
+     1795954800000
+    ],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795954500000,
+   "expected": {
+    "posted": [
+     "event:9:0:2026-11-29T12:30:00Z"
+    ],
+    "more": 0,
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [
+      {
+       "key": "event:9:0:2026-11-29T12:30:00Z",
+       "fire_ms": 1795954800000
+      }
+     ],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  },
+  {
+   "name": "locked-posts-generic",
+   "op": "locked_fire",
+   "note": "§15.6: one generic notification for the window; next alarm at the first upcoming at or after t + 540,000",
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795953900000,
+    "upcoming": [
+     1795953900000,
+     1795954800000
+    ],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795953600000,
+   "expected": {
+    "post": true,
+    "alarm_ms": 1795954800000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795954800000,
+     "upcoming": [
+      1795953900000,
+      1795954800000
+     ],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": 1795954140000
+    }
+   }
+  },
+  {
+   "name": "locked-once-per-window",
+   "op": "locked_fire",
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795953900000,
+    "upcoming": [
+     1795953900000,
+     1795954800000
+    ],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": 1795954140000
+   },
+   "t_ms": 1795953900000,
+   "expected": {
+    "post": false,
+    "alarm_ms": 1795954800000,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": 1795954800000,
+     "upcoming": [
+      1795953900000,
+      1795954800000
+     ],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": 1795954140000
+    }
+   }
+  },
+  {
+   "name": "locked-looks-back-a-minute",
+   "op": "locked_fire",
+   "store": {
+    "v": 1,
+    "next_alarm_ms": 1795953600000,
+    "upcoming": [
+     1795953550000
+    ],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795953600000,
+   "expected": {
+    "post": true,
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [
+      1795953550000
+     ],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": 1795954140000
+    }
+   }
+  },
+  {
+   "name": "locked-nothing-ahead",
+   "op": "locked_fire",
+   "store": {
+    "v": 1,
+    "next_alarm_ms": null,
+    "upcoming": [],
+    "notified": [],
+    "snoozes": [],
+    "actions": [],
+    "locked_until_ms": null
+   },
+   "t_ms": 1795953600000,
+   "expected": {
+    "post": false,
+    "alarm_ms": null,
+    "store_after": {
+     "v": 1,
+     "next_alarm_ms": null,
+     "upcoming": [],
+     "notified": [],
+     "snoozes": [],
+     "actions": [],
+     "locked_until_ms": null
+    }
+   }
+  }
+ ]
+}

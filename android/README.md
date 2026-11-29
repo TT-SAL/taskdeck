@@ -14,6 +14,7 @@ From the repository root, once: `eval "$(bash scripts/dev-setup.sh --env)"` (aft
 |---|---|
 | `./gradlew assembleFullDebug` | debug APK, `app/build/outputs/apk/full/debug/app-full-debug.apk`; Rust built with `--features test-trust` (a relay on loopback, reached through `adb reverse`) |
 | `./gradlew assembleFullRelease` | unsigned release APK, `.../full/release/app-full-release-unsigned.apk`; Rust built `--release`, no feature arguments (BRIDGE-GEN-011) |
+| `./gradlew assembleFullRehearsal` | the rehearsal APK, `.../full/rehearsal/app-full-rehearsal.apk`: the release build (the same Rust build: `--release`, no features) as `app.taskdeck.phone.rehearsal`, labelled "TaskDeck rehearsal"; signed only when `TASKDECK_REHEARSAL_KEYSTORE` and `TASKDECK_REHEARSAL_PASSWORD` are set, which `android/ci.sh rehearsal` does |
 | `./gradlew assembleFullDebugAndroidTest` | the instrumented-test APK |
 | `./gradlew testFullDebugUnitTest` | the JVM unit tests |
 | `-Ptaskdeck.abis=x86_64` on any of them | build one ABI only (default `arm64-v8a,armeabi-v7a,x86_64`) |
@@ -30,12 +31,14 @@ Every variant also runs `checkPageCsp` (bridge.md §9.4, BRIDGE-CSP-002: the pag
 | `unit` | `./gradlew testFullDebugUnitTest`; `cargo test --locked -p taskdeck-android --features test-trust`; `TZ=UTC LANG=en_GB.UTF-8 node --test android/page/test/*.test.mjs` (Node 22 takes files, not a folder) |
 | `link` | the three ABIs' `libtaskdeck.so` (dev profile) built; every `LOAD` segment aligned to at least `0x4000` (`llvm-readelf -lW`; BRIDGE-PLAT-001, -002) |
 | `apk-size` | `assembleFullRelease` with the three ABIs; APK under 25,000,000 bytes; `zipalign -c -P 16 -v 4`; `aapt2 dump permissions` equals the eight permissions of §12.2 (BRIDGE-PERM-001) |
+| `rehearsal` | a fresh PKCS12 keystore (EC P-256, alias `rehearsal`, 30 days) made by the JDK's `keytool` in a `mktemp -d` directory outside the repository, its random password in an environment variable only (`-storepass:env`); `assembleFullRehearsal`; `apksigner verify --min-sdk-version 26`; `aapt2 dump badging` shows the package `app.taskdeck.phone.rehearsal` and its label; fails if the password is found anywhere under `app/build` or `.gradle`; the directory is deleted at the end, whatever happened. Nothing of the key is printed, committed or uploaded |
 | `emulator-build` | `assembleFullDebug` and `assembleFullDebugAndroidTest`, x86_64 only, and `taskdeck-devicectl` (the emulator job, before the emulator boots) |
 | `instrumented <api>` | on a running emulator: installs both APKs, `am instrument -w -r` (leaving out `@RecentWebView` tests below API 30); fails unless the output holds `OK (<n> tests)`, n > 0; then, each after `am force-stop`, the second halves of the process-death pairs (`ProcessDeathTest`, and from API 30 `PageFlowTest`); then the end-to-end driver `node android/e2e/driver.mjs --api <api>` (Node 22): the standby on the host through `adb reverse`, a `taskdeck-devicectl` desk, the `@HostDriven` steps of `E2eSteps` (left out of the runs above): a pairing, an edit both ways, from API 30 `ExfiltrationTest` again on the paired board, a revoke |
 
 ## CI
 
 - `Stage android` (every pull request touching `android/` or `crates/taskdeck-android/`): `scripts/ci/stage.sh android` runs the crate's cargo tests and clippy, `crates/taskdeck-android/ci.sh` (the Android-target check), then `android/ci.sh` (`unit`, `link`, `apk-size`).
+- `Stage android · ubuntu-latest` then runs `bash android/ci.sh rehearsal`. Uploading the two APKs as artifacts (`taskdeck-release-unsigned`, `taskdeck-rehearsal`, 14 days) waits for `actions/upload-artifact` to be allowed by `scripts/tests/test-ci-workflow.sh` and `scripts/ci/README.md` (only `actions/checkout` and the emulator runner are today; notes r4-4); the pin is below.
 - `Android emulator · API 26 / API 36` (wide runs): checkout, toolchain, `bash android/ci.sh emulator-build`, KVM, boot, then `bash android/ci.sh instrumented <api>` as the emulator runner's last script line.
 
 ## Pins (each published at least seven days before 2026-11-29)
@@ -51,9 +54,19 @@ Every variant also runs `checkPageCsp` (bridge.md §9.4, BRIDGE-CSP-002: the pag
 | `junit:junit` | 4.13.2 | 2021-02-13 |
 | `androidx.test:runner`, `rules`, `androidx.test.ext:junit`, `espresso-core`, `espresso-web` | 1.7.0, 1.7.0, 1.3.0, 3.7.0, 3.7.0 | 2025-07-30 |
 | `androidx.test.uiautomator:uiautomator` | 2.4.1 | 2026-11-04 |
+| `actions/upload-artifact` (for the CI artifacts; not in `ci.yml` yet, notes r4-4) | v7.0.2, commit `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (a lightweight tag: `git ls-remote https://github.com/actions/upload-artifact 'refs/tags/v*'`, then a shallow fetch of the tag) | 2026-10-07 (the commit's date; v7.0.1, `043fb46d…`, is of 2026-04-10) |
 | Build tools / compileSdk platform / NDK / cargo-ndk | 37.0.0 / android-37.0 / 28.2.13676358 / 4.1.2 | from `scripts/dev-setup.sh` |
 
 Dates are the `Last-Modified` of the POM on `dl.google.com/dl/android/maven2/` or `repo1.maven.org`, or Gradle's `services.gradle.org/versions/all`.
+
+## The rehearsal APK on a phone
+
+The rehearsal APK is the release build under its own application id, `app.taskdeck.phone.rehearsal`, so it installs beside a release build (`app.taskdeck.phone`) and shares nothing with it: its own data, its own Keystore key, its own board. It carries no test-only trust.
+
+- With a computer: `bash android/ci.sh rehearsal`, then `adb install android/app/build/outputs/apk/full/rehearsal/app-full-rehearsal.apk`.
+- On the phone alone (once CI uploads it): download the `taskdeck-rehearsal` artifact of a CI run, unzip it, open the APK and allow installing from that app when Android asks.
+
+Its key is made for each build and deleted after it, so every rehearsal build is signed by a different key. Android installs an update only over an APK of the same key: before a newer rehearsal build installs, uninstall the old one (`adb uninstall app.taskdeck.phone.rehearsal`, or from the phone's settings), which deletes its data and board too.
 
 ## Dependency verification
 

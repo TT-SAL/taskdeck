@@ -384,6 +384,13 @@ jobs:
         env:
           CI_WIDE: ${{ needs.changes.outputs.wide }}
         run: bash scripts/ci/stage.sh android
+      # bridge.md §12.1, plan §6.10 item 7: the rehearsal APK, signed with a key made for this
+      # build alone and deleted after it (android/README.md). The unsigned release APK is the
+      # stage checks' (android/ci.sh apk-size).
+      - name: Rehearsal APK
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: bash android/ci.sh rehearsal
 
   # The one check a branch rule requires. It needs every other job, one per
   # line (scripts/tests/test-ci-workflow.sh fails if one is missing). Only the
