@@ -1099,11 +1099,62 @@ fn a_closed_board_is_fenced_to_nowhere_and_stops_who_follows() {
     let st = b.e.status();
     let stop = st.stops.iter().find(|s| s.kind == crate::StopKind::Closed).expect("the stop Closed");
     assert_eq!(stop.action, crate::StopAction::RePair);
+    // Fit f7-6: what b's entries were acknowledged by is the old relay, which still holds them,
+    // fenced: no evidence stop beside `Closed`, no alarm.
+    assert!(b.e.membership().devices.iter().any(|d| d.dev == b.dev() && d.last_ctr > 0), "b has acknowledged entries");
+    assert_eq!(st.stops.len(), 1, "{:?}", st.stops);
+    assert!(st.alarms.is_empty(), "{:?}", st.alarms);
     b.fx.clear();
     for _ in 0..48 {
         b.tick(3_600_000);
     }
     assert!(b.fx.iter().all(|f| !matches!(f, Effect::Connect { .. })));
+}
+
+// spec: ENG-OPS-014 ENG-OPS-010 (§28.7, fit f7-5: reset trust onto a board of the same relay)
+#[test]
+fn a_board_closed_onto_the_same_relay_stops_who_follows() {
+    let here = super::kit_tests::relay().host;
+    let (mut net, mut a) = board(281);
+    let mut b = pair(&mut net, &mut a, 282, "Laptop", 1);
+    a.set(900, 1, 1);
+    b.set(901, 2, 2);
+    net.settle(&mut [&mut a, &mut b]);
+    // The new board is on this same relay, at another door: its board id is another one.
+    let door = [7; 5];
+    assert_ne!(door, net.relay().door());
+    a.feed(Event::Op { ticket: 4, op: Operation::CloseBoard { host: here.clone(), door } });
+    net.settle(&mut [&mut a, &mut b]);
+    assert_eq!(op_result(&a, 4), Some(Ok(())));
+    let code = notes_of(&a, |x| match x {
+        crate::Notification::MoveCode { text } => Some(text.clone()),
+        _ => None,
+    })
+    .pop()
+    .expect("the move code");
+    assert!(b.e.status().moving.is_some(), "b read the Fence");
+    // b follows the Fence to the same host. Its own board there is the old one, fenced by that
+    // very Fence: it is no member of the board the Fence names, so it stops `Closed`.
+    assert_eq!(type_code(&mut b, &code), Ok(()));
+    net.settle(&mut [&mut b]);
+    let st = b.e.status();
+    let stop = st.stops.iter().find(|s| s.kind == crate::StopKind::Closed).expect("the stop Closed");
+    assert_eq!(stop.action, crate::StopAction::RePair);
+    assert_eq!(st.stops.len(), 1, "only Closed: {:?}", st.stops);
+    assert!(st.alarms.iter().all(|x| x.kind != crate::AlarmKind::RelayProtocol), "{:?}", st.alarms);
+    b.fx.clear();
+    for _ in 0..48 {
+        b.tick(3_600_000);
+    }
+    assert!(b.fx.iter().all(|f| !matches!(f, Effect::Connect { .. })));
+    // The stop ends at the next Start; the welcome there stops the device again.
+    b.restart(283);
+    net.settle(&mut [&mut b]);
+    assert!(b.e.status().stops.iter().any(|s| s.kind == crate::StopKind::Closed));
+    // The unsent edits are offered for the new board (§24.5 step 1).
+    b.set(902, 3, 3);
+    b.feed(Event::User(crate::UserAction::ExportUnsent));
+    assert!(!notes_of(&b, |x| matches!(x, crate::Notification::Unsent { .. }).then_some(())).is_empty());
 }
 
 // spec: ENG-OPS-003

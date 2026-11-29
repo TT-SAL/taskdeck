@@ -34,6 +34,9 @@ pub(crate) struct Sess {
     pub own_head: Option<u64>,
     /// The read issued for `own_head`.
     pub own_read: Option<u64>,
+    /// The runtime reported `Connected` for this session: its login was answered, so a welcome
+    /// comes from the relay the session targets (not from one it left in the same call).
+    pub logged_in: bool,
     /// `mono_ms` when a welcome or page last named a head equal to `L` (§29.1).
     pub caught_mono: Option<u64>,
     pub floor: u64,
@@ -71,6 +74,7 @@ impl Default for Sess {
             relay_head: None,
             own_head: None,
             own_read: None,
+            logged_in: false,
             caught_mono: None,
             floor: 0,
             purge_floor: 0,
@@ -267,6 +271,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         self.sess.push = push;
+        self.sess.logged_in = true;
         self.sess.refused_login = false;
         self.sess.no_board = false;
         if !push {
@@ -283,6 +288,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.sess.relay_head = None;
         self.sess.own_head = None;
         self.sess.own_read = None;
+        self.sess.logged_in = false;
         self.sess.caught_mono = None;
         self.sess.recon = None;
         self.sess.need_hello = false;
@@ -363,6 +369,17 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.sess.wait_welcome = false;
         self.sess.unreachable_since_ms = None;
         self.sess.hello_mono.get_or_insert(self.mono);
+        if self.closed_here(&w) {
+            // §28.7 (fit f7-5): a board closed by reset trust on this same relay. This device
+            // followed the Fence to its target, and the relay there answers this device's own
+            // board, fenced by that very Fence: the board the Fence names is another one, of
+            // which this device is no member. Nothing was lost (the old board is intact, read
+            // only), so no evidence; no `Connect` while the stop is in force.
+            self.add_stop(StopKind::Closed, None);
+            self.fx(Effect::Disconnect);
+            self.on_disconnected(false, None);
+            return;
+        }
         // Steps 2 and 3.
         let mut evidence = self.check_head(w.head, w.last_ctr, ForkSource::Welcome);
         // Step 4.
@@ -623,7 +640,17 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 // device's entries has lost them: the evidence first, so that no loss of those
                 // entries is silent (§11.9).
                 let ack = self.outbox.iter().filter_map(|r| r.r.ack).max_by_key(|a| a.0);
-                if self.me().is_some_and(|d| d.last_ctr > 0) || ack.is_some() {
+                // On a board that followed a Fence here (`M_K.home_seq = f > 0`), what the relay
+                // that sequenced it acknowledged at or below `f` is still there (fenced, read
+                // only): this relay can have lost only what it acknowledged itself, which needs
+                // a log beyond `f` or an acknowledgement above it (fit f7-6).
+                let f = self.vk.home_seq;
+                let acked_here = if f == 0 {
+                    self.me().is_some_and(|d| d.last_ctr > 0) || ack.is_some()
+                } else {
+                    (self.l > f && self.me().is_some_and(|d| d.last_ctr > 0)) || ack.is_some_and(|a| a.0 > f)
+                };
+                if acked_here {
                     let local_head = self.log_head();
                     self.raise_evidence(
                         AlarmKind::RelayBehind,
@@ -645,6 +672,21 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 }
             }
         }
+    }
+
+    /// §28.7 (fit f7-5): does this welcome show that the board was closed onto another board of
+    /// the same relay? The target is the relay of `M_K`'s latest accepted `Fence`, and the relay
+    /// answers this device's own board as fenced by exactly that `Fence` (`host`, `door`,
+    /// `home_gen`). A relay a move led to holds the board open (it was seeded, `relay.md` §12.7);
+    /// only the relay that sequenced the `Fence` shows it as its own fence.
+    fn closed_here(&self, w: &Welcome) -> bool {
+        let r = &self.meta.relay;
+        w.fenced
+            && self.sess.logged_in
+            && !self.following()
+            && self.vk.home_seq > 0
+            && self.at_home_relay()
+            && w.fence.as_ref().is_some_and(|(h, d, g)| *h == r.host && *d == r.door && *g == r.home_gen)
     }
 
     /// §11.9: is the target the board's home relay? That of `M_K`'s latest accepted `Fence`, or,
