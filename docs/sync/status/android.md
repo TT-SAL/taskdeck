@@ -93,6 +93,17 @@ time in a path; the milestones are serial, each one pull request.
   platform verifier (no `webpki-roots` in `taskdeck-device`); `bridge.md` §12.6 asks for bundled
   roots below API 34. The shell passes `trust` as §12.6 says; what the device does with it is
   `device`'s (open).
+- **`engine` (open, not this stage's):** the simulator's seed 5629730191618204898 (base
+  5629730191618204853, configuration `gate`) breaks invariant 3: "dev 0: enqueued entry
+  8900dd012239afb6bd23250ef940d5b7 is accepted 0 times and not held or refused (in its outbox:
+  true): no relay acknowledged it; its device was retired, but no relay acknowledged it". Met on
+  the push run of 4e20d1c (TT-SAL/taskdeck#62), whose `Cargo.lock` and `ci.yml` changes run every
+  area; reproduced in the container with `TD_SIM_BASE=5629730191618204853 cargo test --locked -p
+  taskdeck-sync --test simulator seeds_hold_every_invariant` on an engine crate identical to
+  `day-planner`'s. As `device`'s rule of 2026-11-27 says: the simulator, model relay, fake and
+  invariants are not changed for it, nothing is pushed only to get new seeds, and the owner is
+  told. A pull request of this stage whose PR run meets such a seed cannot merge on a green
+  `gate` until the engine's item is settled.
 - **`device`, not built yet** (answered as "not available yet" by the bridge, never called):
   `set_look_dials`, `set_own_picture`, `clear_own_picture`, `set_shared_picture`; the fetchers
   (`weather()` and `picture()` are `None`, the synced overlay is empty).
@@ -113,6 +124,7 @@ time in a path; the milestones are serial, each one pull request.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#62 | M1: the Gradle project, the runtime behind JNI, the Keystore key store, the emulator job's instrumented tests; CI round 1: `Stage android` failed on the runner's `ANDROID_SDK_ROOT` (fixed, 79b9a1a), `Stage engine` on the push run met the engine's seed (above) | open |
 
 ## Gate
 
