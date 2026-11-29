@@ -207,3 +207,16 @@ Entry shape:
 - Says / does: the spec does not define "holds a board"
 - Done here: `deck_sync::folder_holds_board`: local-only mode and the published board has any item, archive row or line, notes or subscription; the screen offers "start empty instead"
 - Proposed fix: none
+
+## lead-2. The relay suite's slow-body case can fail by a fraction of a millisecond
+- Kind: relay-fault (a test's bound, not the relay)
+- Where: `relay/test/vectors/cases-a.mjs:154`, `relay-gate: a body that arrives too slowly`
+  (RELAY-GATE-006, RELAY-GATE-004, RELAY-TEST-002); `relay/test/lib/harness.mjs:343`
+- Says / does: the case expects the standby to cut a slow body at an elapsed time in
+  `[10016, 11016]` ms; the deadline is exactly 10,016 ms, which the standby schedules with a
+  millisecond timer while the harness measures with `performance.now()` from before the request.
+  The push run of TT-SAL/taskdeck#60 (46203617104) measured 10,015.96 ms and failed; the same suite
+  passed in that pull request's own run (46203637081), which nothing in `relay/` separates from it
+- Done here: nothing (`relay`'s paths); a comment on #60 explains it
+- Proposed fix: for `relay` (or the hardening stage): a lower bound a millisecond under the deadline,
+  or the elapsed time measured on the relay's own clock

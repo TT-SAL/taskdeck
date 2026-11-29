@@ -1,7 +1,7 @@
 # Stage `desktop`: status
 
-**State: every task of plan §6.9 built, prototype grade; not final** (wave 3), as of 2026-11-28,
-with the M5 pull request open. The owner's decisions of 2026-11-28 (below) leave hardening to a later
+**State: every task of plan §6.9 built and merged, prototype grade; not final** (wave 3), as of
+2026-11-29, the last milestone (M5) merged as 1aee349. The owner's decisions of 2026-11-28 (below) leave hardening to a later
 stage, so this file does not say `final`. Lead: the session on branch `claude/great-sagan-uqm3xf`,
 started 2026-11-28 after "device: facade" (TT-SAL/taskdeck#47) merged; `device` ran in parallel in
 its own session and has stopped at its budget (`docs/sync/status/device.md`). Budget: **3.59 M of
@@ -15,7 +15,7 @@ the clock prompt, with Windows Hello or Touch ID and capture exclusion (M2, #54)
 adopt, the halted view and Skip, restore, purge, move, follow, reset trust, the printed sheet, and the
 platform key stores in release builds (M3, #55); the import check, "Create board from this folder"
 and "Export legacy" (M4, #59, with #58 in `device`'s paths); the old phone server, client, server
-binary and fixture generator removed (M5). The headless flows create, pair, edit, revoke, restore,
+binary and fixture generator removed (M5, #60). The headless flows create, pair, edit, revoke, restore,
 create from this folder and export run against `relay/standby.js` through the code paths the
 screens call.
 
@@ -150,7 +150,7 @@ time (plan §6.9: the stage is serial).
 
 | Pull request | What | On day-planner |
 |---|---|---|
-| (next) | M5: the old code removed (task 5) | open |
+| TT-SAL/taskdeck#60 | M5: the old code removed (task 5); CI green on the pull-request run (`gate`); the push run's relay job met the timing case of notes.md lead-2 once | 1aee349 |
 | TT-SAL/taskdeck#59 | M4: the import (task 4): `--import-check` with its test over every legacy fixture, "Create board from this folder", "Export legacy"; CI green | babdd84 |
 | TT-SAL/taskdeck#58 | `device`'s paths: `export_legacy` and `CreateFlow::import_report` (B4's part A), noted in `device.md`; CI green (the `device`, desktop and foundation jobs; core, seal, engine, relay and supply skipped as the rules say) | 88b646a |
 | TT-SAL/taskdeck#55 | M3: Settings → SYNC, part two (task 3), with the platform key stores in release builds; CI green on all 29 jobs (the print code's first compile on Windows and macOS) | 5a7607d |
