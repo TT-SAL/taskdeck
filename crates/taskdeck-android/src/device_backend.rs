@@ -156,11 +156,6 @@ pub struct PageFacade {
     device: Device,
 }
 
-/// What a facade call not built yet answers (notes j1-2): never the call.
-fn not_built() -> DeviceError {
-    DeviceError { code: "bridge/not_built", status: None, message: None }
-}
-
 impl PageFacade {
     /// The `/api/state` body: the snapshot JSON of `core.md` §14.3 (bridge.md §6.4.1, §21).
     pub fn answer_snapshot(&self, from: chrono::NaiveDate, days: u32, now_ms: i64) -> serde_json::Value {
@@ -210,20 +205,22 @@ impl PageFacade {
         self.device.submit_json(text)
     }
 
-    /// Sets the look dials (bridge.md §6.4.3). The facade's call is not built
-    /// (`device` task 7): answered `bridge/not_built` without calling it.
-    pub fn set_look_dials(&self, _blur: u8, _light: u8) -> Result<Option<String>, taskdeck_device::DeviceError> {
-        Err(not_built())
+    /// Sets the look dials (bridge.md §6.4.3; `device.md` §17.12): the id of
+    /// the look now shown, or `None`.
+    pub fn set_look_dials(&self, blur: u8, light: u8) -> Result<Option<String>, taskdeck_device::DeviceError> {
+        self.device.set_look_dials(blur, light)
     }
 
-    /// Sets the phone's own picture (bridge.md §6.4.4). Not built, as above.
-    pub fn set_own_picture(&self, _bytes: Vec<u8>) -> Result<Option<String>, taskdeck_device::DeviceError> {
-        Err(not_built())
+    /// Sets the phone's own picture (bridge.md §6.4.4; `device.md` §14.3):
+    /// the id of its look.
+    pub fn set_own_picture(&self, bytes: Vec<u8>) -> Result<Option<String>, taskdeck_device::DeviceError> {
+        self.device.set_own_picture(bytes)
     }
 
-    /// Clears the phone's own picture (bridge.md §6.4.4). Not built, as above.
+    /// Clears the phone's own picture (bridge.md §6.4.4; `device.md` §14.3):
+    /// `None`, since no other picture is shown (the shared one was removed).
     pub fn clear_own_picture(&self) -> Result<Option<String>, taskdeck_device::DeviceError> {
-        Err(not_built())
+        self.device.clear_own_picture()
     }
 
     /// Dismisses a notice (bridge.md §6.4.6).
@@ -265,7 +262,6 @@ fn hundredths(v: i32) -> Value {
 const NO_ROUTE: &str = "No such page.";
 const VERB_REFUSED: &str = "That is not something this phone can do.";
 const BAD_COMMAND: &str = "Could not read the command.";
-const NOT_BUILT_PICTURE: &str = "Pictures are not available on this phone yet.";
 const BAD_BODY: &str = "Could not read that request.";
 
 /// The 17 verbs of bridge.md §6.3 (BRIDGE-VERB-001).
@@ -307,7 +303,6 @@ pub(crate) fn map_error(e: &DeviceError) -> Reply {
         "device/picture_too_large" => (400, "That request is too large.".into()),
         "device/picture_format" | "device/picture_decode" => (400, "That file is not a picture this can read.".into()),
         "device/closed" | "device/wrong_mode" => (503, "TaskDeck's board is not open. Close the app and open it again.".into()),
-        "bridge/not_built" => (503, NOT_BUILT_PICTURE.into()),
         c => (500, format!("TaskDeck could not do that (`{c}`).")),
     };
     Reply::error(status, &message)
@@ -390,7 +385,7 @@ impl DeviceBackend {
     }
 
     /// Row 4, `POST /api/look` (bridge.md §6.4.3): the body checked, then the
-    /// facade's call, which is not built, answered without calling it.
+    /// facade's call.
     fn look(&self, r: &Request) -> Reply {
         let dials = body_obj(r).and_then(|mut o| {
             let blur = o.int("blur", 0, i64::from(u32::MAX))?;
@@ -407,7 +402,7 @@ impl DeviceBackend {
     }
 
     /// Row 5, `POST /api/background` (bridge.md §6.4.4): the checks of its
-    /// table, then the facade's call, not built, answered without calling it.
+    /// table, then the facade's call.
     fn background(&self, r: &Request) -> Reply {
         const FORMAT: &str = "That file is not a picture this can read.";
         let result = match (&r.body_b64, r.clear, &r.body) {

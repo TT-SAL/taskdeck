@@ -1101,3 +1101,41 @@ fn cloud_folder_names() {
         assert!(!is_cloud_folder(Path::new(p)), "{p}");
     }
 }
+
+/// §6.4.14, §7.4: `own-picture.tdk` is read back at open; a damaged one is
+/// removed, treated as absent and reported; `remove_own_picture` removes it.
+#[test]
+fn own_picture_at_open() {
+    let (f, mut store) = Folder::new(&genesis());
+    let look = vec![0xff, 0xd8, 0xff, 2, 3];
+    let p = crate::picture::Stored {
+        clean: Arc::new(vec![0xff, 0xd8, 0xff, 1]),
+        blur: 20,
+        light: 70,
+        id: crate::picture::look_id(&look),
+        look: Arc::new(look),
+        top: [1, 2, 3],
+    };
+    store.write_own_picture(&p).expect("written");
+    drop(store);
+    let o = f.open().expect("reopens");
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+    assert_eq!(o.own_picture.as_ref(), Some(&p));
+    drop(o);
+
+    let path = f.dir().join("own-picture.tdk");
+    let mut b = std::fs::read(&path).expect("reads");
+    let n = b.len();
+    b[n - 3] ^= 1;
+    std::fs::write(&path, &b).expect("writes");
+    let o = f.open().expect("reopens");
+    assert_eq!(o.warnings, vec![OpenWarning::Quarantined { kind: 19, file: "own-picture.tdk".into() }]);
+    assert!(o.own_picture.is_none() && !path.exists());
+    let mut store = o.store;
+    store.write_own_picture(&p).expect("written");
+    assert!(path.exists());
+    store.remove_own_picture().expect("removed");
+    assert!(!path.exists());
+    drop(store);
+    assert!(f.open().expect("reopens").own_picture.is_none());
+}

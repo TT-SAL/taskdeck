@@ -27,6 +27,7 @@ workspace member of its own, no dependency of its own.
 | `operations.rs` | workflow W3: `revoke_with_three_devices` (the first epoch rotation with the real seal), `restore_to_a_point`, `re_pair_after_revoke` |
 | `wire.rs` | workflow W5, the wire check: `snapshot_duty`, `purge_history`, `move_board` (two standbys, the move code, `follow_address`), `close_board_alone`, `reset_trust_whole` (the compaction duty's test waits in `docs/sync/status/device/w5-compaction-duty.rs.txt` for a harness clock the test alone drives) |
 | `transport.rs` | milestone M1, the transport: `socket_push_on_the_worker` (two devices on sockets to the Worker, edits by push), `reconnect_after_an_outage` (the standby stops and comes back; backoff, the request count across a restart), `background_run_on_android` (`--platform android:34`: held until `background_sync`) |
+| `picture.rs` | milestone M2: `own_picture_on_the_phone` (`--platform android:34`: its own picture set, shown in `picture` and the snapshot, kept across a restart, re-made with other dials, cleared; the relay saw no blob upload) |
 | `smoke.rs` | tests of the harness itself: the standby alone, and `Ctl` against a stand-in |
 | `stand_in_device.mjs` | the stand-in device of `smoke.rs` (a few commands of the protocol; not a model of the device) |
 | `ci.sh` | the CI entry |

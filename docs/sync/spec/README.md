@@ -270,8 +270,8 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §3 | row 8: Notepad on every device through SetNotes{base} with a draft and merge view | CORE-CMD-008, DEV-FACADE-005, DEV-FACADE-006 |
 | §3 | row 9: Each device asks Open-Meteo about the home place, a board setting at 0.01° | DEV-WX-001, BRIDGE-ROUTE-004 |
 | §3 | row 9 own place: The phone's own place never syncs | DEV-WX-002, BRIDGE-ROUTE-005 |
-| §3 | row 10 desktop: Desktops keep backgrounds and Look per device; the palette is a board setting set by SetPalette | CORE-DATA-007, CORE-CMD-002, DEV-PIC-003 |
-| §3 | row 10 Android: Android shows the desk's palette, its own Look and the desk's picture received as one sealed blob | DEV-PIC-001, DEV-PIC-002, DEV-PIC-004, DEV-PIC-005 |
+| §3 | row 10 desktop: Desktops keep backgrounds and Look per device; the palette is a board setting set by SetPalette | CORE-DATA-007, CORE-CMD-002 |
+| §3 | row 10 Android: Android shows the desk's palette, its own Look and the desk's picture received as one sealed blob | DEV-PIC-005 |
 | §3 | row 11: Each device fetches subscribed ICS feeds itself with ETag, keeping the raw body | DEV-ICS-001, DEV-ICS-005 |
 | §3 | row 11 overlay: The ICS overlay never enters apply or BoardData | CORE-DATA-007, DEV-ICS-010 |
 | §3 | row 11 Android: Subscriptions are never managed through the WebView | BRIDGE-ROUTE-008, BRIDGE-ROUTE-003, BRIDGE-SCREEN-001 |
@@ -608,9 +608,9 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §7 | row 3 relay: An entry can be removed by a Skip | SEAL-RCPT-009, ENG-SKIP-002 |
 | §7 | row 3 relay: Decoders are fuzzed | SEAL-GEN-011, CORE-GEN-007, CORE-GEN-008 |
 | §7 | row 3 relay: Code that processes replicated data runs under catch_unwind | ENG-GEN-012, DEV-GEN-009, BRIDGE-GEN-003 |
-| §7 | row 3 relay: Synced pictures decode as JPEG only, in Rust under image::Limits | DEV-PIC-001 |
-| §7 | row 3 relay: Synced pictures are re-encoded before the WebView sees them | DEV-PIC-002, BRIDGE-ASSET-004 |
-| §7 | row 3 relay: The picture upload path no longer guesses formats | DEV-PIC-003 |
+| §7 | row 3 relay: Synced pictures decode as JPEG only, in Rust under image::Limits | DEV-PIC-005 |
+| §7 | row 3 relay: Synced pictures are re-encoded before the WebView sees them | DEV-PIC-005, BRIDGE-ASSET-004 |
+| §7 | row 3 relay: The picture upload path no longer guesses formats | DEV-PIC-005 |
 | §7 | row 4 ICS: Feeds are fetched over https only | DEV-NET-001 |
 | §7 | row 4 ICS: At most 3 redirects, each followed by hand and re-checked | DEV-ICS-001 |
 | §7 | row 4 ICS: A fetch ends within 20 s and reads at most 8 MiB | DEV-ICS-004 |

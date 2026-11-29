@@ -730,6 +730,36 @@ fn local_settings_live_in_device_json_dev_set_001() {
     assert!(d2.shutdown().is_ok());
 }
 
+/// §14.3, §16, §17.12 in local-only mode: the dials are stored in
+/// `device.json` and shown in the snapshot's `dials`, with no picture
+/// (`None`); the own picture needs synced mode (before its bytes are
+/// looked at) and Android; the leads read back through the facade and the
+/// status (android s3-2).
+#[test]
+fn look_dials_and_own_picture_in_local_only_mode() {
+    let t = tempfile::tempdir().expect("tmp");
+    let data = t.path().join("data");
+    let (d, _) = open_device_on(&data, berlin(), Platform::Android { api: 34 });
+    assert_eq!(d.set_look_dials(30, 250), Ok(None));
+    let j: Value = serde_json::from_slice(&read(&data, DEVICE_JSON)).expect("JSON");
+    assert_eq!(j["look"], json!({"blur": 30, "light": 100}));
+    assert_eq!((d.view().dials.blur, d.view().dials.light), (30, 100));
+    assert!(d.view().picture().is_none());
+    assert_eq!(d.set_own_picture(Vec::new()).expect_err("local").code, "device/needs_sync");
+    assert_eq!(d.clear_own_picture().expect_err("local").code, "device/needs_sync");
+    assert!(matches!(d.status().picture, crate::PictureStatus::None));
+    let leads = taskdeck_core::reminders::ReminderDefaults { event_lead_minutes: 15, block_lead_minutes: 5, due_lead_minutes: 60 };
+    d.set_reminder_leads(leads).expect("leads");
+    assert_eq!(d.reminder_leads(), leads);
+    assert_eq!(d.status().reminder_leads, leads);
+    assert!(d.shutdown().is_ok());
+    let (desk, _) = open_device(&t.path().join("desk"), berlin());
+    let e = desk.set_own_picture(vec![0xff, 0xd8, 0xff]).expect_err("desk");
+    assert_eq!(e.code, "device/not_on_this_platform");
+    assert_eq!(desk.set_look_dials(11, 39), Ok(None));
+    assert!(desk.shutdown().is_ok());
+}
+
 /// `import_check` (§17.12, DEV-LOCK-004, DEV-CREATE-007): the report and
 /// SHA-256 of the genesis bytes, the same at every run; a folder whose
 /// `.lock` another handle holds is `device/folder_locked`; nothing written.

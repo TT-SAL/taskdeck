@@ -31,7 +31,7 @@ pub const KIND_UNSENT: u8 = FileKind::Unsent as u8;
 /// The kind of the phone's own picture (device.md §6.1).
 pub const KIND_OWN_PICTURE: u8 = FileKind::OwnPicture as u8;
 
-mod codec;
+pub(crate) mod codec;
 mod folder;
 mod identity_dir;
 mod os_files;

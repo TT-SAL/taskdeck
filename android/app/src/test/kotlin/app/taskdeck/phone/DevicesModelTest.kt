@@ -161,6 +161,17 @@ class DevicesModelTest {
     }
 
     @Test
+    fun theRemindersRowShowsTheLeads() {
+        // Notes s3-2: `status.reminder_leads` carries the leads `set_reminder_leads` stored.
+        val leads = mapOf("event_lead_minutes" to 15L, "block_lead_minutes" to 5L, "due_lead_minutes" to 60L)
+        val s = DevicesModel.build(status() + ("reminder_leads" to leads), emptyList(), 30, utc)
+        val row = s.single { it.title == "Reminders" }
+        assertTrue(row.lines.toString(), "Now: events 15 min, blocks 5 min, deadlines 60 min before." in row.lines)
+        val none = DevicesModel.build(status(), emptyList(), 30, utc).single { it.title == "Reminders" }
+        assertEquals(1, none.lines.size)
+    }
+
+    @Test
     fun noDesktopOnlyOperation() {
         // BRIDGE-SCREEN-001: §13.1's desktop-only list reaches no call.
         val everything = status(
@@ -169,7 +180,7 @@ class DevicesModelTest {
             "stops" to listOf(mapOf("kind" to "rejoin", "action" to "confirm_rejoin")),
         )
         val all = calls(DevicesModel.build(everything, emptyList(), 36, utc)).toSet()
-        for (desk in listOf("restore_to", "purge", "reset_trust", "begin_recovery_change", "move_board", "begin_create", "backup_now", "set_shared_picture", "rules_override")) {
+        for (desk in listOf("restore_to", "purge", "reset_trust", "begin_recovery_change", "move_board", "begin_create", "backup_now", "rules_override")) {
             assertFalse(desk, desk in all)
         }
     }
