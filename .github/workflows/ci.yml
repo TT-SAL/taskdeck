@@ -391,6 +391,25 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: bash android/ci.sh rehearsal
+      # The two APKs the owner installs (SYNC_PLAN.md §6.10 item 7): the unsigned
+      # release build and the rehearsal build under its own application id, signed
+      # with a throwaway key that android/ci.sh made and deleted.
+      - name: Keep the unsigned release APK
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-release-unsigned
+          path: android/app/build/outputs/apk/full/release/app-full-release-unsigned.apk
+          retention-days: 14
+          if-no-files-found: error
+      - name: Keep the rehearsal APK
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-rehearsal
+          path: android/app/build/outputs/apk/full/rehearsal/app-full-rehearsal.apk
+          retention-days: 14
+          if-no-files-found: error
 
   # The one check a branch rule requires. It needs every other job, one per
   # line (scripts/tests/test-ci-workflow.sh fails if one is missing). Only the
