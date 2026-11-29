@@ -2,19 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-N2ZonHuLN/5wWvvimqbD4Zfa6hbA2Rajjzgh9HAKUI4='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TaskDeck">
-<!-- The scaled icons, not `/icon.png`. A `rel=icon` link makes the browser
-     fetch the file, and the source is 676 KB at 882x882 where this is 50 KB —
-     for a picture drawn at sixteen pixels in a tab strip. The service worker's
-     shell does not hold either of them, so this is a real network fetch on the
-     phone it was written for. -->
-<link rel="apple-touch-icon" href="/icon-192.png">
-<link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
 <title>TaskDeck</title>
 <style>
   :root {
@@ -853,6 +847,7 @@
   .gate input { width: 100%; background: var(--plate); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 8px 0; }
   [hidden] { display: none !important; }
 </style>
+<!--td-prefs-->
 </head>
 <body>
 
@@ -937,13 +932,7 @@
 <div class="scrim" id="scrim" hidden></div>
 <div class="sheet" id="sheet" hidden role="dialog"></div>
 <div class="banner" id="banner" hidden></div>
-<div class="gate" id="gate" hidden>
-  <h2>TaskDeck</h2>
-  <p>This page needs the link from TaskDeck's settings — it carries a token that lets the phone edit your calendar. If you have the token, paste it here.</p>
-  <p id="gateNote" hidden></p>
-  <input id="gateToken" placeholder="token" autocapitalize="off" autocomplete="off" spellcheck="false">
-  <div class="actions"><button class="primary" id="gateGo">Open</button></div>
-</div>
+<div class="gate" id="gate" hidden><h2>TaskDeck</h2><p id="gateNote" hidden></p><div class="actions" id="gateActions"></div></div>
 
 <script>
 (() => {
@@ -969,12 +958,10 @@
   // Used when the desktop's colour scheme is COLORSCHEME ZERO (all transparent):
   // slots 0–4 are urgency, calm to loud; 5 is events.
   const FALLBACK = ['#7a8b96', '#4f9a94', '#c9a227', '#d97b3a', '#d1495b', '#8b7fd6'];
-  const TOKEN_KEY = 'taskdeck-token';
   // The board's `NAME_MAX_CHARS`: the inputs stop where the board would refuse.
   const NAME_MAX = 200;
 
   const state = {
-    token: null,
     day: todayIso(),
     snap: null,
     items: new Map(),
@@ -1028,6 +1015,58 @@
       placeNote: null,    // what the last ask said, when it did not answer
     },
   };
+  // The page's storage (§8.4): strings in memory for as long as this page
+  // load lives. Seeded from the preferences the shell wrote into the page, and
+  // a change to one of those is also told to the shell, which keeps it.
+  const PREFS = {
+    'taskdeck-mode': { key: 'mode', out: (value) => value },
+    'taskdeck-quiet-offline': { key: 'quiet_offline', out: (value) => (value === 'yes' ? true : null) },
+  };
+  const STORE_LIMIT = 4194304;
+  const store = (() => {
+    const map = new Map();
+    let used = 0;
+    const tell = (name, value) => {
+      const pref = PREFS[name];
+      if (!pref) return;
+      api('/api/prefs', { method: 'POST', body: JSON.stringify({ key: pref.key, value }) }).catch(() => {});
+    };
+    try {
+      const block = document.getElementById('td-prefs');
+      const prefs = block ? JSON.parse(block.textContent) : {};
+      if (prefs && (prefs.mode === 'day' || prefs.mode === 'agenda' || prefs.mode === 'weather')) {
+        map.set('taskdeck-mode', prefs.mode);
+        used += 'taskdeck-mode'.length + prefs.mode.length;
+      }
+      if (prefs && prefs.quiet_offline === true) {
+        map.set('taskdeck-quiet-offline', 'yes');
+        used += 'taskdeck-quiet-offline'.length + 3;
+      }
+    } catch (_) {}
+    return {
+      getItem(name) { return map.has(name) ? map.get(name) : null; },
+      setItem(name, value) {
+        name = String(name);
+        value = String(value);
+        const before = map.has(name) ? name.length + map.get(name).length : 0;
+        if (used - before + name.length + value.length > STORE_LIMIT) {
+          throw new DOMException('The store is full.', 'QuotaExceededError');
+        }
+        used += name.length + value.length - before;
+        map.set(name, value);
+        if (PREFS[name]) tell(name, PREFS[name].out(value));
+      },
+      removeItem(name) {
+        name = String(name);
+        if (!map.has(name)) return;
+        used -= name.length + map.get(name).length;
+        map.delete(name);
+        if (PREFS[name]) tell(name, null);
+      },
+      key(index) { const keys = Array.from(map.keys()); return index >= 0 && index < keys.length ? keys[index] : null; },
+      get length() { return map.size; },
+    };
+  })();
   // A refusal is kept until it is acknowledged, reload or not: it is the only
   // trace of an edit that was made here and is not on the board.
   // Set from the banner's own "Don't warn" button. For a laptop that spends
@@ -1040,37 +1079,52 @@
   // the interruption and not the information.
   const QUIET_KEY = 'taskdeck-quiet-offline';
   const NOTICE_KEY = 'taskdeck-notice';
-  try { state.notice = localStorage.getItem(NOTICE_KEY); } catch (_) {}
-  try { state.quietOffline = localStorage.getItem(QUIET_KEY) === 'yes'; } catch (_) { state.quietOffline = false; }
+  try { state.notice = store.getItem(NOTICE_KEY); } catch (_) {}
+  try { state.quietOffline = store.getItem(QUIET_KEY) === 'yes'; } catch (_) { state.quietOffline = false; }
   function setQuietOffline(quiet) {
     state.quietOffline = quiet;
     try {
-      if (quiet) localStorage.setItem(QUIET_KEY, 'yes');
-      else localStorage.removeItem(QUIET_KEY);
+      if (quiet) store.setItem(QUIET_KEY, 'yes');
+      else store.removeItem(QUIET_KEY);
     } catch (_) {}
   }
   function rememberNotice(text) {
     state.notice = text;
     try {
-      if (text) localStorage.setItem(NOTICE_KEY, text);
-      else localStorage.removeItem(NOTICE_KEY);
+      if (text) store.setItem(NOTICE_KEY, text);
+      else store.removeItem(NOTICE_KEY);
     } catch (_) {}
   }
   // An install that explicitly chose the day view keeps it; one that chose the
   // old week grid gets the agenda that replaced it; one that never touched the
   // button gets the agenda, which is what this page is mostly for.
   try {
-    const stored = localStorage.getItem('taskdeck-mode');
+    const stored = store.getItem('taskdeck-mode');
     if (stored === 'day' || stored === 'weather') state.mode = stored;
   } catch (_) {}
 
   const $ = (id) => document.getElementById(id);
+  // The page's one HTML sink goes through the one Trusted Types policy (§9.5).
+  // `ttHtml` stands alone between its markers: it uses no other name of the page.
+  /* td:ttHtml:begin */
+  function ttHtml(s) {
+    if (typeof s !== 'string' || s.length > 262144) return '';
+    const tag = /^(?:\/?)(?:b|i|svg|text|circle|line|polyline|rect)(?:[ \/>])/;
+    for (let at = s.indexOf('<'); at !== -1; at = s.indexOf('<', at + 1)) {
+      if (!tag.test(s.slice(at + 1))) return '';
+    }
+    if (/javascript:/i.test(s) || /url\s*\(/i.test(s) || /\bhref\b/i.test(s) || /\bsrc\s*=/i.test(s)
+        || /xlink/i.test(s) || /@import/i.test(s) || /\son[a-z]+\s*=/i.test(s)) return '';
+    return s;
+  }
+  /* td:ttHtml:end */
+  const tt = trustedTypes.createPolicy('taskdeck', { createHTML: ttHtml });
   const el = (tag, attrs = {}, children = []) => {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
       if (k === 'class') node.className = v;
       else if (k === 'text') node.textContent = v;
-      else if (k === 'html') node.innerHTML = v;
+      else if (k === 'html') node.innerHTML = tt.createHTML(v);
       else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
       else if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v === true ? '' : v);
     }
@@ -1211,67 +1265,117 @@
 
   /* ───────────────────────────── API ───────────────────────────── */
 
-  function readToken() {
-    const fromUrl = new URLSearchParams(location.search).get('token');
-    if (fromUrl) {
-      try { localStorage.setItem(TOKEN_KEY, fromUrl); } catch (_) {}
-      return fromUrl;
-    }
-    try { return localStorage.getItem(TOKEN_KEY); } catch (_) { return null; }
-  }
-
-  function installManifest() {
-    // The manifest is asked for with the token so a home-screen shortcut opens
-    // with it (iOS gives such an app storage of its own).
-    const link = document.createElement('link');
-    link.rel = 'manifest';
-    link.href = `/manifest.webmanifest?token=${encodeURIComponent(state.token)}`;
-    document.head.append(link);
-  }
-
-  // A request that never answers — a mobile link that dropped mid-request,
-  // a desk asleep behind a firewall that swallows packets — would otherwise
-  // hang the page's whole chain of loads and replays. Ordinary requests are
-  // given fifteen seconds; the long poll waits for the server's own 25 s and
-  // then some. A request that runs out of time counts as unreachable (status
-  // 0), so an edit behind it is kept, not lost.
+  // A request that never answers would otherwise hang the page's whole chain
+  // of loads. Ordinary requests are given fifteen seconds; the place and the
+  // picture, which the shell answers slowly, get longer (§5.5). A request that
+  // runs out of time counts as unreachable (status 0).
   const REQUEST_TIMEOUT_MS = 15000;
-  const WAIT_TIMEOUT_MS = 45000;
+  const TIMEOUT_MS = { 'POST /api/place': 30000, 'POST /api/background': 60000 };
+  // The standard base64, with padding, of the bytes of an ArrayBuffer.
+  function toBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(text);
+  }
   async function api(path, options = {}) {
-    const headers = Object.assign({ 'X-TaskDeck-Token': state.token }, options.headers || {});
-    // Commands are JSON; a picture is not. Say which, rather than labelling
-    // every body the same and hoping nothing checks.
-    if (options.body && !headers['Content-Type']) {
-      headers['Content-Type'] = typeof options.body === 'string' ? 'application/json' : 'application/octet-stream';
-    }
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const limit = path.startsWith('/api/wait') ? WAIT_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
-    const timer = controller ? setTimeout(() => controller.abort(), limit) : null;
-    try {
-      const response = await fetch(path, Object.assign({}, options, { headers, cache: 'no-store', signal: controller ? controller.signal : undefined }));
-      // The body is read under the same clock: headers can arrive and the
-      // rest never.
-      const text = await response.text();
-      let payload = null;
-      try { payload = text ? JSON.parse(text) : null; } catch (_) {}
-      if (!response.ok) {
-        const message = (payload && payload.error) || `TaskDeck answered ${response.status}.`;
-        throw new ApiError(response.status, message);
-      }
-      return payload;
-    } catch (error) {
-      if (error instanceof ApiError) throw error;
-      if (controller && controller.signal.aborted) {
-        throw new ApiError(0, "TaskDeck did not answer in time. Is it running, and is this phone on a working network?");
-      }
-      throw new ApiError(0, "Can't reach TaskDeck. Is it running on the desktop, and is this phone on the same network?");
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    const method = options.method || 'GET';
+    const message = { method, path };
+    if (typeof options.body === 'string') message.body = options.body;
+    else if (options.body instanceof ArrayBuffer) message.body_b64 = toBase64(options.body);
+    const given = options.headers || {};
+    const headers = {};
+    if (given['X-TaskDeck-Request']) headers.request_key = given['X-TaskDeck-Request'];
+    if (given['X-TaskDeck-Clear']) headers.clear = true;
+    if (Object.keys(headers).length) message.headers = headers;
+    if (!bridge.present) throw new ApiError(0, "TaskDeck's board is not open. Close the app and open it again.");
+    const limit = TIMEOUT_MS[`${method} ${path}`] || REQUEST_TIMEOUT_MS;
+    const answer = await bridge.request(message, limit);
+    if (!answer) throw new ApiError(0, 'TaskDeck did not answer in time.');
+    if (answer.status >= 200 && answer.status <= 299) return answer.body === undefined ? null : answer.body;
+    throw new ApiError(answer.status, (answer.body && answer.body.error) || 'TaskDeck answered ' + answer.status + '.');
   }
   class ApiError extends Error {
     constructor(status, message) { super(message); this.status = status; }
   }
+
+  // The bridge client (§5): the only code of the page that touches
+  // `TaskDeckBridge`. The port is read once; every request, reply and event of
+  // the page goes through here.
+  const bridge = (() => {
+    const port = window.TaskDeckBridge || null;
+    const waiting = new Map();      // id -> resolve of the request in flight
+    const listeners = new Map();    // event name -> [fn]
+    const changeWaiters = new Set();
+    let nextId = 1;
+    let latest = null;              // the latest `changed` version seen
+    let resolveHello = null;
+    const hello = new Promise((resolve) => { resolveHello = resolve; });
+
+    function send(message) { port.postMessage(JSON.stringify(Object.assign({ v: 1 }, message))); }
+    function on(name, fn) {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push(fn);
+    }
+    function isObject(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+    function receive(event) {
+      let message;
+      try { message = JSON.parse(event.data); } catch (_) { return; }
+      if (!isObject(message) || message.v !== 1) return;
+      if (message.k === 'res') {
+        if (!Number.isInteger(message.id) || !Number.isInteger(message.status)
+            || message.status < 200 || message.status > 599) return;
+        const resolve = waiting.get(message.id);
+        if (!resolve) return;
+        waiting.delete(message.id);
+        resolve({ status: message.status, body: message.body });
+      } else if (message.k === 'ev') {
+        if (typeof message.ev !== 'string' || !isObject(message.data)) return;
+        if (message.ev === 'hello') resolveHello(message.data);
+        if (message.ev === 'changed') {
+          latest = message.data.version;
+          for (const waiter of Array.from(changeWaiters)) waiter(latest);
+        }
+        for (const fn of listeners.get(message.ev) || []) fn(message.data);
+      }
+    }
+
+    if (port) {
+      port.onmessage = receive;
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      send({ k: 'ready', load: Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('') });
+    }
+
+    return {
+      present: !!port,
+      hello,
+      on,
+      // Resolves with the reply, or with null when `limit` ms pass first.
+      request(message, limit) {
+        return new Promise((resolve) => {
+          const id = nextId++;
+          const timer = setTimeout(() => { waiting.delete(id); resolve(null); }, limit);
+          waiting.set(id, (answer) => { clearTimeout(timer); resolve(answer); });
+          send(Object.assign({ k: 'req', id }, message));
+        });
+      },
+      mark(name) { if (port) send({ k: 'mark', name }); },
+      // The first `changed` event whose version differs from `seen` (one that
+      // came while nobody waited counts, when it is newer), or `{version: seen}`
+      // after `ms` milliseconds.
+      nextChange(seen, ms) {
+        return new Promise((resolve) => {
+          if (typeof latest === 'number' && latest > seen) { resolve({ version: latest }); return; }
+          const done = (version) => { clearTimeout(timer); changeWaiters.delete(waiter); resolve({ version }); };
+          const waiter = (version) => { if (version !== seen) done(version); };
+          const timer = setTimeout(() => done(seen), ms);
+          changeWaiters.add(waiter);
+        });
+      },
+    };
+  })();
 
   // The last snapshot of each day is kept on the phone, so a day can still be
   // read — marked as of when — while the server cannot be reached.
@@ -1282,11 +1386,11 @@
   const SNAPS_KEPT = 14;
   function snapKeysOldestLast() {
     const kept = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
       if (!key || !key.startsWith('taskdeck-snap-')) continue;
       let at = 0;
-      try { at = (JSON.parse(localStorage.getItem(key)) || {}).at || 0; } catch (_) {}
+      try { at = (JSON.parse(store.getItem(key)) || {}).at || 0; } catch (_) {}
       kept.push({ key, at });
     }
     return kept.sort((a, b) => b.at - a.at);
@@ -1299,20 +1403,20 @@
       // Room is made *before* the write, and the outbox's room comes first:
       // a full store would refuse the new day and, worse, the next edit.
       const others = snapKeysOldestLast().filter((entry) => entry.key !== SNAP_KEY(day));
-      others.slice(SNAPS_KEPT - 1).forEach((old) => localStorage.removeItem(old.key));
+      others.slice(SNAPS_KEPT - 1).forEach((old) => store.removeItem(old.key));
       const text = JSON.stringify({ at: Date.now(), snap });
       try {
-        localStorage.setItem(SNAP_KEY(day), text);
+        store.setItem(SNAP_KEY(day), text);
       } catch (_) {
         // Still no room: every other day goes, and one more try.
-        others.forEach((old) => localStorage.removeItem(old.key));
-        localStorage.setItem(SNAP_KEY(day), text);
+        others.forEach((old) => store.removeItem(old.key));
+        store.setItem(SNAP_KEY(day), text);
       }
     } catch (_) {}
   }
   function recall(day) {
     try {
-      const raw = localStorage.getItem(SNAP_KEY(day));
+      const raw = store.getItem(SNAP_KEY(day));
       return raw ? JSON.parse(raw) : null;
     } catch (_) { return null; }
   }
@@ -1354,7 +1458,7 @@
     days.sort((a, b) => (a.date < b.date ? -1 : 1));
     const text = JSON.stringify({ at: Date.now(), days });
     try {
-      localStorage.setItem(MONTH_KEY(key), text);
+      store.setItem(MONTH_KEY(key), text);
       state.agenda.months.set(key, { at: Date.now() });
     } catch (_) {
       // Out of room. The furthest month from today is the one nobody will open
@@ -1369,9 +1473,9 @@
       }
       if (!furthest || furthest === key) return;
       try {
-        localStorage.removeItem(MONTH_KEY(furthest));
+        store.removeItem(MONTH_KEY(furthest));
         state.agenda.months.delete(furthest);
-        localStorage.setItem(MONTH_KEY(key), text);
+        store.setItem(MONTH_KEY(key), text);
         state.agenda.months.set(key, { at: Date.now() });
       } catch (_) {}
     }
@@ -1383,7 +1487,7 @@
   }
   function recallMonth(key) {
     try {
-      const raw = localStorage.getItem(MONTH_KEY(key));
+      const raw = store.getItem(MONTH_KEY(key));
       if (!raw) return null;
       const held = JSON.parse(raw);
       return held && Array.isArray(held.days) ? held : null;
@@ -1397,14 +1501,14 @@
       // place that can find a blob left by a build with different bounds, and
       // it is cheap because it reads no values, only names.
       const doomed = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
         if (!key || !key.startsWith('taskdeck-month-')) continue;
         const month = key.slice('taskdeck-month-'.length);
         if (worthCaching(month)) state.agenda.months.set(month, { at: 0 });
         else doomed.push(key);
       }
-      doomed.forEach((key) => localStorage.removeItem(key));
+      doomed.forEach((key) => store.removeItem(key));
     } catch (_) {}
   }
 
@@ -1470,12 +1574,12 @@
   // temporary id — nothing queued after it can refer to it.
   const OUTBOX_KEY = 'taskdeck-outbox';
   function outbox() {
-    try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch (_) { return []; }
+    try { return JSON.parse(store.getItem(OUTBOX_KEY) || '[]'); } catch (_) { return []; }
   }
   function keepOutbox(queue) {
     try {
-      if (queue.length) localStorage.setItem(OUTBOX_KEY, JSON.stringify(queue));
-      else localStorage.removeItem(OUTBOX_KEY);
+      if (queue.length) store.setItem(OUTBOX_KEY, JSON.stringify(queue));
+      else store.removeItem(OUTBOX_KEY);
       return true;
     } catch (_) { return false; }
   }
@@ -1561,7 +1665,6 @@
         sent += 1;
       } catch (error) {
         if (unreachable(error)) break;
-        if (error.status === 401) { showGate(); break; }
         refused.push(`${next.label} — ${error.message}`);
       }
       // Storage is read again before the head is dropped: a Discard, or an
@@ -1610,6 +1713,7 @@
   }
 
   let loadSeq = 0;
+  let firstDayMarked = false;
   // Set when a replay sent something, cleared by whichever load draws the
   // board next: the redraw must not be lost with a load that was overtaken.
   let sheetStale = false;
@@ -1662,7 +1766,7 @@
     const asked = state.day;
 
     // Paint what we already know before asking anything. The day is in
-    // localStorage from the last visit, and drawing it costs a millisecond
+    // store from the last visit, and drawing it costs a millisecond
     // against a round trip that on mobile data is most of a second — and on a
     // tired phone in battery saver, several. The fetch below replaces it a
     // moment later; until then the app opens *now*, which is the whole point
@@ -1709,6 +1813,11 @@
       state.staleAt = null;
       settleBanner();
       if (sameBoard) renderDeck(state.snap); else render();
+      // One mark per page load, once the first day is on screen (§16.2).
+      if (!firstDayMarked) {
+        firstDayMarked = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => bridge.mark('first_day')));
+      }
       refreshStale();
       // Absorb and patch, and NEVER grow the ribbon from here. `load({quiet})`
       // runs from the long poll, from a sixty-second timer, from the tab
@@ -1721,7 +1830,6 @@
       // before them.
       if (sheetStale && state.sheet && !state.renaming) { sheetStale = false; renderSheet(); }
     } catch (error) {
-      if (error.status === 401) { showGate(); return; }
       if (mine !== loadSeq || asked !== state.day) return;
       const cached = (!state.snap || state.snap.days[0].date !== state.day) ? recall(state.day) : null;
       const waiting = outbox().length;
@@ -1765,9 +1873,6 @@
     const keep = (kept) => {
       queueEdit(kept, key);
       if (refreshSheet && state.sheet) renderSheet();
-      // Kept while the gate is up: the gate's own line says so, not a banner
-      // over it.
-      if (!$('gate').hidden) showGate();
     };
     // Older edits go first, so the order things were done in is the order
     // TaskDeck sees; if they still cannot go, this one waits behind them.
@@ -1780,18 +1885,12 @@
     } catch (error) {
       if (unreachable(error)) {
         keep(command);
-      } else if (error.status === 401) {
-        // Refused for the key, not for the edit: kept, and the gate says so.
-        keep(command);
-        showGate();
       } else if (error.status === 410) {
         // Gone from the desk: refresh and let go of it.
         toast(error.message);
         state.selected = null;
         closeSheet();
         await load({ quiet: true });
-      } else if (error.status === 401) {
-        showGate();
       } else {
         toast(error.message);
       }
@@ -2022,7 +2121,7 @@
 
   function setMode(mode) {
     state.mode = mode;
-    try { localStorage.setItem('taskdeck-mode', mode); } catch (_) {}
+    try { store.setItem('taskdeck-mode', mode); } catch (_) {}
     labelChrome();
     // Entering the agenda pins the shown day to today. This is the invariant
     // that lets the verbs in the bar keep meaning something exact — and the
@@ -2036,7 +2135,6 @@
       // minutes old, so flicking between views costs nothing.
       window.scrollTo(0, 0);
       loadWeather();
-      warmSymbols();
       return;
     }
     if (mode === 'agenda') {
@@ -2193,7 +2291,7 @@
 
   // Only the days that actually changed, in place. One section is a fraction
   // of a millisecond against a rebuild's fifteen, and this runs on the path
-  // `/api/wait` makes hot — every edit at the desk lands here.
+  // the `changed` event makes hot — every edit from another device lands here.
   function patchAgenda(dates) {
     for (const iso of dates) {
       const node = state.agenda.nodes.get(iso);
@@ -2366,45 +2464,12 @@
       return;
     }
     const path = `/bg-${look.id}.jpg`;
-    root.style.setProperty('--photo', `url("${path}?token=${encodeURIComponent(state.token || '')}")`);
+    root.style.setProperty('--photo', `url("${path}")`);
     root.style.setProperty('--par', String(look.aspect));
     root.classList.add('has-photo');
     // So the system's own status bar sits on the same shade as the strip of
     // picture beneath it rather than on a band of a different colour.
     themeColor(look.top);
-    keepPhoto(path);
-  }
-
-  // The name of the worker's photo cache, repeated here on purpose: this is the
-  // one thing the page and `phone_sw.js` have to agree on, and the alternative
-  // is asking the worker over `postMessage` for something a one-line constant
-  // settles. Change it in both or in neither.
-  const PHOTO_CACHE = 'taskdeck-photo-v1';
-
-  // Make sure the picture is on disk before the network goes away.
-  //
-  // The worker already keeps whatever passes through it, but on the load where
-  // a *new* worker takes over, the request may have gone out before it claimed
-  // the page — leaving the photo uncached until the next open. Doing it here as
-  // well means one online open is always enough, and the check is a cache
-  // lookup, so the usual answer costs nothing.
-  async function keepPhoto(path) {
-    try {
-      if (!('caches' in window)) return;
-      const cache = await caches.open(PHOTO_CACHE);
-      if (await cache.match(path)) return;
-      const response = await fetch(`${path}?token=${encodeURIComponent(state.token || '')}`);
-      if (!response.ok) return;
-      // One picture at a time — the same sweep the worker does, for the same
-      // reason: the name holds the content's hash, so the others are dead.
-      for (const key of await cache.keys()) {
-        if (new URL(key.url).pathname !== path) await cache.delete(key);
-      }
-      await cache.put(path, response);
-    } catch (_) {
-      // Offline, no storage, or a browser that refuses: the page has a flat
-      // ground to fall back on and nothing here is worth a visible failure.
-    }
   }
 
   function themeColor(value) {
@@ -2535,7 +2600,6 @@
       // again. The run grows by however many contiguous days the store now has.
       growRun();
     } catch (error) {
-      if (error.status === 401) { showGate(); return; }
       if (mine !== state.agenda.gen) return;
       // One wait, not a queue of them: the sentinel stays disarmed until this
       // is tapped or the network comes back.
@@ -2737,30 +2801,25 @@
 
   function recallWeather() {
     try {
-      const held = JSON.parse(localStorage.getItem(WEATHER_KEY) || 'null');
+      const held = JSON.parse(store.getItem(WEATHER_KEY) || 'null');
       if (held && held.report && Array.isArray(held.report.hours)) {
         adoptWeather(held.report, held.at || 0);
       }
     } catch (_) {}
   }
   function keepWeather(report, at) {
-    try { localStorage.setItem(WEATHER_KEY, JSON.stringify({ at, report })); } catch (_) {}
+    try { store.setItem(WEATHER_KEY, JSON.stringify({ at, report })); } catch (_) {}
   }
   // One report, plus the index that turns a local timestamp into an hour. The
   // index is built once here rather than by searching the array: every draw
   // asks for a handful of specific hours, and a week is a hundred and
   // sixty-eight of them.
   function adoptWeather(report, at) {
-    // A report with no word for whose place it is came from the desk, before
-    // there was a choice to record — and any report for the desk's place says
-    // where that is, which is what the fallback below asks Open-Meteo about
-    // when the desk cannot be reached. Learned here, at the one door every
-    // report comes through, so a kept report teaches it as well as a fresh one.
-    if (report.for !== 'here') {
-      report.for = 'desk';
-      report.via = report.via || 'desk';
-      keepDesk({ latitude: report.latitude, longitude: report.longitude, place: report.place });
-    }
+    // The report says where this phone's own place is, when it has one, and
+    // where the board's home place is when the report is for that. Learned
+    // here, at the one door every report comes through.
+    state.weather.here = report.here || null;
+    state.weather.desk = report.for === 'desk' ? { latitude: report.latitude, longitude: report.longitude, place: report.place } : state.weather.desk;
     const byTime = new Map();
     for (let i = 0; i < report.hours.length; i++) byTime.set(report.hours[i].t, i);
     state.weather.report = report;
@@ -2788,29 +2847,6 @@
    * one: a phone that has never seen the desk's report and has not been given
    * a place of its own has nothing to ask about, and says so.
    */
-  const PLACE_KEY = 'taskdeck-weather-place';
-  const DESK_KEY = 'taskdeck-weather-desk';
-  function recallPlace() {
-    try {
-      const here = JSON.parse(localStorage.getItem(PLACE_KEY) || 'null');
-      if (here && typeof here.latitude === 'number' && typeof here.longitude === 'number') state.weather.here = here;
-    } catch (_) {}
-    try {
-      const desk = JSON.parse(localStorage.getItem(DESK_KEY) || 'null');
-      if (desk && typeof desk.latitude === 'number' && typeof desk.longitude === 'number') state.weather.desk = desk;
-    } catch (_) {}
-  }
-  function keepPlace() {
-    try {
-      if (state.weather.here) localStorage.setItem(PLACE_KEY, JSON.stringify(state.weather.here));
-      else localStorage.removeItem(PLACE_KEY);
-    } catch (_) {}
-  }
-  function keepDesk(desk) {
-    state.weather.desk = desk;
-    try { localStorage.setItem(DESK_KEY, JSON.stringify(desk)); } catch (_) {}
-  }
-
   async function loadWeather({ force = false } = {}) {
     const wx = state.weather;
     // A forced ask that lands during another — the place just changed under a
@@ -2821,25 +2857,7 @@
     if (!force && wx.report && Date.now() - wx.at < WX_FRESH_MS) return;
     wx.asking = true;
     try {
-      let report = null;
-      if (wx.here) {
-        report = await fetchForecast(wx.here.latitude, wx.here.longitude, 'here');
-      } else {
-        try {
-          report = await api('/api/weather');
-          if (report && Array.isArray(report.hours)) {
-            report.for = 'desk';
-            report.via = 'desk';
-          }
-        } catch (error) {
-          if (error.status === 401) { showGate(); return; }
-          // The desk is out of reach, or has no forecast yet. Its place is
-          // known from the last time it answered, and the sky over it can be
-          // asked about from here.
-          if (!wx.desk) throw error;
-          report = await fetchForecast(wx.desk.latitude, wx.desk.longitude, 'desk');
-        }
-      }
+      const report = await api('/api/weather');
       if (report && Array.isArray(report.hours)) {
         const at = Date.now();
         adoptWeather(report, at);
@@ -3014,127 +3032,6 @@
       if (angle < least) { least = angle; best = city; }
     }
     return best;
-  }
-
-  /* ── Asking Open-Meteo from here ─────────────────────────────────────────
-   *
-   * The same request the desk makes (`weather::fetch_weather_once`), turned
-   * into the same report (`weather::build_report`), field for field, so that
-   * everything below this line draws a forecast without knowing who fetched
-   * it. The report carries two extra words: `for`, which place it describes —
-   * `desk` or `here` — and `via`, who asked — the desk or this phone.
-   *
-   * Every wire value may be null and every array may be short, and either
-   * means "not published for this hour" rather than "broken": a missing gust
-   * reading is not a reason to have no weather.
-   */
-  const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast'
-    + '?current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,wind_gusts_10m,wind_direction_10m,relative_humidity_2m,precipitation'
-    + '&hourly=temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,relative_humidity_2m'
-    + '&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,uv_index_max,sunrise,sunset'
-    + '&wind_speed_unit=ms&timezone=auto&forecast_days=7';
-
-  function buildReport(json, latitude, longitude) {
-    const at = (values, i, missing) => {
-      const value = values ? values[i] : undefined;
-      return value === null || value === undefined ? missing : value;
-    };
-    const hourly = json.hourly || {};
-    const hours = [];
-    for (let i = 0; i < (hourly.time || []).length; i++) {
-      const temp = at(hourly.temperature_2m, i, 0);
-      const code = at(hourly.weather_code, i, 0);
-      const day = at(hourly.is_day, i, 1) === 1;
-      hours.push({
-        t: hourly.time[i],
-        temp,
-        feels: at(hourly.apparent_temperature, i, temp),
-        code,
-        sym: skySymbol(code, day),
-        day,
-        pop: Math.round(at(hourly.precipitation_probability, i, 0)),
-        mm: at(hourly.precipitation, i, 0),
-        wind: at(hourly.wind_speed_10m, i, 0),
-        gust: at(hourly.wind_gusts_10m, i, 0),
-        dir: Math.round(at(hourly.wind_direction_10m, i, 0)),
-        uv: at(hourly.uv_index, i, 0),
-        humidity: Math.round(at(hourly.relative_humidity_2m, i, 0)),
-      });
-    }
-    const daily = json.daily;
-    const days = [];
-    if (daily) {
-      for (let i = 0; i < (daily.time || []).length; i++) {
-        const high = at(daily.temperature_2m_max, i, 0);
-        const low = at(daily.temperature_2m_min, i, 0);
-        const code = at(daily.weather_code, i, 0);
-        days.push({
-          date: daily.time[i],
-          code,
-          sym: skySymbol(code, true),
-          high,
-          low,
-          feels_high: at(daily.apparent_temperature_max, i, high),
-          feels_low: at(daily.apparent_temperature_min, i, low),
-          mm: at(daily.precipitation_sum, i, 0),
-          pop: Math.round(at(daily.precipitation_probability_max, i, 0)),
-          wind: at(daily.wind_speed_10m_max, i, 0),
-          gust: at(daily.wind_gusts_10m_max, i, 0),
-          uv: at(daily.uv_index_max, i, 0),
-          sunrise: at(daily.sunrise, i, ''),
-          sunset: at(daily.sunset, i, ''),
-        });
-      }
-    }
-    const current = json.current;
-    let now = null;
-    if (current) {
-      const temp = at([current.temperature_2m], 0, 0);
-      const code = at([current.weather_code], 0, 0);
-      const day = at([current.is_day], 0, 1) === 1;
-      now = {
-        temp,
-        feels: at([current.apparent_temperature], 0, temp),
-        code,
-        sym: skySymbol(code, day),
-        day,
-        wind: at([current.wind_speed_10m], 0, 0),
-        gust: at([current.wind_gusts_10m], 0, 0),
-        dir: Math.round(at([current.wind_direction_10m], 0, 0)),
-        humidity: Math.round(at([current.relative_humidity_2m], 0, 0)),
-        mm: at([current.precipitation], 0, 0),
-      };
-    }
-    const city = nearestCity(latitude, longitude);
-    return {
-      place: city ? city[0] : '',
-      latitude,
-      longitude,
-      timezone: json.timezone || '',
-      utc_offset_seconds: typeof json.utc_offset_seconds === 'number' ? json.utc_offset_seconds : 0,
-      fetched_at: Math.floor(Date.now() / 1000),
-      now,
-      hours,
-      days,
-    };
-  }
-
-  async function fetchForecast(latitude, longitude, target) {
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
-    let response;
-    try {
-      response = await fetch(`${OPEN_METEO}&latitude=${latitude}&longitude=${longitude}`, { signal: controller ? controller.signal : undefined });
-    } catch (error) {
-      throw new Error(`Open-Meteo could not be reached from this phone (${error.name === 'AbortError' ? 'no answer in time' : error.message})`);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-    if (!response.ok) throw new Error(`Open-Meteo answered ${response.status}`);
-    const report = buildReport(await response.json(), latitude, longitude);
-    report.for = target;
-    report.via = 'phone';
-    return report;
   }
 
   // What is falling, if anything — the distinction the whole view turns on.
@@ -3842,50 +3739,45 @@
   /* ── The place ───────────────────────────────────────────────────────────
    *
    * Where the forecast is for, said in words, and the two things that change
-   * it. "Use my location" asks the browser once — not a watch, a question —
-   * and keeps the answer to three decimals, which is a hundred metres: more
-   * than a forecast can use and less than a stalker would want. The browser
-   * only answers over https (or on localhost), and says nothing at all on a
-   * plain-http address; the plate says so rather than showing a button that
-   * does nothing.
+   * it. "Use my location" asks the phone once — not a watch, a question —
+   * through the shell, which asks the device (`/api/place`); the device keeps
+   * the answer to three decimals, which is a hundred metres: more than a
+   * forecast can use and less than a stalker would want.
    */
   function locateMe() {
     const wx = state.weather;
-    if (!navigator.geolocation || wx.locating) return;
+    if (wx.locating) return;
     wx.locating = true;
     wx.placeNote = null;
     renderWxPlace();
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
+    api('/api/place', { method: 'POST', body: JSON.stringify({ source: 'own' }) }).then(
+      (answer) => {
         wx.locating = false;
-        wx.here = {
-          latitude: Math.round(position.coords.latitude * 1000) / 1000,
-          longitude: Math.round(position.coords.longitude * 1000) / 1000,
-          at: Date.now(),
-        };
-        keepPlace();
+        wx.here = (answer && answer.here) || null;
         renderWxPlace();
         loadWeather({ force: true });
       },
       (error) => {
         wx.locating = false;
-        wx.placeNote = error.code === 1
-          ? 'The browser was not allowed to say where the phone is. Allow location for this site and try again.'
-          : error.code === 2
-            ? 'The phone could not work out where it is.'
-            : 'Asking where the phone is took too long.';
+        wx.placeNote = error.message;
         renderWxPlace();
       },
-      { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 },
     );
   }
   function useDesksPlace() {
     const wx = state.weather;
-    wx.here = null;
     wx.placeNote = null;
-    keepPlace();
-    renderWxPlace();
-    loadWeather({ force: true });
+    api('/api/place', { method: 'POST', body: JSON.stringify({ source: 'home' }) }).then(
+      () => {
+        wx.here = null;
+        renderWxPlace();
+        loadWeather({ force: true });
+      },
+      (error) => {
+        wx.placeNote = error.message;
+        renderWxPlace();
+      },
+    );
   }
 
   function renderWxPlace() {
@@ -3896,19 +3788,17 @@
     let where;
     if (wx.here) {
       const named = (nearestCity(wx.here.latitude, wx.here.longitude) || [''])[0];
-      const when = new Date(wx.here.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-      where = `${named ? `Near ${named}` : `${wx.here.latitude.toFixed(2)}, ${wx.here.longitude.toFixed(2)}`} · where this phone was at ${when}`;
+      const when = wx.here.at == null ? null : new Date(wx.here.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      where = `${named ? `Near ${named}` : `${wx.here.latitude.toFixed(2)}, ${wx.here.longitude.toFixed(2)}`}${when === null ? '' : ` · where this phone was at ${when}`}`;
     } else if (wx.desk && wx.desk.place) {
       where = `${wx.desk.place} · the desk's place`;
     } else if (wx.desk) {
       where = `${wx.desk.latitude.toFixed(2)}, ${wx.desk.longitude.toFixed(2)} · the desk's place`;
     } else {
-      where = "The desk's place, once the desk has said where that is";
+      where = "The board's home place, once a forecast for it has arrived";
     }
-    // Present, and allowed to answer: browsers keep `navigator.geolocation`
-    // defined on a plain-http LAN address and then refuse every question, so a
-    // button there could only ever say no.
-    const canLocate = !!navigator.geolocation && window.isSecureContext;
+    // The device owns the place, so the phone can always be asked.
+    const canLocate = true;
     const acts = [];
     if (canLocate) acts.push(el('button', {
       class: 'chip',
@@ -3918,7 +3808,6 @@
     }));
     if (wx.here) acts.push(el('button', { class: 'chip', text: "Use the desk's place", onclick: useDesksPlace }));
     const notes = [];
-    if (!canLocate) notes.push('This page cannot ask where the phone is: browsers only allow that over https.');
     if (wx.placeNote) notes.push(wx.placeNote);
     // The forecast on screen is for somewhere else — the place was just
     // changed, or the ask for the new one failed and the last one is kept.
@@ -3933,22 +3822,6 @@
         ...notes.map((note) => el('div', { class: 'note', text: note })),
       ]),
     );
-  }
-
-  // The pictures, all of them, once. The forecast fetched from here names its
-  // own symbols, and the pictures for them come from the desk — so a sky the
-  // phone has never seen would be a blank square on exactly the day the desk
-  // was unreachable. Twenty-eight small files, asked for once while the desk
-  // answers; the service worker keeps them for good, and the browser's own
-  // cache is told to as well.
-  const SKY_WARM_KEY = 'taskdeck-sky-warm';
-  function warmSymbols() {
-    try { if (localStorage.getItem(SKY_WARM_KEY) === '1') return; } catch (_) {}
-    const stems = new Set();
-    for (const pair of Object.values(WX_SKY)) { stems.add(pair[0]); stems.add(pair[1]); }
-    Promise.all([...stems].map((stem) => fetch(`/weather/${stem}.svg`).then((response) => { if (!response.ok) throw new Error(stem); })))
-      .then(() => { try { localStorage.setItem(SKY_WARM_KEY, '1'); } catch (_) {} })
-      .catch(() => {});
   }
 
   function renderWxFoot() {
@@ -4001,9 +3874,7 @@
       el('b', { text: 'Nothing to show yet. ' }),
       state.weather.here
         ? 'This phone asks Open-Meteo for the place below; the answer fills in here, and the last one is kept.'
-        : 'Until this phone is given a place of its own — Use my location, below — the forecast is for '
-          + "the desk's place: fetched from the desk when it answers, and from Open-Meteo for the desk's "
-          + 'last known place when it does not. The last one seen is kept.',
+        : 'Until this phone is given a place of its own — Use my location, below — the forecast is for the board’s home place, which is set on a desktop. The last one seen is kept.',
     ]));
     for (const id of ['wxRead', 'wxPlot', 'wxLegend', 'wxFacts', 'wxWeek', 'wxFoot', 'wxdays']) $(id).replaceChildren();
     renderWxPlace();
@@ -4543,7 +4414,7 @@
     sheet.append(el('h2', { text: 'Background' }));
     sheet.append(el('div', {
       class: 'kindline',
-      text: 'Pick a picture, move and pinch it into the frame, then save. It is cropped here and kept on the desk.',
+      text: 'Pick a picture, move and pinch it into the frame, then save. It is cropped here and kept on this phone.',
     }));
 
     const frame = el('div', { class: 'cropframe' });
@@ -4625,7 +4496,7 @@
       hint.textContent = 'Sending…';
       try {
         await sendBackground(img, art, view, frame.getBoundingClientRect());
-        hint.textContent = 'Saved. It is on the desk now.';
+        hint.textContent = 'Saved.';
         await load({ quiet: true });
         closeSheet();
         toast('Background changed');
@@ -4678,10 +4549,8 @@
       el('button', { text: 'Use the desk\u2019s picture', onclick: async () => {
         hint.textContent = 'Clearing…';
         try {
-          // An empty body means "use the desk's": sent as a header rather than
-          // as zero bytes, because a zero-length body is indistinguishable from
-          // no body at all on the way out.
-          await api('/api/background', { method: 'POST', headers: { 'X-TaskDeck-Clear': '1' }, body: ' ' });
+          // No body means "use the desk's": said by the header alone.
+          await api('/api/background', { method: 'POST', headers: { 'X-TaskDeck-Clear': '1' } });
           await load({ quiet: true });
           closeSheet();
           toast('Back to the desk\u2019s picture');
@@ -5397,25 +5266,33 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => node.remove(), action ? 6000 : 3200);
   }
-  function showGate() {
-    // Nothing else stays up: a sheet would sit over the token field, and the
-    // banner over the heading. Edits waiting to be sent are safe in storage
-    // and go with the first load after the link is entered — the gate says so.
+  // The panel (§5.8) is what stands in for the board while the board cannot be
+  // shown: it carries one line and, when `action` is `[label, fn]`, one button.
+  // Nothing else stays up: a sheet would sit over the panel, and the banner
+  // over the heading.
+  function showPanel(text, action) {
     closeSheet();
     hideBanner();
-    const waiting = outbox().length;
     const note = $('gateNote');
-    note.textContent = waiting ? `${waiting} change${waiting === 1 ? '' : 's'} made here ${waiting === 1 ? 'is' : 'are'} kept and sent once the page is open again.` : '';
-    note.hidden = !waiting;
+    note.textContent = text;
+    note.hidden = !text;
+    $('gateActions').replaceChildren(...(action ? [el('button', { class: 'primary', text: action[0], onclick: action[1] })] : []));
     $('gate').hidden = false;
     document.querySelector('.mast').hidden = true;
     $('timeline').hidden = true;
     // The agenda is the default view now, so hiding the timeline alone left a
-    // month of somebody's schedule showing behind the token field.
+    // month of somebody's schedule showing behind the panel.
     $('weekgrid').hidden = true;
     $('weather').hidden = true;
     $('alldayRow').hidden = true;
     $('bar').hidden = true;
+  }
+  function hidePanel() {
+    if ($('gate').hidden) return;
+    $('gate').hidden = true;
+    document.querySelector('.mast').hidden = false;
+    $('bar').hidden = false;
+    showView(state.mode);
   }
 
   /* ───────────────────────────── Wiring ───────────────────────────── */
@@ -5463,11 +5340,6 @@
     const rect = $('lanes').getBoundingClientRect();
     const minutes = snap((e.clientY - rect.top) / HOUR * 60);
     openNew(Math.max(0, Math.min(24 * 60 - 30, minutes)));
-  });
-  $('gateGo').addEventListener('click', () => {
-    const token = $('gateToken').value.trim();
-    if (!token) return;
-    location.href = `/?token=${encodeURIComponent(token)}`;
   });
 
   // A swipe across the day steps it, like the arrow keys on the desktop.
@@ -5534,9 +5406,10 @@
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // Listen rather than poll: `/api/wait` answers the moment anything changes
-  // at the desk (or after ~25 s with nothing new), so a drag on the desktop
-  // shows here within a second. A slow poll stays underneath as a net.
+  // Listen rather than poll: the shell pushes a `changed` event the moment
+  // anything changes on the device (or `bridge.nextChange` gives up after
+  // 25 s with nothing new), so a change from another device shows here within
+  // a second. A slow poll stays underneath as a net.
   async function watch() {
     let failures = 0;
     for (;;) {
@@ -5550,7 +5423,7 @@
       }
       const seen = state.snap.version;
       try {
-        const answer = await api(`/api/wait?version=${seen}`);
+        const answer = await bridge.nextChange(seen, 25000);
         failures = 0;
         // Compared with what the page holds *now*, not with `seen`: an edit
         // made from this page already refetched, and its own wake-up must
@@ -5566,7 +5439,6 @@
           if (state.snap && state.snap.version === seen) await sleep(5000);
         }
       } catch (error) {
-        if (error.status === 401) { showGate(); return; }
         failures += 1;
         await sleep(Math.min(30000, 2000 * failures));
       }
@@ -5626,6 +5498,8 @@
     load({ quiet: true });
   });
   // The network coming back is the moment to send what waited.
+  bridge.on('weather', () => { if (state.mode === 'weather') loadWeather({ force: true }); });
+  bridge.on('picture', () => load({ quiet: true }));
   window.addEventListener('online', () => {
     if (state.agenda.stalled) { state.agenda.stalled = false; drawEnds(); }
     if (state.mode === 'weather') loadWeather({ force: true });
@@ -5642,17 +5516,30 @@
     }
   });
 
-  state.token = readToken();
-  if (!state.token) {
-    showGate();
-  } else {
-    installManifest();
+  // Nothing is asked before the shell's `hello` (§5.8): the board is not open
+  // until it has said so. Until then the panel says what is going on.
+  const openingTimer = setTimeout(() => showPanel('Opening the board…'), 500);
+  const stuckTimer = setTimeout(() => showPanel('TaskDeck is taking too long to open the board. Close the app and open it again.'), 20000);
+  bridge.hello.then((hello) => {
+    clearTimeout(openingTimer);
+    clearTimeout(stuckTimer);
+    hidePanel();
+    if (hello.mode === 'key_lost') {
+      showPanel(
+        'This phone can no longer unlock its copy of the board. Pair it again to carry on.',
+        hello.flavour === 'echo' ? undefined : ['Open Devices', () => api('/api/screen', { method: 'POST', body: '{"name":"devices"}' })],
+      );
+      return;
+    }
+    if (hello.mode === 'failed') {
+      showPanel(`TaskDeck could not open the board (${hello.code}). Close the app and open it again.`);
+      return;
+    }
     labelChrome();
     pruneMonths();
     // Whatever forecast was kept, before anything is asked for: the weather
     // view opens on the last one it saw and says how old it is, exactly as the
     // day and the agenda open on the last day they saw.
-    recallPlace();
     recallWeather();
     // Whatever storage holds, in both modes. The agenda draws its first frame
     // from it; the day view's seven-tap strip takes its dots from the same
@@ -5675,7 +5562,7 @@
     if (held) { takeSnapshot(held.snap); render(); }
     measureSticky();
     if (state.mode === 'agenda') { railAndMasthead(); jumpToDate(state.day, { load: false }); }
-    else if (state.mode === 'weather') { render(); loadWeather(); warmSymbols(); }
+    else if (state.mode === 'weather') { render(); loadWeather(); }
     else scrollToUsefulHour();
     load({ span }).then(() => {
       if (state.mode === 'agenda') {
@@ -5691,13 +5578,7 @@
       }
     });
     startPolling();
-  }
-
-  // The offline shell. Refused on a plain-http LAN address (not a secure
-  // context) — then the page simply has no offline mode, as before.
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  }
+  });
 })();
 </script>
 </body>
