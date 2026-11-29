@@ -25,8 +25,8 @@ cd ~/taskdeck-rehearsal
 2. Make the identity. **Read this first:** `security` asks for a **new password for the signing
    keychain**, twice (not your login password: a long, new one, kept in your password manager; never
    in the report). Then macOS opens a **window** asking to let `codesign` use the key: type that
-   keychain's password and click **Allow**, never **Always Allow**. It may also ask for your **login
-   password** once, to confirm a trust setting for code signing only. Run:
+   keychain's password and click **Allow**, never **Always Allow**. It should not need your **login
+   password**; if it asks for it, that is for a trust setting for code signing only. Run:
 
 ```sh
 bash scripts/release/mac-sign.sh identity
@@ -117,7 +117,11 @@ signs it with the **same** TaskDeck Local identity, so the Keychain's key still 
 An update keeps: the data folder (`~/Library/Application Support/TaskDeck Rehearsal`) and the
 Keychain's key (the item `TaskDeck storage key`), so you stay paired.
 
-After an update, macOS may ask once whether TaskDeck may use its key in the Keychain; type your login password and click **Allow** (not Always Allow), and write in the report whether it asked. <!-- lead: the Keychain measurement -->
+After an update, TaskDeck reads its key in the Keychain **without asking**: to the Keychain, a build
+signed with the same TaskDeck Local identity is the same app (measured on a Mac in CI: the next build
+read the key with no prompt, and a build signed by another identity was refused). **If macOS ever
+asks** whether TaskDeck may use "TaskDeck storage key", that build was not signed with your
+identity: click **Deny**, quit the app, and write it in the report.
 
 ## What never to do
 
