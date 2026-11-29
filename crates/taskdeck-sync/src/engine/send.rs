@@ -322,6 +322,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         }
         self.send.ack_puts.push(*id);
         self.status_dirty = true;
+        self.own_frame_sequenced(seq);
         if seq <= self.l
             && let Some(c) = chain {
                 // ENG-ECHO-001: the log already holds that seq.

@@ -1040,6 +1040,26 @@ fn a_follow_that_ends_connects_the_old_relay_again() {
     assert_eq!(connects(&b), vec![old]);
 }
 
+// spec: ENG-RECV-008 ENG-OPS-010 (§12.2, fit f7-4: an own frame's seq raises the known head)
+#[test]
+fn an_own_frames_seq_above_the_known_head_is_read_at_once() {
+    let (mut net, mut a) = board(271);
+    let mut b = pair(&mut net, &mut a, 272, "Laptop", 1);
+    net.settle(&mut [&mut a, &mut b]);
+    // An append: the answer's seq is above the head the last welcome showed, and the entry is
+    // read and applied in the same exchange, with no poll.
+    let board = a.e.status().board_seq;
+    a.set(500, 5, 5);
+    net.serve(&mut a);
+    assert_eq!(a.e.status().board_seq, board + 1);
+    assert_eq!(a.e.status().queued, 0);
+    // The `fence` answer of a close: its Fence is read and applied at once, and the operation
+    // ends without waiting for the next poll (device.md §18.6).
+    a.feed(Event::Op { ticket: 4, op: Operation::CloseBoard { host: "closed.test".into(), door: [9; 5] } });
+    net.serve(&mut a);
+    assert_eq!(op_result(&a, 4), Some(Ok(())));
+}
+
 // spec: ENG-OPS-010 ENG-SESS-007
 #[test]
 fn a_closed_board_is_fenced_to_nowhere_and_stops_who_follows() {

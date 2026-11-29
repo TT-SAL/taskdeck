@@ -28,6 +28,12 @@ pub(crate) struct Sess {
     pub state: SessionState,
     pub push: bool,
     pub relay_head: Option<Head>,
+    /// A seq at which the relay sequenced an own frame (an append result, or the answer of an
+    /// admin operation that carried one), above the known relay head and `L` (§12.2, fit f7-4):
+    /// the engine reads once for it, and the page's head is then the head it knows.
+    pub own_head: Option<u64>,
+    /// The read issued for `own_head`.
+    pub own_read: Option<u64>,
     /// `mono_ms` when a welcome or page last named a head equal to `L` (§29.1).
     pub caught_mono: Option<u64>,
     pub floor: u64,
@@ -63,6 +69,8 @@ impl Default for Sess {
             state: SessionState::Offline,
             push: false,
             relay_head: None,
+            own_head: None,
+            own_read: None,
             caught_mono: None,
             floor: 0,
             purge_floor: 0,
@@ -210,7 +218,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if !self.pipe.need.is_empty() {
             self.fetch_skip_frames();
         }
-        let head = self.sess.relay_head.map_or(0, |h| h.seq);
+        let known = self.sess.relay_head.map_or(0, |h| h.seq);
+        let head = known.max(self.sess.own_head.unwrap_or(0));
         // A relay fenced at `f` is read no further (§12.2, ENG-RECV-007).
         let head = self.fenced_at().map_or(head, |f| head.min(f));
         let idle = self.pipe.flight.is_none() && self.pipe.stash.is_none();
@@ -218,6 +227,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             if self.sess.read.is_none() && self.can_take_page() && !self.sess.wait_welcome && !self.follow_holds_reads() {
                 let req = self.id();
                 self.sess.read = Some(req);
+                if self.sess.own_head.is_some_and(|s| s > known) {
+                    self.sess.own_read = Some(req);
+                }
                 let after = self.l;
                 self.fx(Effect::Read { req, after, limit: lim::PAGE_ENTRIES as u16 });
             }
@@ -269,6 +281,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.drop_requests();
         self.set_session(SessionState::Offline);
         self.sess.relay_head = None;
+        self.sess.own_head = None;
+        self.sess.own_read = None;
         self.sess.caught_mono = None;
         self.sess.recon = None;
         self.sess.need_hello = false;
@@ -380,6 +394,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         self.sess.relay_head = Some(w.head);
+        self.own_head_known(w.head.seq);
         self.send.await_welcome = false;
         self.send.relay_ctr = None;
         self.relay_answered();
@@ -465,6 +480,11 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 return; // an id not issued, or already answered (ENG-EFFECT-002)
             }
             self.sess.read = None;
+            if self.sess.own_read == Some(r) {
+                // The read for an own frame's seq is answered: the page's head is the one known.
+                self.sess.own_head = None;
+                self.sess.own_read = None;
+            }
         }
         if !self.sess.can_read() && self.sess.state != SessionState::Rejoining {
             return;
@@ -485,6 +505,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if self.sess.relay_head.is_none_or(|h| h.seq < page.head.seq) {
             self.sess.relay_head = Some(page.head);
         }
+        self.own_head_known(page.head.seq);
         if page.head.seq == self.l {
             self.sess.caught_mono = Some(self.mono);
             self.sess.last_synced_ms = Some(self.wall);
@@ -505,6 +526,24 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         self.take_page(page);
+    }
+
+    /// §12.2 (fit f7-4): the relay sequenced an own frame at `seq`. Above the known relay head
+    /// and `L`, it makes the engine read at once instead of at the next poll.
+    pub(crate) fn own_frame_sequenced(&mut self, seq: u64) {
+        let known = self.sess.relay_head.map_or(0, |h| h.seq).max(self.sess.own_head.unwrap_or(0));
+        if self.sess.can_read() && seq > known && seq > self.l {
+            self.sess.own_head = Some(seq);
+            self.sess.own_read = None;
+        }
+    }
+
+    /// A welcome or page names the relay head `seq`: an own frame's seq at or below it is known.
+    fn own_head_known(&mut self, seq: u64) {
+        if self.sess.own_head.is_some_and(|s| s <= seq) {
+            self.sess.own_head = None;
+            self.sess.own_read = None;
+        }
     }
 
     /// The commit moved `L`: what the session derives from it.
