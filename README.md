@@ -16,6 +16,16 @@ The window is laid out in three columns.
 
 **Weather and notes** share the right column. You get a two or three day forecast from Open-Meteo, and when you switch the third day off, that space turns into a notepad for whatever you want kept in front of you.
 
+## Getting started with sync
+
+TaskDeck now keeps one board on several devices: the desktop app on Windows, the desktop app on macOS, and the Android app, all talking to a small relay that you put on your own free Cloudflare account. The relay only passes sealed, signed messages along and never holds a key that opens them; the devices hold the keys, and the board stays readable and editable on each device with no network. The design is in [`SYNC.md`](SYNC.md).
+
+This is being tried first as a **rehearsal** with a made-up board only; your real board is not moved yet. For now the builds come from the **release workflow's artifacts**: on the repository's Actions tab, the newest green run of `release` on `day-planner` offers the Windows app, the macOS app bundle, the unsigned phone APK and the relay bundle, with their SHA-256s on the run's summary page. These are the **rehearsal builds**: named `TaskDeck Rehearsal`, they keep their data in a folder of their own and never in the one the app described below uses.
+
+The steps are in [`docs/sync/runbooks/`](docs/sync/runbooks/README.md): start with its `README.md`, then `rehearsal.md`, which sends you to `deploy-relay.md` (the test relay), `install-windows.md`, `install-macos.md` and `install-android.md`, and ends with deleting the test relay and the test data. `lost-device.md` says what to do if a device is lost.
+
+**Data folders.** The rehearsal builds use their own folder, not the one in *Getting started* below: on Windows `taskdeck_data` beside the unzipped `TaskDeck.exe` (put it in a new, empty folder), on macOS `~/Library/Application Support/TaskDeck Rehearsal`. `TaskDeck --data-folder` prints the folder a build would use, and creates nothing; the runbooks check it before the first start. Never point a rehearsal build at the folder of an older TaskDeck.
+
 ## Opening a day
 
 Click any day on the calendar — or the **Planner** button in the menu (or `P`), which opens the day you were last on. Either way you get the same window, which is the only view of a day there is: the date and weekday across the top, everything still waiting for a slot in a tray down the left, and the day itself as a timeline.
@@ -46,52 +56,7 @@ The important part is what it records. A deadline is when something is **due**; 
 
 ## On your phone
 
-TaskDeck can serve the day to your phone while it runs. Turn on **Phone view** in Settings and
-it shows a link (and a QR code); open that on a phone on the same Wi-Fi — or over
-[Tailscale](https://tailscale.com) from anywhere — and you get an **agenda** of your days as one
-scrolling list over your own background picture, a **day** view as a timeline, the **weather** on
-the same hours as your plan, the **tray** of unplanned tasks, and a sheet for whatever you tap — a
-row in the agenda, a block on the timeline, a card in the tray. The sheet leads with the verbs:
-**✓ Done**, **＋ Book** at the first free hour, **→ Tomorrow**, each one tap with an Undo behind it
-rather than a dialog; below them, times and lengths and due dates are rows of chips rather than
-pickers. Tray cards carry ✓ and ＋ themselves. Hold a block to drag it to another hour. The one
-button under the scrubber cycles the three views. When the day is running late, **Reflow** is
-there too, and your notepad is a tap away, to read or to change. Every
-change lands in the desktop app the moment you make it, through exactly the same code a drag on
-the planner uses, so there is nothing to sync and nothing to merge. Out of reach of the desktop,
-an edit made on the page is kept on the phone — shown as waiting, not as done — and sent, in
-order, when the desktop answers again; over a secure link (Tailscale's HTTPS, see `SERVER.md`)
-the page itself also opens offline and shows the last day it saw, which a plain `http://` LAN
-link cannot offer. Add the page to your home screen and it behaves like an app.
-
-**The weather view** is a forecast for the place you picked on the map in Settings, or — tap
-*Use my location* — for wherever the phone is. The phone asks Open-Meteo about its own place
-itself, and about the desk's place too whenever the desk cannot be reached, so the forecast keeps
-updating with the desk off; where the phone is stays on the phone and is never sent to the desk.
-It is drawn for a calendar rather than for its own sake.
-It opens with the answer in one line: *Rain from 14:00 · during Write the term report*. Under the
-temperature there is a chart of the next twenty-four hours — the sky along the top, the
-temperature through the middle, the chance of rain rising from the baseline — and beneath it, on
-the same hours, **your day**: every block and every event you have booked, so you can see the rain
-land on the walk to the shops. Drag along the chart to read any hour exactly. Then sunrise, sunset,
-UV and wind, and the week as seven rows on one temperature scale. Tap a day to move the chart to
-it. The last forecast is kept on the phone, so the view still reads with the desktop switched off,
-and says how old it is.
-
-The same settings section gives you a **calendar feed** link. Subscribe to it from Google
-Calendar or your phone's own calendar app and your events, due dates, day plan and routines show
-up there too — read-only, and still there when the desktop is off.
-
-The link carries a key: anyone holding it can edit your calendar, so share it like a password.
-**New key** in Settings retires every old link.
-
-The phone view exists while TaskDeck is running. If you want it — and your calendar — available
-when your computer is off, put the board on a machine that is always on: **`taskdeck-server`** is
-the same program with no window, built from this repository, that serves the phone page and the
-feed from a spare desktop, a mini PC or a Raspberry Pi. Point the desktop app at it (Settings →
-Server) and it keeps working exactly as before over a copy of the server's board, sending every
-change to the server the moment it is made — and queuing changes while the server is unreachable,
-to send them in order when it is back. [`SERVER.md`](SERVER.md) is the setup, start to finish.
+The phone now has its own **Android app**, which keeps the board on the phone and syncs it with your desktops through the relay: see *Getting started with sync* above and [`SYNC.md`](SYNC.md); its install is `docs/sync/runbooks/install-android.md`. The old way, where the desktop served a phone page from its own link (**Phone view**, `taskdeck-server`), has been removed; [`SERVER.md`](SERVER.md) and [`MOBILE.md`](MOBILE.md) describe it as history.
 
 ## The archive
 
