@@ -384,3 +384,13 @@ of behaviour is a change of a vector case in `relay/test/vectors/cases-*.mjs`, t
 `node relay/test/vectors/build.mjs`. A check whose refusal must keep an earlier write (a used
 nonce, a counted try, a lazy cleanup) returns its error inside the transaction instead of throwing
 it; every other check stands before the operation's first write.
+
+## Changes by later stages
+
+- **2026-11-29, by stage `release`'s lead: `relay/deploy.sh`, `relay/README.md`** (84b5355, in the
+  pull request "release: the builds"; noted in `release.md`). The owner asked for the relay bundle
+  as a CI artifact from `relay/deploy.sh --dry-run`, which built the bundle into a temporary folder
+  and deleted it. `--dry-run` now takes an optional `--outdir <dir>` and keeps the bundle there;
+  without it the dry run is as before. The deploy, `--open` and `--close` modes are unchanged and
+  still refuse CI and a cloud session. The README's "CI never runs it" now reads that CI's release
+  workflow runs only the dry run, which uploads nothing and needs no account.

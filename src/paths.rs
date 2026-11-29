@@ -262,10 +262,89 @@ fn is_writable(dir: &Path) -> bool {
     NamedTempFile::new_in(dir).is_ok()
 }
 
+/* ───────────────────── The per-user folder's name ─────────────────────
+ *
+ * Fixed when building, by `TASKDECK_USER_DIR_NAME` (stage `release`, decision
+ * R2): the rehearsal's builds are made with `TaskDeck Rehearsal`, so on macOS,
+ * where a bundle always ends at the per-user folder, the rehearsal's data can
+ * never land in the folder the legacy app keeps its board in. Unset, the name
+ * is today's. A bad value fails the build (the `const` check below); it never
+ * falls back to the default, which would be exactly the legacy folder.
+ */
+
+/// The build-time choice, if any.
+const USER_DIR_NAME_FROM_BUILD: Option<&str> = option_env!("TASKDECK_USER_DIR_NAME");
+
+/// Today's name of the per-user folder: `TaskDeck` on Windows and macOS.
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+pub const DEFAULT_USER_DIR_NAME: &str = "TaskDeck";
+/// Today's name of the per-user folder: `taskdeck` on Linux and the other unixes.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const DEFAULT_USER_DIR_NAME: &str = "taskdeck";
+
+/// The name of the per-user folder this build uses.
+pub const USER_DIR_NAME: &str = match USER_DIR_NAME_FROM_BUILD {
+    Some(name) => name,
+    None => DEFAULT_USER_DIR_NAME,
+};
+
+const _: () = assert!(
+    is_plain_folder_name(USER_DIR_NAME),
+    "TASKDECK_USER_DIR_NAME must be a plain folder name: 1 to 64 bytes of ASCII letters, \
+     digits, space, '-', '_' and '.', beginning and ending with a letter or a digit"
+);
+
+/// A plain folder name, the same on every system: 1 to 64 bytes of ASCII
+/// letters, digits, space, `-`, `_` and `.`. It begins and ends with a letter
+/// or a digit, which rules out `.` and `..`, a hidden folder, and the trailing
+/// space or dot that Windows drops from a name (`TaskDeck ` would be
+/// `TaskDeck`).
+pub const fn is_plain_folder_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    if !bytes[0].is_ascii_alphanumeric() || !bytes[bytes.len() - 1].is_ascii_alphanumeric() {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !(b.is_ascii_alphanumeric() || b == b' ' || b == b'-' || b == b'_' || b == b'.') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `TaskDeck --data-folder`: print the folders the app would use, create
+/// nothing, and exit, before any window (the rehearsal's runbook checks it
+/// before the first start).
+pub const DATA_FOLDER_FLAG: &str = "--data-folder";
+
+/// What `--data-folder` prints for these folders.
+pub fn data_folder_report(dirs: &AppDirs) -> String {
+    format!(
+        "root: {}\ndata folder: {}\n",
+        dirs.root.display(),
+        dirs.data.display()
+    )
+}
+
+/// `TaskDeck --data-folder` with the arguments after the flag: the exit code
+/// and the text for standard output. Creates nothing ([`AppDirs::locate`]).
+pub fn data_folder_args(rest: &[String]) -> (i32, String) {
+    if !rest.is_empty() {
+        return (2, format!("usage: TaskDeck {DATA_FOLDER_FLAG}\n"));
+    }
+    (0, data_folder_report(&AppDirs::locate()))
+}
+
 /// The per-user data directory, following each platform's own convention.
 #[cfg(target_os = "macos")]
 pub fn user_data_dir() -> PathBuf {
-    home_dir().join("Library/Application Support/TaskDeck")
+    home_dir().join("Library/Application Support").join(USER_DIR_NAME)
 }
 
 /// The per-user data directory, following each platform's own convention.
@@ -275,7 +354,7 @@ pub fn user_data_dir() -> PathBuf {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(home_dir)
-        .join("TaskDeck")
+        .join(USER_DIR_NAME)
 }
 
 /// The per-user data directory, following each platform's own convention
@@ -286,7 +365,7 @@ pub fn user_data_dir() -> PathBuf {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| home_dir().join(".local/share"))
-        .join("taskdeck")
+        .join(USER_DIR_NAME)
 }
 
 fn home_dir() -> PathBuf {
@@ -432,9 +511,59 @@ mod tests {
         }
         assert!(dir.is_absolute(), "{dir:?} should be absolute");
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        assert!(
-            name.eq_ignore_ascii_case("taskdeck"),
-            "{dir:?} should end in a TaskDeck-specific folder"
+        assert_eq!(name, USER_DIR_NAME, "{dir:?} should end in the configured folder");
+        assert!(is_plain_folder_name(name));
+        match option_env!("TASKDECK_USER_DIR_NAME") {
+            // Unset, the names are exactly today's.
+            None if cfg!(all(unix, not(target_os = "macos"))) => assert_eq!(name, "taskdeck"),
+            None => assert_eq!(name, "TaskDeck"),
+            Some(configured) => assert_eq!(name, configured),
+        }
+    }
+
+    #[test]
+    fn plain_folder_names_are_the_only_ones_taken() {
+        for good in ["TaskDeck", "taskdeck", "TaskDeck Rehearsal", "a", "x.y-z_0", "9", &"a".repeat(64)] {
+            assert!(is_plain_folder_name(good), "{good:?} should be taken");
+        }
+        for bad in [
+            "", ".", "..", ".hidden", "TaskDeck ", " TaskDeck", "TaskDeck.", "-x", "x_",
+            "a/b", "a\\b", "C:", "a:b", "Täsk", "a\tb", "a\nb", "a*b", "a?b", "a\"b",
+            &"a".repeat(65),
+        ] {
+            assert!(!is_plain_folder_name(bad), "{bad:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn data_folder_prints_the_root_and_the_data_folder_and_creates_nothing() {
+        let dirs = dirs_at(Path::new("/opt/x/TaskDeck Rehearsal"));
+        assert_eq!(
+            data_folder_report(&dirs),
+            format!(
+                "root: {}\ndata folder: {}\n",
+                Path::new("/opt/x/TaskDeck Rehearsal").display(),
+                Path::new("/opt/x/TaskDeck Rehearsal").join(DATA_DIR_NAME).display()
+            )
         );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("look");
+        let _env = ENV_LOCK.lock().unwrap_or_else(|held| held.into_inner());
+        // SAFETY: `ENV_LOCK` is held, so no other test is reading or writing
+        // the environment while this one does.
+        unsafe { env::set_var("TASKDECK_HOME", &root) };
+        let (code, text) = data_folder_args(&[]);
+        let (bad_code, bad_text) = data_folder_args(&["x".to_string()]);
+        unsafe { env::remove_var("TASKDECK_HOME") };
+
+        assert_eq!(code, 0);
+        assert_eq!(
+            text,
+            format!("root: {}\ndata folder: {}\n", root.display(), root.join(DATA_DIR_NAME).display())
+        );
+        assert!(!root.exists(), "--data-folder must create nothing");
+        assert_eq!(bad_code, 2);
+        assert!(bad_text.starts_with("usage: TaskDeck --data-folder"), "{bad_text}");
     }
 }

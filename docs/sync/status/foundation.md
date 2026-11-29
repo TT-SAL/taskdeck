@@ -650,6 +650,13 @@ Decisions the lead took that the owner may want to overrule:
 Changes to this stage's paths after its exit, each in a small pull request of its own (SYNC_PLAN.md
 §3.2, §3.3).
 
+- **2026-11-29, by stage `release`'s lead: `scripts/tests/test-release-scan.sh`,
+  `scripts/tests/test-release-features.sh`** (ca9cde6, in the pull request "release: the builds";
+  noted in `release.md`). The tests of the scripts that prove a release artifact lacks the test-only
+  trust (`scripts/release/scan-markers.py`, `feature-check.sh`; DEV-TRUST-003), where the release
+  gate's `verifier-tests` row runs them (`bash scripts/tests/run.sh`). No existing script or test
+  changed.
+
 - **2026-11-29, by stage `android`'s lead: `scripts/tests/test-ci-workflow.sh`, `scripts/ci/README.md`.**
   The owner asked `android` (decisions of 2026-11-29, `docs/sync/status/android.md`) for the
   unsigned release APK as a CI artifact and a rehearsal APK; keeping a file of a job needs GitHub's
