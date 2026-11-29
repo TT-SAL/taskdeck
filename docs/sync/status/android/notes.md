@@ -409,3 +409,18 @@ Entry shape:
   instead. Also: API 35 and later give every `EditText` an input filter of their own, so
   BRIDGE-CODE-002's check is a pasted address accepted whole, not "no filters"
 - Proposed fix: none
+
+## lead-3. The data folder's lock cannot be taken on Android
+- Kind: device-gap
+- Where: `device.md` §5.2, DEV-LOCK-001, DEV-LOCK-002; `crates/taskdeck-device/src/store/folder.rs`
+  `take_lock`; Rust std 1.97 `library/std/src/sys/fs/unix.rs` (`try_lock` is implemented for
+  linux, the BSDs, hurd, cygwin, illumos, aix and apple, not android)
+- Says / does: `File::try_lock` answers `Unsupported` on Android, so `open` gave
+  `Lock::Unsupported`, local-only mode opened with `device/folder_unlockable` as a warning, and
+  every `join` was refused with `device/folder_unlockable`: the first end-to-end pairing on the
+  API 26 emulator stopped there (TT-SAL/taskdeck#64), after the six digits were accepted
+- Done here: in `device`'s paths (commit a182b47, its own, noted in `device.md`): on
+  `target_os = "android"` the open `.lock` file is kept as the held lock without an OS lock; the
+  one-writer rule holds through the one process (BRIDGE-PROC-001) and DEV-THREAD-009
+- Proposed fix: spec text at the consolidation: DEV-LOCK-001 names Android's exception (the
+  process model in place of the file lock)
