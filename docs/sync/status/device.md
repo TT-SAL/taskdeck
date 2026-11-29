@@ -578,6 +578,14 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
 
 ## Open questions for the owner
 
+- **Told to the owner (2026-11-29): another failing simulator seed, the engine's open item.** The
+  push run of TT-SAL/taskdeck#69 (M1, whose `Cargo.lock` change runs every area) failed `Stage
+  engine · ubuntu-latest` on `gate` 11128315989682063640 (base 11128315989682063624, the commit's
+  id): invariant 3 for devices 0 and 2 ("accepted 0 times and not held or refused … no relay
+  acknowledged it"). M1 changes nothing in `crates/taskdeck-sync/`; the lead reproduced the same
+  failure on day-planner's engine. By decision 1 of 2026-11-27 it is not chased and nothing is pushed
+  for new seeds (noted on #69); it is listed in `engine.md`'s open items with the others.
+
 - **Q1 (2026-11-29, item a), answered by the owner on 2026-11-29: "go with 1, the recommended
   option"** (decision L14): the simulated user is fixed, the invariant stays. What was asked:
   **seed 5629730191618204898 is the simulator's, not the engine's.** E1 reproduced it and traced it (`fit.md` e1-1): device 0 enqueues an edit under the
