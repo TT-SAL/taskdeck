@@ -121,3 +121,42 @@ Entry shape:
   `KeyVault.delete` means
 - Done here: status 1 (no alias) is no error either: the file is still removed
 - Proposed fix: none (or say so in §11.5)
+
+## g1-1. `rustls-platform-verifier-android` ships no AAR
+- Kind: spec-wrong
+- Where: `bridge.md` §12.4 ("vendored as an AAR"); brief g1 item 3
+- Says / does: the crate `rustls-platform-verifier-android` 0.2.0 has `include = ["src/*"]` and no Rust code or AAR;
+  the Maven artifact (`org.rustls:rustls-platform-verifier:0.2.0`) is hosted on the upstream repository's `maven-archive`
+  branch. `github.com` is blocked in the build container (403); `raw.githubusercontent.com` is not.
+- Done here: the AAR and POM fetched from the branch's raw URL, vendored as a Maven layout under `android/vendor/maven/`,
+  SHA-256 in `android/vendor/README.md` and in the verification metadata
+- Proposed fix: none (the spec's "the version `rustls-platform-verifier` 0.7.1 requires" holds: 0.2.0)
+
+## g1-2. The AAR's network security configuration is replaced
+- Kind: misfit
+- Where: `bridge.md` §12.3 (`network_security.xml`); the AAR's `res/xml/network_security_config.xml`
+- Says / does: the AAR's own configuration permits cleartext to about 400 CRL/OCSP hosts so that the platform trust
+  manager can fetch revocation lists over HTTP; the manifest merger refuses two `networkSecurityConfig` values.
+  §12.3 says no cleartext at all.
+- Done here: `tools:replace="android:networkSecurityConfig"` on `<application>`: §12.3's file wins, so revocation
+  fetches over plain HTTP made by Android's trust manager are refused (the verifier then soft-fails or reports no
+  revocation info; not tested here)
+- Proposed fix: none for the prototype; revisit with the hardening stage if a relay's chain needs a CRL
+
+## g1-3. Gradle floor and the SDK platform name
+- Kind: platform
+- Where: `bridge.md` §12.1; AGP 9.5 release notes
+- Says / does: AGP 9.5.x requires Gradle 9.6.0 or later (the spec says only "the version AGP requires"); the SDK that
+  `dev-setup.sh` installs has `platforms/android-37.0` and build-tools 37.0.0 only, so `buildToolsVersion` is set to
+  37.0.0 (AGP's default 36.0.0 is not installed). Gradle 9.9.x and AGP 9.5.3 were younger than seven days on 2026-11-29.
+- Done here: Gradle 9.6.1, AGP 9.5.2, `buildToolsVersion = "37.0.0"`
+- Proposed fix: none
+
+## g1-4. Verification metadata must be written from an empty Gradle home
+- Kind: platform
+- Where: `android/gradle/verification-metadata.xml`
+- Says / does: `--write-verification-metadata` records only what it downloads in that run; with a warm
+  `GRADLE_USER_HOME` it omitted four plugin-classpath `.pom`/`.module` files, and a fresh CI home then failed
+  verification. Maven Central also answered 429 once from the container's proxy (a retry passed).
+- Done here: the metadata is regenerated with an empty `GRADLE_USER_HOME` (see `android/README.md`)
+- Proposed fix: none

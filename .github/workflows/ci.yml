@@ -138,8 +138,18 @@ jobs:
       matrix:
         api: [26, 36]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: bash
+        run: bash scripts/ci/toolchain.sh
+      # The fullDebug APK and its test APK, x86_64 only, built before the emulator boots.
+      - name: Build the debug and test APKs
+        shell: bash
+        run: bash android/ci.sh emulator-build
       - name: Let the runner use hardware virtualisation
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -160,6 +170,7 @@ jobs:
             adb shell getprop ro.product.cpu.abi
             adb shell dumpsys package com.google.android.webview | grep -m1 versionName || adb shell dumpsys package com.android.webview | grep -m1 versionName || true
             adb shell cat /proc/meminfo | head -1
+            bash android/ci.sh instrumented ${{ matrix.api }}
 
   supply-chain:
     name: Supply chain
