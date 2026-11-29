@@ -12,7 +12,7 @@
 
 use super::{Engine, lim};
 use crate::{
-    AlarmKind, Effect, Evidence, ForkSource, Head, Page, RelayRefusal, Sealer, SessionState, StateMachine, StopKind,
+    AlarmKind, Effect, Evidence, ForkSource, Head, Operation, Page, RelayRefusal, Sealer, SessionState, StateMachine, StopKind,
     Welcome,
 };
 
@@ -144,9 +144,22 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         match self.sess.state {
             SessionState::Offline => {
                 if self.may_connect() {
+                    if self.opx.mv.follow.is_none()
+                        && let Some((t, op)) = self
+                            .meta
+                            .ops
+                            .iter()
+                            .find(|o| matches!(o.op, Operation::FollowAddress { .. }))
+                            .map(|o| (o.ticket, o.op.clone()))
+                    {
+                        // A `Start` ended the follow held in memory; its record goes on (ENG-OPS-003).
+                        return self.follow_open(t, &op);
+                    }
                     self.sess.connect_mono = Some(self.mono);
                     self.sess.hello_mono = None;
-                    let relay = self.meta.relay.clone();
+                    // While an address is followed, the session is the candidate's (§28.3 step 4):
+                    // a session to it that ends is opened again, under the same guards.
+                    let relay = self.follow_target().unwrap_or_else(|| self.meta.relay.clone());
                     self.fx(Effect::Connect { relay });
                     self.set_session(SessionState::Connecting);
                 }

@@ -961,6 +961,85 @@ fn a_move_from_a_relay_that_is_gone_sends_its_fence_as_an_append() {
     assert_eq!(a.e.confirmed().0.keys[&50].0, 50);
 }
 
+/// A board of `a` and `b`, moved by `a` to `NEW` while `b` was away (it holds no `Fence`); the
+/// move code, the old relay's host and the new relay's door.
+fn moved_while_away(seed: u64, new: &str) -> (super::rkit_tests::Net, Node, Node, String, String, [u8; 5]) {
+    let old = super::kit_tests::relay().host;
+    let (mut net, mut a) = board(seed);
+    let mut b = pair(&mut net, &mut a, seed + 1, "Laptop", 1);
+    let mut k = 0u64;
+    while net.log_len() < 70 {
+        k += 1;
+        a.set(k, (k % 50) as u8, k as i64);
+        net.settle(&mut [&mut a, &mut b]);
+    }
+    for _ in 0..3 {
+        a.advance(86_400_000);
+        b.advance(86_400_000);
+        net.settle(&mut [&mut a, &mut b]);
+    }
+    net.add_relay(new);
+    a.feed(Event::Op { ticket: 9, op: Operation::Move { host: new.to_owned() } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 9), Some(Ok(())));
+    let code = notes_of(&a, |x| match x {
+        crate::Notification::MoveCode { text } => Some(text.clone()),
+        _ => None,
+    })
+    .pop()
+    .expect("the move code");
+    let door = net.relays[new].door();
+    (net, a, b, code, old, door)
+}
+
+fn connects(n: &Node) -> Vec<String> {
+    n.fx.iter().filter_map(|f| match f {
+        Effect::Connect { relay } => Some(relay.host.clone()),
+        _ => None,
+    }).collect()
+}
+
+// spec: ENG-MOVE-004 ENG-OPS-003 (fit f7-3: a follow's candidate that drops the session is tried again)
+#[test]
+fn a_follow_whose_candidate_drops_the_session_connects_the_candidate_again() {
+    const NEW: &str = "relay2.test";
+    let (mut net, a, mut b, code, old, door) = moved_while_away(251, NEW);
+    assert!(b.e.status().moving.is_none(), "b holds no Fence");
+    b.fx.clear();
+    b.feed(Event::Op { ticket: 30, op: Operation::FollowAddress { host: NEW.into(), door, code } });
+    assert_eq!(connects(&b), vec![NEW.to_owned()]);
+    // The candidate is unreachable: the session ends, and the next Connect is the candidate's
+    // again, never the old relay's.
+    for _ in 0..3 {
+        b.fx.clear();
+        b.feed(Event::Disconnected { unreachable: true, paused_until_ms: None });
+        assert_eq!(connects(&b), vec![NEW.to_owned()]);
+    }
+    // A Start ends the follow held in memory; its record goes on with the candidate.
+    b.restart(253);
+    assert_eq!(connects(&b), vec![NEW.to_owned()]);
+    assert_eq!(b.e.status().relay_host, old);
+    net.settle(&mut [&mut b]);
+    assert_eq!(op_result(&b, 30), Some(Ok(())));
+    assert_eq!(b.e.status().relay_host, NEW);
+    assert_eq!(net.at[&b.dev()], NEW);
+    assert_eq!(a.board_bytes(), b.board_bytes());
+}
+
+// spec: ENG-MOVE-004 (fit f7-3: a follow that ends sends the device back to the old relay)
+#[test]
+fn a_follow_that_ends_connects_the_old_relay_again() {
+    const NEW: &str = "relay2.test";
+    let (mut net, _a, mut b, _code, old, door) = moved_while_away(261, NEW);
+    b.feed(Event::Op { ticket: 30, op: Operation::FollowAddress { host: NEW.into(), door, code: "0000-0000".into() } });
+    net.settle(&mut [&mut b]);
+    assert_eq!(op_result(&b, 30), Some(Err("seal/move_code")));
+    assert_eq!(net.at[&b.dev()], old);
+    b.fx.clear();
+    b.feed(Event::Disconnected { unreachable: true, paused_until_ms: None });
+    assert_eq!(connects(&b), vec![old]);
+}
+
 // spec: ENG-OPS-010 ENG-SESS-007
 #[test]
 fn a_closed_board_is_fenced_to_nowhere_and_stops_who_follows() {
