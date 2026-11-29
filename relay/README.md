@@ -10,7 +10,7 @@ Owner: stage `relay` (SYNC_PLAN.md §4, §6.4).
 | `worker.js` | The Cloudflare Worker (the gate, then one call to the object) and the Durable Object `Board` (SQLite storage, hibernating sockets). It decides nothing itself. |
 | `standby.js` | The same gate and core on Node 22 with `node:sqlite`, over plain HTTPS polling. It is also the local relay for other stages' tests. |
 | `wrangler.toml` | The Worker's configuration (spec §17.1). No name of a real Worker, no address and no secret is in it. |
-| `deploy.sh` | For the owner, on the owner's machine. Sessions and CI never run it. |
+| `deploy.sh` | For the owner, on the owner's machine. Sessions and CI run only `--dry-run`, which uploads nothing and needs no account; CI's release workflow keeps that bundle. |
 | `test/` | The conformance suite (spec §18, §21). It does not ship. |
 | `ci.sh` | The stage's CI checks (`bash scripts/ci/stage.sh relay` runs it). |
 
