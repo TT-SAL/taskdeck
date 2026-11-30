@@ -571,7 +571,7 @@ One transaction then runs for frames `0` up to, but not including, the frame tha
 | T3b | found and its `hash` differs | result `conflict` with that row's `seq` and `frame`; stop |
 | T3c | not found (compacted, purged, or before the board's `base_seq`) | result `conflict` with `seq = 0` and no frame; stop |
 | T3d | `ctr > last_ctr + 1` | result `gap` with the author row's `last_ctr` and `last_seq`; stop |
-| T4 | for an author with `role = 1`: let `count = app_count` and `bytes = app_bytes` if `app_day` is today's UTC day, else 0 and 0; `count < 3,000` and `bytes + len(frame) ≤ 16,777,216` | else refused `429 relay/budget`; stop |
+| T4 | for an author with `role = 1`: let `count = app_count` and `bytes = app_bytes` if `app_day` is today's UTC day, else 0 and 0; `count < 3,000`, `bytes + len(frame) ≤ 16,777,216`, and `day_bytes + len(frame) ≤ 33,554,432`, where `day_bytes` is the sum of `app_bytes` over the role-1 rows whose `app_day` is today's UTC day, the frames of this request stored before this one included (§14.1) | else refused `429 relay/budget`; stop |
 | T5 | store: `seq = head_seq + 1`; `at` as RELAY-STORE-004; `chain = H(ctx("chain") ‖ head_chain ‖ u64 seq ‖ H(frame))`; insert the `log` row; the author's `last_ctr = ctr`, `last_seq = seq`, and for `role = 1` `app_day` = today, `app_count = count + 1`, `app_bytes = bytes + len(frame)`; the head becomes `(seq, chain)` | result `new` with `seq` and `chain` |
 
 "Stop" means no later frame of the batch is examined; their results are `skipped`. The frames stored before the stop stay stored: each was valid in order. Each author row is written once per batch, after its last frame, with its final values.
@@ -1353,9 +1353,12 @@ Each role-1 author may store at most 3,000 new frames per UTC day of the relay c
 
 The same author may also store at most 16,777,216 bytes of frames (16 MiB, the sum of `len(frame)` of the frames counted above) per UTC day, kept in `app_bytes` of the same row and reset in the same write. Without it, 3,000 frames of the 262,144-byte cap (§9.1) store 750 MiB a day, and one member device fills the free plan's 5 GB of storage (SYNC.md §6.2) in about a week, longer than compaction and purge can free (§14.2); at 16 MiB it takes about 300 days. A frame that would take the day past 16 MiB gets the same refused result `429 relay/budget`, so the device pauses its appends until 00:00 UTC as for the frame count; `appends_left` counts frames only. The typical day of §16.2 stores far less than 16 MiB.
 
+The budget above multiplies with the devices a member can register (up to 16 current): 256 MiB a day of frames would fill the free plan's 5 GB in about 20 days. So the board as a whole may store at most 33,554,432 bytes of frames (32 MiB) per UTC day, the sum of `app_bytes` over the role-1 rows whose `app_day` is that day (the existing counters; no column is added). A frame that would take the day's sum past 32 MiB, the frames of its own request stored before it included, gets the same refused result `429 relay/budget`; the frames §14.1 does not count (frames of a recovery identity, `restore_tail` and `seed-tail`) do not count here either. At 32 MiB the free plan's storage lasts about 150 days, and a request reads the `devices` rows once more (the sum). `hello` and the welcome show `appends_left` by frames only.
+
 - **RELAY-BUDGET-001** (relay) The object MUST refuse with `429 relay/budget` a new frame of a role-1 author that has already stored 3,000 new frames in the current UTC day of the relay clock, counting as §14.1 states.
 - **RELAY-BUDGET-002** (relay) The object MUST keep the append count and the append bytes only in the author's devices row and MUST reset them only when a frame of that author is stored on a later UTC day.
 - **RELAY-BUDGET-004** (relay) The object MUST refuse with `429 relay/budget` (the answer of RELAY-BUDGET-001) a new frame of a role-1 author whose length, added to the frame bytes that author has already stored as new frames in the current UTC day of the relay clock (`app_bytes`), would exceed 16,777,216 bytes, counting the frames §14.1 counts.
+- **RELAY-BUDGET-005** (relay) The object MUST refuse with `429 relay/budget` a new frame of a role-1 author whose length, added to the sum of `app_bytes` over the role-1 rows whose `app_day` is the current UTC day of the relay clock (the frames of the same request stored before it included), would exceed 33,554,432 bytes, and MUST NOT add a column or a row to keep that sum.
 
 ### 14.2 The delete budget
 
@@ -1449,8 +1452,8 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | `login` (refused after the nonce was found) | 1 | 8 + 2`n` |
 | `hello`; socket upgrade; socket hello | 0 | 3 |
 | `read`, socket read of `k` entries | 0 | 4 + `k` |
-| append with `f` new frames by `a` authors (the rest `dup` or stopped) | `2f + a` | 5 + 3`a` + 2 × frames in the batch |
-| append whose frames are all `dup`, `conflict`, `gap` or refused | 0 | 5 + 3`a` + 2 × frames in the batch |
+| append with `f` new frames by `a` authors (the rest `dup` or stopped) | `2f + a` | 5 + 3`a` + 2 × frames in the batch + `D` |
+| append whose frames are all `dup`, `conflict`, `gap` or refused | 0 | 5 + 3`a` + 2 × frames in the batch + `D` |
 | `blob-begin` | 1 + Σ(1 + `P`) over blobs cleaned up | 4 + `B` + Σ(2 + `P`) |
 | `blob-begin` repeat | Σ(1 + `P`) over blobs cleaned up | 4 + `B` + Σ(2 + `P`) |
 | `blob-put` (part already stored, identical) | 0 | 4 |
@@ -1463,11 +1466,11 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | `slot-post`, `pair-close`, fifth try | 1 | 4 |
 | `slot-post` repeat of a stored slot | 1 for label `b` (the try); 0 for `c` and `d` | 4 |
 | `slot-get` | 0 (1 if it deletes an expired ticket) | 3 (4 if it deletes an expired ticket) |
-| `register` (frame mode) | 5 (nonce, log row and index, signer row, new device) | `A` + `D` + 6 |
+| `register` (frame mode) | 5 (nonce, log row and index, signer row, new device) | `A` + 2`D` + 6 |
 | `register` (seq mode) | 2 | `A` + `D` + 3 |
 | `register` repeat | 1 (the nonce) | `A` + `D` + 5 |
 | `revoke`, `reinstate` | 2 + `r` | `A` + `D` + 1 + `RT` |
-| `fence` | 2 (nonce, board); 5 with a stored frame | `A` + 1; `A` + 6 with a frame |
+| `fence` | 2 (nonce, board); 5 with a stored frame | `A` + 1; `A` + `D` + 6 with a frame |
 | `seed` | 2 + `e` (nonce, board, devices); plus every row deleted on a re-seed | 4 + 2`n` + `e`; plus every row deleted on a re-seed |
 | `seed-tail` | `2f + a`; + 1 (board) when it completes | 5 + 3`a` + 2`f` |
 | `compact` | 2 + `d` + Σ(1 + `P`) over genesis blobs | `A` + 8 + `B` + `d` + Σ(2 + `P`) |
@@ -1493,18 +1496,18 @@ SYNC.md §6.2's day, recomputed from §16.1: 3 devices (two desktops, one phone)
 |---|---|---|---|---|---|
 | socket upgrades (phone opens, desktop reconnects) | 70 | 70 | 70 | 0 | 210 |
 | socket hellos | 70 | 0 | 3.5 (70 ÷ 20) | 0 | 210 |
-| socket appends (edits and beats), each pushed to its own socket | 283 | 0 | 14.2 | 849 | 2,547 |
+| socket appends (edits and beats), each pushed to its own socket | 283 | 0 | 14.2 | 849 | 3,396 |
 | socket catch-up reads (6 entries each) | 70 | 0 | 3.5 | 0 | 700 |
 | background `hello` and `read` | 96 | 96 | 96 | 0 | 336 |
-| background appends | 20 | 20 | 20 | 60 | 140 |
+| background appends | 20 | 20 | 20 | 60 | 200 |
 | compaction (`admin-nonce`, `compact` deleting 305) | 2 | 2 | 2 | 1 + 307 | 3 + 324 |
 | snapshot every 3.3 days (begin, 3 parts, one older snapshot deleted), per day | 4 ÷ 3.3 | 1.2 | 1.2 | 11 ÷ 3.3 = 3.3 | 46 ÷ 3.3 = 14 |
 | retries and `caps` | 10 | 10 | 5 | 0 | 15 |
-| **total** | | **≈ 199** | **≈ 215** | **≈ 1,220** | **≈ 4,499** |
+| **total** | | **≈ 199** | **≈ 215** | **≈ 1,220** | **≈ 5,408** |
 | free-plan daily limit | | 100,000 | 100,000 | 100,000 | 5,000,000 |
-| **share** | | **0.20%** | **0.22%** | **1.22%** | **0.09%** |
+| **share** | | **0.20%** | **0.22%** | **1.22%** | **0.11%** |
 
-Measured by the suite under `wrangler dev` on 2026-11-24, with the day's snapshot counted whole: 202 Worker requests, 218 object requests, 1,226 rows written and 4,376 rows read.
+Measured by the suite under `wrangler dev` on 2026-11-24, before the board-wide byte budget (§14.1) added the `devices` rows to the reads of an append, with the day's snapshot counted whole: 202 Worker requests, 218 object requests, 1,226 rows written and 4,376 rows read.
 
 Duration, on R3 §6's model (each event 50 ms at 128 MB): about 610 events × 0.05 s × 0.125 GB ≈ 3.8 GB-s of 13,000 (0.03%); the real figure is among SYNC.md §11's measurements, taken in the owner's rehearsal. Storage is not a daily limit: after a year, with compaction, about 0.15 GB of 5 GB (SYNC.md §6.2).
 
@@ -1515,12 +1518,12 @@ SYNC.md §6.2's import: 5,000 commands of another board brought in as ordinary c
 | Item | Count | Worker requests | Object requests | Rows written | Rows read |
 |---|---|---|---|---|---|
 | `login-nonce` and `login`, each day | 4 | 4 | 4 | 6 | 26 |
-| appends (188 on the first day, 125 on the second) | 313 | 313 | 313 | 2 × 5,000 + 313 = 10,313 | 313 × (5 + 3 + 2 × 16) = 12,520 |
-| **total** | | **317** | **317** | **10,319** | **12,546** |
+| appends (188 on the first day, 125 on the second) | 313 | 313 | 313 | 2 × 5,000 + 313 = 10,313 | 313 × (5 + 3 + 2 × 16 + 3) = 13,459 |
+| **total** | | **317** | **317** | **10,319** | **13,485** |
 | free-plan daily limit | | 100,000 | 100,000 | 100,000 | 5,000,000 |
-| **share** | | **0.32%** | **0.32%** | **10.32%** | **0.25%** |
+| **share** | | **0.32%** | **0.32%** | **10.32%** | **0.27%** |
 
-Measured by the suite under `wrangler dev` on 2026-11-24: 317 Worker requests, 317 object requests, 10,319 rows written and 6,900 rows read.
+Measured by the suite under `wrangler dev` on 2026-11-24, before the board-wide byte budget (§14.1): 317 Worker requests, 317 object requests, 10,319 rows written and 6,900 rows read.
 
 - **RELAY-ROWS-003** (relay) The conformance suite MUST store the import of §16.2 (5,000 new frames of one role-1 author, 16 per `append`, over two UTC days of the relay clock as the append budget allows) against the Worker target and MUST fail unless the Worker requests, object requests, rows written and rows read it measures, summed over both days, each stay below 20% of the daily limit of the table.
 
@@ -1677,6 +1680,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | other blobs kept | 2 per author | blobs | RELAY-BLOB-005 |
 | append budget | 3,000 | new frames per role-1 author per UTC day | RELAY-BUDGET-001 |
 | append bytes | 16,777,216 | frame bytes of new frames per role-1 author per UTC day | RELAY-BUDGET-004 |
+| append bytes of a board | 33,554,432 | frame bytes of new frames of all role-1 authors together per UTC day | RELAY-BUDGET-005 |
 | delete budget | 5,000 | `log` rows per board per UTC day | RELAY-COMPACT-005 |
 | compaction age | 31,536,000,000 | ms (365 days) of relay clock | RELAY-COMPACT-003 |
 | compaction keep list | 131,072 | seqs | RELAY-COMPACT-001 |

@@ -80,8 +80,14 @@ impl ModelRelay {
         authors.get_mut(dev)
     }
 
-    /// T1 to T4 of §9.4 for one frame, writing nothing.
-    pub(crate) fn decide(&self, board: &BoardRow, f: &Pre, a: Option<&Author>, day: i64) -> Decision {
+    /// The frame bytes the role-1 authors have stored on UTC day `day` (RELAY-BUDGET-005).
+    pub(crate) fn day_bytes(&self, day: i64) -> u64 {
+        self.devices.values().filter(|d| d.role == 1 && d.app_day == day).map(|d| d.app_bytes).sum()
+    }
+
+    /// T1 to T4 of §9.4 for one frame, writing nothing. `used` is the bytes all role-1 authors
+    /// have stored today, this batch's included.
+    pub(crate) fn decide(&self, board: &BoardRow, f: &Pre, a: Option<&Author>, day: i64, used: u64) -> Decision {
         let Some(a) = a.filter(|a| a.state == 1 && a.sign_pk == f.sign_pk) else {
             return Decision::Refused("relay/revoked");
         };
@@ -101,7 +107,8 @@ impl ModelRelay {
             return Decision::Gap(a.last_ctr, a.last_seq);
         }
         let (count, bytes) = if a.app_day == day { (a.app_count, a.app_bytes) } else { (0, 0) };
-        if a.role == 1 && (count >= util::APPEND_BUDGET || bytes + f.frame.len() as u64 > util::APPEND_BYTES) {
+        let len = f.frame.len() as u64;
+        if a.role == 1 && (count >= util::APPEND_BUDGET || bytes + len > util::APPEND_BYTES || used + len > util::BOARD_BYTES) {
             return Decision::Refused("relay/budget");
         }
         Decision::Store
@@ -180,12 +187,16 @@ impl ModelRelay {
         let mut results = Vec::new();
         let mut stored = Vec::new();
         let mut stopped = false;
+        let mut used = self.day_bytes(day);
         for f in ok {
             let a = self.author(&mut authors, &f.dev).cloned();
-            match self.decide(&board, &f, a.as_ref(), day) {
+            match self.decide(&board, &f, a.as_ref(), day, used) {
                 Decision::Store => {
                     let mut a = a.expect("decide stores only with an author");
                     let dev = f.dev;
+                    if a.role == 1 {
+                        used += f.frame.len() as u64;
+                    }
                     head = self.store(f, &mut a, head, now, true);
                     authors.insert(dev, a);
                     stored.push(head.seq);
@@ -223,7 +234,7 @@ impl ModelRelay {
         let mut authors = BTreeMap::new();
         let a = self.author(&mut authors, &f.dev).cloned();
         let day = now.div_euclid(DAY);
-        match self.decide(board, &f, a.as_ref(), day) {
+        match self.decide(board, &f, a.as_ref(), day, self.day_bytes(day)) {
             Decision::Store => Ok((f, None)),
             Decision::Dup(seq, chain) => Ok((f, Some(Head { seq, chain }))),
             d @ (Decision::Conflict(..) | Decision::Gap(..)) => {

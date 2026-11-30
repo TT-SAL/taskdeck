@@ -1258,7 +1258,7 @@
      "expect": {
       "status": 200,
       "rows_written": 3,
-      "rows_read_max": 10
+      "rows_read_max": 13
      }
     },
     {
@@ -1301,7 +1301,7 @@
      "expect": {
       "status": 200,
       "rows_written": 10,
-      "rows_read_max": 19
+      "rows_read_max": 22
      }
     },
     {
@@ -1344,7 +1344,7 @@
      "expect": {
       "status": 200,
       "rows_written": 0,
-      "rows_read_max": 19
+      "rows_read_max": 22
      }
     },
     {
@@ -1368,7 +1368,7 @@
      "expect": {
       "status": 200,
       "rows_written": 3,
-      "rows_read_max": 11
+      "rows_read_max": 14
      }
     },
     {
@@ -1393,7 +1393,7 @@
      "expect": {
       "status": 409,
       "rows_written": 0,
-      "rows_read_max": 10
+      "rows_read_max": 13
      }
     },
     {
@@ -1508,7 +1508,7 @@
      "expect": {
       "status": 200,
       "rows_written": 33,
-      "rows_read_max": 40
+      "rows_read_max": 43
      }
     }
    ]
@@ -2688,7 +2688,7 @@
      "expect": {
       "status": 200,
       "rows_written": 5,
-      "rows_read_max": 19
+      "rows_read_max": 22
      }
     },
     {
@@ -3721,7 +3721,7 @@
      "expect": {
       "status": 200,
       "rows_written": 5,
-      "rows_read_max": 16
+      "rows_read_max": 19
      }
     }
    ]

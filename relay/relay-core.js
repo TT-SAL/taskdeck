@@ -71,6 +71,7 @@ const MAX = Number.MAX_SAFE_INTEGER;
 const MAXGEN = 4294967295;
 const DAY = 86400000;
 const APPEND_BYTES = 16777216; // RELAY-BUDGET-004: frame bytes per role-1 author per UTC day
+const BOARD_BYTES = 33554432; // RELAY-BUDGET-005: frame bytes of all role-1 authors together per UTC day
 const MIB = 1048576;
 const te = new TextEncoder();
 const EMPTY = new Uint8Array(0);
@@ -652,6 +653,7 @@ export const SQL = Object.freeze({
   devInsert: 'INSERT INTO devices (dev, sign_pk, role, state, gen, last_ctr, last_seq, app_day, app_count, added_at, wraps) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, NULL)',
   devGen: 'UPDATE devices SET gen = ? WHERE dev = ?',
   devCounters: 'UPDATE devices SET last_ctr = ?, last_seq = ?, app_day = ?, app_count = ?, app_bytes = ? WHERE dev = ?',
+  devDayBytes: 'SELECT COALESCE(SUM(app_bytes), 0) AS n FROM devices WHERE role = 1 AND app_day = ?',
   devColumns: 'PRAGMA table_info(devices)',
   devAddBytes: 'ALTER TABLE devices ADD COLUMN app_bytes INTEGER NOT NULL DEFAULT 0',
   devRevoke: 'UPDATE devices SET state = 2, gen = ?, wraps = NULL WHERE dev = ?',
@@ -1059,7 +1061,7 @@ export class BoardCore {
     return a;
   }
   // T1 to T4 of §9.4 for one frame, writing nothing: t = 0 means "store it".
-  decide(board, f, a, day) {
+  decide(board, f, a, day, used) {
     if (!a || a.row.state !== 1 || !ctEqual(a.row.sign_pk, f.pk)) return refused('relay/revoked');
     if (f.ctr <= a.last_ctr) {
       const row = this.one(SQL.logByCtr, f.dev, f.ctr);
@@ -1071,17 +1073,19 @@ export class BoardCore {
     if (a.row.role === 1) { // RELAY-BUDGET-001 (frames) and RELAY-BUDGET-004 (bytes)
       const today = a.app_day === day;
       if ((today ? a.app_count : 0) >= 3000 || (today ? a.app_bytes : 0) + f.frame.length > APPEND_BYTES) return refused('relay/budget');
+      if (used.n + f.frame.length > BOARD_BYTES) return refused('relay/budget'); // RELAY-BUDGET-005
     }
     return { t: 0 };
   }
   // T5 of §9.4: the log row at head + 1; the author row is written by flush().
-  store(f, a, head, now, day, budget) {
+  store(f, a, head, now, day, budget, used) {
     const seq = head.seq + 1, at = Math.max(now, head.at), chain = chainStep(head.chain, seq, f.hash);
     this.run(SQL.logInsert, seq, f.dev, f.ctr, f.hash, chain, at, f.frame);
     a.last_ctr = f.ctr; a.last_seq = seq; a.dirty = true;
     if (budget && a.row.role === 1) {
       const today = a.app_day === day;
       a.app_count = (today ? a.app_count : 0) + 1; a.app_bytes = (today ? a.app_bytes : 0) + f.frame.length; a.app_day = day;
+      used.n += f.frame.length;
     }
     return { seq, chain, at, frame: f.frame };
   }
@@ -1093,11 +1097,12 @@ export class BoardCore {
     const results = [], stored = [], authors = new Map(), day = Math.floor(now / DAY);
     if (own) authors.set(hex(own.dev), { row: own, last_ctr: own.last_ctr, last_seq: own.last_seq, app_day: own.app_day, app_count: own.app_count, app_bytes: own.app_bytes, dirty: false });
     let head = this.head(board), stopped = false;
+    const used = { n: pre.ok.length ? this.one(SQL.devDayBytes, day).n : 0 }; // RELAY-BUDGET-005
     for (const f of pre.ok) {
       const a = this.author(authors, f);
-      const r = this.decide(board, f, a, day);
+      const r = this.decide(board, f, a, day, used);
       if (r.t === 0) {
-        const row = this.store(f, a, head, now, day, true);
+        const row = this.store(f, a, head, now, day, true, used);
         head = row;
         stored.push(row);
         results.push({ t: 0, seq: row.seq, chain: row.chain });
@@ -1129,11 +1134,12 @@ export class BoardCore {
     if (pre.stop) fail(pre.stop.code);
     const f = pre.ok[0], authors = new Map(), day = Math.floor(now / DAY);
     const a = this.author(authors, f);
-    const r = this.decide(board, f, a, day);
+    const used = { n: this.one(SQL.devDayBytes, day).n };
+    const r = this.decide(board, f, a, day, used);
     if (r.t === 1) return { dup: true, seq: r.seq, chain: r.chain, a };
     if (r.t === 2 || r.t === 3) fail(r.t === 2 ? 'relay/conflict' : 'relay/gap', { last_ctr: a.last_ctr, last_seq: a.last_seq });
     if (r.t === 4) fail(r.code, r.code === 'relay/budget' ? { until: (day + 1) * DAY } : undefined);
-    return { dup: false, f, a, authors, day };
+    return { dup: false, f, a, authors, day, used };
   }
   // The tails of §12.7 and §12.9: every frame has a registered author, a strict
   // signature and its author's next counter, or nothing is written.
@@ -1754,7 +1760,7 @@ const ADMIN = {
       if (repeat) { // the frame is already stored, or this is not a repeat
         if (mine || pre.stop) fail('relay/duplicate_key');
         const f = pre.ok[0];
-        const r = c.decide(board, f, c.author(new Map(), f), Math.floor(now / DAY));
+        const r = c.decide(board, f, c.author(new Map(), f), Math.floor(now / DAY), { n: 0 }); // only its dup outcome is used
         if (r.t !== 1) fail('relay/duplicate_key');
         ({ seq, chain } = r);
       } else {
@@ -1770,7 +1776,7 @@ const ADMIN = {
     if (repeat) return { json: { seq, chain: hex(chain), token: c.token(1, dev, 1) } }; // the token the lost answer carried
     let stored = [];
     if (carry) {
-      const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true);
+      const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true, carry.used);
       c.flush(carry.authors);
       stored = [row];
       ({ seq, chain } = row);
@@ -1815,7 +1821,7 @@ const ADMIN = {
       const carry = c.carried(board, pre, now);
       if (carry.dup) out = { seq: carry.seq, chain: hex(carry.chain) };
       else {
-        const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true);
+        const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true, carry.used);
         c.flush(carry.authors);
         stored = [row];
         out = { seq: row.seq, chain: hex(row.chain) };

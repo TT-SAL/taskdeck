@@ -403,14 +403,14 @@ const ap = (name, clauses, steps, o) => kase('append', name, clauses, steps, { s
 const one = (cred, frame, code, status) => append(cred, [frame], [REF(status, code)], status, { rows_written: 0 });
 export const appendF = [
   ap('new frames are stored at the head, three rows for one frame', ['RELAY-SEQ-001', 'RELAY-SEQ-007', 'RELAY-SEQ-010', 'RELAY-SEQ-011', 'RELAY-STORE-003', 'RELAY-STORE-004', 'RELAY-ROWS-001', 'SEAL-FRAME-001', 'SEAL-FRAME-002', 'SEAL-CHAIN-001'], [
-    append(T('alice'), [F('alice', 2)], [N(3)], 200, { rows_written: 3, rows_read_max: 8, storage: { log: [1, 2, 3], devices: { alice: { last_ctr: 2, last_seq: 3, app_count: 2 } } } }),
-    append(T('alice'), [F('alice', 3), F('alice', 4), F('alice', 5, { body_len: 3000 })], [N(4), N(5), N(6)], 200, { rows_written: 7, rows_read_max: 12 }),
+    append(T('alice'), [F('alice', 2)], [N(3)], 200, { rows_written: 3, rows_read_max: 11, storage: { log: [1, 2, 3], devices: { alice: { last_ctr: 2, last_seq: 3, app_count: 2 } } } }),
+    append(T('alice'), [F('alice', 3), F('alice', 4), F('alice', 5, { body_len: 3000 })], [N(4), N(5), N(6)], 200, { rows_written: 7, rows_read_max: 15 }),
     append(T('bob'), [F('bob', 1)], [N(7)], 200, { rows_written: 3 }),
     step(req('read', T('bob'), { query: 'after=2' }), { status: 200, page: { head_seq: 7, seqs: [3, 4, 5, 6, 7], frames: [F('alice', 2), F('alice', 3), F('alice', 4), F('alice', 5, { body_len: 3000 }), F('bob', 1)] } }),
   ]),
   ap('a replay is acknowledged again and writes no row', ['RELAY-SEQ-002', 'RELAY-SEQ-005', 'RELAY-SEQ-010', 'RELAY-ROWS-001'], [
     append(T('alice'), [F('alice', 2), F('alice', 3)], [N(3), N(4)]),
-    append(T('alice'), [F('alice', 2), F('alice', 3)], [DUP(3), DUP(4)], 200, { rows_written: 0, rows_read_max: 9 }),
+    append(T('alice'), [F('alice', 2), F('alice', 3)], [DUP(3), DUP(4)], 200, { rows_written: 0, rows_read_max: 12 }),
     append(T('alice'), [F('alice', 3), F('alice', 4)], [DUP(4), N(5)], 200, { rows_written: 3 }),
     append(T('alice'), [F('alice', 1)], [DUP(2)], 200, { rows_written: 0 }),
     append(T('alice'), [F('alice', 4), F('alice', 4), F('alice', 4)], [DUP(5), DUP(5), DUP(5)], 200, { rows_written: 0 }),

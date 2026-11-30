@@ -247,6 +247,19 @@ export const budgetF = [
     at(U - 1, append(T('alice'), [F('alice', 65)], [REF(429, 'relay/budget')], 429, { rows_written: 0 })),
     at(U, append(T('alice'), [F('alice', 65, BIG)], [N(67)], 200, { rows_written: 3, storage: { devices: { alice: { app_count: 1, app_bytes: 262144, app_day: Math.floor(NOW / DAY) + 1 } } } })),
   ], { targets: LOCAL, state: [{ fill_log: { board: 'main', cred: T('alice'), author: 'alice', from_ctr: 1, count: 63, frame: BIG } }] }),
+  kase('budget', 'a board stores at most 32 MiB of frames of all its authors in a UTC day, and the recovery identity is not counted', ['RELAY-BUDGET-005', 'RELAY-BUDGET-004', 'RELAY-SEQ-011'], [
+    append(T('carol'), [F('carol', 1, BIG), F('carol', 2, BIG), F('carol', 3)], [N(130), REF(429, 'relay/budget'), 'skipped'], 429, { rows_written: 3, storage: { devices: { carol: { app_count: 1, app_bytes: 262144 } } } }),
+    append(T('carol'), [F('carol', 2, BIG)], [REF(429, 'relay/budget')], 429, { rows_written: 0 }),
+    append(T('alice'), [F('alice', 65, BIG)], [REF(429, 'relay/budget')], 429, { rows_written: 0 }),
+    // a small frame still fits in what is left
+    append(T('alice'), [F('alice', 65)], [N(131)], 200, { rows_written: 3 }),
+    append(DOOR, [F('rec', 2, BIG)], [N(132)], 200, { rows_written: 3 }),
+    admin('register', 'alice', T('alice'), { dev: 'dave', sign_pk: 'dave', frame_hash: H(F('alice', 66, BIG)) }, used(429, 'relay/budget', { until: U }), { extra: F('alice', 66, BIG) }),
+    at(U - 1, append(T('carol'), [F('carol', 2, BIG)], [REF(429, 'relay/budget')], 429, { rows_written: 0 })),
+    at(U, append(T('carol'), [F('carol', 2, BIG)], [N(133)], 200, { rows_written: 3, storage: { devices: { carol: { app_count: 1, app_bytes: 262144, app_day: Math.floor(NOW / DAY) + 1 } } } })),
+  ], { targets: LOCAL, state: [addDevice('bob', 2), addDevice('carol', 3, 'bob', 1),
+    { fill_log: { board: 'main', cred: T('alice'), author: 'alice', from_ctr: 2, count: 63, frame: BIG } },
+    { fill_log: { board: 'main', cred: T('bob'), author: 'bob', from_ctr: 2, count: 63, frame: BIG } }] }),
   kase('budget', 'a storage call that throws rolls the request back', ['RELAY-BUDGET-003', 'RELAY-OBJ-006', 'RELAY-OBJ-007'], [
     { storage_fault: 'UPDATE devices' },
     append(T('alice'), [F('alice', 1), F('alice', 2)], undefined, 507, { ...err(507, 'relay/storage_refused'), results: undefined, storage: { log: [1], devices: { alice: { last_ctr: 0, last_seq: 0, app_count: 0 } } } }),

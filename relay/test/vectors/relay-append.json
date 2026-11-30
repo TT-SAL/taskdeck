@@ -205,7 +205,7 @@
        }
       ],
       "rows_written": 3,
-      "rows_read_max": 8,
+      "rows_read_max": 11,
       "storage": {
        "log": [
         1,
@@ -272,7 +272,7 @@
        }
       ],
       "rows_written": 7,
-      "rows_read_max": 12
+      "rows_read_max": 15
      }
     },
     {
@@ -613,7 +613,7 @@
        }
       ],
       "rows_written": 0,
-      "rows_read_max": 9
+      "rows_read_max": 12
      }
     },
     {
