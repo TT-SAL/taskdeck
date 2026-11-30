@@ -16,3 +16,8 @@ taskdeck-core = { workspace = true }
 # Its online steps use `taskdeck_device::recovery_online::RecoveryLink`
 # (device.md §15.8).
 taskdeck-device = { workspace = true }
+# The typed seed is held in `Zeroizing` buffers (SYNC_PLAN.md §3.4).
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
