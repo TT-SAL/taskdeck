@@ -1,7 +1,7 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 10:46 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1, H4 to H7,
-H9 and three security fixes merged (#83 to #91), H10 up; the pull requests going up one at a time; not final.** Lead: the session on branch
+**State (2026-11-30, 11:18 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1, H4 to H7,
+H9, H10 and three security fixes merged (#83 to #92), s1-1's fix up; the pull requests going up one at a time; not final.** Lead: the session on branch
 `claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
 appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
 
@@ -365,6 +365,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#92 | H10, "release: the real release, nightly and the cutover runbook": builder R's, and the lead's fix of the runbook's recovery-tool steps. Round 1: the android stage on macOS cancelled by its runner before any step (re-run: green); the release dry run green. | bd8456d |
 | TT-SAL/taskdeck#91 | H9, "spec: the consolidation and the freeze": builder F's first part, the flagged readings settled, README §8.1's freeze, and the lead's spec text (H1's, H5's, release m1-1, the device, android and desktop notes). Round 1: green on every job. | 51f6182 |
 | TT-SAL/taskdeck#90 | s3-2's fix, "device: a nightly day recorded while the clock ran ahead is due again": the lead's, with S3's e2e reproduction. Round 1: green on every job. | f8605d8 |
 | TT-SAL/taskdeck#89 | s3-1's fix, "relay: a byte budget of 16 MiB per author per UTC day": builder X3's RELAY-BUDGET-004 and RELAY-STORE-008 (spec), the relay with its migration, and the model relay. Round 1: green on every job. | dec23c2 |
