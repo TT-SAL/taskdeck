@@ -299,6 +299,12 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   paths is merged only on the owner's word in the conversation, never on a green gate alone, and an
   agent merges only pull requests from its own branch, never from a fork. `CODEOWNERS` still asks
   the owner to review any such pull request someone else opens.
+- **H20. The cutover runbooks checked against the code (2026-11-30, about 23:55 UTC).** #96 to #98
+  changed scripts and behaviour the runbooks name (`deploy.sh`, `apk-sign.sh tools`, the toolchain
+  check, the phone's trust roots, the recovery tool, the relay's limits). With ultracode on, a
+  workflow audits each runbook step by step against the code (one auditor per runbook part, a
+  skeptical verifier per finding, a completeness critic), then one builder fixes what is confirmed
+  and a reviewer checks the fix. It lands with H18 in one pull request.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -918,6 +924,10 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
 ## H18: the H17 reviewers' notes
 
 Filled by the builder (decision H18).
+
+## H20: the cutover runbooks' audit
+
+Filled by the builder (decision H20).
 
 ## Token ledger
 
