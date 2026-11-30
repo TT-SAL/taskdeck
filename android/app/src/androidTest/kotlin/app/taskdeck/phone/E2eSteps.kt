@@ -440,7 +440,7 @@ class E2eSteps {
      * then cut the network. First, without bringing the app to the foreground (no activity, no
      * `set_foreground`): the rename is in the facade of this fresh process, read from what the job
      * stored. Then the app is opened: the rename is on the page and the sync line says `Not synced
-     * since` (or `Not synced yet`, finding a-1); the host gives the network back (it reads the
+     * since` (the job's sync time, kept across processes: finding a-1); the host gives the network back (it reads the
      * phase `offline`), and the line says `Synced` within a minute (§14.1: the default network's return calls `notify_resume`). Below API
      * 30 the emulator's WebView is too old for the page: there the same is read from `status()`,
      * the fields `syncText` reads (`session` and `last_synced_ms`).
@@ -464,10 +464,10 @@ class E2eSteps {
                 driver.waitFor("the sync line", "document.querySelector('.syncline') !== null")
                 val line = syncLine(driver)
                 report("line_offline", line)
-                // `Not synced since <time>` while the job's process lives on; in this fresh process
-                // (every `am instrument` run starts one) the engine has no `last_synced_ms` yet, which
-                // it keeps in memory only, and the line says `Not synced yet` (finding a-1).
-                assertTrue("offline the line says Not synced: $line", line.startsWith("Not synced since") || line.startsWith("Not synced yet"))
+                // `Not synced since <time>`: the job's sync time is kept in `device.tdk` and served
+                // by `status()` in this fresh process too (every `am instrument` run starts one;
+                // finding a-1, fixed).
+                assertTrue("offline the line says Not synced since: $line", line.startsWith("Not synced since"))
             } else {
                 val s = status()
                 assertTrue("offline: no live session", engine(s)?.optString("session") != "live")
