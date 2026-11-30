@@ -4,6 +4,9 @@ pub mod tasks;
 // can be built and tested without a graphics toolkit — see Cargo.toml.
 #[cfg(feature = "desk")]
 pub mod ui;
+// The text field every SYNC secret is typed into (no undo copies, no clipboard).
+#[cfg(feature = "desk")]
+pub mod secret_field;
 pub mod utilities;
 // The forecast. Not behind `desk`: the fetch, the report and the symbol table
 // are plain data, and only the toolkit's own `ImageSource` inside it is
