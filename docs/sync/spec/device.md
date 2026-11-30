@@ -2244,6 +2244,11 @@ pub mod store {
     // Loaded.build_id is empty. The facade's open does not call it.
     pub fn write_legacy_files(dir: &std::path::Path, board: &taskdeck_core::board::BoardData,
                               zone: &dyn taskdeck_core::time::Zone) -> Result<(), super::DeviceError>;   // §9.3, §18.7
+    // write_legacy_files is the recovery tool's writer of a restored board (§15.8 step 3): the six files of
+    // export_legacy (§18.7) by the mapping of §9.3, each by the replace procedure through OsFiles, into `dir`, a
+    // directory that does not exist (created, with its missing parents) or is empty, else device/export_target; a
+    // failed write is device/write_failed. A desktop opens the folder in local-only mode and turns it into a new board
+    // with "Create board from this folder" (§18.2).
 }
 
 // ---------- adapters (decision D6, §4.1)
