@@ -125,6 +125,10 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   yet" offline until the time of the last sync survives a restart (brief O, item 9), because the
   owner's rehearsal step 44 reads that line; the step still proves the rename came from the
   background job alone.
+- **H7. Status commits wait while a pull request is in CI.** A push to the branch restarts the pull
+  request's CI (an emulator round is close to an hour), so while one runs the lead commits status on
+  the local branch `hard-status` (worktree `/home/user/taskdeck-status`) and merges it into the branch
+  with the next merge-back of `day-planner`.
 
 ## Open questions for the owner
 
