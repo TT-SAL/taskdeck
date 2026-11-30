@@ -730,3 +730,4 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   "no file was written" never ran curl; it says what it checks now, and a stand-in `curl` logs the arguments and
   configuration `load_index_curl` really gives curl (https only, one url and output per honest crate, nothing of a hostile name).
 - **2026-11-30, by stage `hardening` (builder H18, N10): `SYNC.md` §7, residual 11.** It names `scripts/ci/changes.sh`, `scripts/ci/toolchain.sh` and `scripts/ci/rust-dist-pins.txt` among the files a pull request still changes under its own rules.
+- **2026-11-30, by stage `hardening` (builder H18, N12): `docs/sync/spec/README.md` (the requirement map) and `SYNC.md` §8.** Two map rows say what H3 built (bundled roots on the phone at every API level, no platform verifier AAR); SYNC.md §8 no longer says the AAR is vendored.

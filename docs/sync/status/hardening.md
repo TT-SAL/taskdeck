@@ -989,6 +989,15 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   resubmitted, that the `relay_behind` alarm is its trace, and that the user enters the edit again.
   CHANGES.md has a row; no rule changed.
 
+- **N12 (docs, closes the H17-E2 reviewer's note on the requirement map).** `spec-lint.sh` does not
+  check the quoted text of a row: it checks the section reference, the order, that each leaf section
+  has a row, and that the clause ids exist (`scripts/spec-lint.py`), so no quote has to match anything.
+  The two stale rows (README, §7 row 10 "TLS verified from the OS trust store everywhere", and §8
+  "the platform verifier's AAR is vendored by checksum") now say what is built and keep the old words
+  in a parenthesis, and the second maps to `BRIDGE-TRUST-001` as well. `SYNC.md` §8's own sentence
+  about the vendored AAR, which the row quoted, was stale for the same reason and is corrected.
+  `SYNC_PLAN.md` is untouched. `spec-lint` passes (990 clauses, 502 rows).
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
