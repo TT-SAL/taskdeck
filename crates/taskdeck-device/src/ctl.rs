@@ -720,6 +720,7 @@ impl Ctl {
                 }
                 answer(self.device.move_board(&host, Zeroizing::new(secret)).map(ticket))
             }
+            "old_relay_gone" if empty(&a) => answer(self.device.old_relay_gone().map(|()| Map::new())),
             "move_status" if empty(&a) => {
                 let m = self.device.move_status();
                 // Test only: the move code leaves the device here (as a pairing code does).

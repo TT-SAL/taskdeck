@@ -693,6 +693,15 @@ impl Device {
         self.op(taskdeck_sync::Operation::RulesOverride { version }, None)
     }
 
+    /// The user says the relay the board is moving away from is gone
+    /// (device.md §17.8, `engine.md` §28.3 stage 2, ENG-MOVE-011): a move
+    /// waiting in stage 2 for that relay goes on without it; nothing
+    /// otherwise.
+    pub fn old_relay_gone(&self) -> Result<(), DeviceError> {
+        self.desktop_only()?;
+        self.user(taskdeck_sync::UserAction::OldRelayGone)
+    }
+
     /// Moves the board to another relay; the result is a ticket (device.md §17.8).
     pub fn move_board(&self, host: &str, create_secret: zeroize::Zeroizing<String>) -> Result<u64, DeviceError> {
         self.desktop_only()?;
