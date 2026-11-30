@@ -1,0 +1,166 @@
+# Stage `hardening`: status
+
+**State (2026-11-30): started; not final.** Lead: the session on branch
+`claude/dreamy-goldberg-ptg7ya`. Budget: **0 of 5 M** agent tokens (ledger below). This file is the
+stage's memory: rewritten as things change, not appended to. A fresh session resumes from it alone.
+
+## How this stage is run (the owner's decisions of 2026-11-30)
+
+The owner's instructions, given when the stage started (the owner was asleep during the run and
+reads the report in the morning). They override SYNC_PLAN.md where they differ; everything else of
+plan §3.4 holds in full.
+
+**The stage** is the owner's own, after plan §6.11: it takes in §6.8 (recovery), §6.7 task 11
+(backups in the device) and §6.12's whole-system security pass, and it ends with the cutover ready.
+
+**Goal:** TaskDeck fully usable every day on Windows, macOS and Android, and secure enough that the
+owner sets up the Cloudflare account, the relay, wrangler, the Mac's signing identity and the APK
+release key once, at the cutover, and never again (the identity and the key from the rehearsal are
+reused if the owner kept them). Everything that would later force a new board, a re-pair, a relay
+re-setup or a format migration is settled in this stage; updates after it are only download,
+verify, sign, install. Prototype grade no longer applies to security, data safety and formats; it
+still applies to looks and minor edge cases.
+
+**In this order:**
+1. **The engine's failing simulator seeds** (`release.md` e-1, `engine.md`): fix the engine so the
+   seeds hold. An invariant that is itself wrong is a question for the owner, not a change.
+2. **The rehearsal's findings r-1 to r-11** (causes and fixes in `release.md` and its working paper),
+   each with a CI test that would have caught it, so that no second rehearsal is needed. The
+   owner's decisions: the frame cap's default becomes twice the monitor's refresh rate (r-7;
+   DOCUMENTATION.md §14.1 and §11 change with it); the pairing sheet labels Address and Code (r-5);
+   the phone's Devices screen keeps "Join a board" and "Open Health" (m3-2; `bridge.md` §13.1 gets
+   them). Then the rehearsal's untested steps (background sync with the phone locked) as emulator
+   tests.
+3. **Backups and recovery:** plan §6.8 and §6.7 task 11 (nightly files and monthly segments from any
+   awake desktop, `taskdeck-recover`, the online steps, the recovery-key change), the desktop's
+   backup and recovery-key rows, the restore drill in CI.
+4. **The open items that can lose or hide data, or leave a device unable to recover** (`device.md`
+   "Open" and L17, android's and desktop's limits): only those.
+5. **The whole-system security pass of plan §6.12 item 2:** three agents, one per aim (get code onto
+   a device, read the data, lose or corrupt the data), each counting only what it reproduces; the
+   relay's deployed surface and the release artifacts' supply chain included. Fix every high and
+   medium finding, one pull request each, its reproduction as a regression test; list the low.
+6. **Freeze:** every "spec text due at the consolidation" written (`device/fit.md`, android's and
+   desktop's notes, release m1-1), the flagged readings settled (device L7, L8, DEV-GEN-003; release
+   m3-2), and the formats, the wire protocol and the relay's storage frozen. After this, no change
+   may need a relay re-setup or a new board.
+7. **Real release:** the release workflow builds the non-rehearsal apps (`TaskDeck`, the default
+   data folder) for a `v*` tag the owner signs and pushes, with provenance attestations, and keeps
+   its dry run on pull requests (plan §6.11 item 1); `nightly.yml` (the simulator at 10,000 seeds,
+   the fuzz targets); the cutover runbook (the real relay deployed once, the signed builds
+   installed, the board made from the owner's legacy folder, the Mac and the phone paired, both
+   recovery sheets printed and retyped, the way back), its container steps run literally by an
+   agent.
+
+**Not now:** the measurement script; the owner's ideas (several notes, the password vault); the
+phone extras of plan §6.13; any documentation rewrite beyond what the cutover needs.
+
+**Rules:**
+- Plan §3.4 in full; agents never deploy, never touch a real relay, never handle the owner's keys or
+  real data.
+- This stage may change any path: each change is a commit naming its area, recorded here and in one
+  line in the owning stage's status file.
+- Specs change for a format, protocol, crypto rule or cross-crate API, and in task 6 for all the
+  text due.
+- One pull request per milestone, merged by the lead when `gate` is green. Until task 1 lands, a
+  pull request that is red only from the engine's known seeds, in a crate it does not touch, may be
+  merged, the seed recorded.
+- One builder per milestone (`opus`, `high` or `medium` by difficulty), `sonnet` (`high`) for
+  mechanical work, never `max`; no separate verify or exit-review agents, except task 5's security
+  pass. Briefs hand builders the known causes and fixes: nothing is investigated twice.
+- **Budget: 5 million agent tokens,** booked by `device.md`'s ledger method (its decision L5: per
+  workflow, the higher of the workflow's own report and the sum over its agents' transcripts of
+  input, cache writes and output), planned across all seven tasks before the work starts so that
+  the last three are not starved. At 4 million the lead writes here where the stage is; at 5
+  million it stops and reports.
+- The owner is asleep: the lead never waits. Anything that needs the owner (plan §3.5) is written
+  under "Open questions for the owner", and the lead skips to work that does not depend on it and
+  keeps going.
+- The stage ends with a report here and in the lead's final message: what works, what does not,
+  what it cost, the owner's questions, and whether the cutover can go ahead.
+
+## The plan of work
+
+Briefs: `docs/sync/status/hardening/briefs/` (rules common to all in its `README.md`). Each builder
+works in a worktree of its own (`/home/user/taskdeck-<id>`, local branch `hard-<id>`) and never
+pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan §5).
+
+| Milestone | Task | Agent | What | Planned tokens | Pull request |
+|---|---|---|---|---|---|
+| H0 | — | the lead | this file and the briefs (status only) | — | "hardening: the owner's decisions of 2026-11-30 and the plan of work" |
+| H1 | 1 | E (`opus`, `high`) | the failing seeds of e-1 and `engine.md`, diagnosed from the lead's baseline run; engine faults fixed, each seed a regression file; the simulated user's `begin_repair` (device L14, the owner's word) rebuilt; an invariant at fault written up for the owner, nothing changed; the 1,000-seed step back in `crates/taskdeck-sync/ci.sh` once it passes | 0.70 M | "engine: the simulator's seeds hold" |
+| H2 | 2 | A (`opus`, `medium`), beside E | r-1, r-2 (the guard, the picture), r-3 and r-11 (the started-activity counter), each with its emulator or JVM test; the background sync with the phone locked as emulator tests | 0.35 M | "android: the rehearsal's fixes" |
+| H3 | 2 | D (`opus`, `medium`), after A | r-4, r-5, r-6, r-7 (the owner's 2× refresh), r-8, each with a CI test; DOCUMENTATION.md §14.1 and §11 | 0.35 M | "desktop: the rehearsal's fixes" |
+| H4 | 3 | B1 (`opus`, `high`) | stage `recovery` (plan §6.8): `taskdeck-backup` (nightly files and monthly segments over a state and a log, the chain of files), `taskdeck-recover` offline (restore a folder from a sheet and a backup, the sheet's retype check, the recovery signer's operations), the restore drill in CI | 0.55 M | "recovery: backups and the recovery tool" |
+| H5 | 3 | B2 (`opus`, `high`), after B1 | `device` task 11: the backup thread (§15), destinations and status, the backup-read token, the pinned fingerprint, `RecoveryLink` and the tool's online steps (§15.8), the recovery-key change (engine §26.1); the desktop's backup and recovery-key rows (`desktop:` commit) | 0.55 M | "device: backups and the recovery tool's online steps" |
+| H6 | 4 | O (`opus`, `high`), beside B1 | the open items that can lose or hide data, or leave a device unable to recover (the list in its brief) | 0.40 M | "device: the open items that can lose data" |
+| H7… | 5 | S1, S2, S3 (`opus`, `high`), then one fixer per finding (`opus`, `medium`) | the security pass; each high and medium fix its own pull request with its reproduction as a test | 1.00 M | "<area>: <finding>" |
+| H8 | 6 | F (`opus`, `medium`) | the spec consolidation and the freeze | 0.40 M | "spec: the consolidation and the freeze" |
+| H9 | 7 | R (`opus`, `medium`), beside F | the signed-tag release with attestations, `nightly.yml`, the cutover runbook and its literal run | 0.50 M | "release: the real release, nightly and the cutover runbook" |
+| — | — | — | reserve (continuations, CI fixes by an agent) | 0.20 M | — |
+| | | | **total** | **5.00 M** | |
+
+## Decisions (with reasons)
+
+- **H1. One branch, pull requests in sequence; builders in worktrees, never pushing; the lead
+  pushes** (as `release` R7, `device` L1 and L11, `android` D2, D3 and D5). The session may push only
+  to its own branch, so one pull request is open at a time; the next milestone's builder works in a
+  worktree while the last pull request is in CI. After a squash merge, `day-planner` is merged back
+  into the branch instead of rewriting it.
+- **H2. Spec text.** A builder changes a spec only for a format, protocol, crypto rule or
+  cross-crate API, with its vectors and a line in `docs/sync/spec/CHANGES.md`, in the pull request
+  that needs it. Every other text a builder finds due (a clause its fix makes wrong, as r-1 makes
+  BRIDGE-DOC-001's) goes into its report and is listed here under "Spec text due (for H8)"; task 6
+  writes it all, with the text already due from the earlier stages.
+- **H3. Shared files ride in the milestone that needs them,** each as a commit of its own (the
+  owner's "this stage may change any path" and "one pull request per milestone"). No new dependency
+  that plan §3.4 does not pre-approve.
+- **H4. Builds.** Each running agent has its own `CARGO_TARGET_DIR` (`/home/user/target-<slot>`,
+  two slots reused in turn, so that later builders start warm and the disk holds).
+- **H5. The budget guard.** The lead books each workflow when it ends; while one runs, the lead
+  reads its agents' transcripts (`tokens.py`) and stops an agent that passes 150% of its planned
+  share, then integrates what it committed.
+
+## Open questions for the owner
+
+None yet.
+
+## Spec text due (for H8)
+
+Filled from the builders' reports, beside what the earlier stages left (`device/fit.md`,
+`android/notes.md`, `desktop/notes.md`, `release.md` m1-1, m3-2).
+
+## Token ledger
+
+Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
+
+| Workflow | Agents | Report | Transcripts | Booked | Running total |
+|---|---|---|---|---|---|
+
+## Workflows
+
+| Run | Workflow | State | Result |
+|---|---|---|---|
+
+## Pull requests
+
+| Pull request | What | On day-planner |
+|---|---|---|
+
+## Changes in other stages' paths (this session)
+
+Each a commit of its own, its subject naming the area, noted in one line in that stage's status
+file.
+
+## Low findings
+
+Left as they are (plan §7).
+
+## Commands
+
+- The clause index: `python3 docs/sync/status/foundation/tools/clause-index.py docs/sync/spec <file
+  outside the repository>`
+- Tokens of a workflow (finished or running): `python3 docs/sync/status/foundation/tools/tokens.py
+  <transcript dir>/journal.jsonl`
+- The simulator at 1,000 seeds: `SIM_SEEDS=1000 cargo test --locked --release -p taskdeck-sync --test
+  simulator seeds_hold_every_invariant -- --nocapture` (`TD_SIM_BASE=<n>` sets the start)
