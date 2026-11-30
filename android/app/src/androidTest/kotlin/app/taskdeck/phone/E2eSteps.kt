@@ -425,6 +425,7 @@ class E2eSteps {
         val at = engine(s)?.optLong("last_synced_ms", -1) ?: -1
         assertTrue("a time of the last sync: $at", at > 0)
         report("last_synced_ms", at.toString())
+        report("requests_today", s.opt("requests_today").toString())
     }
 
     /** The line the page shows for sync (`syncText`, bridge.md §5.4), without its " · ". */
@@ -450,7 +451,12 @@ class E2eSteps {
         val renamed = arg("e2e_text")
         Bridge.open()
         assertTrue("no activity started yet", !Foreground.visible)
-        assertTrue("the job carried the rename: $renamed", renamed in Bridge.itemNames())
+        if (renamed !in Bridge.itemNames()) {
+            // What the job left behind, for the host's log: whether it made any relay request
+            // (`requests_today` survives a restart, device.md §10.8) and the engine's session.
+            val st = Bridge.call("status").optJSONObject("value")
+            fail("the job carried the rename: $renamed; requests_today ${st?.opt("requests_today")}, ${st?.let { summary(it) }}")
+        }
         report("background_rename", "yes")
 
         val page = Build.VERSION.SDK_INT >= 30

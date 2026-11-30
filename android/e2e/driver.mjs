@@ -460,6 +460,13 @@ async function main() {
       await desk.ok('submit', { intent: { op: 'rename', id: item.id, name: renamed } });
       await until(() => desk.status(), synced);
     });
+    // In forced idle the system firewalls the app's network outside a maintenance window, and it
+    // runs jobs in those windows: step the idle state machine into one first (finding a-7).
+    for (let i = 0; i < 12; i++) {
+      const o = adb(['shell', 'dumpsys', 'deviceidle', 'step', 'deep'], { allowFail: true });
+      log(`  deviceidle: ${o.trim().split('\n').pop()}`);
+      if (/IDLE_MAINTENANCE/.test(o)) break;
+    }
     await step("the app's periodic job run by force", TIMEOUTS.job, runPeriodicJob);
     // Unlocked, the network cut, then the app opened (by the phone's step).
     adb(['shell', 'dumpsys', 'deviceidle', 'unforce']);
