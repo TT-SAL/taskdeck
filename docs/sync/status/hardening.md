@@ -150,6 +150,12 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   `taskdeck-android`'s tests (1b71271 on `hard-s23`; it goes into H5's pull request); `src/deck_sync.rs`
   (D's and B2's tests side by side) and the device's module list (B3's `recovery_change`, R's
   `release_key`) merged by hand.
+- **H11. O's item 0 rides in H3 (#82).** The locked-phone step merged in H2 fails at random on any
+  pull request that runs the emulators while `background_sync` can report synced on a state from
+  before its run (three rounds of #82 showed `{"synced":true,"head":7}` with the relay at 8; two
+  harness fixes of the lead, the naming hold and the step leaving the foreground, did not remove
+  it). O's fix (546d2a3) is cherry-picked into #82 (73c5cc1) so that `day-planner` holds a test that
+  passes; O's own pull request (H7) then carries the same change.
 - **H8. A security fix of a locked crate inside the cooldown.** RUSTSEC-2026-0620 (published
   2026-11-29, `curve25519-dalek` 5.0.0's AVX-512 backend) failed `cargo deny` and `cargo audit` on
   every pull request that marks all areas (first on TT-SAL/taskdeck#82). TaskDeck never enables that
