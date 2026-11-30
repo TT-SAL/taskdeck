@@ -1503,6 +1503,152 @@ fn a_repair_lost_on_the_way_is_sent_again_before_the_next_restore_request() {
     assert_eq!(b.e.confirmed().0.keys[&30].0, 30);
 }
 
+/// B holds a log the relay has lost the end of, and the relay is rolled back to it. Returns the
+/// network, the nodes, the full relay and its head.
+fn rolled_back_board(seed: u64) -> (super::rkit_tests::Net, Node, Node, crate::sim::relay::ModelRelay, u64) {
+    let (mut net, mut a) = board(seed);
+    let mut b = pair(&mut net, &mut a, seed + 1, "Laptop", 1);
+    a.set(1, 1, 1);
+    net.settle(&mut [&mut a, &mut b]);
+    let earlier = net.relay().clone();
+    for k in 2..=6u64 {
+        a.set(k, k as u8, k as i64);
+    }
+    net.settle(&mut [&mut a, &mut b]);
+    let full = net.relay().clone();
+    let head = net.log_len();
+    net.relay().rollback_to(&earlier);
+    (net, a, b, full, head)
+}
+
+/// Serves `b` as the network does, except that each request `refuse` names is answered `429
+/// relay/budget` with `until`. Returns the wall times at which `RestoreTail` requests went out.
+fn serve_with_budget(
+    net: &mut super::rkit_tests::Net,
+    b: &mut Node,
+    until: Option<i64>,
+    refuse: &mut u32,
+    end: i64,
+) -> Vec<i64> {
+    let mut sent = Vec::new();
+    while b.wall < end {
+        for _ in 0..200 {
+            let Some(fx) = b.fx.pop_front() else { break };
+            if let Effect::Admin { req, op: AdminRequest::RestoreTail { .. } } = &fx {
+                sent.push(b.wall);
+                if *refuse > 0 {
+                    *refuse -= 1;
+                    let result = Err(RelayRefusal { status: 429, code: "relay/budget".into(), until, head: None, index: None });
+                    b.feed(Event::AdminResult { req: *req, result });
+                    continue;
+                }
+            }
+            net.answer(b, fx);
+        }
+        b.tick(30_000);
+    }
+    sent
+}
+
+// spec: ENG-EVID-004 ENG-EVID-007
+#[test]
+fn a_restore_tail_refused_for_its_budget_waits_for_until_and_raises_no_alarm() {
+    // H18-N1: since the relay limits `restore_tail` per board and UTC day, a large restore meets
+    // `429 relay/budget`; it used to end the restore with a `relay_protocol` alarm.
+    let (mut net, mut a, mut b, full, head) = rolled_back_board(291);
+    let start = b.wall;
+    let until = start + 3_600_000;
+    let mut refuse = 1;
+    let sent = serve_with_budget(&mut net, &mut b, Some(until), &mut refuse, until + 120_000);
+    assert_eq!(refuse, 0, "the first request was refused");
+    assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol), "{:?}", b.e.status().alarms);
+    assert!(sent.len() >= 2, "the refused request was sent again: {sent:?}");
+    assert!(sent[1] >= until, "nothing was sent before `until`: {sent:?} until {until}");
+    assert_eq!(net.log_len(), head);
+    for seq in 1..=head {
+        assert_eq!(net.relay().log()[&seq].frame, full.log()[&seq].frame, "{seq}");
+    }
+    net.settle(&mut [&mut a, &mut b]);
+    assert!(b.e.status().stops.is_empty(), "{:?}", b.e.status().stops);
+}
+
+// spec: ENG-EVID-004 ENG-EVID-007
+#[test]
+fn a_budget_refusal_without_until_waits_for_the_next_utc_midnight() {
+    let (mut net, _a, mut b, _full, head) = rolled_back_board(293);
+    let midnight = (b.wall.div_euclid(86_400_000) + 1) * 86_400_000;
+    let mut refuse = 1;
+    let sent = serve_with_budget(&mut net, &mut b, None, &mut refuse, midnight + 120_000);
+    assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol), "{:?}", b.e.status().alarms);
+    assert!(sent.len() >= 2 && sent[1] >= midnight, "{sent:?} midnight {midnight}");
+    assert_eq!(net.log_len(), head);
+}
+
+// spec: ENG-EVID-004
+#[test]
+fn a_repair_refused_for_its_budget_is_sent_again_after_until_before_the_next_restore_request() {
+    let (mut net, mut a) = board(297);
+    let mut b = pair(&mut net, &mut a, 298, "Laptop", 1);
+    a.set(1, 1, 1);
+    net.settle(&mut [&mut a, &mut b]);
+    let earlier = net.relay().clone();
+    let mut c = pair(&mut net, &mut a, 299, "Phone", 2);
+    let added_seq = pair_result(&a, 2).expect("an answer").expect("paired").1;
+    c.set(10, 10, 10);
+    b.set(20, 20, 20);
+    net.settle(&mut [&mut a, &mut b, &mut c]);
+    let head = net.log_len();
+    net.relay().rollback_to(&earlier);
+    let until = b.wall + 3_600_000;
+    let end = until + 120_000;
+    let mut refused = false;
+    let mut registers = Vec::new();
+    let mut restores_after = Vec::new();
+    while b.wall < end {
+        for _ in 0..200 {
+            let Some(fx) = b.fx.pop_front() else { break };
+            match &fx {
+                Effect::Admin { req, op: AdminRequest::RegisterSeq { .. } } => {
+                    registers.push(b.wall);
+                    if !refused {
+                        refused = true;
+                        let result = Err(RelayRefusal { status: 429, code: "relay/budget".into(), until: Some(until), head: None, index: None });
+                        b.feed(Event::AdminResult { req: *req, result });
+                        continue;
+                    }
+                }
+                Effect::Admin { op: AdminRequest::RestoreTail { first_seq, .. }, .. } if *first_seq > added_seq => {
+                    restores_after.push(b.wall);
+                }
+                _ => {}
+            }
+            net.answer(&mut b, fx);
+        }
+        b.tick(30_000);
+    }
+    assert!(refused);
+    assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol), "{:?}", b.e.status().alarms);
+    assert!(registers.len() >= 2 && registers[1] >= until, "{registers:?}");
+    assert!(restores_after.iter().all(|t| *t >= registers[1]), "{restores_after:?}");
+    assert_eq!(net.log_len(), head);
+}
+
+// spec: ENG-EVID-004
+#[test]
+fn a_restart_while_a_restore_waits_starts_it_again_from_the_next_welcome() {
+    let (mut net, mut a, mut b, _full, head) = rolled_back_board(295);
+    let until = b.wall + 3_600_000;
+    let mut refuse = 1;
+    let end = b.wall + 120_000;
+    serve_with_budget(&mut net, &mut b, Some(until), &mut refuse, end);
+    assert_eq!(refuse, 0);
+    assert!(net.log_len() < head, "still waiting");
+    b.restart(296);
+    net.settle(&mut [&mut a, &mut b]);
+    assert_eq!(net.log_len(), head);
+    assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol));
+}
+
 // spec: ENG-OPS-005
 #[test]
 fn the_engine_never_registers_a_recovery_key_change_and_says_so_after_a_restore() {

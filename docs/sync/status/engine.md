@@ -561,3 +561,8 @@ tail of a move), which are sent again; harmless.
   `tests/relay_conformance.rs`.** The model relay counts the frames of `restore_tail` in the board row
   (RELAY-BUDGET-007, `429 relay/budget` beyond 16,384 frames or 64 MiB a UTC day). It still models no
   nonces, so the door's nonce budgets (RELAY-BUDGET-006) are checked by the JavaScript suite only.
+- **2026-11-30, by stage `hardening` (builder H18, N1): `crates/taskdeck-sync/src/engine/repair.rs` and
+  `engine/mod.rs` (the tick).** A `429` on a restore request or a repair keeps the restore, raises no
+  alarm and sends the same request again after `until` (§21.3 step 4, ENG-EVID-004). Tests in
+  `relay_tests.rs`: `a_restore_tail_refused_for_its_budget_waits_for_until_and_raises_no_alarm` and
+  three beside it.

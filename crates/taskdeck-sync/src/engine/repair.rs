@@ -29,6 +29,13 @@ pub(crate) struct Tail {
     /// The control entry at the relay's head whose repairs go out again before the next request
     /// (0: none): this device cannot know whether they succeeded (§21.3 step 1).
     pub fix: u64,
+    /// The request in flight, kept so that a `429` can send it again unchanged (a restore request
+    /// carries up to 1 MiB; a repair is small).
+    pub inflight: Option<(bool, AdminRequest)>,
+    /// A request refused with `429`, sent again once `wait_until` has passed (`true`: a restore request).
+    pub retry: Option<(bool, AdminRequest)>,
+    /// Nothing goes to the relay before this wall time (a refusal's `until`).
+    pub wait_until: Option<i64>,
 }
 
 impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
@@ -69,11 +76,21 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 Some(t) => {
                     t.next = head.seq + 1;
                     t.repairs.clear();
+                    t.retry = None;
                     t.fix = fix;
                 }
                 None => {
                     self.evid.tail =
-                        Some(Tail { next: head.seq + 1, busy: false, repairs: VecDeque::new(), sending_to: 0, fix })
+                        Some(Tail {
+                        next: head.seq + 1,
+                        busy: false,
+                        repairs: VecDeque::new(),
+                        sending_to: 0,
+                        fix,
+                        inflight: None,
+                        retry: None,
+                        wait_until: None,
+                    })
                 }
             }
         }
@@ -88,8 +105,21 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if t.busy {
             return;
         }
+        if t.wait_until.is_some_and(|w| self.wall < w) {
+            // A `429`: the relay's budget lasts until then (§21.3 step 4).
+            return;
+        }
+        t.wait_until = None;
+        if let Some((restore, op)) = t.retry.take() {
+            t.busy = true;
+            t.inflight = Some((restore, op.clone()));
+            let req = self.want(if restore { Want::RestoreCall } else { Want::Repair });
+            self.fx(Effect::Admin { req, op });
+            return;
+        }
         if let Some(op) = t.repairs.pop_front() {
             t.busy = true;
+            t.inflight = Some((false, op.clone()));
             let req = self.want(Want::Repair);
             self.fx(Effect::Admin { req, op });
             return;
@@ -170,8 +200,12 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             t.sending_to = last;
             t.repairs = repairs;
         }
+        let op = AdminRequest::RestoreTail { first_seq: first, chain_before, frames };
+        if let Some(t) = self.evid.tail.as_mut() {
+            t.inflight = Some((true, op.clone()));
+        }
         let req = self.want(Want::RestoreCall);
-        self.fx(Effect::Admin { req, op: AdminRequest::RestoreTail { first_seq: first, chain_before, frames } });
+        self.fx(Effect::Admin { req, op });
     }
 
     /// A control entry at the relay's head `s`, where a restore goes on: the device that restored
@@ -277,6 +311,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                     None => self.evid.tail = None,
                 }
             }
+            Err(r) if r.status == 429 => self.tail_wait(r.until),
             Err(r) if r.status == 409 && r.code == "relay/chain_mismatch" => {
                 let at = t.next.saturating_sub(1);
                 self.evid.tail = None;
@@ -308,8 +343,13 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             t.busy = false;
         }
         if let Err(r) = result {
+            if r.status == 429 {
+                // The restore goes on after `until`, with this repair again.
+                self.tail_wait(r.until);
+                return;
+            }
             let done = r.status == 409 && matches!(r.code.as_str(), "relay/target" | "relay/conflict" | "relay/home_gen");
-            if !done && r.status != 429 {
+            if !done {
                 self.alarm(
                     AlarmKind::RelayProtocol,
                     None,
@@ -318,6 +358,17 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                     Evidence::Request { request: "admin/repair".to_owned() },
                 );
             }
+        }
+    }
+
+    /// A `429` (`relay/budget`): the restore stays, no alarm is raised, and the request in flight
+    /// goes out again, unchanged, once `until` (or the next 00:00 UTC) has passed. A restart in the
+    /// meantime loses only the wait: the next welcome starts the restore again (§21.3 step 1).
+    fn tail_wait(&mut self, until: Option<i64>) {
+        let at = until.unwrap_or_else(|| super::sess::next_utc_midnight(self.wall)).max(self.wall + 1_000);
+        if let Some(t) = self.evid.tail.as_mut() {
+            t.retry = t.inflight.take();
+            t.wait_until = Some(at);
         }
     }
 

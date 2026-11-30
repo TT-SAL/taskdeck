@@ -903,7 +903,15 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
 
 ## H18: the H17 reviewers' notes
 
-Filled by the builder (decision H18).
+- **N1 (engine, closes the H17-E1 reviewer's note on the restore budget).** A `429` on a `RestoreTail`
+  or on a repair call keeps the restore, raises no alarm and sends the same request again, unchanged,
+  after `until` (the next 00:00 UTC when it is absent, and at least a second after the answer); the
+  tick is armed for it. `repair_result`'s old 429 path dropped the repair and went on: it now waits and
+  sends the repair again before the next restore request. A restart loses only the wait (the next
+  welcome starts the restore as before). Spec: engine.md §21.3 step 4 and ENG-EVID-004, CHANGES.md.
+  Tests (`engine/relay_tests.rs`, each fails on the old code): the first `RestoreTail` refused with
+  `until` (no alarm, no request before `until`, the restore completes), the same without `until`
+  (waits for midnight), a repair refused `429`, and a restart while waiting.
 
 ## Token ledger
 
