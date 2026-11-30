@@ -398,3 +398,8 @@ it; every other check stands before the operation's first write.
   and vectors.** RELAY-BUDGET-004: at most 16 MiB of frame bytes per author per UTC day (`429
   relay/budget`), and RELAY-STORE-008's `devices.app_bytes` with its migration; S3's reproduction
   became `relay/test/storage-fill.test.mjs`. A relay change, due before the cutover's deploy.
+- **2026-11-30, by stage `hardening` (second outsider review M1, builder E1, H17): `relay/worker.js`,
+  `relay/standby.js`, `relay/relay-core.js` (`BodyBudget`, `readStream`), their tests, relay.md §6.2.**
+  RELAY-GATE-012: the front reserves each body's `Content-Length` (48 MiB per isolate, 16 MiB of it for
+  door and create-secret requests) before it reads, answers `503 relay/object_unavailable` when it does
+  not fit, and cancels a read whose deadline passed. A relay change, due before the cutover's deploy.

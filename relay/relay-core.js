@@ -511,6 +511,66 @@ export function bodyDeadlineMs(contentLength) {
   return 10000 + Math.ceil((contentLength * 1000) / 65536);
 }
 
+// RELAY-GATE-012: the bytes the front holds for bodies it is still reading or has handed to
+// the object, in one isolate (or one standby process). A request reserves its Content-Length
+// before it reads one byte and gives it back when its answer is decided; one that does not
+// fit is refused `503 relay/object_unavailable` at the gate. Door and create-secret requests
+// share a smaller part, so a door holder cannot use up what the members' devices need.
+export const BODY_INFLIGHT = 48 * MIB;
+export const BODY_INFLIGHT_DOOR = 16 * MIB;
+export class BodyBudget {
+  constructor(total = BODY_INFLIGHT, door = BODY_INFLIGHT_DOOR) {
+    this.total = total;
+    this.door = door;
+    this.held = 0;
+    this.heldDoor = 0;
+  }
+  // A release function, or null when the bytes do not fit.
+  take(n, cred) {
+    const door = !cred || cred.cred !== 'token';
+    if (this.held + n > this.total || (door && this.heldDoor + n > this.door)) return null;
+    this.held += n;
+    if (door) this.heldDoor += n;
+    let open = true;
+    return () => {
+      if (!open) return;
+      open = false;
+      this.held -= n;
+      if (door) this.heldDoor -= n;
+    };
+  }
+}
+
+// Step 9 of §6.2 on a web stream (the Worker): the whole body within its deadline, null when
+// the deadline passed. The stream is cancelled when the deadline wins, and a stream that
+// delivers more than `length` bytes is cancelled too, so nothing stays held past either.
+export async function readStream(stream, length, deadlineMs) {
+  const reader = stream.getReader();
+  const late = AbortSignal.timeout(deadlineMs);
+  let onLate;
+  const never = new Promise((resolve) => { onLate = () => resolve(null); late.addEventListener('abort', onLate); });
+  const chunks = [];
+  let got = 0;
+  const all = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      if (got > length) break;
+    }
+    const out = new Uint8Array(got);
+    let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+  })().catch(() => null);
+  const result = await Promise.race([all, never]);
+  late.removeEventListener('abort', onLate);
+  chunks.length = 0;
+  if (result === null || result.length > length) await reader.cancel().catch(() => {}); // the deadline won, the stream failed, or it ran past its length
+  return result;
+}
+
 // Step 8 of §6.2: caps and door, and the socket route on a relay without push (§15.2).
 export function gateAnswer(r, params, cred, config) {
   if (r.name === 'caps') {

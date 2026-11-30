@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -116,5 +117,39 @@ only('the standby handles the requests of one board one at a time, in arrival or
     assert.equal(rb.status, 200, `the second request waited for the first: ${Buffer.from(rb.body).toString()}`);
   } finally {
     await world.stop();
+  }
+});
+
+// spec: RELAY-GATE-012
+only('the standby holds at most 16 MiB of declared bodies for door requests and refuses the next one unread', async () => {
+  const dir = tmp();
+  const s = await startStandby(good(dir));
+  const sockets = [];
+  try {
+    const { port } = new URL(s.url);
+    const board = 'ab'.repeat(16), door = core.hex(core.door(core.unhex(STD.token_key, 32), core.unhex(board, 16)));
+    const open = (length) => new Promise((resolve) => {
+      const sock = net.connect(Number(port), '127.0.0.1');
+      sockets.push(sock);
+      let text = '';
+      sock.on('data', (d) => { text += d; });
+      sock.write(`POST /v1/b/${board}/append HTTP/1.1\r\nHost: x\r\nAuthorization: Door ${door}\r\nContent-Length: ${length}\r\n\r\n`);
+      sock.write(Buffer.alloc(10));
+      setTimeout(() => resolve({ sock, text: () => text }), 100);
+    });
+    const held = [await open(4194373), await open(4194373), await open(4194373)];
+    for (const h of held) assert.equal(h.text(), '', 'a body that is being read gets no answer yet');
+    const fourth = await open(4194373);
+    assert.match(fourth.text(), /^HTTP\/1\.1 503 /);
+    assert.match(fourth.text(), /relay\/object_unavailable/);
+    // One of the three goes away: its bytes are free again.
+    held[0].sock.destroy();
+    await new Promise((r) => setTimeout(r, 100));
+    const fifth = await open(4194373);
+    assert.equal(fifth.text(), '', 'the freed bytes are taken by the next request');
+  } finally {
+    for (const sock of sockets) sock.destroy();
+    await s.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

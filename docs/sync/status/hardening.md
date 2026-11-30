@@ -450,7 +450,21 @@ Not yet filled: builder P writes here what changed, for which finding, and the t
 
 #### The relay (builder E1, branch `h17-relay`)
 
-Not yet filled: builder E1 writes here.
+Each item: the finding of the second outsider review (`outsider-review.md`, kept outside the
+repository), what changed, the test.
+
+- **M1 (medium): door holders pin Worker memory with slow 4 MiB bodies.** `relay/worker.js` and
+  `relay/standby.js` reserve a request's `Content-Length` in a `BodyBudget` (`relay-core.js`) before they
+  read a byte: 48 MiB per isolate or standby process, 16 MiB of it for door and create-secret requests
+  (4 full appends; a few devices send one 4 MiB append each at a time, so normal use stays far below).
+  A request that does not fit gets `503 relay/object_unavailable` from the gate, which clients already
+  treat as unreachable (no new code, no client change). The reservation is given back when the answer is
+  decided. The Worker now reads the body stream itself (`readStream`) and cancels it when the deadline
+  wins or when more than `Content-Length` bytes arrive. RELAY-GATE-006's full read is kept; RELAY-GATE-012
+  is new (CHANGES.md). Tests: `relay/test/worker.test.mjs` (a stalled append body is cancelled at its
+  deadline; the fourth door append and the twelfth append in all are refused unread; the freed bytes are
+  usable again) fail on the old code; `relay/test/standby.test.mjs` (the same refusal on raw sockets).
+  The model relay has no front and no clock of bodies, so it is unchanged for this item.
 
 #### The content paths and the phone (builder E2, branch `h17-device`)
 

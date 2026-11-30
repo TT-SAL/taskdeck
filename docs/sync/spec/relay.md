@@ -304,7 +304,7 @@ The front runs these steps in order; the first that fails answers with its code 
 | 6 | the `Authorization` header has one of the forms of §5.6, and that form is accepted by the route (§10.1) | `401 relay/unauthorized` |
 | 7 | the credential verifies: a token as §5.1 (MAC and board), with a role the route accepts; a door as §5.3; the create secret as §5.5; on routes that require it, `X-TD-Proof` has the form of §5.6 and `H(ctx("pair-tid") ‖ ticket_key)[0..16]` equals the path's `tid` in constant time | `401 relay/unauthorized`; a token of the wrong role `403 relay/forbidden`; `403 relay/create_disabled`; `403 relay/bad_proof` |
 | 8 | gate-only routes (`caps`, `door`; on the standby `socket`) are answered here (§10.9, §15.2) | |
-| 9 | the whole body arrives within `deadline_ms = 10,000 + ceil(Content-Length × 1,000 / 65,536)` milliseconds of the front receiving the request, and its length equals `Content-Length` | `408 relay/slow`; `400 relay/bad_body` |
+| 9 | the front first reserves `Content-Length` bytes in its budget of bodies held (RELAY-GATE-012); then the whole body arrives within `deadline_ms = 10,000 + ceil(Content-Length × 1,000 / 65,536)` milliseconds of the front receiving the request, and its length equals `Content-Length` | `503 relay/object_unavailable`; `408 relay/slow`; `400 relay/bad_body` |
 | 10 | the object is called once (§6.4); if the call throws | `503 relay/object_unavailable` |
 
 The deadline is 10 seconds of grace plus 1 second per 64 KiB: a 1 MiB blob part has 26 seconds, a full 16-frame batch 74 seconds. A test drives "too slowly" by declaring `Content-Length: 1000`, sending 10 bytes and then nothing: the front must answer `408 relay/slow` between 10,016 and 11,016 ms after the request, and the object must not have been called.
@@ -344,6 +344,10 @@ In the Worker these travel as the headers `X-TD-Cred`, `X-TD-Role`, `X-TD-Dev` (
 
 - **RELAY-GATE-010** (relay) The front MUST pass to the object only the fields of §6.4 and the method, route, path parameters, query values and body, and MUST remove every client-supplied header whose name starts with `X-TD-` before it adds its own.
 - **RELAY-GATE-011** (relay) The front MUST collect the headers it receives in a structure that has no inherited members (a `Map`, or an object with a null prototype), so that a header whose name is a member of `Object.prototype` (such as `constructor`, `__proto__` or `toString`) is read as an ordinary header that no route looks at, and a request carrying one is answered as if it did not.
+
+A request holds its `Content-Length` bytes from before the first byte of its body is read until its answer is decided (the object's answer included), and one front (a Worker isolate, or the standby process) holds at most 50,331,648 bytes (48 MiB) this way. Requests with a door or create-secret credential hold at most 16,777,216 bytes (16 MiB) of that together, so a holder of the relay address cannot use up what the devices of the board's members need: that part is 4 full append bodies, and the 48 MiB are 11 of them. The figures are far above normal use (a few devices, one append of at most 4 MiB each at a time). A body that did not complete within its deadline is cancelled, not only abandoned: without both, about 30 connections that declare a full append body and withhold its last byte would hold about 120 MiB at once (security review H17, M1); the nothing-is-written outcome of such a request does not change.
+
+- **RELAY-GATE-012** (relay) The front MUST reserve a request's `Content-Length` in a budget of 48 MiB per isolate (standby: per process), 16 MiB of it for requests with a door or create-secret credential, before it reads any of the body, MUST answer `503 relay/object_unavailable` (gate) without reading when the bytes do not fit, MUST give the bytes back when the answer is decided, and MUST cancel the read of a body whose deadline passed (RELAY-GATE-006).
 
 ## 7. Storage schema
 
@@ -1396,7 +1400,7 @@ Every response the relay's own code produces carries `X-TD-Relay` (§4.2), so a 
 | no HTTP response: DNS, TCP or TLS failure, or no response within its timeout (`device.md`) | unreachable | "relay unreachable since 14:05 · 3 waiting" | backoff with full jitter, 1 to 60 s (SYNC.md §6.2) |
 | a response without `X-TD-Relay`, status 429 (Cloudflare's Error 1027) | the platform's daily quota | "sync paused until 00:00 UTC" | no request until the next 00:00 UTC of its own clock, then one `hello` |
 | a response without `X-TD-Relay`, any other status | the platform failed | as unreachable | as unreachable |
-| `503 relay/object_unavailable` | the board's object failed or is over its quota | as unreachable | as unreachable |
+| `503 relay/object_unavailable` | the board's object failed or is over its quota, or the front already holds the most body bytes it may (§6.2 step 9) | as unreachable | as unreachable |
 | `408 relay/slow` | the request body did not arrive within the gate's deadline (§6.2 step 9): the link is slower than the 64 KiB/s §6.2 assumes, or stalled | as unreachable | as unreachable: the session ends, and the request is sent again after the backoff (a blob upload resumes from `blob-meta`) |
 | `507 relay/storage_refused` | the platform refused a write (rows-written quota or storage full) | "sync paused until 00:00 UTC" | no append until the next 00:00 UTC; reads go on |
 | `429 relay/budget` (append result or JSON) | this device's append budget | "daily sync limit reached until 00:00 UTC" | no append until `until` (the next 00:00 UTC); reads go on |
@@ -1602,7 +1606,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | `relay/create_disabled` | no `CREATE_SECRET` configured (403; gate) | §5.5 | the owner sets it, or nothing to do |
 | `relay/bad_proof` | ticket proof does not match `tid` (403; gate) | §6.2 step 7 | N re-enters the code |
 | `relay/slow` | body not complete within its deadline (408; gate) | §6.2 step 9 | retry with backoff |
-| `relay/object_unavailable` | the object call threw (503; gate) | §6.2 step 10, §14.5 | as unreachable (§14.5) |
+| `relay/object_unavailable` | the object call threw, or the front's budget of bodies held is full (503; gate) | §6.2 steps 9 and 10, §14.5 | as unreachable (§14.5) |
 | `relay/misconfigured` | invalid relay configuration (503; gate) | §6.2 step 0, §17.1 | as unreachable; the owner fixes the deploy |
 | `relay/no_push` | the standby has no socket (501; gate) | §15.2 | poll |
 | `relay/no_board` | the board does not exist here (404) | §8.1 | check the relay address |
@@ -1667,6 +1671,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | append body | 4,194,373 | bytes | RELAY-GATE-005 |
 | socket message | 4,194,378 | bytes | RELAY-SOCK-009 |
 | body deadline | 10,000 + ceil(length × 1,000 / 65,536) | ms | RELAY-GATE-006 |
+| body bytes held by one front | 50,331,648, of which 16,777,216 for door and create-secret requests | bytes | RELAY-GATE-012 |
 | page | 256 entries and 1,048,576 bytes of frames (at least one entry) | | RELAY-READ-001 |
 | `limit` | 1 to 256 | entries | RELAY-ENC-002 |
 | login and admin nonce lifetime | 120,000 | ms | RELAY-LOGIN-001, RELAY-ADMIN-001 |
