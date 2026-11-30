@@ -980,6 +980,10 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   slots) get 503 until those requests reach their deadline, and token requests are unaffected.
   CHANGES.md has a row; no rule changed.
 
+- **N10 (docs, closes the H17-P reviewer's note on residual 11).** `SYNC.md` §7, residual 11, adds
+  `scripts/ci/changes.sh`, `scripts/ci/toolchain.sh` and `scripts/ci/rust-dist-pins.txt` to the files
+  a pull request still changes under its own rules.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
