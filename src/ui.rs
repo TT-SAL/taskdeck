@@ -3820,7 +3820,7 @@ impl TaskApp {
     }
 
     /// The joining side's note on its last pairing, above the form it
-    /// offers again (r-4): "Joined" with the set-aside folder, or the stop.
+    /// offers again (r-4): "Joined" (the Local board row names the set-aside folder), or the stop.
     fn joining_ended_note(&self, state: &deck_sync::PairState) -> Option<String> {
         match state {
             // The set-aside folder is named by the Local board row from `status().set_aside` until
