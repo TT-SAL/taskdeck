@@ -4,8 +4,12 @@
 //! attack needs.
 
 use super::kit_tests::{Hub, Node, creator, join};
+use super::rkit_tests::{board, pair};
 use crate::toy::ToyCommand;
-use crate::{AlarmKind, AppendResult, Effect, Event, Head, Page, PageEntry, StopKind, Welcome};
+use crate::{
+    AlarmKind, AppendResult, DeviceStatus, Effect, Event, Head, Operation, Page, PageEntry, RelayRefusal, StopKind,
+    Welcome,
+};
 
 /// What a lying relay tells one device about itself: the head, counter and seq it had
 /// before it stored that device's last batch.
@@ -193,4 +197,76 @@ fn a_seq_zero_claim_is_settled_by_the_devices_own_log() {
     assert_eq!(x.ctr, Some(last), "a record the log holds is never sealed again");
     assert!(a.e.meta.alarms.iter().any(|al| al.kind == AlarmKind::RelayProtocol && al.code.as_deref() == Some("relay/conflict")));
     assert!(a.e.meta.stops.is_empty(), "no stop on the relay's word");
+}
+
+fn revoked_claim() -> Event<ToyCommand> {
+    Event::RelayRefused {
+        req: None,
+        refusal: RelayRefusal { status: 403, code: "relay/revoked".into(), until: None, head: None, index: None },
+    }
+}
+
+fn status_of(n: &Node, of: &Node) -> DeviceStatus {
+    n.e.status().devices.iter().find(|d| d.dev == of.dev()).expect("a row").status
+}
+
+fn wraps_alarm(n: &Node) -> bool {
+    n.e.meta.alarms.iter().any(|a| a.kind == AlarmKind::RelayProtocol && a.code.as_deref() == Some("seal/commitment"))
+}
+
+/// M2: a relay's revocation claim (`403 relay/revoked`) and login wraps that do not open
+/// used to halt a device with `Commitment` for good (it survives a restart). The device
+/// that joined at epoch 3 is handed a wrap of epoch 1; a device the log revoked is handed
+/// a wrap of its missed epoch that does not open. Neither halts now: the first is not
+/// revoked in its log, so the wraps are not used; the second raises `relay_protocol` and
+/// ignores them.
+// spec: ENG-EPOCH-006 ENG-EPOCH-005 ENG-HALT-001
+#[test]
+fn relay_wraps_that_do_not_open_never_halt() {
+    let (mut net, mut a) = board(181);
+    let mut b = pair(&mut net, &mut a, 182, "Laptop", 1);
+    let mut c = pair(&mut net, &mut a, 183, "Phone", 2);
+    net.settle(&mut [&mut a, &mut b, &mut c]);
+    // Two revocations: epochs 2 and 3.
+    a.feed(Event::Op { ticket: 3, op: Operation::Revoke { dev: b.dev(), replace: false } });
+    net.settle(&mut [&mut a, &mut b, &mut c]);
+    a.feed(Event::Op { ticket: 4, op: Operation::Revoke { dev: c.dev(), replace: false } });
+    net.settle(&mut [&mut a, &mut b, &mut c]);
+    assert_eq!(a.e.vk.epoch, 3);
+    // D joins at epoch 3: it holds the roots of epochs 3 and 2, not 1.
+    let mut d = pair(&mut net, &mut a, 184, "Tablet", 5);
+    net.settle(&mut [&mut a, &mut d]);
+
+    // The relay calls D revoked, then its login answer carries a wrap of epoch 1.
+    d.feed(revoked_claim());
+    assert!(d.e.revoked());
+    d.feed(Event::MissedRoots { first_epoch: 1, wraps: vec![[0; 96]] });
+    assert!(d.e.status().halt.is_none(), "the relay's word does not halt D");
+    d.restart(185);
+    assert!(d.e.status().halt.is_none());
+    d.feed(Event::MissedRoots { first_epoch: 2, wraps: vec![[0; 96]; 2] });
+    assert!(d.e.status().halt.is_none());
+
+    // B, revoked at epoch 2, is made current at the relay with wraps that do not open (a
+    // relay that put its own bytes where the recovery tool's wraps were). B logs in, holds
+    // them, classifies the revoking rotation, whose missed wrap does not open: the old code
+    // halted there with `Commitment`; now the wrap is dropped and B pauses, revoked by its log.
+    let dev_r = a.e.vk.recovery_dev;
+    let reinstate = crate::sim::relay::AdminOp::Reinstate { dev: b.dev(), first_epoch: 2, wraps: vec![[7; 96]; 2] };
+    let done = net.relay().op(a.wall, &crate::sim::relay::Cred::Door, &dev_r, &reinstate);
+    assert!(done.result.is_ok(), "{:?}", done.result.err());
+    b.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    for _ in 0..3 {
+        b.tick(3_600_000);
+        net.serve(&mut b);
+    }
+    assert!(b.e.status().halt.is_none(), "a relay's wrap that does not open never halts");
+    assert_eq!(status_of(&b, &b), DeviceStatus::Revoked, "B classified its revocation and paused");
+    b.restart(186);
+    assert!(b.e.status().halt.is_none());
+    // At B's next login the same wraps open nothing either: the relay's fault, no halt.
+    b.feed(Event::MissedRoots { first_epoch: 2, wraps: vec![[7; 96]; 2] });
+    assert!(b.e.status().halt.is_none());
+    assert!(wraps_alarm(&b));
+    assert!(wraps_alarm(&d), "a wrap of an epoch before D's is the relay's fault");
 }

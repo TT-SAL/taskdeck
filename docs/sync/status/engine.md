@@ -176,6 +176,8 @@ decisions of 2026-11-29)"; its agents E1 and E1a):
   compares `app_bytes`.
 - **H17-S H1 (`hardening.md`, builder S, 2026-11-30):** a `conflict` with seq 0 or an unopenable
   frame is a claim settled by the device's own log (ENG-RECON-010); `engine/outsider_tests.rs`.
+- **H17-S M2 (builder S):** relay-delivered wraps that do not open are the relay's fault, never the
+  commitment halt (ENG-EPOCH-006); the fake sealer drops them.
 
 ## Open, and lows
 
