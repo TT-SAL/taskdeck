@@ -1474,7 +1474,7 @@ While `status().engine.stops` holds the stop of kind `Rejoin` (`engine.md` §19.
 
 | Call | Screens | Engine input | Returns | Errors | Auth | Blocks | Platforms |
 |---|---|---|---|---|---|---|---|
-| `revoke(dev, replace)` | D, A | `Op(Revoke)` | a ticket | `engine/revoke_target`, `engine/op_busy` | auth | short | desktops; API 30 |
+| `revoke(dev, replace)` | D, A | `Op(Revoke)` | a ticket | `engine/revoke_target`, `engine/op_busy`, and any refusal of an operation at its start (`engine/not_eligible`, `engine/halted`, `engine/clock_unconfirmed`, `engine.md` §28) | auth | short | desktops; API 30 |
 | `restore_targets()` | D | — | `Engine::restore_targets()`, the `(seq, τ)` the user may restore to | — | — | read | desktops |
 | `restore_to(seq)` | D | `Op(RestoreTo)` | a ticket | `engine/op_busy`, and the target rules (ENG-RESET-001) as `device/restore_target` | auth | short | desktops |
 | `purge_preview()` | D | — | `{ reach_seq, reach_ms }` from `Engine::purge_preview()` in the published view (§4.4): the seq the purge would reach and the log-clock time of the entry before it (`engine.md` §28.2 step 1, ENG-PURGE-004) | `engine/nothing_to_purge` | — | read | desktops |
