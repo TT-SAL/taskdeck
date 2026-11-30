@@ -111,6 +111,9 @@ pub fn read_more(link: &mut RecoveryLink<'_>, restore: &mut Restore) -> Result<i
 pub struct Fenced {
     pub seq: u64,
     pub home_gen: u32,
+    /// The move code of the Fence (`taskdeck_seal::move_code`, engine.md
+    /// §28.3, §28.7): the old board's devices follow the Fence only with it.
+    pub move_code: String,
 }
 
 /// Steps 4 and 5: once the backup is topped up to the old board's head
@@ -133,15 +136,21 @@ pub fn fence(
         .ok_or_else(|| ToolError::new("recovery/local_fault", "the membership's home_gen"))?
         .checked_add(1)
         .ok_or_else(|| ToolError::new("recovery/local_fault", "home_gen"))?;
+    let board = r.board_id;
+    let done = |seq: u64, frame: &[u8]| Fenced {
+        seq,
+        home_gen,
+        move_code: taskdeck_seal::move_code(&board, seq, &taskdeck_seal::frame_hash(frame)),
+    };
     let frame = ops::fence_frame(&r, keys, host, door, home_gen, ops::next_recovery_ctr(&r), relay_now, r.head, &mut OsEntropy)?;
-    match link.fence(frame, host, door, home_gen).map_err(dev_err)? {
-        FenceAnswer::Fenced { seq, .. } => Ok(Fenced { seq, home_gen }),
+    match link.fence(frame.clone(), host, door, home_gen).map_err(dev_err)? {
+        FenceAnswer::Fenced { seq, .. } => Ok(done(seq, &frame)),
         FenceAnswer::Counter { last_ctr, .. } => {
             let now = read_more(link, restore)?;
             let r = restore.replay(keys).map_err(restore_err)?;
             let frame = ops::fence_frame(&r, keys, host, door, home_gen, last_ctr + 1, now, r.head, &mut OsEntropy)?;
-            match link.fence(frame, host, door, home_gen).map_err(dev_err)? {
-                FenceAnswer::Fenced { seq, .. } => Ok(Fenced { seq, home_gen }),
+            match link.fence(frame.clone(), host, door, home_gen).map_err(dev_err)? {
+                FenceAnswer::Fenced { seq, .. } => Ok(done(seq, &frame)),
                 FenceAnswer::Counter { .. } => Err(ToolError::new("relay/gap", "the Fence was refused twice")),
             }
         }

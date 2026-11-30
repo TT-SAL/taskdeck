@@ -202,7 +202,10 @@ fn run(a: Args) -> Result<(), ToolError> {
                 "the old board is fenced at seq {} (home_gen {}), pointing at {}",
                 f.seq, f.home_gen, new.host
             );
-            println!("Its devices are offered to pair again with the new board.");
+            println!("move code: {}", f.move_code);
+            println!(
+                "Type this move code on each of the old board's devices: they follow the Fence and are offered to pair again with the new board."
+            );
             Ok(())
         }
         "reinstate" => {
