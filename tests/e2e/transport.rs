@@ -215,7 +215,11 @@ fn background_run_on_a_live_session() {
     assert_eq!(before["engine"]["session"], json!("live"), "the phone is live: {before}");
 
     desk.submit(add("While the phone looks away"));
-    let sd = settle(&mut desk, 30_000, "the desk's edit", |s, b| synced(s, None) && b.contains("While the phone looks away"));
+    // A named edit waits under the naming hold (engine.md §9.3), which `synced` does not see: end it,
+    // then wait for the relay to hold the edit (the desk's head past the phone's).
+    desk.call_ok("release_hold", json!({}));
+    let old = head(&before);
+    let sd = settle(&mut desk, 30_000, "the desk's edit", |s, b| synced(s, None) && b.contains("While the phone looks away") && head(s) > old);
     assert!(head(&sd) > head(&before), "the desk moved the head");
     // A second of the phone's clock: no poll is due, the session stays live on the old head.
     phone.clock_advance(1_000);
