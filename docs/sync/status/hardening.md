@@ -530,6 +530,24 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
   fails on the old tree, which has no record at all). SYNC.md section 7 residual 8 says the baseline
   is unreviewed and that cargo-vet was not adopted.
 
+- **Low 32, and a hole found while doing M7: the fuzz lockfiles, and crate names in the cooldown.**
+  `scripts/supply-chain.sh` now runs deny, audit and the cooldown on every `Cargo.lock` below the root
+  as well (`crates/taskdeck-core/fuzz`, `crates/taskdeck-seal/fuzz`: `cargo-deny --manifest-path ...
+  --config <deny.toml with unused-ignored-advisory allowed>`, `cargo-audit -f <lock>`, `cooldown.sh
+  --lockfile <lock>`, whose base is that file at the base commit, or empty when the base has none),
+  and `changes.sh` marks the `supply` area for a change to any `Cargo.lock`, `supply-chain/` or the new
+  scripts (a fuzz lockfile change did not run the supply job before). Found on the way: a package
+  name in a lockfile went unchecked into the configuration file that `cooldown.py` hands to curl, so
+  a lockfile of a pull request could add an `output` option and make curl write a file on the runner
+  (reproduced on the old script: a crafted name created a file of the attacker's choosing); a name outside
+  `[A-Za-z0-9_-]` is now a violation and never reaches curl. This matters most for M7: the gate
+  now reads a pull request's lockfiles inside a copy of the gate. Tests: `test-cooldown.sh` (a crate name that
+  writes a file fails on the old script, passes now; a fuzz lockfile is compared with its own file at the
+  base), `test-supply-chain.sh` (the fuzz workspaces' deny, audit and cooldown run and fail the run),
+  `test-ci-changes.sh`. One loose end: the old cooldown script is what runs in the base-commit gate of this
+  pull request itself, so the file-write is open there until this pull request merges (the job has no secrets
+  and a read-only token).
+
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 
 #### The relay (builder E1, branch `h17-relay`)

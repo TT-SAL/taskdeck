@@ -705,3 +705,16 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   `scripts/tests/test-crypto-closure.sh`.** The crypto-closure list, the review record (baseline lines and the
   delta review of `curve25519-dalek` 5.1.0) and the check that every pinned version of a listed crate has an entry
   (wired into the gate in a later commit of this series).
+
+- **2026-11-30, by stage `hardening` (builder P, H17, findings H4, M6, M7, M8 and the lows 32 and 34): the supply gate.**
+  `scripts/supply-chain.sh` runs five checks (deny, audit and the cooldown on every `Cargo.lock`, the fuzz
+  workspaces' included; the crypto-closure review record; the npm cooldown); new: `supply-chain/`
+  (`crypto-closure.txt`, `reviews.txt`, `notes/`), `scripts/crypto-closure.py`, `scripts/npm-cooldown.py`,
+  `scripts/npm-cooldown-exemptions.txt`, `scripts/ci/supply-chain-base.sh` (the base commit's gate on a pull
+  request's lockfiles; a new step of the `supply-chain` job in `ci.yml`); `scripts/cooldown.py` takes a
+  lockfile's own file at the base and refuses a crate name that is not a crates.io name (a lockfile name
+  could add a curl option and write a file); `scripts/ci/changes.sh` marks `supply` for any `Cargo.lock` and
+  the new paths. Tests: `test-crypto-closure.sh`, `test-npm-cooldown.sh`, `test-ci-supply-chain-base.sh`,
+  `test-workflow-fork-uploads.sh` (new), `test-supply-chain.sh`, `test-cooldown.sh`, `test-ci-changes.sh`,
+  `test-ci-workflow.sh`. The fork condition on the uploads of `ci.yml` and `release.yml` is noted in
+  `android.md` and `release.md`.

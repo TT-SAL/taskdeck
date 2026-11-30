@@ -34,6 +34,10 @@ CRATES_IO_SOURCES = {
 }
 INDEX_URL = "https://index.crates.io/"
 EXEMPTION_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# What crates.io allows in a crate name. A lockfile is data from a pull request: a
+# name outside this set never reaches the curl configuration or a URL (a quote or a
+# newline there would add curl options, such as `output`, that write files).
+CRATE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 class Fatal(Exception):
@@ -88,7 +92,9 @@ def git(repo, *args):
     return r.stdout
 
 
-def base_lock_text(repo, base):
+def base_lock_text(repo, base, relpath="Cargo.lock"):
+    """The lockfile at the base revision. A lockfile other than the main one (a fuzz
+    workspace's) that the base does not have has no packages there: all are new."""
     if base is None:
         try:
             git(repo, "rev-parse", "--verify", "--quiet", "origin/day-planner^{commit}")
@@ -101,9 +107,11 @@ def base_lock_text(repo, base):
     else:
         git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
     r = subprocess.run(
-        ["git", "-C", repo, "show", f"{base}:Cargo.lock"], capture_output=True, text=True
+        ["git", "-C", repo, "show", f"{base}:{relpath}"], capture_output=True, text=True
     )
     if r.returncode != 0:
+        if relpath != "Cargo.lock":
+            return base, ""
         raise Fatal(f"no Cargo.lock at base revision {base}: {r.stderr.strip()}")
     return base, r.stdout
 
@@ -205,7 +213,8 @@ def main(argv):
     ap.add_argument("--now", help="the time of the check, RFC 3339 (default: now)")
     ap.add_argument("--index-dir", help="read index files from this directory (sparse-index layout)")
     ap.add_argument("--base-lockfile", help="compare with this lockfile instead of a revision (tests)")
-    ap.add_argument("--lockfile", help="the lockfile to check (default: Cargo.lock at the repository root)")
+    ap.add_argument("--lockfile", help="the lockfile to check (default: Cargo.lock at the repository root); "
+                    "with --base, its path below the repository is looked up at the base revision")
     ap.add_argument("--exemptions", help="exemptions file (default: scripts/cooldown-exemptions.txt)")
     ap.add_argument("--repo", help="repository root (default: the one this script is in)")
     args = ap.parse_args(argv)
@@ -230,11 +239,16 @@ def main(argv):
         to_check = current - before
         scope = f"new since {args.base_lockfile}"
     else:
-        base, text = base_lock_text(repo, args.base)
-        before, _, _ = crates_io_packages(text, f"{base}:Cargo.lock")
+        rel = os.path.relpath(os.path.abspath(lockfile), os.path.abspath(repo)).replace(os.sep, "/")
+        if rel.startswith("../"):
+            rel = "Cargo.lock"
+        base, text = base_lock_text(repo, args.base, rel)
+        before, _, _ = crates_io_packages(text, f"{base}:{rel}") if text else (set(), 0, [])
         to_check = current - before
         scope = f"new since {base[:12]}"
 
+    bad_names = sorted({name for name, _, _ in to_check if not CRATE_NAME.match(name)})
+    to_check = {p for p in to_check if CRATE_NAME.match(p[0])}
     names = {name for name, _, _ in to_check}
     if args.index_dir:
         files = load_index_local(args.index_dir, names)
@@ -242,6 +256,8 @@ def main(argv):
         files = load_index_curl(names)
 
     violations, exempted = [], []
+    for name in bad_names:
+        violations.append(f"{name!r}: not a crates.io crate name; not looked up")
     for name, version, source in sorted(unknown):
         violations.append(
             f"{name} {version}: source {source!r} is not crates.io as cargo writes it, "
