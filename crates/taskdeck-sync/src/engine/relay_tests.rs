@@ -2670,3 +2670,43 @@ fn a_move_seeds_from_a_base_whose_frames_above_it_the_device_holds() {
         .expect("the seed");
     assert!(first_seq > high, "the replay starts at a base with the frames above it: {first_seq}, bases {bases:?}");
 }
+
+// spec: ENG-MOVE-003
+#[test]
+fn a_move_seeds_from_a_snapshot_at_the_seq_below_its_log() {
+    // `gate` 15121885314429973459: the mover's log began at `S + 1` and its chain index no longer
+    // held `C_S` (§7.10), which only its base at `S` held. The fresh snapshot took `C_S` from the
+    // chain index, found none, and the move ended `engine/local_fault` after the old relay was
+    // fenced: a fenced relay, and no move. `C_S` now comes from the base as well.
+    const NEW: &str = "relay2.test";
+    let (mut net, mut a) = board(495);
+    a.set(1, 1, 1);
+    net.settle(&mut [&mut a]);
+    let mut b = pair(&mut net, &mut a, 496, "Laptop", 1);
+    let mut k = 1u64;
+    while net.log_len() < 140 {
+        k += 1;
+        a.set(k, (k % 50) as u8, k as i64);
+        net.settle(&mut [&mut a, &mut b]);
+    }
+    for _ in 0..3 {
+        a.advance(86_400_000);
+        b.advance(86_400_000);
+        net.settle(&mut [&mut a, &mut b]);
+    }
+    let high = *b.store.bases.keys().last().expect("a base");
+    let snaps: Vec<u64> = b.e.registry.snapshots.iter().map(|r| r.info.seq).collect();
+    assert!(snaps.contains(&high), "the premise: a snapshot at the newest base {high}: {snaps:?}");
+    // B's log begins at `S + 1`, and B holds `C_S` only in its base.
+    let floor = high + 1;
+    b.store.floor_chain = None;
+    b.store.log.retain(|s, _| *s >= floor);
+    b.store.log_floor = floor;
+    b.restart(497);
+    net.settle(&mut [&mut a, &mut b]);
+    assert!(b.e.chain_at(high).is_none(), "the premise: the chain index lacks C_{high}");
+    net.add_relay(NEW);
+    b.feed(Event::Op { ticket: 9, op: Operation::Move { host: NEW.to_owned() } });
+    net.settle(&mut [&mut a, &mut b]);
+    assert_eq!(op_result(&b, 9), Some(Ok(())));
+}

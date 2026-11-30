@@ -778,7 +778,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if self.hashes.get(&s).is_some_and(|h| h.hash != hash) {
             return fail(self);
         }
-        let Some(chain) = self.chain_at(s) else { return fail(self) };
+        // `C_S` from the chain index, or from the base at `S` when the log begins above it (§7.10).
+        let Some(chain) = self.chain_held(s) else { return fail(self) };
         let material =
             SnapshotMaterial { seq: s, chain, hash_version: 1, state_hash: hash, board, membership: at_s.2.clone() };
         let Some(mk) = self.mk.clone() else { return fail(self) };
