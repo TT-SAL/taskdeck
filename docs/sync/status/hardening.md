@@ -513,6 +513,22 @@ repository), what changed, the test.
   deleted; a readable list keeps TOKEN_KEY, writes it once when truly absent); it runs in the relay
   stage's `bash relay/test/run.sh core` and fails on the old script. `deploy-relay.md` step 13 says
   what the owner sees and does.
+- **Unverified low 5: a closed create secret may still be accepted by isolates that cached it. Left as
+  it is, documented.** The Worker's only copy of `CREATE_SECRET` is the decoded Config that `configOf`
+  keeps in a `WeakMap` keyed by the isolate's `env` (RELAY-GEN-006 asks for exactly that); a secret
+  change is a new version with a new `env`, so the entry cannot outlive the value the platform gave the
+  isolate. Not caching would change nothing: an old isolate's `env.CREATE_SECRET` holds the old value
+  itself, until the platform retires it. The window is the platform's roll-out time; it is recorded as
+  residual 7 in SYNC.md §7 (what the secret can do: make or move a board, read nothing). No test: it
+  depends on the platform's version roll-out, which no local test drives. On the standby the secret
+  is an environment variable of the process, so closing it there means restarting the process
+  (relay.md §17.2).
+
+Questions for the owner: none that block. Two things to know: (1) the in-flight body ceiling (48 MiB, 16
+MiB for door and create-secret requests) and the nonce and restore budgets (256 and 256 a day; 16,384
+frames and 64 MiB a day) are set far above the use SYNC.md §6.2 describes; the owner may want other
+figures once the rehearsal measures real use. (2) The engine's `restore_result` treats a `429` as a
+protocol alarm (see above), a point for stage `engine`.
 
 #### The content paths and the phone (builder E2, branch `h17-device`)
 
