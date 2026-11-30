@@ -550,6 +550,54 @@ fn export_legacy_from_a_synced_board() {
     a.deck.shutdown().expect("a clean shutdown");
 }
 
+/// The Backups rows (`device.md` §15, §17.11): a folder added through the
+/// flow (after device authentication), "Back up now" writes a nightly file
+/// there, the rows' lines show it; a wrong fingerprint is refused; the
+/// folder removed again.
+#[test]
+fn backups_from_the_sync_section() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = create(root.path(), &standby);
+    let b = a.status().backup;
+    assert_eq!(b.off_reason, Some("device/backup_no_destination"));
+    assert_eq!(deck_sync::backup_line(&b), "Add a folder to write backups to.");
+    assert_eq!(b.pin_needed, None, "the creating desktop pinned its recovery key");
+    let folder = root.path().join("OneDrive").join("TaskDeck backups");
+    std::fs::create_dir_all(&folder).expect("the folder");
+    let d = deck_sync::new_destination(&folder.to_string_lossy(), "", false).expect("a destination");
+    assert_eq!(d.label, "TaskDeck backups");
+    a.flows.set_backup_destinations(a.device(), vec![d.clone()]);
+    match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::Backup { act: deck_sync::BackupAct::Destinations, result: Ok(_) }) => {}
+        other => panic!("set_backup_destinations: {other:?}"),
+    }
+    assert_eq!(a.device().backup_destinations(), vec![d.clone()]);
+    deck_sync::backup_now(a.device()).expect("backup_now");
+    settle(&mut [&mut a], 1_000, "a nightly file", |n| n[0].status().backup.last_nightly_day.is_some());
+    let b = a.status().backup;
+    assert_eq!(b.off_reason, None);
+    assert!(deck_sync::backup_line(&b).starts_with("On: the last nightly backup is of "), "{}", deck_sync::backup_line(&b));
+    assert!(deck_sync::backup_alarm_lines(&b).is_empty());
+    let files: Vec<String> = std::fs::read_dir(&folder).expect("the folder").map(|e| e.expect("an entry").file_name().to_string_lossy().into_owned()).collect();
+    assert!(files.len() == 1 && files[0].starts_with("TaskDeck-") && files[0].ends_with(".tdbk"), "{files:?}");
+    let line = deck_sync::destination_line(&d, b.destinations.first(), a.clock.wall());
+    assert!(line.contains("1 files") && line.contains("last written"), "{line}");
+    a.flows.pin_recovery_fingerprint(a.device(), "0000-0000-0000-0000");
+    match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::Backup { act: deck_sync::BackupAct::Pin, result: Err(e) }) => assert_eq!(e.code, "device/fingerprint_mismatch"),
+        other => panic!("pin_recovery_fingerprint: {other:?}"),
+    }
+    a.flows.set_backup_destinations(a.device(), Vec::new());
+    match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::Backup { result: Ok(_), .. }) => {}
+        other => panic!("set_backup_destinations: {other:?}"),
+    }
+    assert!(a.device().backup_destinations().is_empty());
+    assert_eq!(std::fs::read_dir(&folder).expect("the folder").count(), 1, "removing a folder deletes nothing in it");
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
 /// pair: B joins A's board with the code and the digits; both end `Done`;
 /// B's mirror holds A's items; each device's list shows both.
 #[test]

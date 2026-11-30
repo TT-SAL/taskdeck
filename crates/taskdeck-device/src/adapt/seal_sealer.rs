@@ -436,6 +436,13 @@ impl SealSealer {
         DeviceKeys::from_identity_bytes(&self.keys.to_identity_bytes()).ok()
     }
 
+    /// Every epoch root this sealer holds, ascending by epoch: what a backup
+    /// is given (device.md §15.3; `write_backup` keeps those whose
+    /// commitment the file's membership records, seal.md §21.5).
+    pub(crate) fn held_roots(&self) -> Vec<(u32, EpochRoot)> {
+        self.roots.iter().map(|(e, r)| (*e, copy_root(r))).collect()
+    }
+
     /// The roots a pairing bundle carries (seal.md §17.8, engine.md
     /// ENG-OPS-006): those of `epoch` and of `epoch − 1` when `epoch` is 2
     /// or more, ascending, never a later root; only the ones this sealer

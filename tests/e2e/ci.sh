@@ -42,6 +42,14 @@ export TASKDECK_WRANGLER
 echo "wrangler: $TASKDECK_WRANGLER"
 echo "::endgroup::"
 
+echo "::group::device e2e: taskdeck-recover (the restore drill's tool)"
+if ! cargo build --locked -p taskdeck-recover --bin taskdeck-recover; then
+    echo "::endgroup::"
+    echo "device e2e: FAILED: taskdeck-recover does not build"
+    exit 1
+fi
+echo "::endgroup::"
+
 echo "::group::device e2e: the suite"
 # One test at a time: each test starts its own standby relays and several
 # devicectl processes, which race for CPU when they run side by side.

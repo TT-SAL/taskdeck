@@ -159,6 +159,68 @@ impl Segment {
     }
 }
 
+/// The log segments and bases of an identity directory, read without the
+/// store (device.md §15.3): the backup thread's. A file the sync thread
+/// replaced or removed meanwhile reads as missing, and the attempt is made
+/// again at the next evaluation.
+pub(crate) struct StoreReader {
+    files: Arc<dyn FileLayer>,
+    dir: PathBuf,
+    board: BoardId,
+    dev: DevId,
+    key: Arc<StorageKey>,
+}
+
+impl StoreReader {
+    fn names(&self) -> Vec<String> {
+        let mut v: Vec<String> =
+            self.files.list(&self.dir).unwrap_or_default().into_iter().filter_map(|n| n.into_string().ok()).collect();
+        v.sort();
+        v
+    }
+
+    /// The seqs of the `base-<seq>.tdk` files, ascending.
+    pub(crate) fn base_seqs(&self) -> Vec<u64> {
+        let mut v: Vec<u64> = self.names().iter().filter_map(|n| seq_of(n, "base-", ".tdk")).collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// The base at `seq`, or `None` when it is missing or does not open.
+    pub(crate) fn base(&self, seq: u64) -> Option<taskdeck_sync::Checkpoint> {
+        let b = self.files.read(&self.dir.join(base_name(seq))).ok()?;
+        let f = taskdeck_seal::open_file(&self.key, FileKind::Base, &self.board, &self.dev, &b).ok()?;
+        if !matches!(f.tail, FileTail::Clean) || f.records.len() != 1 {
+            return None;
+        }
+        codec::decode_checkpoint(&f.records[0]).ok().filter(|c| c.board_seq == seq)
+    }
+
+    /// The log records `from..=to`, or `None` when one is not held or a
+    /// segment does not open.
+    pub(crate) fn log(&self, from: u64, to: u64) -> Option<Vec<LogRecord>> {
+        if from > to {
+            return None;
+        }
+        let firsts: Vec<u64> = self.names().iter().filter_map(|n| seq_of(n, "log-", ".tdl")).collect();
+        let mut out: Vec<LogRecord> = Vec::new();
+        for (i, first) in firsts.iter().enumerate() {
+            let next = firsts.get(i + 1).copied();
+            if *first > to || next.is_some_and(|n| n <= from) {
+                continue;
+            }
+            let bytes = self.files.read(&self.dir.join(segment_name(*first))).ok()?;
+            let f = taskdeck_seal::open_file(&self.key, FileKind::Log, &self.board, &self.dev, &bytes).ok()?;
+            for rec in &f.records {
+                let page = codec::decode_log_page(rec).ok()?;
+                out.extend(page.into_iter().filter(|r| (from..=to).contains(&r.seq)));
+            }
+        }
+        let complete = out.len() as u64 == to - from + 1 && out.iter().zip(from..).all(|(r, s)| r.seq == s);
+        complete.then_some(out)
+    }
+}
+
 /// What a new identity directory starts with (device.md §18.1 step 7,
 /// §18.3).
 pub struct NewIdentity<'a> {
@@ -182,7 +244,8 @@ pub struct IdentityStore {
     dir: PathBuf,
     board: BoardId,
     dev: DevId,
-    key: StorageKey,
+    /// Shared with the backup thread's [`StoreReader`] (device.md §15.3).
+    key: Arc<StorageKey>,
     /// Set by the first failed write; every later write is refused until the
     /// next `open` (DEV-FILE-005).
     failed: bool,
@@ -259,6 +322,13 @@ impl IdentityStore {
     /// The last seq `history.tdk` holds, 0 when none.
     pub fn history_last(&self) -> u64 {
         self.history_last
+    }
+
+    /// A read-only view of the log and the bases for the backup thread
+    /// (device.md §15.3): it reads the files itself, so that the sync thread
+    /// never waits on a segment's frames (DEV-THREAD-002).
+    pub(crate) fn reader(&self) -> StoreReader {
+        StoreReader { files: self.files.clone(), dir: self.dir.clone(), board: self.board, dev: self.dev, key: self.key.clone() }
     }
 
     /// Whether a write failed since `open` (DEV-FILE-005).
@@ -752,7 +822,7 @@ impl IdentityStore {
             dir: dir.to_path_buf(),
             board: BoardId(new.descriptor.board_id),
             dev: DevId(new.descriptor.dev),
-            key: StorageKey::from_bytes(**l_d),
+            key: Arc::new(StorageKey::from_bytes(**l_d)),
             failed: false,
             appends: BTreeMap::new(),
             segments: Vec::new(),
@@ -1070,7 +1140,7 @@ impl IdentityStore {
             dir: dir.to_path_buf(),
             board: BoardId(board),
             dev: DevId(dev),
-            key: rd.key,
+            key: Arc::new(rd.key),
             failed: false,
             appends,
             segments,
