@@ -508,6 +508,28 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
 - **M9 (medium): accepted, no code.** SYNC.md section 7 residual 10: the Windows x86_64 build links `ring`'s
   prebuilt NASM objects, which nothing regenerates or checks.
 
+- **H4 and M8 (high, medium): a review record for the crypto-closure crates, in place of the cargo-vet
+  that never existed.** `supply-chain/crypto-closure.txt` lists 45 crates (the seal's signatures, key
+  agreement, HPKE, AEAD, KDF, MAC, hashes and randomness with their crypto dependencies, and the TLS
+  stack: rustls, ring, the verifiers, the root stores, `ureq`, `cc`), derived from `Cargo.lock`.
+  `supply-chain/reviews.txt` has one line for each (crate, version) that the root lockfile or a fuzz
+  workspace's pins: 48 `baseline` lines (adopted on 2026-11-30, when the rule began, without a source
+  review; only that date is accepted for the kind) and one `delta` line for `curve25519-dalek` 5.1.0
+  with its note `supply-chain/notes/curve25519-dalek-5.0.0-to-5.1.0.md`. `scripts/crypto-closure.py`
+  (step 4 of `scripts/supply-chain.sh`) fails when a pinned version of a listed crate has no line, when a
+  cooldown exemption names a listed crate and its exact version has no `source` or `delta` line, and
+  when the record is malformed (bad kind or date, a missing or empty note file, a doubled line).
+  The dalek review: the whole 5.0.0 to 5.1.0 difference read (2,854 lines; `src/` 2,015); no new
+  `unsafe`, I/O or network, `build.rs` byte-identical, no changed constant (the two new ones, the
+  basepoint times 2^128 and its table of odd multiples, were recomputed with independent integer
+  arithmetic for both the u64 and the u32 limb layouts: equal), the squaring is the old loop moved out
+  unchanged, the AVX-512 fix is in a backend TaskDeck does not compile; the lockfile is unchanged and
+  5.1.0 stays. Tests: `scripts/tests/test-crypto-closure.sh` (54 cases: a new version without a line,
+  a fuzz lockfile without one, an exemption without a delta review, the shipped record, and the
+  shipped dalek exemption failing once its delta line is removed or replaced by a baseline line; it
+  fails on the old tree, which has no record at all). SYNC.md section 7 residual 8 says the baseline
+  is unreviewed and that cargo-vet was not adopted.
+
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 
 #### The relay (builder E1, branch `h17-relay`)

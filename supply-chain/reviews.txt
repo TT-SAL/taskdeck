@@ -1,0 +1,71 @@
+# The review record of the crypto-closure crates (scripts/crypto-closure.py; SYNC.md section 8).
+# One line for each (crate, version) that a Cargo.lock of the repository pins, for the crates
+# of crypto-closure.txt:
+#
+#   <crate> <version> <kind> <date> <who> <note file or -> <text, to the end of the line>
+#
+# kind: baseline  adopted before the rule, WITHOUT a source review (only dated 2026-11-30;
+#                 the residual is in SYNC.md section 7); the note file is -
+#       source    the version's source was read; the note file (below supply-chain/) says
+#                 what was read and found
+#       delta     the difference from an earlier reviewed version was read; the note file
+#                 says which and what was found
+# A new version of a listed crate needs a source or delta line BEFORE the lockfile pins it
+# (the base commit's gate reads this file, so it lands in a pull request of its own). A
+# cooldown exemption for a listed crate needs a source or delta line for that version.
+
+# curve25519-dalek 5.1.0: a delta from 5.0.0, read in full (the cooldown exemption of decision H8
+# needs this); 5.0.0 itself was never reviewed.
+curve25519-dalek 5.1.0 delta 2026-11-30 h17-builder-p notes/curve25519-dalek-5.0.0-to-5.1.0.md read the 5.0.0 to 5.1.0 diff in full: no new unsafe outside the new SIMD API, no I/O, build.rs unchanged, new constants checked by independent arithmetic, squaring moved unchanged; see the note
+
+# The baseline: every other version pinned by a lockfile on 2026-11-30, adopted when the rule began,
+# WITHOUT a source review (SYNC.md section 7, residual 8). A new version needs a source or delta
+# line first.
+aead 0.6.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+block-buffer 0.12.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+cc 1.2.65 baseline 2026-11-30 owner - adopted before the review rule, no source review
+chacha20 0.10.2 baseline 2026-11-30 owner - adopted before the review rule, no source review
+chacha20poly1305 0.11.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+cipher 0.5.2 baseline 2026-11-30 owner - adopted before the review rule, no source review
+cmov 0.5.4 baseline 2026-11-30 owner - adopted before the review rule, no source review
+const-oid 0.10.3 baseline 2026-11-30 owner - adopted before the review rule, no source review
+cpufeatures 0.3.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+crypto-common 0.2.2 baseline 2026-11-30 owner - adopted before the review rule, no source review
+ctutils 0.4.8 baseline 2026-11-30 owner - adopted before the review rule, no source review
+curve25519-dalek-derive 0.1.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+digest 0.11.3 baseline 2026-11-30 owner - adopted before the review rule, no source review
+ed25519 3.0.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+ed25519-dalek 3.0.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+fiat-crypto 0.3.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+getrandom 0.2.17 baseline 2026-11-30 owner - adopted before the review rule, no source review
+getrandom 0.3.4 baseline 2026-11-30 owner - adopted before the review rule, no source review
+getrandom 0.4.3 baseline 2026-11-30 owner - adopted before the review rule, no source review
+hkdf 0.13.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+hmac 0.13.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+hpke 0.15.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+hybrid-array 0.4.15 baseline 2026-11-30 owner - adopted before the review rule, no source review
+inout 0.2.6 baseline 2026-11-30 owner - adopted before the review rule, no source review
+openssl-probe 0.2.2 baseline 2026-11-30 owner - adopted before the review rule, no source review
+poly1305 0.9.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rand_core 0.10.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rand_core 0.6.4 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rand_core 0.9.5 baseline 2026-11-30 owner - adopted before the review rule, no source review
+ring 0.17.14 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rustls 0.23.46 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rustls-native-certs 0.8.5 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rustls-pki-types 1.15.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rustls-platform-verifier 0.7.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rustls-platform-verifier-android 0.2.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+rustls-webpki 0.103.17 baseline 2026-11-30 owner - adopted before the review rule, no source review
+sha2 0.11.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+signature 3.0.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+subtle 2.6.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+typenum 1.20.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+universal-hash 0.6.1 baseline 2026-11-30 owner - adopted before the review rule, no source review
+untrusted 0.9.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+ureq 3.5.2 baseline 2026-11-30 owner - adopted before the review rule, no source review
+webpki-root-certs 1.0.12 baseline 2026-11-30 owner - adopted before the review rule, no source review
+webpki-roots 1.0.12 baseline 2026-11-30 owner - adopted before the review rule, no source review
+x25519-dalek 3.0.0 baseline 2026-11-30 owner - adopted before the review rule, no source review
+zeroize 1.9.2 baseline 2026-11-30 owner - adopted before the review rule, no source review
+zeroize_derive 1.5.0 baseline 2026-11-30 owner - adopted before the review rule, no source review

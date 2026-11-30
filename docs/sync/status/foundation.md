@@ -700,3 +700,8 @@ Changes to this stage's paths after its exit, each in a small pull request of it
 - **2026-11-30, by stage `hardening` (builder P, H17, finding M6): `scripts/npm-cooldown.py`,
   `scripts/npm-cooldown-exemptions.txt`, `scripts/tests/test-npm-cooldown.sh`.** The seven-day rule for the npm
   packages of `scripts/wrangler/package-lock.json` (wired into the gate in a later commit of this series).
+
+- **2026-11-30, by stage `hardening` (builder P, H17, findings H4 and M8): `supply-chain/`, `scripts/crypto-closure.py`,
+  `scripts/tests/test-crypto-closure.sh`.** The crypto-closure list, the review record (baseline lines and the
+  delta review of `curve25519-dalek` 5.1.0) and the check that every pinned version of a listed crate has an entry
+  (wired into the gate in a later commit of this series).
