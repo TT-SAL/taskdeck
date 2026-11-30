@@ -1190,7 +1190,7 @@ The device never deletes, renames or reads a file in a destination whose name do
 
 After a purge, `Notify(PurgeBackups { before_ms })` is shown to the user; `delete_backups_before(before_ms)` (§17.11) then deletes, in every destination present, this writer's files whose `written_ms` (header bytes 95 to 103, `seal.md` §21.2) is below `before_ms`. Nothing is deleted without that call (SYNC.md §4.7).
 
-**Status** (§17.11): per destination `last_good_ms`, `last_attempt_ms`, `last_error` (a code), the number of this writer's files and their bytes; overall the reason of §15.1 when backups are off, `last_nightly_day`, `last_segment`. **Alarms**, shown on this desktop only and kept until resolved: `backup_failed` when the latest attempt at a destination failed (cleared by the next good write there); `backup_stale` when §15.1 holds and no destination has a good nightly file from the last 172,800,000 ms.
+**Status** (§17.11): per destination `last_good_ms`, `last_attempt_ms`, `last_error` (a code), the number of this writer's files and their bytes; overall the reason of §15.1 when backups are off, `last_nightly_day`, `last_segment`, `pin_needed` (the fingerprint to confirm: the one `Notify(RecoveryKeyChanged)` named, else the membership's current one while the pinned one differs or none is pinned), `purge_before_ms` (the prompt after a purge, kept in `device.tdk` until `delete_backups_before` answers it), and the gap of §15.2 the latest segment recorded (`segment_gap`, memory only). **Alarms**, shown on this desktop only and kept until resolved: `backup_failed` when the latest attempt at a destination failed (cleared by the next good write there); `backup_stale` when §15.1 holds and no destination has a good nightly file from the last 172,800,000 ms.
 
 - **DEV-BKP-008** (device) A device MUST keep in each `folder` destination exactly the files of its own that the table of §15.6 keeps, MUST delete none in an `offline` destination, and MUST NOT touch any file whose name does not match its own patterns.
 - **DEV-BKP-009** (device) A device MUST delete backups after a purge only on `delete_backups_before`, and only its own files older than the given instant by their header's `written_ms`.
@@ -1265,10 +1265,12 @@ The time zone is not a setting: the desktop uses the operating system's zone at 
 |---|---|---|---|---|
 | `destinations` | array of `{"kind": "folder"/"offline", "label": string, "path": string}` | default `[]` | at most 4; `label` 1 to 64 bytes; `path` 1 to 4,096 bytes | §15.6 |
 | `last_nightly_day` | `date` | optional | | §15.2 |
+| `last_nightly_ms` | `u53` | optional | | the `written_ms` of the newest nightly file written well to at least one destination (§15.6 `backup_stale`) |
 | `last_segment` | `{"month": string "YYYY-MM", "seq": u53}` | optional | | §15.2 |
 | `pin_needed` | string | optional | a key fingerprint | §15.5 |
 | `pinned_recovery_fp` | string | optional | a key fingerprint (`seal.md` §6.8) | §15.5 |
 | `pinned_recovery_pk` | `{"hpke_pk": hex32, "sign_pk": hex32}` | optional | | the pinned public key |
+| `purge_before_ms` | `u53` | optional | | the `before_ms` of the latest `Notify(PurgeBackups)` not yet answered by `delete_backups_before` with an instant at or above it: the "delete old backups" prompt, kept across restarts (§15.6) |
 | `read_token` | `{"epoch": int[1..4294967295], "token": string}` | optional | `token` ASCII, 1 to 512 bytes (`seal.md` §6.7) | §15.4 |
 | `status` | array of `{"bytes": u53, "files": u53, "last_attempt_ms": u53, "last_error": string, "last_good_ms": u53, "path": string}` | default `[]` | one per destination, same order; `last_error` absent when none | §15.6 |
 
@@ -1653,6 +1655,8 @@ taskdeck-devicectl run --data <dir> --keys <dir> [--platform windows|macos|linux
 taskdeck-devicectl import-check <folder>
 ```
 
+`import-check` calls `import_check(folder)` (§17.12) and prints one JSON line, `{"ok": true, "genesis_sha256": …}` with the report's counts beside it (`items_task`, `items_event`, `items_routine`, `blocks`, `archive_rows`, `unreadable_lines`, `subscriptions`, `notes_scalars`, and the number of `renumbered` and `warnings`), exit code 0; or `{"ok": false, "error": code, "message": …}`, exit code 1.
+
 `run` opens the facade with `FileKeyStore` in `--keys`, the given platform (default `linux`, which for devicectl is treated as a desktop for every platform gate, so desktop-only flows can be driven headless), zone (default `utc`), an extra trust anchor (`TrustRoots::Extra`), a clock (default `manual`, below) and, with `--crash-at k`, `CrashFiles` aborting at the k-th write boundary. It then reads requests from standard input, one JSON object per line, and writes one JSON object per line to standard output: an answer per request, in order, and event lines between them.
 
 **The manual clock** is used as both `wall_ms` and the compile clock, and for `mono_ms` (§8.1). Its wall clock starts at the host's clock when `run` starts, so that it agrees with a relay that runs on the host's clock (the engine's clock guard, `engine.md` §27.2, blocks composing at a skew above an hour), or with `--clock manual:<ms>` at `<ms>` milliseconds since the epoch (an integer within ±(2^53 − 1)); its monotonic clock starts when `run` starts. After that it moves only by the `clock` command: `set_ms` sets the wall clock and leaves the monotonic clock as it is, so that a jump of the wall clock is not elapsed time; `advance_ms` (at least 0) moves both by the same amount. `--clock system` uses the host's clocks, as a release build does.
@@ -1699,8 +1703,9 @@ Request: `{"id": u53, "cmd": string, ...arguments}`. Answer: `{"id": u53, "ok": 
 | `begin_recovery_change`, `finish_recovery_change` | | | `{"seq": …}` (finish) |
 | `confirm_current_sheet` | `text` | `RecoveryChangeFlow::confirm_current_sheet` | |
 | `reset_trust` | `relay`, `create_secret`, `name` | | |
-| `backup_now`, `backup_status`, `pin_fp` | `text` (pin) | | `BackupStatus` (`backup_status`) |
-| `set_destinations` | `destinations` | | |
+| `backup_now`, `backup_status`, `pin_fp` | `text` (pin) | | `BackupStatus` (`backup_status`); `last_nightly_day` a `date`, `last_segment` `{"month", "seq"}`, `segment_gap` `[first, last]`, absent values `null` |
+| `backup_destinations` | | `backup_destinations` | `{"destinations": [{"path", "kind", "label"}, …]}` |
+| `set_destinations` | `destinations`: an array of `{"path": string, "kind": "folder"/"offline", "label": string}` | `set_backup_destinations` | |
 | `delete_backups_before` | `before_ms` | | `{"deleted": u32}` |
 | `set_own_picture` | `file` path | `set_own_picture` with the file's bytes | `{"look": id or null}` |
 | `clear_own_picture` | | `clear_own_picture` | `{"look": null}` |
@@ -2182,7 +2187,8 @@ pub struct DestinationStatus { pub path: std::path::PathBuf, pub last_good_ms: O
                                pub last_error: Option<&'static str>, pub files: u32, pub bytes: u64 }
 pub struct BackupStatus { pub off_reason: Option<&'static str>, pub destinations: Vec<DestinationStatus>,
                           pub last_nightly_day: Option<chrono::NaiveDate>, pub last_segment: Option<(String, u64)>,
-                          pub alarms: Vec<&'static str>, pub pin_needed: Option<String> }
+                          pub alarms: Vec<&'static str>, pub pin_needed: Option<String>,
+                          pub purge_before_ms: Option<i64>, pub segment_gap: Option<(u64, u64)> }
 
 // ---------- key stores (§12)
 pub trait KeyStore: Send + Sync {

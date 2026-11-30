@@ -1,7 +1,7 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 06:30 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1
-merged (#83), H4 up; the pull requests going up one at a time; not final.** Lead: the session on branch
+**State (2026-11-30, 07:00 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1
+and H4 merged (#83, #84), H5 up; the pull requests going up one at a time; not final.** Lead: the session on branch
 `claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
 appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
 
@@ -15,7 +15,7 @@ simulator fixes (seeds failing: 3 of 3,000 at the lead's bases, each the owner's
 one more found by CI, e-5, a fault of the simulator's oracle).
 
 **Built, checked by its builder and the lead, waiting for its pull request** (in this order):
-H4 to H6 backups and recovery (H4 in CI), H7 the open items, the four security fixes
+H5 and H6 backups and recovery (H5 in CI), H7 the open items, the four security fixes
 (s1-1 to s3-2), H9 the freeze, H10 the real release.
 
 **What does not work, or was not done:** see "Not done" at the end of this report (written when the
@@ -187,6 +187,10 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   in a crate it does not touch, is merged with the seed recorded, as the owner's rule allowed until
   task 1 landed: the reason holds (each is the owner's question or a fault of the check, none a
   fault the pull request brings).
+- **H13. The branch's push run is cancelled when the pull request's run waits for runners.** Every
+  push to the branch starts two runs of `ci.yml` (the `push` and the `pull_request` event), each of
+  about 25 jobs, and the second waits in the queue for the first. Only the pull request's run gates
+  the merge (#83 merged with its push run red), so the lead cancels the push run (first on #84).
 - **H7. Status commits wait while a pull request is in CI.** A push to the branch restarts the pull
   request's CI (an emulator round is close to an hour), so while one runs the lead commits status on
   the local branch `hard-status` (worktree `/home/user/taskdeck-status`) and merges it into the branch
@@ -336,6 +340,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#84 | H4, "recovery: backups and the recovery tool": builder B1's `taskdeck-backup` and `taskdeck-recover` offline, the device's `store::write_legacy_files`, and the lead's e2e retry of the live-session background run. Round 1: the android stage red from Maven Central's 429 during Gradle's resolution, again (the job re-run: green; H5 gives `android/ci.sh` a bounded retry); the branch's push run cancelled (H13) | 5b5c5f6 |
 | TT-SAL/taskdeck#83 | H1, "engine: the simulator's seeds hold": builder E's seven fixes with their regression files. Round 1: the android stage red from Maven Central's `429 Too Many Requests` during Gradle's dependency resolution (the job re-run: green); the branch's push run red at its own base (the commit id 7374383034038109481) from a new seed, 7374383034038109496 (e-5: the simulator's oracle, not the engine) | 6d71f40 |
 | TT-SAL/taskdeck#82 | H3, "desktop: the rehearsal's fixes": builder D's r-4 to r-8; the lead's `curve25519-dalek` 5.1.0 in both lockfiles (H8); O's item 0 cherry-picked (H11) with the lead's test fix; the lead's locked-phone harness fixes (the naming hold, the step leaving the foreground, the job re-forced below the desk's head, the job's debug trace with its status, the 30 s wait for a fresh core's view). Seven rounds: supply chain red on the new advisory; seal red on its fuzz lockfile; the engine's default seeds red once (a known family); `lockedSync` red in five rounds until the job's own status showed the rename stored and the step reading a freshly opened core too early; round 7 green on all 29 jobs | 479b32e |
 | TT-SAL/taskdeck#81 | H2, "android: the rehearsal's fixes": builder A's r-1, r-2, r-3, r-11 and the locked-phone steps, and the lead's three driver commits. Round 1: Kotlin compiled at first, 28 instrumented tests green at API 36, `pairOnScreen` and `ownPicture` passing; both emulators red at `lockedSync` (the forced job carried nothing). Round 2 (the job in a maintenance window): the same, the job made no request. Round 3 (the job's debug trace): green. Round 4 (the driver waits for the trace, since the first two failures were the next `am instrument` cutting the run short): green | c99c41a |
@@ -355,6 +360,9 @@ file.
   0bd6717 (builder B1, `store::write_legacy_files`), 123815f (the lead: the e2e live-session run
   retries its precondition), in H4: noted in `device.md`.
 - **`engine:`** builder E's commits, in #83: noted in `engine.md`.
+- **`android:`** 4dde914 (B2's `BackupStatus` fields in the android test) and 8b3dbfd (`android/ci.sh`'s
+  Gradle run again on Maven's 429), in H5; **`desktop:`** b4bedb3 (builder B2), in H5; **`device:`**
+  7afae5c and 83d49ab (builder B2), in H5: each noted in its stage's file.
 
 ## Low findings
 
@@ -399,6 +407,11 @@ Left as they are (plan §7), unless the line says otherwise.
 - **b2-4.** `shutdown` cancels the backup job between files, not inside one: a very large write could
   take it past 10,000 ms.
 - **b2-5.** A panic on the backup thread drops its answer, so that attempt is not marked failed.
+- **b2-6 (seen by the lead).** `backups::nightly_files_segments_retention_and_the_restore_drill`
+  failed once with `engine/clock_unconfirmed` on a machine loaded by two simulator builds beside it,
+  and passed alone: the standby's clock runs in real time while the devices' do not (83d49ab's
+  cause). Brief O's item 8 (one clock the test drives for the standby and the devices) would remove
+  it.
 - **e-1 (H1).** The 1,000-seed step is not in `crates/taskdeck-sync/ci.sh`: three seeds of 3,000 still
   fail (Q2, Q3, E2).
 - **e-2 (H1; the E2 family, left open by the owner on 2026-11-28).** Seed 522: device 1 fenced the old

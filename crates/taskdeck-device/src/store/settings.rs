@@ -54,6 +54,20 @@ impl std::fmt::Debug for RelayToken {
     }
 }
 
+/// The backup-read token of `backup.read_token` (device.md §15.4, §16): a
+/// role-2 token for one epoch, held zeroizing, never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReadToken {
+    pub epoch: u32,
+    pub token: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for ReadToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadToken").field("epoch", &self.epoch).finish_non_exhaustive()
+    }
+}
+
 /// At most 4 tokens (device.md §16).
 const TOKENS_MAX: usize = 4;
 
@@ -69,6 +83,9 @@ pub struct DeviceSettings {
     pub history_complete: bool,
     /// Default `[]`; ascending by host, distinct.
     pub tokens: Vec<RelayToken>,
+    /// `backup.read_token` (§15.4), kept out of `other` so that it is held
+    /// zeroizing; the rest of `backup` is in `other`.
+    pub read_token: Option<ReadToken>,
     /// Every other field of the table, by name, as written.
     pub other: BTreeMap<String, Value>,
 }
@@ -83,6 +100,7 @@ impl DeviceSettings {
             minter: None,
             history_complete: false,
             tokens: Vec::new(),
+            read_token: None,
             other: BTreeMap::new(),
         }
     }
@@ -114,6 +132,27 @@ impl DeviceSettings {
                 return Err(err(RECORD_RANGE));
             }
             m.insert(k.clone(), v.clone());
+        }
+        if let Some(t) = &self.read_token {
+            if t.epoch == 0 || !(1..=512).contains(&t.token.len()) || !t.token.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(err(RECORD_RANGE));
+            }
+            let mut o = Map::new();
+            o.insert("epoch".into(), Value::Number(Number::from(t.epoch)));
+            o.insert("token".into(), Value::String(t.token.to_string()));
+            match m.entry("backup") {
+                serde_json::map::Entry::Occupied(mut e) => match e.get_mut() {
+                    Value::Object(b) => {
+                        b.insert("read_token".into(), Value::Object(o));
+                    }
+                    _ => return Err(err(RECORD_RANGE)),
+                },
+                serde_json::map::Entry::Vacant(e) => {
+                    let mut b = Map::new();
+                    b.insert("read_token".into(), Value::Object(o));
+                    e.insert(Value::Object(b));
+                }
+            }
         }
         m.insert("device_name".into(), Value::String(self.device_name.clone()));
         if self.log_floor != 1 {
@@ -260,6 +299,21 @@ impl DeviceSettings {
                         s.tokens.push(RelayToken { host, generation, push, token });
                     }
                 }
+                "backup" => {
+                    let mut b = v.as_object().ok_or_else(fmt)?.clone();
+                    if let Some(t) = b.remove("read_token") {
+                        let o = t.as_object().filter(|o| o.len() == 2).ok_or_else(fmt)?;
+                        let epoch = o.get("epoch").and_then(Value::as_u64).and_then(|g| u32::try_from(g).ok()).filter(|e| *e >= 1);
+                        let token = Zeroizing::new(o.get("token").and_then(Value::as_str).ok_or_else(fmt)?.to_string());
+                        if !(1..=512).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic()) {
+                            return Err(fmt());
+                        }
+                        s.read_token = Some(ReadToken { epoch: epoch.ok_or_else(fmt)?, token });
+                    }
+                    if !b.is_empty() {
+                        s.other.insert("backup".into(), Value::Object(b));
+                    }
+                }
                 k if OTHER_FIELDS.contains(&k) => {
                     s.other.insert(k.to_string(), v.clone());
                 }
@@ -278,6 +332,9 @@ fn token_ok(host: &str, token: &str) -> bool {
 
 /// Overwrites the token strings of a settings value before it is dropped.
 fn wipe_tokens(v: &mut Value) {
+    if let Some(Value::String(s)) = v.get_mut("backup").and_then(|b| b.get_mut("read_token")).and_then(|t| t.get_mut("token")) {
+        s.zeroize();
+    }
     if let Some(Value::Array(a)) = v.get_mut("tokens") {
         for t in a {
             if let Some(Value::String(s)) = t.get_mut("token") {
@@ -302,6 +359,25 @@ pub(crate) fn max_minter(a: Option<IdMinter>, b: Option<IdMinter>) -> Option<IdM
 #[cfg(test)]
 mod requests_tests {
     use super::*;
+
+    /// §16 `backup.read_token` (§15.4): kept out of `other`, written inside
+    /// `backup` beside its other fields, read back; never printed.
+    #[test]
+    fn read_token_round_trip() {
+        let mut s = DeviceSettings::new("desk");
+        s.other.insert("backup".into(), serde_json::json!({"last_nightly_day": "2026-11-30"}));
+        s.read_token = Some(ReadToken { epoch: 3, token: Zeroizing::new("rt-secret".into()) });
+        let bytes = s.to_bytes().unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(text.contains(r#""backup":{"last_nightly_day":"2026-11-30","read_token":{"epoch":3,"token":"rt-secret"}}"#), "{text}");
+        let back = DeviceSettings::from_bytes(&bytes).unwrap();
+        assert_eq!(back, s);
+        assert!(!format!("{back:?}").contains("rt-secret"));
+        // A token alone makes the object.
+        let mut t = DeviceSettings::new("desk");
+        t.read_token = Some(ReadToken { epoch: 1, token: Zeroizing::new("x".into()) });
+        assert_eq!(DeviceSettings::from_bytes(&t.to_bytes().unwrap()).unwrap(), t);
+    }
 
     /// §16 `requests`, §10.8: `(utc_day, count)` written and read back in
     /// the record's canonical encoding; a value not of the table's form reads

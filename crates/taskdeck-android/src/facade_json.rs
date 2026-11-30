@@ -259,6 +259,7 @@ mod tests {
             last_segment: Some(("seg".into(), 4)),
             alarms: vec!["backup/x"],
             pin_needed: None,
+            ..Default::default()
         };
         assert_eq!(
             b.to_json(),

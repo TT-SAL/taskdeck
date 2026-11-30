@@ -12,6 +12,7 @@ mod ctl;
 mod feeds;
 mod http;
 mod node;
+mod recover;
 mod standby;
 mod worker;
 
@@ -19,6 +20,7 @@ pub use ctl::{Board, Ctl, CtlError, CtlOptions, PairStart, Sheet, Source, redact
 pub use feeds::{FeedServer, Reply, Seen};
 pub use http::{HttpReply, http_get, http_request};
 pub use node::find_node;
+pub use recover::{Recovered, import_check, recover, recover_bin};
 pub use standby::Standby;
 pub use worker::{Worker, find_wrangler};
 

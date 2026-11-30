@@ -163,6 +163,8 @@ their own, the owner's rule of 2026-11-29 for that stage:
   wrapped, an address typed as a code named), r-6 (`src/resume_watch.rs`: `notify_resume` on a network
   change and on waking, debounced; on focus when not live), r-7 (the "auto" frame cap, twice the
   display, `frame_cap_mode`), r-8 (the short block's rename field).
+- **H5 (builder B2, b4bedb3):** the Backups rows of Settings → SYNC (`device.md` §15, §17.11), with the
+  headless test `backups_from_the_sync_section`.
 
 ## Token ledger
 

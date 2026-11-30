@@ -120,6 +120,35 @@ pub enum Done {
     /// An operation of part two ended (`wait_op`'s result), or why it did
     /// not start; `UseThisCopy` is the short call after authentication.
     OpEnded { op: SyncOp, result: Result<(), DeviceError> },
+    /// A backup row's call ended (`device.md` §17.11): the line to show.
+    Backup { act: BackupAct, result: Result<String, DeviceError> },
+}
+
+/// The backup rows' "auth" calls (`device.md` §17.11, DEV-FACADE-003).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupAct {
+    Destinations,
+    Pin,
+    DeleteOld,
+}
+
+impl BackupAct {
+    fn reason(self) -> &'static str {
+        match self {
+            BackupAct::Destinations => "change where backups are written",
+            BackupAct::Pin => "confirm the recovery key for backups",
+            BackupAct::DeleteOld => "delete old backups",
+        }
+    }
+
+    /// The start of the line when it failed.
+    pub fn failed_line(self) -> &'static str {
+        match self {
+            BackupAct::Destinations => "The backup folders were not changed",
+            BackupAct::Pin => "The recovery key was not confirmed",
+            BackupAct::DeleteOld => "Old backups were not deleted",
+        }
+    }
 }
 
 /// The operations of Settings → SYNC, part two (`device.md` §17.7, §17.8).
@@ -201,6 +230,7 @@ impl std::fmt::Debug for Done {
             Done::Exported { result, .. } => write!(f, "Exported({:?})", code(result.as_ref().copied())),
             Done::ResetBegun(r) => write!(f, "ResetBegun({:?})", code(r.as_ref().map(|_| ()))),
             Done::OpEnded { op, result } => write!(f, "OpEnded({op:?}, {:?})", code(result.as_ref().copied())),
+            Done::Backup { act, result } => write!(f, "Backup({act:?}, {:?})", code(result.as_ref().map(|_| ()))),
         }
     }
 }
@@ -308,6 +338,37 @@ impl SyncFlows {
             let result = device.export_legacy(&target);
             Done::Exported { target, result }
         });
+    }
+
+    /// "Add a folder" / "Remove" (§15.6, §17.11): device authentication,
+    /// then `set_backup_destinations` with the whole new list.
+    pub fn set_backup_destinations(&self, device: &Device, list: Vec<taskdeck_device::Destination>) {
+        self.backup(device, BackupAct::Destinations, move |d| {
+            d.set_backup_destinations(list).map(|()| "The backup folders were saved.".to_string())
+        });
+    }
+
+    /// "Confirm" of the recovery fingerprint (§15.5, DEV-BKP-007): the text
+    /// the user typed from the printed sheet, or the fingerprint shown here
+    /// when the user compared it with the sheet and pressed "It matches".
+    pub fn pin_recovery_fingerprint(&self, device: &Device, typed: &str) {
+        let typed = typed.trim().to_string();
+        self.backup(device, BackupAct::Pin, move |d| {
+            d.pin_recovery_fingerprint(&typed).map(|()| "The recovery key is confirmed: backups go on.".to_string())
+        });
+    }
+
+    /// "Delete old backups" after a purge (§15.6, DEV-BKP-009): long, on the
+    /// worker thread.
+    pub fn delete_backups_before(&self, device: &Device, before_ms: i64) {
+        self.backup(device, BackupAct::DeleteOld, move |d| {
+            d.delete_backups_before(before_ms).map(|n| format!("{n} old backup files were deleted."))
+        });
+    }
+
+    fn backup(&self, device: &Device, act: BackupAct, call: impl FnOnce(&Device) -> Result<String, DeviceError> + Send + 'static) {
+        let (device, verifier) = (device.clone(), self.verifier.clone());
+        self.spawn(move || Done::Backup { act, result: verifier.verify(act.reason()).and_then(|()| call(&device)) });
     }
 
     /// "Forget the old identity" (§17.2), after device authentication.
@@ -1018,11 +1079,93 @@ pub fn move_code_line(status: &taskdeck_device::MoveStatus) -> Option<String> {
     Some(line)
 }
 
-/// What is not offered by the facade yet (`device` task 11, and the recovery key change).
-pub const NOT_YET: &[(&str, &str)] = &[
-    ("Recovery key", "changing the recovery key is not available yet"),
-    ("Backups", "backup destinations and their status are not available yet"),
-];
+/// What is not offered by the facade yet (the recovery key change).
+pub const NOT_YET: &[(&str, &str)] = &[("Recovery key", "changing the recovery key is not available yet")];
+
+/* ─────────────────────────────── backups ─────────────────────────────── */
+
+/// "Back up now" (`device.md` §17.11): short, evaluates the schedule.
+pub fn backup_now(device: &Device) -> Result<(), DeviceError> {
+    device.backup_now()
+}
+
+/// Why backups are off, as the Backups row says it (`device.md` §15.1).
+pub fn backup_reason_line(code: &str) -> &'static str {
+    match code {
+        "device/backup_not_desktop" => "Backups are written by the desktops only.",
+        "device/backup_stopped" => "Backups are paused while this device is stopped or not current.",
+        "device/backup_history_incomplete" => "This device lacks the board's history from the start; another desktop writes backups.",
+        "device/backup_unpinned" => "Confirm the recovery key from the printed sheet to start backups here.",
+        "device/backup_no_destination" => "Add a folder to write backups to.",
+        "device/backup_no_token" => "Backups start once this device has been online.",
+        _ => "Backups are off.",
+    }
+}
+
+/// The overall line of the Backups row.
+pub fn backup_line(b: &taskdeck_device::BackupStatus) -> String {
+    match b.off_reason {
+        Some(code) => backup_reason_line(code).to_string(),
+        None => match b.last_nightly_day {
+            Some(d) => format!("On: the last nightly backup is of {}.", d.format("%Y-%m-%d")),
+            None => "On: the first backup is written in a few minutes.".to_string(),
+        },
+    }
+}
+
+/// The alarms of the Backups row, shown on this desktop until resolved.
+pub fn backup_alarm_lines(b: &taskdeck_device::BackupStatus) -> Vec<&'static str> {
+    b.alarms
+        .iter()
+        .map(|a| match *a {
+            "device/backup_failed" => "The latest backup to a folder failed: check that folder.",
+            "device/backup_stale" => "No good nightly backup for 48 hours: check the backup folders.",
+            _ => "A backup alarm is raised.",
+        })
+        .collect()
+}
+
+/// One destination's line: its label, kind, files and last good write.
+pub fn destination_line(d: &taskdeck_device::Destination, s: Option<&taskdeck_device::DestinationStatus>, now_ms: i64) -> String {
+    let kind = match d.kind {
+        taskdeck_device::DestinationKind::Folder => "folder",
+        taskdeck_device::DestinationKind::Offline => "removable drive",
+    };
+    let mut line = format!("{} ({kind}, {})", d.label, d.path.display());
+    if let Some(s) = s {
+        line.push_str(&format!(": {} files, {:.1} MB", s.files, s.bytes as f64 / 1_000_000.0));
+        match (s.last_good_ms, s.last_error) {
+            (_, Some(e)) => line.push_str(&format!("; the last attempt failed ({e})")),
+            (Some(t), None) => line.push_str(&format!("; last written {}", ago(now_ms.saturating_sub(t)))),
+            (None, None) => line.push_str("; nothing written yet"),
+        }
+    }
+    line
+}
+
+/// The purge's "delete old backups" prompt (`device.md` §15.6).
+pub fn purge_backups_line(before_ms: i64) -> String {
+    format!(
+        "History was purged. Backups written before {} still hold it: delete them from the backup folders?",
+        local_time(before_ms)
+    )
+}
+
+/// A new destination from what the row's fields hold: the path trimmed, the
+/// label the folder's name when none is typed.
+pub fn new_destination(path: &str, label: &str, removable: bool) -> Option<taskdeck_device::Destination> {
+    let path = std::path::PathBuf::from(path.trim());
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let label = match label.trim() {
+        "" => path.file_name().map_or_else(|| "Backups".to_string(), |n| n.to_string_lossy().into_owned()),
+        l => l.to_string(),
+    };
+    let label: String = label.chars().take(32).collect();
+    let kind = if removable { taskdeck_device::DestinationKind::Offline } else { taskdeck_device::DestinationKind::Folder };
+    Some(taskdeck_device::Destination { path, kind, label })
+}
 
 #[cfg(test)]
 mod tests {
@@ -1096,6 +1239,33 @@ mod tests {
         assert_eq!(e.code, CODE_IS_ADDRESS);
         assert!(e.message.as_deref().is_some_and(|m| m.starts_with("That is the second half of the address")));
         assert!(refuse_address_as_code("ABCD-EFGH-JKMN-PQRS-TV").is_ok());
+    }
+
+    /// The Backups row's lines (`device.md` §15.1, §15.6).
+    #[test]
+    fn backup_lines() {
+        let mut b = taskdeck_device::BackupStatus { off_reason: Some("device/backup_unpinned"), ..Default::default() };
+        assert!(backup_line(&b).contains("Confirm the recovery key"));
+        b.off_reason = None;
+        assert!(backup_line(&b).contains("first backup"));
+        b.last_nightly_day = chrono::NaiveDate::from_ymd_opt(2026, 11, 30);
+        assert_eq!(backup_line(&b), "On: the last nightly backup is of 2026-11-30.");
+        b.alarms = vec!["device/backup_failed", "device/backup_stale"];
+        assert_eq!(backup_alarm_lines(&b).len(), 2);
+        let d = new_destination("  /mnt/backup/TaskDeck ", "", true).unwrap();
+        assert_eq!((d.label.as_str(), d.kind), ("TaskDeck", taskdeck_device::DestinationKind::Offline));
+        assert!(new_destination("  ", "x", false).is_none());
+        let st = taskdeck_device::DestinationStatus {
+            path: d.path.clone(),
+            last_good_ms: Some(0),
+            last_attempt_ms: Some(0),
+            last_error: None,
+            files: 3,
+            bytes: 2_500_000,
+        };
+        assert_eq!(destination_line(&d, Some(&st), 120_000), "TaskDeck (removable drive, /mnt/backup/TaskDeck): 3 files, 2.5 MB; last written 2 min ago");
+        let failed = taskdeck_device::DestinationStatus { last_error: Some("device/backup_failed"), ..st };
+        assert!(destination_line(&d, Some(&failed), 0).ends_with("the last attempt failed (device/backup_failed)"));
     }
 
     #[test]

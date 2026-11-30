@@ -299,7 +299,7 @@ fn read_device_json(files: &dyn FileLayer, dir: &Path, default_name: &str) -> De
         _ => return fallback,
     }
     let Some(s) = files.read(&path).ok().and_then(|b| DeviceSettings::from_bytes(&b).ok()) else { return fallback };
-    if !s.tokens.is_empty() || s.minter.is_some() || s.other.contains_key("backup") {
+    if !s.tokens.is_empty() || s.minter.is_some() || s.read_token.is_some() || s.other.contains_key("backup") {
         return fallback;
     }
     s

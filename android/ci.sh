@@ -37,7 +37,29 @@ ensure_tools() {
     unset ANDROID_SDK_ROOT
 }
 
-gradle() { (cd "$root/android" && ./gradlew --console=plain "$@"); }
+# Maven Central answers `429 Too Many Requests` to GitHub's shared runners at times (TT-SAL/taskdeck#83
+# and #84 each lost a round to it): a Gradle run that failed on it is run again, at most twice, after
+# 30 s and 60 s. Any other failure is final at once.
+gradle() {
+    local attempt rc log
+    log="$(mktemp)"
+    for attempt in 1 2 3; do
+        rc=0
+        (cd "$root/android" && ./gradlew --console=plain "$@") 2>&1 | tee "$log" || rc=$?
+        if ((rc == 0)); then
+            rm -f "$log"
+            return 0
+        fi
+        if ((attempt < 3)) && grep -q "status code 429" "$log"; then
+            echo "gradle: Maven answered 429 Too Many Requests; running again in $((attempt * 30)) s"
+            sleep $((attempt * 30))
+            continue
+        fi
+        break
+    done
+    rm -f "$log"
+    return "$rc"
+}
 
 # 16 KB pages (BRIDGE-PLAT-001), for the Android targets only, as android/app/build.gradle.kts does.
 export_page_flags() {
