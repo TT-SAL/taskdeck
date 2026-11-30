@@ -319,8 +319,8 @@ impl World<'_> {
                     self.user(id, Event::User(UserAction::MoveCode { text: code }));
                 }
             }
-        if joined && st.session == SessionState::Live
-            && let Some((cmds, from)) = self.idents[id].resubmit.take() {
+        if joined && st.session == SessionState::Live {
+            for (cmds, from) in std::mem::take(&mut self.idents[id].resubmit) {
                 let toy = ToyMachine::new(true);
                 let commands: Vec<ToyCommand> = cmds.iter().filter_map(|c| toy.parse(c).ok()).collect();
                 self.tickets += 1;
@@ -328,6 +328,7 @@ impl World<'_> {
                 let origin_state = self.idents[id].next_n.to_be_bytes().to_vec();
                 self.deliver(id, Event::Resubmit { ticket, commands, from_device_no: from, origin_state });
             }
+        }
     }
 
     /// Re-pair and resubmit (§24.5): export the unsent edits, retire the old
@@ -472,7 +473,12 @@ impl World<'_> {
             self.idents[id].tokens.insert(r, g);
         }
         if let Some(o) = pp.replaces {
-            self.idents[id].resubmit = self.idents[o].unsent.take();
+            // What the replaced identity had not yet resubmitted itself (its machine re-paired
+            // again before it went live) goes ahead of what it exported: the user still holds
+            // both exports (§24.5).
+            let mut batches = std::mem::take(&mut self.idents[o].resubmit);
+            batches.extend(self.idents[o].unsent.take());
+            self.idents[id].resubmit = batches;
             self.idents[id].build = self.idents[o].build;
         }
         if newer {
