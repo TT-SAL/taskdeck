@@ -1,8 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 20:40 UTC): every pull request of the stage merged (#80 to #95); H17, the
-fixes of the second outsider review, in progress: three pull requests (S, P, E) built in worktrees
-and landed one at a time. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-11-30, 23:40 UTC): every pull request of the stage merged (#80 to #98). H17, the
+fixes of the second outsider review, landed as #96, #97 and #98; H18, the cheap follow-ups its
+reviewers noted, in progress; the owner's questions Q8 to Q14 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -271,7 +271,20 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   M1, slow bodies; M5, the overlay's cap; L3, L5, L7, L8, L9 and five cheap unverified lows. An
   independent `sonnet` reviewer per pull request, a fix round where it finds a blocking issue, the
   landing by a `sonnet` agent (H14). Left as they are: L1, L2, L6 (written with H3) and the other
-  unverified lows. Estimate 3 to 4 M tokens; the lead reports at 5 M.
+  unverified lows. Estimate 3 to 4 M tokens; the lead reports at 5 M. Spent: 2.67 M (W15). The
+  reviewers found one blocking issue each in S (a replayed own frame at another counter taken as the
+  record's own) and P (the compiler's pin check ran the compiler it checks), both fixed in the fix
+  round; E had none. The landing agent's merge of #98 was refused by the session's permission check;
+  the lead merged it under the owner's rule (green gate).
+- **H18. The H17 reviewers' notes (2026-11-30, about 23:40 UTC).** The cheap ones, by one `sonnet`
+  builder at `high` in one pull request (the owner's rule for lows: sensible and cheap): a
+  `restore_tail` refused with `429 relay/budget` waits for `until` instead of ending the restore with
+  an alarm (E1's new budget made that path reachable); Q14's override for the recovery tool's epoch
+  cap; `deploy.sh` parsing wrangler's secret list with node; the crypto-review baseline frozen; no
+  tracked `.npmrc` may set the registry; the vacuous cooldown test; the margin of L5's timing test;
+  M2's adapter test; and the text the reviewers asked for (the door share's residual, residual 11's
+  files, M3's re-entry note, the requirement-map rows H3 made stale). Left: the backups e2e failure
+  seen once on #96 (`backups.rs:328`, a re-run passed), watched.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -365,6 +378,40 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   as decision O1 has it. Options: (1) fix 1 to 4 before the cutover in one pull request and decide
   the readings; (2) accept them as known limits. **Recommended: 1.**
 
+- **Q8 (H17-S, H1): a command whose frame the relay no longer holds, after a rejoin you confirm.**
+  It is sealed again, so it applies twice if it was sequenced in the part the device skipped
+  (written in SYNC.md §7). The other choice drops such a record with a notice, which can lose an
+  edit that a copy of the device displaced. **Recommended: keep it as built**: a duplicate shows on
+  the board and is removed by hand; a dropped edit is gone.
+- **Q9 (H17-P): who may change `.github/workflows/` and `scripts/ci/`.** A pull request that edits
+  `ci.yml` or `supply-chain-base.sh` runs its own copy, so the base-commit gate (M7) does not cover
+  those files. A `CODEOWNERS` file naming your GitHub account and a branch rule on `day-planner`
+  (pull request and the `ci` check required, code-owner review for those paths) would.
+  **Recommended: yes, at the cutover**: the rule is a repository setting only you can make; the lead
+  writes the `CODEOWNERS` file once you name the account.
+- **Q10 (H17-P, H4): a source review of the riskiest crypto crates at their current versions**
+  (`hpke`, `ed25519-dalek`, `chacha20poly1305`, `ring`, `rustls-webpki`), or only the rule from now
+  on (every new version reviewed before it lands). **Recommended: the rule alone**: the cooldown and
+  the advisories already apply to these versions, and a source review of them is days of work.
+- **Q11 (H17-P): CI's Android build tools pinned too** (`dev-setup.sh` installs them with
+  sdkmanager on runners, where nothing is signed). **Recommended: no**: the signing machine uses the
+  pinned archive (H2).
+- **Q12 (H17-E1): the relay's new limits**: a request body ceiling of 48 MiB per isolate (16 MiB of
+  it for door and create-secret requests), 256 login and 256 admin door nonces per board and UTC
+  day, 16,384 frames and 64 MiB of `restore_tail` per board and UTC day, all far above SYNC.md
+  §6.2's use. **Recommended: keep them; look again after the rehearsal's measurements.**
+- **Q13 (H17-E1, L7): a former member who knows the recovery identity's id can use up its door admin
+  nonces until 00:00 UTC**, delaying a recovery's revoke, reinstate or restore by up to a day (before
+  H17 it could stop the whole board's logins for the day). **Recommended: accept** (written in
+  SYNC.md §7).
+- **Q14 (H17-E2, L3): the recovery tool's epoch cap.** Built strict: the tool signs no mint above the
+  verified restore's membership epoch, so a backup older than the board's last revocation or
+  reinstatement cannot be topped up (`device/recovery_token`). Slack would reopen L3 for any raise up
+  to its size, since a raise of any size above a device's epoch stops that device's backup tokens.
+  **Recommended, and done in H18 unless you say otherwise: strict, plus an explicit override**: the
+  tool names the relay's value and signs it only when the user passes it back
+  (`--accept-read-epoch <n>`), after checking that devices were revoked or reinstated since the backup.
+
 ## Spec text due (for H9)
 
 Filled from the builders' reports, beside what the earlier stages left (`device/fit.md`,
@@ -436,7 +483,8 @@ Filled from the builders' reports, beside what the earlier stages left (`device/
 
 ## H17: the second outsider review's fixes
 
-Each builder fills its own part; the lead fills the pull request rows.
+Each builder filled its own part. Landed: P as TT-SAL/taskdeck#96 (538b10b), S as
+TT-SAL/taskdeck#97 (23e123a), E as TT-SAL/taskdeck#98 (0e58f67); their rows are under Pull requests.
 
 ### H17-S: the engine (builder S, branch `h17-sync`)
 
@@ -638,9 +686,8 @@ Each builder fills its own part; the lead fills the pull request rows.
   now reads a pull request's lockfiles inside a copy of the gate. Tests: `test-cooldown.sh` (a crate name that
   writes a file fails on the old script, passes now; a fuzz lockfile is compared with its own file at the
   base), `test-supply-chain.sh` (the fuzz workspaces' deny, audit and cooldown run and fail the run),
-  `test-ci-changes.sh`. One loose end: the old cooldown script is what runs in the base-commit gate of this
-  pull request itself, so the file-write is open there until this pull request merges (the job has no secrets
-  and a read-only token).
+  `test-ci-changes.sh`. The base-commit gate of that pull request itself still ran the old script (no secrets, a
+  read-only token); since #96 merged, the base runs the fixed one.
 
 - **M7 (medium): the supply gate from the base commit.** `scripts/ci/supply-chain-base.sh`, run by a new
   step of the `supply-chain` job on pull requests only (after the tree's own gate, `!cancelled()`, so the job
@@ -854,6 +901,10 @@ Question for the owner: should the recovery tool's epoch cap stay at the restore
 can still be topped up? With slack, a relay could still make the tool sign a raise of that size.
 
 
+## H18: the H17 reviewers' notes
+
+Filled by the builder (decision H18).
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
@@ -875,6 +926,7 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 | W12 (wf_037b1360-61b): the follow-up review, two Haiku at `max`, at the owner's word (Q7) | 2 | — | 0.92 M | 0.92 M | (beyond the budget) |
 | W13 (wf_cc72eb71-510): H16, a Sonnet builder and an independent Sonnet reviewer (no blocking finding, no fix round) | 2 | — | 0.67 M | 0.67 M | (beyond the budget) |
 | W14 (wf_fe893e98-728): the second outsider review, 81 Haiku agents at `max` (12 finders, the verifiers, a gap round), at the owner's word (H17) | 81 | — | 21.84 M | 21.84 M | (beyond the budget) |
+| W15 (wf_c2e8af85-683): H17's fixes: builders S (`opus`), P, E1, E2 (`sonnet`), three `sonnet` reviewers, two fix rounds, three landing agents | 12 | — | 2.67 M | 2.67 M | (beyond the budget) |
 
 **The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
 lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
@@ -884,6 +936,7 @@ text where it is short, and the report.
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_c2e8af85-683 | W15: H17's fixes (four builders in worktrees, a reviewer per pull request, fix rounds, landing one at a time) | done (2 h 49 min, 908 tool uses) | #96 (P) and #97 (S) merged by the landing agents after one re-run each (a cancelled macOS job; P also the backups e2e, `backups.rs:328`); #98 (E) green at once, its merge refused to the landing agent by the session's permission check and done by the lead (0e58f67). Blocking review findings: S's replayed own frame (fixed, 44dc2b7), P's H5 order (fixed, 43e8bfa) |
 | wf_fe893e98-728 | W14: the second outsider review (twelve surfaces, two-lens verification, a gap round of four) | done (7 h 11 min, 2,946 tool uses) | 69 candidates: 23 confirmed (5 high, 9 medium, 9 low), 5 dropped, 39 unverified lows; the report kept outside the repository; the fixes: H17 |
 | wf_42ca3bc0-b0c | W10: F (worktree `taskdeck-f`: every branch merged), the cut brief: this stage's list, the flagged readings, the freeze | stopped by the lead at 0.16 M (the budget) before it committed | its edits kept by the lead as 400c9d4 (`bridge.md` §9.6, §13.1, §14.1 for r-1, r-3, r-11, m3-2; `device.md` §15.1, §15.3, §15.8, §18.5, §19.2, §21, §24 for B1, B2, B3, D); the lead wrote a17e15e (DEV-GEN-001 and DEV-GEN-003 settled, SEAL-FRAME-005 stands, README §8.1 "Frozen at the cutover", `CHANGES.md`); `spec-lint` ok |
 | wf_dd3552a4-1dd | W9: X2 (s2-1) ∥ X3 (s3-1), beside O | done (13 min, 85 tool uses) | **X2:** f589f04 (desktop: `src/secret_field.rs`, one field for every SYNC secret: a fixed id per field, its undo history cleared every frame, its egui state removed when its sheet or flow closes, copy and cut dropped, paste dropped except for the create secret; all 11 secret fields of `src/ui.rs` through it, their look unchanged; the reproduction script replaced by the lib tests `the_seed_leaves_no_undo_copy_and_never_reaches_the_clipboard` and `the_pairing_code_field_takes_no_paste`, both failing without the fix); its checks: the root package's 210 and 190 lib tests, headless 11. **X3:** adb1303 (spec: `relay.md` RELAY-BUDGET-004, 16 MiB of frames per author per UTC day, RELAY-STORE-008 and §7.1's `app_bytes` column with its migration, RELAY-BUDGET-002 resets the bytes too; `CHANGES.md`), 13e1805 (relay: `decide` refuses past 16 MiB with the frame budget's `429 relay/budget`; `migrate` adds the column to an old board; a vector case in `relay-budget.json`; scan and worker tests; the reproduction now `relay/test/storage-fill.test.mjs`: 5 GB lasts about 298 days), caa10cb (engine: the model relay keeps the same rule; `relay_conformance` compares `app_bytes`); its checks: the relay suite on core 169, standby 109, worker 120 (pinned wrangler, nothing deployed), `relay_conformance` 16, the simulator's unit tests 87 |
@@ -900,6 +953,11 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#98 | H17-E, "relay, content and phone: the second outsider review's fixes": builder E1's M1, L7, L8 and unverified lows 1, 3, 6 and 31 (5 written); builder E2's H3 (L6 written), M5, L5, L3, L9 and unverified lows 25, 26, 28 and 30. No blocking review finding. Round 1: green; the landing agent's merge call refused by the session's permission check, merged by the lead | 0e58f67 |
+| TT-SAL/taskdeck#97 | H17-S, "engine: a relay's word alone no longer re-seals, halts or duplicates": builder S's H1, M2, M3, L4 and unverified low 20 (M4 written); the reviewer's blocking finding (a replayed own frame at another counter taken as the record's own) fixed in the fix round. Round 1: the macOS device job cancelled after 18 minutes with no failing step (re-run: green) | 23e123a |
+| TT-SAL/taskdeck#96 | H17-P, "supply: the release tools and the compiler pinned, a review record for crypto crates, the gate also run from the base": builder P's H2, H5, H4, M8, M7, M6 and lows 32 and 34 (M9 written); the reviewer's blocking finding (the pin check ran the compiler it checks) fixed in the fix round. Round 1: the device job red on the backups e2e (`backups.rs:328`, "a nightly file at the desk's head") and the macOS desktop job cancelled, in code the pull request does not touch (re-run: green, the release dry run too) | 538b10b |
+| TT-SAL/taskdeck#95 | H16, "relay: the follow-up review's fixes, and the owner's decisions Q2 and Q5": the `sonnet` builder's relay fixes, checked by an independent `sonnet` reviewer (no blocking finding) | 47e6366 |
+| TT-SAL/taskdeck#94 | "hardening: the stage's report" (status only) | 943c196 |
 | TT-SAL/taskdeck#93 | s1-1's fix, "release: a release is checked with git alone": the lead's, with its regression test. Round 1: green on every job (landed by the Sonnet agent, H14) | ff20b7b |
 | TT-SAL/taskdeck#92 | H10, "release: the real release, nightly and the cutover runbook": builder R's, and the lead's fix of the runbook's recovery-tool steps. Round 1: the android stage on macOS cancelled by its runner before any step (re-run: green); the release dry run green. | bd8456d |
 | TT-SAL/taskdeck#91 | H9, "spec: the consolidation and the freeze": builder F's first part, the flagged readings settled, README §8.1's freeze, and the lead's spec text (H1's, H5's, release m1-1, the device, android and desktop notes). Round 1: green on every job. | 51f6182 |
