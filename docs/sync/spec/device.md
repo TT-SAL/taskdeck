@@ -925,7 +925,7 @@ pub enum KeyStoreError { NotFound, CannotUnwrap, Unavailable, Failed }
 
 ### 12.4 macOS: the login Keychain
 
-`create`: a generic password item in the default (login) keychain through `security-framework`, service `TaskDeck storage key`, account `<board hex>.<dev hex>`, data `L_d`. The item is created by the signed app, so its access control trusts the app's signing identity ("TaskDeck Local", SYNC.md §8) and no other application (SYNC.md §5.6). `load`: `errSecItemNotFound` is `NotFound`; `errSecInteractionNotAllowed` and `errSecAuthFailed` are `Unavailable`; data of other than 32 bytes is `CannotUnwrap`. The Keychain takes no associated data, so `AD_L` is not used here. CI tests run against a temporary keychain made the default for the test process.
+`create`: a generic password item in the default (login) keychain through `security-framework`, service `TaskDeck storage key`, account `<board hex>.<dev hex>`, data `L_d`. The item is created by the signed app, so its access control trusts the app's signing identity ("TaskDeck Local", SYNC.md §8) and no other application (SYNC.md §5.6). `load`: `errSecItemNotFound` is `NotFound`; `errSecInteractionNotAllowed` and `errSecAuthFailed` are `Unavailable`; data of other than 32 bytes is `CannotUnwrap`. The Keychain takes no associated data, so `AD_L` is not used here. CI tests run the store's calls against a temporary keychain the test creates and passes in (the login keychain is never changed; `security-framework` offers no way to make a keychain the default without `unsafe`).
 
 - **DEV-KEY-004** (device) On macOS, `L_d` MUST be stored as a generic password item of the login keychain with the service and account of §12.4, created by the app itself.
 
