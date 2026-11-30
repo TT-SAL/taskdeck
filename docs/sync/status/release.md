@@ -292,6 +292,8 @@ never ran; the throwaway key and its folder were deleted.
   (the dry run kept), `nightly.yml`, release mode naming `day-planner`'s `allowed_signers`, the
   cutover runbook and the install runbooks' verification; the lead's fix of the runbook's
   recovery-tool steps (`--address`), found by running its container steps literally.
+- **s1-1 (the lead):** a release is checked with git alone, before any checkout, against a copy of
+  `allowed_signers` kept outside the repository; the tag ruleset; `scripts/tests/test-release-verify-tag.sh`.
 
 ## Token ledger
 

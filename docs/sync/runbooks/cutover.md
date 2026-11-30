@@ -102,8 +102,12 @@ ssh-keygen -t ed25519 -C taskdeck-release -f ~/.taskdeck-signing/taskdeck-releas
 cd ~/taskdeck
 git switch -c release-key origin/day-planner
 echo "taskdeck-release namespaces=\"git\" $(cut -d' ' -f1,2 ~/.taskdeck-signing/taskdeck-release-tag.pub)" >>scripts/release/allowed_signers
+echo "taskdeck-release namespaces=\"git\" $(cut -d' ' -f1,2 ~/.taskdeck-signing/taskdeck-release-tag.pub)" >~/.taskdeck-signing/allowed_signers
 bash scripts/release/release-mode.sh fingerprint
 ```
+
+   The second line keeps a copy of the key's line outside the repository: every later release is
+   checked against that copy (`install-macos.md` R1), never against the repository's own files.
 
    You should see one line, `SHA256:` and 43 letters, digits, `+` or `/`: the same as step 7's.
    Write it on paper as **RELEASE KEY**.
@@ -118,8 +122,13 @@ git push origin release-key
 
    Open the pull request on GitHub, wait for green, merge it. **Stop** if a check fails.
 
-10. **Releases cannot change.** In the repository's **Settings**, **General**, **Releases**, turn on
-    **release immutability** (check the words) (SYNC.md §8: immutable releases).
+10. **Releases cannot change, and only you make tags.** In the repository's **Settings**, **General**,
+    **Releases**, turn on **release immutability** (check the words) (SYNC.md §8: immutable
+    releases). Then **Settings**, **Rules**, **Rulesets**, **New ruleset**, **New tag ruleset** (check
+    the words): name it `release tags`, enforcement **Active**, target tags matching `v*`, and tick
+    **Restrict creations**, **Restrict updates** and **Restrict deletions**, with yourself (the
+    repository's admin role) as the only bypass. Save. A pushed tag still proves nothing until
+    `install-macos.md` R1 has checked its signature; the ruleset only keeps others from making one.
 
 ## C. The tag and the release
 

@@ -23,28 +23,33 @@ file of a release, check here, on the Mac, that it is what that workflow built f
 rehearsal's runs have no attestation; for them skip to step 1.
 
 R1. In the repository's folder (`~/taskdeck`, `cutover.md` step 6), put the release's tag (for
-    example `v1.0.0`) in place of `vX.Y.Z`, and fetch it:
+    example `v1.0.0`) in place of `vX.Y.Z`. Check the tag **before anything of the tag runs**: with
+    `git` alone and the copy of the release key's line you keep outside the repository
+    (`~/.taskdeck-signing/allowed_signers`, `cutover.md` step 8), never with a script of the
+    repository (a tag's own script can print anything; security finding s1-1). Only then check it
+    out:
 
+<!-- verify-tag: begin -->
 ```sh
-cd ~/taskdeck
-TAG=vX.Y.Z
-git fetch origin --tags
+cd ~/taskdeck && TAG=vX.Y.Z && git fetch origin --tags &&
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$HOME/.taskdeck-signing/allowed_signers" verify-tag "$TAG" &&
+git merge-base --is-ancestor "$TAG^{commit}" origin/day-planner && echo "on day-planner" &&
+COMMIT="$(git rev-parse "$TAG^{commit}")" && echo "$COMMIT" &&
 git checkout --detach "$TAG"
 ```
 
-R2. Check the tag's signature, and keep its commit:
+<!-- verify-tag: end -->
 
-```sh
-bash scripts/release/release-mode.sh verify-tag "$TAG" origin/day-planner
-COMMIT="$(git rev-parse "$TAG^{commit}")"
-echo "$COMMIT"
-```
+    The lines are one command joined by `&&`: it stops at the first check that fails, so nothing is
+    checked out unless every check passed.
 
-You should see `Good "git" signature for taskdeck-release with ED25519 key SHA256:` and the line
-`release-mode: the tag ... is signed by the release key SHA256:...; its commit ... is on
-origin/day-planner`, then `tag=`, `commit=`, `release_fp=` and, last, the commit's 40 letters and
-digits. The `SHA256:...` must be the release key's fingerprint you wrote on paper (`cutover.md`
-step 8). **Stop** at any line starting `release-mode: STOP`, or if the fingerprint differs.
+R2. Read what it printed. You should see `Good "git" signature for "taskdeck-release" with ED25519
+    key SHA256:` and the release key's fingerprint you wrote on paper (`cutover.md` step 8, RELEASE
+    KEY), then `on day-planner`, then the commit's 40 letters and digits. **Stop**, and check out
+    nothing more, if `verify-tag` says anything else (`no signature found`, `Could not verify`,
+    another key), if the fingerprint differs from the paper, or if `on day-planner` is missing.
+    What the release workflow's own check and the attestation of R4 show is only that the workflow
+    ran at that commit, not that you signed it: this step is what proves it.
 
 R3. Download the release into a new folder, and check every file against `SHA256SUMS`:
 
