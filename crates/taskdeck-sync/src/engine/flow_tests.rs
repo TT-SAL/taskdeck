@@ -1039,3 +1039,50 @@ fn an_acknowledgement_is_persisted_with_the_evidence_stops_write() {
     let st = a.e.status();
     assert!(st.stops.is_empty() && st.session == SessionState::Live && st.head.seq == q, "{st:?}");
 }
+
+/// Withholding with the append's answer lost (`gate` 2026113558): the relay
+/// stored A's entry at `q`, the answer never came, and a welcome shows A a head
+/// below `q` with `last_seq = q`. The relay withholds what it says it holds:
+/// `RelayBehind` (§11.2 step 3 for the relay's own acknowledgement), not a
+/// reconcile that waits for a page that never comes; the stop holds while the
+/// relay shows less, and ends when it shows its head.
+// spec: ENG-SESS-002 ENG-SESS-009 ENG-EVID-005
+#[test]
+fn a_welcome_whose_last_seq_is_above_its_head_is_relay_behind() {
+    let (mut a, f1) = creator(43);
+    let mut hub = Hub::with_genesis(&a, &f1);
+    a.set(1, 1, 10);
+    hub.settle(&mut [&mut a]);
+    let stale = hub.head(a.e.sealer());
+    a.set(2, 2, 20);
+    let frames = loop {
+        match a.fx.pop_front() {
+            Some(Effect::Append { frames, .. }) => break frames,
+            Some(_) => {}
+            None => panic!("the premise: A appends its edit"),
+        }
+    };
+    hub.append(a.e.sealer(), frames);
+    let q = hub.log.len() as u64;
+    // The answer is lost with the session.
+    a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    a.fx.clear();
+    a.feed(Event::Connected { push: true });
+    let mut w = hub.welcome(&a);
+    assert_eq!(w.last_seq, Some(q), "the premise: the relay says it holds A's frame at {q}");
+    w.head = stale;
+    a.feed(Event::Welcome(w.clone()));
+    let st = a.e.status();
+    assert_eq!(st.stops.len(), 1, "evidence, not a reconcile towards {q}: {:?}", st.session);
+    assert!(st.alarms.iter().any(|x| x.kind == crate::AlarmKind::RelayBehind));
+    // The hello under the stop meets the same view: the stop holds.
+    a.feed(Event::Welcome(w));
+    assert_eq!(a.e.status().stops.len(), 1);
+    // The relay shows its head: the stop ends and A catches up and goes live.
+    a.fx.clear();
+    a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    a.tick(1_000);
+    hub.settle(&mut [&mut a]);
+    let st = a.e.status();
+    assert!(st.stops.is_empty() && st.session == SessionState::Live && st.head.seq == q, "{st:?}");
+}
