@@ -114,19 +114,28 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             }
             return;
         }
-        // Step 3: resends.
+        // Step 3: resends, in counter order. Without a halt the records with a frame lead `R` and
+        // their counters rise with `order` (ENG-SEND-004). A Skip sealed under a crash halt
+        // (ENG-HALT-006) took the next counter ahead of earlier records left unsealed; when the
+        // halt has ended before the relay held the Skip, those records are sealed after it with
+        // higher counters, and the relay stores no frame above a gap (§11.4): the Skip goes first.
+        let mut framed: Vec<usize> = r.iter().copied().filter(|&i| self.outbox[i].r.frame.is_some()).collect();
+        framed.sort_by_key(|&i| self.outbox[i].r.ctr);
         let mut batch: Vec<usize> = Vec::new();
         let mut bytes = 0usize;
-        let mut k = 0;
-        while k < r.len() && batch.len() < lim::BATCH_FRAMES {
-            let x = &self.outbox[r[k]].r;
-            let Some(f) = &x.frame else { break };
-            if x.via != Via::Append || bytes + f.len() > lim::BATCH_BYTES {
+        for &i in &framed {
+            let x = &self.outbox[i].r;
+            let f = x.frame.as_ref().map_or(0, Vec::len);
+            if batch.len() >= lim::BATCH_FRAMES || x.via != Via::Append || bytes + f > lim::BATCH_BYTES {
                 break;
             }
-            bytes += f.len();
-            batch.push(r[k]);
-            k += 1;
+            bytes += f;
+            batch.push(i);
+        }
+        // Step 4 goes on from the first record of `R` without a frame.
+        let mut k = r.iter().position(|&i| self.outbox[i].r.frame.is_none()).unwrap_or(r.len());
+        if batch.len() < framed.len() {
+            k = r.len(); // the resends fill the batch, or stop before a record that goes alone
         }
         // Step 4: new seals, in order (ENG-SEND-004), behind the epoch gate (ENG-EPOCH-001).
         let epoch_now = self.vk.epoch;

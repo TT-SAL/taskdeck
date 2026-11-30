@@ -1086,3 +1086,79 @@ fn a_welcome_whose_last_seq_is_above_its_head_is_relay_behind() {
     let st = a.e.status();
     assert!(st.stops.is_empty() && st.session == SessionState::Live && st.head.seq == q, "{st:?}");
 }
+
+/// `gate` 2026113319: two devices skip the same crash-halting entry. A's Skip
+/// is sealed under the halt (ENG-HALT-006) ahead of an edit A queued before it
+/// and left unsealed, and A's append is lost; B's Skip lands first and clears
+/// the halt. A's edit is then sealed with the counter after its Skip's, but
+/// stands before it in `order`: the frames go in counter order, the Skip first.
+/// The model relay stores no frame above a gap and skips the rest of the batch
+/// (`relay.md` §9.4, §11.4), so an edit sent first is answered `gap` for ever.
+// spec: ENG-HALT-006 ENG-SEND-004 ENG-SEND-006
+#[test]
+fn a_skip_sealed_under_a_halt_goes_before_the_edits_sealed_after_it() {
+    let (mut a, f1) = creator(51);
+    let mut hub = Hub::with_genesis(&a, &f1);
+    let mut b = join(&mut hub, &mut a, 52, "Laptop");
+    let mut c = join(&mut hub, &mut a, 53, "Phone");
+    hub.settle(&mut [&mut a, &mut b, &mut c]);
+    poison(&mut c);
+    hub.settle(&mut [&mut c, &mut b, &mut a]);
+    let p = hub.log.len() as u64;
+    assert!(a.e.status().halt.is_some() && b.e.status().halt.is_some(), "the premise: a crash halt at {p}");
+    a.set(3, 3, 30);
+    a.fx.clear();
+    a.feed(Event::Op { ticket: 81, op: Operation::Skip { seq: p } });
+    // A's Skip goes out and is lost.
+    let lost = a.fx.iter().any(|x| matches!(x, Effect::Append { .. }));
+    assert!(lost, "the premise: A sent its Skip");
+    a.fx.clear();
+    a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    b.feed(Event::Op { ticket: 82, op: Operation::Skip { seq: p } });
+    hub.settle(&mut [&mut b]);
+    assert_eq!(op_result(&b, 82), Some(Ok(())));
+    // A connects again: every frame of each `Append` in counter order.
+    a.tick(1_000);
+    let me = a.dev();
+    let mut sent = Vec::new();
+    for _ in 0..200 {
+        let Some(fx) = a.fx.pop_front() else { break };
+        match fx {
+            Effect::Connect { .. } => {
+                a.feed(Event::Connected { push: false });
+            }
+            Effect::Hello => {
+                let w = hub.welcome(&a);
+                a.feed(Event::Welcome(w));
+            }
+            Effect::Read { req, after, limit } => {
+                let page = hub.page(&a, after, limit);
+                a.feed(Event::Page { req: Some(req), page });
+            }
+            Effect::Append { req, frames } => {
+                let ctrs: Vec<u64> = frames.iter().map(|f| a.e.sealer().frame_author(f).expect("a frame").1).collect();
+                sent.push(ctrs.clone());
+                // The relay's batch rule: a gap stops the batch (`relay.md` §9.4).
+                let (last, _) = hub.ctrs.get(&me).copied().unwrap_or((0, 0));
+                let ok = ctrs.iter().enumerate().all(|(j, c)| *c == last + 1 + j as u64);
+                let results = if ok { hub.append(a.e.sealer(), frames) } else { hub.append(a.e.sealer(), Vec::new()) };
+                let mut results = results;
+                if !ok {
+                    let last_seq = hub.ctrs.get(&me).map_or(0, |x| x.1);
+                    results.push(crate::AppendResult::Gap { last_ctr: last, last_seq });
+                    results.extend((1..ctrs.len()).map(|_| crate::AppendResult::Skipped));
+                }
+                a.feed(Event::AppendResults { req, results });
+            }
+            _ => {}
+        }
+    }
+    assert!(!sent.is_empty(), "the premise: A sends again");
+    for ctrs in &sent {
+        assert!(ctrs.windows(2).all(|w| w[1] == w[0] + 1), "an Append's frames in counter order: {:?}", &sent[..sent.len().min(3)]);
+    }
+    hub.settle(&mut [&mut a, &mut b, &mut c]);
+    let st = a.e.status();
+    assert!(st.halt.is_none(), "B's Skip cleared A's halt");
+    assert_eq!(st.queued, 0, "A's Skip and edit both reached the relay: {sent:?}");
+}
