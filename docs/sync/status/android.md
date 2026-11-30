@@ -203,6 +203,13 @@ its own, the owner's rule of 2026-11-29 for that stage:
   §13.1's table and BRIDGE-SCREEN-001 gain the two rows (release finding m3-2, flagged to the
   owner).
 
+## Changes by the hardening session
+
+- **H2 (`docs/sync/status/hardening.md`, builder A, 5d683d4 and e4c1f16):** r-1 (`PAGE_GUARD` step 3
+  removes the offending elements, never the head), r-3 and r-11 (the foreground while any activity is
+  started, `Foreground.kt`), "Paired." and Cancel hidden once persisted; the appearance check, the
+  own-picture step and the locked-phone steps (rehearsal 42 to 46) in the emulator flow.
+
 ## Token ledger
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
