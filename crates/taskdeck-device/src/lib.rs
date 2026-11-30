@@ -44,8 +44,10 @@ const _: () = {
     // The ring provider, and TLS 1.2 next to 1.3.
     let _ = rustls::crypto::ring::default_provider;
     let _ = &rustls::version::TLS12;
+    #[cfg(not(target_os = "android"))]
     let _ = rustls_platform_verifier::Verifier::new;
-    // ureq over rustls with the platform verifier.
+    // ureq over rustls, with the platform verifier off Android.
+    #[cfg(not(target_os = "android"))]
     let _ = ureq::tls::RootCerts::PlatformVerifier;
     let _ = ureq::tls::TlsProvider::Rustls;
     // The client handshake over the device's own rustls stream.

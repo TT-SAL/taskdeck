@@ -221,7 +221,7 @@ Every signature begins with a NUL-terminated context naming its use, so no signe
 | Wraps, pairing bundle, backups, M1 hub frames | HPKE base mode (RFC 9180): DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 | hpke 0.15.1, x25519-dalek 3.0.0 |
 | Derivation, hashing | HKDF-SHA256, SHA-256 | hkdf 0.13.0, sha2 0.11.1 |
 | Randomness, wiping, comparison | OS RNG, zeroize, constant time | getrandom 0.4.3, zeroize 1.9.2, subtle 2.6 |
-| TLS, as defence in depth | rustls on ring, OS trust store | rustls 0.23.46, rustls-platform-verifier 0.7.1 |
+| TLS, as defence in depth | rustls on ring; the OS trust store on the desktop, the bundled roots on the phone (§7, residual 7) | rustls 0.23.46, rustls-platform-verifier 0.7.1 (not on Android), webpki-roots 1.0.12 |
 
 - **One RustCrypto generation**: a scratch build of this set has no duplicate crypto crates [V V3]; ring remains only under rustls. Not chosen: age (a second generation plus i18n crates), ring alone (no static X25519 key), MLS (every device holds the plaintext anyway). All devices use one pinned ed25519-dalek, so verdicts agree; the relay's check only filters.
 - **Assurance (V3-5)**: no paid audit by default. `SPEC.md` uses standard constructions only, test vectors are published, CI runs Wycheproof and RFC 9180 vectors, and the spec is offered for public review. Key material comes only from getrandom, never from today's non-CSPRNG token fallback on Windows (phone.rs:1038-1078 [V R1]).
@@ -337,7 +337,7 @@ The relay protocol `/v1` has eight operation families (create, login, socket, re
 | **Malware via push** | none in the plan of record. Phase 9 ships only if its gate passes: a constant data-only payload; the credential only on the Windows desktop, as an FCM-only service account; notification delegation off (`firebase_messaging_notification_delegation_enabled=false` [V firebase.google.com]) (V1-19) | if enabled, Google sees timing |
 | **A compromised device, or one stolen unlocked** | persistent banners with the author's key fingerprint for every control entry (V1-2); snapshots and ResetTo checked against honest replay; the recovery key overrules membership changes; "Replace device"; BIOMETRIC_STRONG for membership changes on Android; state-changing notification actions with `setAuthenticationRequired(true)` (API 31+ [V developer.android.com]) (V1-19) | whatever it read before revocation |
 | **Theft at the relay or Cloudflare** | E2EE; padding; kind and `based_on` inside the ciphertext; random ids; a constant User-Agent; no logs | IPs, timing, padded sizes, device count |
-| **Theft on the network** | TLS from the OS trust store everywhere, closing RUSTSEC-2026-0381/-0382 [V R4]; `http://` refused from M1; tokens only in headers | metadata |
+| **Theft on the network** | TLS from the OS trust store on the desktop and the bundled roots on the phone (no platform verifier code in the app, bridge.md §12.6), closing RUSTSEC-2026-0381/-0382 [V R4]; `http://` refused from M1; tokens only in headers | metadata |
 | **Theft from backups** | HPKE to the recovery key; writer signatures; per-writer read tokens; the sheet stored apart | sheet and backup stolen together |
 | **Relay tampering, rollback, forking, withholding** | signatures and AEAD; counters and seq checked by clients; the hash chain; `based_on` heads; echoes; beats; restore tail; a fingerprint (seq plus four words) in Settings | withholding shows only as staleness until there is evidence |
 | **Account takeover** (Cloudflare, GitHub, Google, Microsoft, Apple, Samsung) | passkeys or hardware keys; a dedicated email; short-lived scoped tokens; protected `main`; not on Play; app data excluded from backup and transfer; Samsung Remote unlock off | denial of service, or a remote wipe of one device |
@@ -351,6 +351,7 @@ Residual risks, plainly:
 4. **Quota DoS** by anyone who learns the hostname.
 5. **No paid audit** of our envelope code (§5.1).
 6. **Until M2**, edits apply only while the hub runs, and local copies stay plaintext behind disk encryption. M1 is safer than today (no plaintext HTTP, no tokens in URLs) but not as safe as M2 (V3-5).
+7. **The phone checks no revocation, and its roots arrive with app updates** (H17, review findings H3 and L6): it verifies with the bundled roots of `webpki-roots` at every API level, so no unsourced component is in its TLS path; a certificate for the relay host that was revoked but has not expired is accepted from an on-path attacker for its remaining life, and a root the CAs' programmes withdraw stays trusted on a phone until the next app release. Pinning the relay's certificate or key would close it; it is not done.
 
 ## 8. Build, distribution and updates
 

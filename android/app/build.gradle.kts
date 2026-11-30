@@ -106,7 +106,6 @@ dependencies {
     // bridge.md §12.4, exactly.
     implementation(libs.kotlin.stdlib)
     implementation(libs.androidx.webkit)
-    implementation(libs.rustls.platform.verifier)
 
     testImplementation(libs.junit)
 

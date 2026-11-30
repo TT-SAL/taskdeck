@@ -4,7 +4,9 @@
 //! `webpki-roots` (`TrustRoots::Bundled`, `bridge.md` §12.6). HTTPS (through
 //! the `ureq` connector below) and the socket (`socket.rs`) use the same
 //! `ClientConfig`, so both verify alike. Only `test-trust` adds an anchor
-//! (`TrustRoots::Extra`, §11.1 item 2).
+//! (`TrustRoots::Extra`, §11.1 item 2). On Android no platform verifier is
+//! built in or called: every run verifies with the bundled roots
+//! (`bridge.md` §12.6).
 
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -40,6 +42,22 @@ impl std::fmt::Debug for Tls {
     }
 }
 
+/// Whether this build carries the platform verifier: every target but
+/// Android (`bridge.md` §12.6: no unsourced code in the phone's TLS path).
+pub(crate) const PLATFORM_VERIFIER: bool = cfg!(not(target_os = "android"));
+
+/// The verifier a requested trust becomes in a build that has the platform
+/// verifier or not: `Platform` is `Bundled` where there is none, so a
+/// `platform` request from a shell cannot reach code that is not there.
+pub(crate) fn resolve(trust: &TrustRoots, platform_verifier: bool) -> Kind {
+    match trust {
+        TrustRoots::Platform if platform_verifier => Kind::Platform,
+        TrustRoots::Platform | TrustRoots::Bundled => Kind::Bundled,
+        #[cfg(feature = "test-trust")]
+        TrustRoots::Extra(_) => Kind::Extra,
+    }
+}
+
 /// The roots of `webpki-roots` 1.0.12 as a rustls store (DEV-NET-002).
 pub(crate) fn bundled_store() -> RootCertStore {
     RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }
@@ -54,32 +72,41 @@ impl Tls {
         let builder = ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
             .ok()?;
-        let (config, kind, anchors) = match trust {
-            TrustRoots::Platform => {
+        let (config, kind, anchors) = match resolve(trust, PLATFORM_VERIFIER) {
+            #[cfg(not(target_os = "android"))]
+            Kind::Platform => {
                 let v = rustls_platform_verifier::Verifier::new(provider).ok()?;
                 (builder.dangerous().with_custom_certificate_verifier(Arc::new(v)).with_no_client_auth(), Kind::Platform, 0)
             }
-            TrustRoots::Bundled => {
+            // `resolve` returns `Platform` only in a build that has the verifier.
+            #[cfg(target_os = "android")]
+            Kind::Platform => return None,
+            Kind::Bundled => {
                 let store = bundled_store();
                 let n = store.roots.len();
                 (builder.with_root_certificates(store).with_no_client_auth(), Kind::Bundled, n)
             }
             #[cfg(feature = "test-trust")]
-            TrustRoots::Extra(pem) => {
+            Kind::Extra => {
+                // The test anchor is added to the platform verifier's roots;
+                // Android has none (its test builds use the bundled roots).
                 #[cfg(not(target_os = "android"))]
-                let v = {
+                {
+                    let TrustRoots::Extra(pem) = trust else { return None };
                     use rustls::pki_types::CertificateDer;
                     use rustls::pki_types::pem::PemObject;
                     let anchor = CertificateDer::from_pem_slice(pem).ok()?;
-                    rustls_platform_verifier::Verifier::new_with_extra_roots([anchor], provider).ok()?
-                };
-                // The platform verifier takes no extra roots on Android.
+                    let v = rustls_platform_verifier::Verifier::new_with_extra_roots([anchor], provider).ok()?;
+                    (builder.dangerous().with_custom_certificate_verifier(Arc::new(v)).with_no_client_auth(), Kind::Extra, 1)
+                }
                 #[cfg(target_os = "android")]
-                let v = {
+                {
+                    let TrustRoots::Extra(pem) = trust else { return None };
                     let _ = pem;
-                    rustls_platform_verifier::Verifier::new(provider).ok()?
-                };
-                (builder.dangerous().with_custom_certificate_verifier(Arc::new(v)).with_no_client_auth(), Kind::Extra, 1)
+                    let store = bundled_store();
+                    let n = store.roots.len();
+                    (builder.with_root_certificates(store).with_no_client_auth(), Kind::Extra, n)
+                }
             }
         };
         Some(Tls { config: Arc::new(config), kind, anchors })
@@ -201,12 +228,16 @@ mod tests {
         }
     }
 
-    /// DEV-NET-002: `Platform` keeps the platform verifier.
+    /// DEV-NET-002: `Platform` keeps the platform verifier where the build has
+    /// one, and is the bundled roots where it has none (the Android build).
     #[test]
-    fn platform_is_the_platform_verifier() {
+    fn platform_is_the_platform_verifier_only_where_it_exists() {
+        assert_eq!(resolve(&TrustRoots::Platform, true), Kind::Platform);
+        assert_eq!(resolve(&TrustRoots::Platform, false), Kind::Bundled);
+        assert_eq!(resolve(&TrustRoots::Bundled, true), Kind::Bundled);
+        assert_eq!(resolve(&TrustRoots::Bundled, false), Kind::Bundled);
         if let Some(t) = Tls::new(&TrustRoots::Platform) {
-            assert_eq!(t.kind, Kind::Platform);
-            assert_eq!(t.anchors, 0);
+            assert_eq!(t.kind, if PLATFORM_VERIFIER { Kind::Platform } else { Kind::Bundled });
         }
     }
 

@@ -61,7 +61,7 @@ These hold for all code under `android/` and `crates/taskdeck-android/` except t
 - **BRIDGE-GEN-006** (android-shell) The shell and `taskdeck-android` MUST NOT put a token, a key, a pairing code, a seed, a relay door or a subscription URL into any reply or event to the page, any notification, or any error or exception message. The replies of `open` (§11.3) and `call` (§11.4) to the native screens are outside this rule: they carry what a screen shows, the relay address, which holds the door (`identity.relay_address`), and the pairing code (`pair_start`), and the page cannot reach `call` (BRIDGE-ROUTE-003); an error or exception message of either carries a code, never one of those values.
 - **BRIDGE-GEN-010** (android) The shell MUST NOT put board text (item names, notes) anywhere except into the page's replies and events, the reminder notifications of §15 and the native screens' views of the facade.
 - **BRIDGE-GEN-007** (android-shell) Every value that holds `L_d`, a Keystore wrap's plaintext or a typed pairing code MUST be held in Rust in a `zeroize::Zeroizing` value and in Kotlin in a `ByteArray` or `CharArray` that is overwritten with zeros (`fill(0)`) as soon as the call that needs it returns, and MUST NOT be converted to a Java or Kotlin `String`.
-- **BRIDGE-GEN-008** (android-shell) The app MUST NOT contain any code that sends a network request itself: every connection to the relay, an ICS host or Open-Meteo MUST be made by `taskdeck-device` inside `libtaskdeck.so`, and the shell MUST NOT use `java.net`, `javax.net`, `android.net.http` or `HttpURLConnection` except through the platform verifier's Android component.
+- **BRIDGE-GEN-008** (android-shell) The app MUST NOT contain any code that sends a network request itself: every connection to the relay, an ICS host or Open-Meteo MUST be made by `taskdeck-device` inside `libtaskdeck.so`, and the shell MUST NOT use `java.net`, `javax.net`, `android.net.http` or `HttpURLConnection`.
 - **BRIDGE-GEN-009** (android-shell) `src/phone.html` MUST NOT be edited by `android-shell` or `android`; every change to the phone page MUST be made in `android/page/index.html` and MUST be one listed in §8.
 
 ## 4. Process model
@@ -96,7 +96,7 @@ Every row that reaches the core does it through the core host (§4.3). No compon
 1. If the state is `Open` or `Failed`, return it.
 2. If `UserManager.isUserUnlocked()` is false, return `Locked` without changing the state: the data folder lives in credential-encrypted storage, which is unreadable before the first unlock after a reboot.
 3. Take the lock; if another thread is `Opening`, wait for it (at most 20,000 ms, then return `Failed("bridge/open_timeout")` without changing the state).
-4. Set `Opening`; call `Native.initPlatform(context)` once per process (§11.2); build the configuration of §11.3; call `Native.open(config)`. On success set `Open`. On a failure with `device/keystore_unavailable` (the Keystore is not ready yet, `device.md` §12.1) set `Closed` and return `Failed(code)` for this call only, so that the next `ensureOpen` opens again; on any other failure set `Failed(code)`.
+4. Set `Opening`; build the configuration of §11.3; call `Native.open(config)`. On success set `Open`. On a failure with `device/keystore_unavailable` (the Keystore is not ready yet, `device.md` §12.1) set `Closed` and return `Failed(code)` for this call only, so that the next `ensureOpen` opens again; on any other failure set `Failed(code)`.
 
 The core is never closed while the process lives: Android ends the process without notice, and the device runtime loses nothing durable when it is killed (`device.md` §7.6). `Native.close` exists for tests only (§11.2).
 
@@ -116,7 +116,7 @@ The core is never closed while the process lives: Android ends the process witho
 | `screen-io` | the native screens, one per process | the screens' calls (§13.1, §13.2), which block (`pair_start` up to 20,000 ms, `device.md` §17.10), one at a time in arrival order, the Pair screen's `callSecret` included, so that `lifecycle` never waits behind a pairing | Android UI calls |
 | `watcher` | the core host, while the core is open | loops on `Native.waitForChange(since, 60000)`; turns counters into pushed events (§5.4), reminder rescheduling (§15.3) and sync-problem notifications (§15.7) | facade writes |
 | job and receiver workers | `SyncJobService`, the receivers (`goAsync`) | `ensureOpen`, `backgroundSync`, reminder firings, actions | — |
-| Rust threads | `taskdeck-device` (`device.md` §4.2) | the runtime; the sync thread calls the key vault (§11.5); the TLS threads call the platform verifier's Android component | calling any other Java method |
+| Rust threads | `taskdeck-device` (`device.md` §4.2) | the runtime; the sync thread calls the key vault (§11.5) | calling any other Java method |
 
 The facade's writes block their calling thread (`device.md` §4.5), so no write is made from the Android main thread (DEV-THREAD-008).
 
@@ -948,11 +948,10 @@ All entry points are static methods of the Kotlin `object app.taskdeck.phone.Nat
 
 ### 11.2 Entry points
 
-Strings in, strings out (SYNC_PLAN.md §6.6), except `initPlatform` (it needs the Android `Context`) and `callSecret` (BRIDGE-GEN-007). Every result string is one JSON text.
+Strings in, strings out (SYNC_PLAN.md §6.6), except `callSecret` (BRIDGE-GEN-007). Every result string is one JSON text.
 
 | Function | Parameters | Result | Called from | Blocks |
 |---|---|---|---|---|
-| `initPlatform(context: Context): String` | the application context | `{"ok": true}`, or `{"ok": false, "code": …}` | `lifecycle`, once per process | short: initialises the platform verifier's Android part with the `JNIEnv` and the context (`full`); nothing in `echo` |
 | `open(config: String): String` | §11.3 | §11.3 | `lifecycle` | long: `Device::open` (`device.md` §17.2) |
 | `close(): String` | — | `{"ok": true}` or an error | tests only | long: `shutdown` (≤ 10,000 ms) |
 | `request(envelope: String): String` | a `req` envelope (§5.2) | `{"status": int, "body": <JSON>}` (body absent when none) | `bridge-io`, `bridge-slow` | §6 |
@@ -964,7 +963,7 @@ Strings in, strings out (SYNC_PLAN.md §6.6), except `initPlatform` (it needs th
 
 Before `open` succeeded, `request` answers `503 bridge/not_open` (§6.5), `call` and `callSecret` answer `bridge/not_open`, `changes` and `waitForChange` answer `{"ok": false, "code": "bridge/not_open"}` (`waitForChange` after sleeping its timeout, so the watcher does not spin), and `picture` answers `""`. A second `open` while open answers the current mode with `"already": true` and opens nothing.
 
-- **BRIDGE-JNI-001** (android-shell) `libtaskdeck.so` MUST export exactly the nine entry points of §11.2, with those names and Java signatures, and `JNI_OnLoad`.
+- **BRIDGE-JNI-001** (android-shell) `libtaskdeck.so` MUST export exactly the eight entry points of §11.2, with those names and Java signatures, and `JNI_OnLoad`.
 - **BRIDGE-JNI-002** (android-shell) Every entry point MUST return a valid JSON text of the shape §11.2 gives, for every input, including after `open` failed or before it ran.
 - **BRIDGE-JNI-003** (android-shell) Strings MUST cross JNI without loss for every Unicode scalar value, those above U+FFFF included, in both directions; a Java string with an unpaired surrogate MUST be answered with `bridge/bad_text` and no other effect.
 - **BRIDGE-JNI-004** (android) `callSecret` MUST copy the code bytes into a `Zeroizing` buffer, overwrite the Java array with zeros before it returns, and pass the code to the facade only as `zeroize::Zeroizing<String>`.
@@ -1038,7 +1037,7 @@ The `echo` backend answers `set_weather_place` (into its state) and answers ever
 
 ### 11.5 Callbacks into Kotlin: the key vault
 
-The only calls from Rust into Java besides the platform verifier's own (which its Android component makes from the TLS threads). `AndroidKeyStore` (in `taskdeck-android`, `backend-device`) implements `taskdeck_device::KeyStore` (`device.md` §12.1, §12.5) with `kind() = 3`:
+The only calls from Rust into Java. `AndroidKeyStore` (in `taskdeck-android`, `backend-device`) implements `taskdeck_device::KeyStore` (`device.md` §12.1, §12.5) with `kind() = 3`:
 
 | Trait method | Does |
 |---|---|
@@ -1139,7 +1138,7 @@ Exactly these, in the manifest (SYNC.md §2.1, with the calendar permissions dro
 
 | Where | Dependencies |
 |---|---|
-| app, run time | `org.jetbrains.kotlin:kotlin-stdlib`; `androidx.webkit:webkit:1.18.0` and its transitive set (`androidx.core` and the rest, each listed in the verification metadata, V3-16); the platform verifier's Android component (`rustls-platform-verifier-android`, the version `rustls-platform-verifier` 0.7.1 requires), vendored as an AAR under `android/vendor/` with its SHA-256 recorded (SYNC_PLAN.md §3.4) |
+| app, run time | `org.jetbrains.kotlin:kotlin-stdlib`; `androidx.webkit:webkit:1.18.0` and its transitive set (`androidx.core` and the rest, each listed in the verification metadata, V3-16) (the platform verifier's Android component is not a dependency: §12.6) |
 | app, tests | `junit:junit`, `androidx.test:runner`, `androidx.test:rules`, `androidx.test.ext:junit`, `androidx.test.uiautomator:uiautomator`, `androidx.test.espresso:espresso-core`, `androidx.test.espresso:espresso-web` |
 | `taskdeck-android` | `jni` 0.22.4, `serde`, `serde_json`, `base64`, `sha2`, `zeroize`; with `backend-device` (the default feature, §11.1) also `taskdeck-core`, `taskdeck-device`, `taskdeck-sync` (the types of `DeviceStatus.engine`, which §11.4.1 serialises field by field), `chrono` (for `PageFacade::answer_snapshot` and `PageFacade::today`, §21), `rustls-platform-verifier` (for its Android initialiser); all at the workspace's pins |
 
@@ -1156,18 +1155,21 @@ The key is not generated with `setUnlockedDeviceRequired(true)`, the option SYNC
 - **BRIDGE-KEY-004** (android-shell) The key vault MUST generate the Keystore key with exactly the parameters of §12.5 and MUST NOT bind it to user authentication.
 - **BRIDGE-KEY-006** (android-shell) The key vault MUST NOT call `setUnlockedDeviceRequired(true)` when it generates the Keystore key, so that the key can be used while the phone is locked.
 
-### 12.6 Trust roots per API level
+### 12.6 Trust roots
 
-The device verifies the relay's certificate with the platform verifier (`TrustRoots::Platform`) or with `webpki-roots` (`TrustRoots::Bundled`), chosen per run by the shell (`device.md` §10.1). Decided here, for `android-shell` to confirm and record in its status file:
+The device verifies the relay's, an ICS host's and Open-Meteo's certificate with `webpki-roots` (`TrustRoots::Bundled`) at every API level, 26 and later (`device.md` §10.1). The app carries no platform verifier: no `rustls-platform-verifier` code, no `org.rustls` AAR, no `initPlatform` entry point. Decided by the owner on 2026-11-30 (hardening H17, finding H3), replacing the earlier split (bundled below API 34, the platform's verifier from 34):
 
 | API level | `trust` | Why |
 |---|---|---|
-| 26 to 33 | `bundled` | these releases' system authority store is updated only with the whole system, which old phones no longer get, so roots added since their release are missing |
-| 34 and later | `platform` | the system authority store is updated through the Conscrypt module |
+| 26 and later | `bundled` | no unsourced, unsigned code in the TLS path: the only copy of the platform verifier's Android part was an AAR pinned by a checksum alone (the upstream archive branch has no source build and no signature), and it ran in the app's process on every handshake; a copy altered upstream or at vendoring would have accepted any certificate |
 
-`android-shell` confirms the split with an instrumented test at API 26 and at API 36 that opens a TLS connection from Rust, with each choice, to a host whose chain ends in a current public root, and records the results; a failure of the `platform` choice at a level of 34 or above moves that level to `bundled` in this table through a spec-change pull request.
+Consequences, accepted:
 
-- **BRIDGE-TRUST-001** (android-shell) The shell MUST pass `trust` as §12.6's table states for the running API level.
+- The roots are those of `webpki-roots` 1.0.12 at the build; a root added or removed by the CAs' programmes reaches a phone with an app update, not with the system's update. The owner updates the app (the release carries the pinned crate).
+- Android checks no revocation (no CRL, no OCSP), as the bundled path never did on API 26 to 33 (review finding L6): a revoked but unexpired certificate for the relay host is accepted from an on-path attacker for its remaining life. Pinning the relay's certificate or key would be the stronger fix; it is not done (SYNC.md §7).
+- The shell still sends `trust` in `open`'s configuration (§11.3); `"platform"` is accepted and means the bundled roots on Android, because the Android build of `taskdeck-device` has no platform verifier to run (`TrustRoots::Platform` resolves to `Bundled` there).
+
+- **BRIDGE-TRUST-001** (android-shell) The shell MUST pass `"bundled"` as `trust` at every API level, and the app MUST NOT contain the platform verifier's Android component (an AAR, a Gradle repository or dependency for it, or a call that initialises it).
 
 ### 12.7 The zone
 
@@ -1508,7 +1510,7 @@ Example of a case of `routes-echo.json` (illustrative):
 ## 20. Interfaces
 
 **`device.md`.**
-- Provides what `device.md` §24 asks of the bridge: facade writes only from worker threads (BRIDGE-PROC-006, BRIDGE-PROC-007); `wait_for_change` in the watcher (§4.4, §5.4); verbs through `submit_json` with today's reply (BRIDGE-VERB-002); `/api/state` through `answer_snapshot` (§6.4.1); the `look` bytes as `/bg-<id>.jpg` (BRIDGE-ASSET-003); the Keystore wrap and unwrap (§11.5, §12.5); `set_zone` at start and on every zone change (BRIDGE-ZONE-001); `set_foreground` when the count of started activities goes 0 to 1 and 1 to 0, and `notify_resume` on a network change (BRIDGE-BG-003); `background_sync` from the jobs (BRIDGE-BG-001); the platform verifier initialised before `open` and `TrustRoots` per API level (§11.2, §12.6); BIOMETRIC_STRONG before "auth" calls (BRIDGE-AUTH-001, which `device.md` §17.1 names for Android).
+- Provides what `device.md` §24 asks of the bridge: facade writes only from worker threads (BRIDGE-PROC-006, BRIDGE-PROC-007); `wait_for_change` in the watcher (§4.4, §5.4); verbs through `submit_json` with today's reply (BRIDGE-VERB-002); `/api/state` through `answer_snapshot` (§6.4.1); the `look` bytes as `/bg-<id>.jpg` (BRIDGE-ASSET-003); the Keystore wrap and unwrap (§11.5, §12.5); `set_zone` at start and on every zone change (BRIDGE-ZONE-001); `set_foreground` when the count of started activities goes 0 to 1 and 1 to 0, and `notify_resume` on a network change (BRIDGE-BG-003); `background_sync` from the jobs (BRIDGE-BG-001); `TrustRoots::Bundled` at every API level (§12.6); BIOMETRIC_STRONG before "auth" calls (BRIDGE-AUTH-001, which `device.md` §17.1 names for Android).
 - Requires: `Device::set_own_picture(bytes)` and `clear_own_picture()` (`device.md` §14.3, §17.12, DEV-PIC-005; ruling S29) and `set_look_dials`, each returning `Result<Option<String>, DeviceError>`, the id of the look now shown after it is published; `Published::picture()` and the snapshot's `look` are the own picture's while the phone has one.
 - Requires: `Device::weather_place()`, and the report's source as the third element of `Published::weather()` (`device.md` §17.12, §25; §6.4.2); `set_weather_place` with `home` clears the own place.
 - Requires: a `set_notes` the page sends through `submit_json` becomes the facade's notes draft (`device.md` §17.6, DEV-FACADE-008), so that after a `core/notes_stale` refusal `notes_merge()` offers its text as `mine` until `resolve_notes` or `discard_notes_draft` (A-06).
@@ -1594,14 +1596,13 @@ pub fn parse_zone(value: &serde_json::Value) -> Result<ZoneJson, BridgeError>; /
 #[cfg(feature = "backend-device")] pub mod reminders {                       // §15.2; it names taskdeck_core, which the crate has only with backend-device
     pub fn record_json(r: &taskdeck_core::reminders::Reminder, zone: &dyn taskdeck_core::time::Zone) -> serde_json::Value;
 }
-mod jni_entry;   // the nine entry points and JNI_OnLoad (§11.2); the only module with `unsafe`
+mod jni_entry;   // the eight entry points and JNI_OnLoad (§11.2); the only module with `unsafe`
 ```
 
 **Kotlin, package `app.taskdeck.phone`**:
 
 ```kotlin
 object Native {
-    @JvmStatic external fun initPlatform(context: android.content.Context): String
     @JvmStatic external fun open(config: String): String
     @JvmStatic external fun close(): String
     @JvmStatic external fun request(envelope: String): String
@@ -1672,7 +1673,7 @@ Non-normative. Each states the default this spec takes.
 1. **The phone's own picture.** Ruled S29: the phone keeps a picture of its own, never synced, processed in Rust like the shared one (`device.md` §14.3, file kind 19 `own-picture.tdk`).
 2. **Binary bodies as base64** in the JSON envelope (§5.7), not `ArrayBuffer` messages: one message format on every accepted WebView, and strings across JNI. Decided here (SYNC.md is silent). The cost is about a third more bytes for one upload of at most 6 MiB. V3's note that natively answered Open-Meteo responses would need `Access-Control-Allow-Origin` no longer applies: the page asks no other origin (S-09).
 3. **The minimum WebView is 120** (§9.1). Decided here: it has every feature used, and a phone that takes WebView updates is far above it. If the owner's phone cannot reach it, `android-shell` records the version and asks.
-4. **Trust roots per API level** (§12.6): bundled roots below API 34, the platform's from 34. Decided here for `android-shell` to confirm (SYNC_PLAN.md §6.6 item 7). SYNC.md §7 says "TLS from the OS trust store everywhere"; old phones' stores cannot be updated.
+4. **Trust roots** (§12.6): bundled roots at every API level, since H17 (the platform verifier's Android component is not in the app). Before H17: bundled below API 34 and the platform's from 34 (SYNC_PLAN.md §6.6 item 7).
 5. **No freshness alarm.** SYNC.md §4.9 offers an optional hourly one; decided here: none, so reminders never compete for the Doze budget (V3-13), and only "fresh on open" is promised.
 6. **Reminders fold forward**: a firing posts everything due in the next 9 minutes, so a folded reminder may come up to 9 minutes early. Decided here (R2 §5 says "fold"; early is the safer side of a reminder). Missed reminders within the hour fire at once after a reboot or a late alarm; older ones are dropped. Snooze is 10 minutes. An event's reminder offers only Snooze, because Done does not apply to an event and moving it a day is not what a reminder is for.
 7. **Every "auth" call on the phone needs API 30** (§13.2). Ruled S30: the framework offers BIOMETRIC_STRONG without a PIN fallback only from API 30, and the app may use no `androidx.biometric` (§12.4); `device.md` §17 marks these calls "desktops; API 30", so the facade refuses them below.

@@ -4,7 +4,6 @@
 agp = "9.5.2"
 kotlin = "2.2.10"
 androidxWebkit = "1.18.0"
-rustlsPlatformVerifier = "0.2.0"
 junit = "4.13.2"
 androidxTestRunner = "1.7.0"
 androidxTestRules = "1.7.0"
@@ -15,7 +14,6 @@ espresso = "3.7.0"
 [libraries]
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "androidxWebkit" }
-rustls-platform-verifier = { module = "org.rustls:rustls-platform-verifier", version.ref = "rustlsPlatformVerifier" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-test-rules = { module = "androidx.test:rules", version.ref = "androidxTestRules" }

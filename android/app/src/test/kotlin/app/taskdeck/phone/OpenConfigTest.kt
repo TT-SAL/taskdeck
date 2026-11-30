@@ -22,11 +22,11 @@ class OpenConfigTest {
     }
 
     @Test
-    fun trustFollowsTheApiLevel() {
+    fun trustIsBundledAtEveryApiLevel() {
         assertEquals("bundled", OpenConfig.trust(26))
         assertEquals("bundled", OpenConfig.trust(33))
-        assertEquals("platform", OpenConfig.trust(34))
-        assertEquals("platform", OpenConfig.trust(36))
+        assertEquals("bundled", OpenConfig.trust(34))
+        assertEquals("bundled", OpenConfig.trust(36))
     }
 
     @Test

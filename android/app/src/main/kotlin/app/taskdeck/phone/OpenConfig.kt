@@ -14,8 +14,12 @@ object OpenConfig {
     /** `<filesDir>/taskdeck_data` (`device.md` §5.1). */
     fun dataDir(context: Context): File = File(context.filesDir, "taskdeck_data")
 
-    /** §12.6: bundled roots on API 26 to 33, the platform's from 34 (BRIDGE-TRUST-001). */
-    fun trust(api: Int): String = if (api < 34) "bundled" else "platform"
+    /**
+     * §12.6: bundled roots on every API level (BRIDGE-TRUST-001). The app carries no platform
+     * verifier component; [api] stays in the signature for the tests that pin this for each level.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun trust(api: Int): String = "bundled"
 
     /** The configuration of this phone now. */
     fun build(context: Context): String {

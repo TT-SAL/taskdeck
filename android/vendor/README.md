@@ -1,19 +1,19 @@
-# Vendored: the platform verifier's Android component
+# android/vendor: nothing is vendored
 
-`maven/org/rustls/rustls-platform-verifier/0.2.0/` is the AAR (and its POM) of `org.rustls:rustls-platform-verifier:0.2.0`,
-the Kotlin half of the Rust crate `rustls-platform-verifier` 0.7.1. It is the version `Cargo.lock` pins for the shim crate
-`rustls-platform-verifier-android` 0.2.0 (the crate itself ships no AAR: its `include` is `src/*`; the AAR lives in the
-upstream repository's `maven-archive` branch).
+This folder held the Android component of `rustls-platform-verifier` (the AAR `org.rustls:rustls-platform-verifier:0.2.0`),
+pinned only by a SHA-256 in `../gradle/verification-metadata.xml`. It was removed on 2026-11-30 (hardening H17, the review's
+finding H3, with L6). The phone now verifies TLS with the bundled roots of `webpki-roots` at every API level
+(`docs/sync/spec/bridge.md` §12.6); no platform verifier is built into or called from the app.
 
-- Source: `https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/org/rustls/rustls-platform-verifier/0.2.0/`
-  (`rustls-platform-verifier-0.2.0.aar`, `rustls-platform-verifier-0.2.0.pom`), fetched 2026-11-29. The branch's
-  `maven-metadata.xml` lists 0.1.0, 0.1.1 and 0.2.0, last updated 2026-09-22 (more than seven days before the pin).
-- SHA-256 of `rustls-platform-verifier-0.2.0.aar`:
-  `aa021794230fbc2f0be355999e2cf67398dd563de066a2e17001ffbd0b69101b`
-  (also recorded in `../gradle/verification-metadata.xml`, which Gradle checks on every build).
-- Contents: `classes.jar` (package `org.rustls.platformverifier`), a manifest with `INTERNET` and a
-  `networkSecurityConfig`, no consumer ProGuard rules. The app's manifest replaces that `networkSecurityConfig` with
-  `res/xml/network_security.xml` (bridge.md §12.3); `app/proguard-rules.pro` keeps the package for JNI.
-- Settings: `../settings.gradle.kts` declares this directory as a Maven repository for the group `org.rustls` only.
-- To update: take the version `Cargo.lock` names for `rustls-platform-verifier-android`, copy both files, record the sum
-  here, and regenerate the verification metadata.
+Why:
+
+- No unsourced, unsigned code in the TLS path. The AAR came from the upstream repository's `maven-archive` branch: no source
+  build, no signature, and a checksum that only locks in whatever bytes were vendored. Its code ran in the app's process
+  (with the Keystore and the `INTERNET` permission around it) on every platform-verified handshake.
+- Root updates arrive with app updates (the release carries the pinned `webpki-roots`), not with the system's update.
+- Android checks no revocation (no CRL, no OCSP), as on API 26 to 33 before (review finding L6). Pinning the relay's
+  certificate would be the stronger fix and is not done (SYNC.md §7).
+
+`../settings.gradle.kts` declares no repository other than Google's and Maven Central; the verification metadata has no
+`org.rustls` entry. `scripts/tests/test-android-no-platform-verifier.sh` fails if the AAR, its repository, dependency,
+verification entries or its JNI initialiser come back, or if the Android build graph holds `rustls-platform-verifier`.

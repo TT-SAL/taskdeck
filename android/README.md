@@ -1,10 +1,10 @@
 # android/
 
-The Android app: the Gradle project, the Kotlin shell (`app/src/main/kotlin/app/taskdeck/phone/`), the hardened WebView, the forked phone page (`android/page/`: `index.html`, `guard.js`, its Node tests in `test/`) and the vendored platform-verifier component (`vendor/`). The JNI library it loads is `crates/taskdeck-android`.
+The Android app: the Gradle project, the Kotlin shell (`app/src/main/kotlin/app/taskdeck/phone/`), the hardened WebView, the forked phone page (`android/page/`: `index.html`, `guard.js`, its Node tests in `test/`). The JNI library it loads is `crates/taskdeck-android`.
 
 - Owner: stage `android` (which took in `android-shell`), SYNC_PLAN.md §4. Spec: `docs/sync/spec/bridge.md` (§12 for everything here).
 - Namespace, Kotlin package and `applicationId` of the `full` flavour: `app.taskdeck.phone`. `minSdk` 26, `targetSdk` 36, `compileSdk` 37. One flavour dimension `backend` with the single flavour `full` (status file, decision D1: no `echo` flavour). Variants: `fullDebug`, `fullRelease` (unsigned, R8 on).
-- Dependencies, exactly bridge.md §12.4: `kotlin-stdlib`, `androidx.webkit:webkit` (and its transitive set), the vendored `org.rustls:rustls-platform-verifier` AAR; for tests JUnit and the `androidx.test` set. Gradle verifies every artifact, plugins included, against `gradle/verification-metadata.xml` (SHA-256).
+- Dependencies, exactly bridge.md §12.4: `kotlin-stdlib`, `androidx.webkit:webkit` (and its transitive set); for tests JUnit and the `androidx.test` set. Gradle verifies every artifact, plugins included, against `gradle/verification-metadata.xml` (SHA-256).
 
 ## Building
 
@@ -50,7 +50,6 @@ Every variant also runs `checkPageCsp` (bridge.md §9.4, BRIDGE-CSP-002: the pag
 | Android Gradle plugin | 9.5.2 | 2026-11-20 (9.5.3 is of 2026-11-25: too young) |
 | Kotlin (AGP's built-in Kotlin; `kotlin-stdlib`) | 2.2.10 | 2025-08-13 |
 | `androidx.webkit:webkit` | 1.18.0 | 2026-10-21 |
-| `org.rustls:rustls-platform-verifier` (vendored AAR; SHA-256 in `vendor/README.md`) | 0.2.0 | 2026-09-22 (branch metadata) |
 | `junit:junit` | 4.13.2 | 2021-02-13 |
 | `androidx.test:runner`, `rules`, `androidx.test.ext:junit`, `espresso-core`, `espresso-web` | 1.7.0, 1.7.0, 1.3.0, 3.7.0, 3.7.0 | 2025-07-30 |
 | `androidx.test.uiautomator:uiautomator` | 2.4.1 | 2026-11-04 |
