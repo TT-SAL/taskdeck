@@ -27,6 +27,7 @@ pub(crate) struct Author {
     pub last_seq: u64,
     pub app_day: i64,
     pub app_count: u32,
+    pub app_bytes: u64,
 }
 
 /// The outcome of T1 to T4 for one frame, before any write.
@@ -72,6 +73,7 @@ impl ModelRelay {
                     last_seq: r.last_seq,
                     app_day: r.app_day,
                     app_count: r.app_count,
+                    app_bytes: r.app_bytes,
                 },
             );
         }
@@ -98,8 +100,8 @@ impl ModelRelay {
         if f.ctr > a.last_ctr + 1 {
             return Decision::Gap(a.last_ctr, a.last_seq);
         }
-        let count = if a.app_day == day { a.app_count } else { 0 };
-        if a.role == 1 && count >= util::APPEND_BUDGET {
+        let (count, bytes) = if a.app_day == day { (a.app_count, a.app_bytes) } else { (0, 0) };
+        if a.role == 1 && (count >= util::APPEND_BUDGET || bytes + f.frame.len() as u64 > util::APPEND_BYTES) {
             return Decision::Refused("relay/budget");
         }
         Decision::Store
@@ -111,12 +113,15 @@ impl ModelRelay {
         let at = now.max(head.at);
         let chain = util::chain_step(&head.chain, seq, &f.hash);
         let day = now.div_euclid(DAY);
+        let len = f.frame.len() as u64;
         self.dev_ctr.insert((f.dev, f.ctr), seq);
         self.log.insert(seq, LogRow { seq, dev: f.dev, ctr: f.ctr, hash: f.hash, chain, at, frame: f.frame });
         a.last_ctr = f.ctr;
         a.last_seq = seq;
         if budget && a.role == 1 {
-            a.app_count = if a.app_day == day { a.app_count } else { 0 } + 1;
+            let today = a.app_day == day;
+            a.app_count = if today { a.app_count } else { 0 } + 1;
+            a.app_bytes = if today { a.app_bytes } else { 0 } + len;
             a.app_day = day;
         }
         HeadAt { seq, chain, at }
@@ -130,6 +135,7 @@ impl ModelRelay {
                 r.last_seq = a.last_seq;
                 r.app_day = a.app_day;
                 r.app_count = a.app_count;
+                r.app_bytes = a.app_bytes;
             }
         }
     }
@@ -407,7 +413,7 @@ impl ModelRelay {
 /// A new `devices` row with zero day counters and no wraps.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn new_device(dev: Dev, sign_pk: Hash32, role: u8, state: u8, generation: u32, last_ctr: u64, last_seq: u64, now: i64) -> DeviceRow {
-    DeviceRow { dev, sign_pk, role, state, generation, last_ctr, last_seq, app_day: 0, app_count: 0, added_at: now, wraps: None }
+    DeviceRow { dev, sign_pk, role, state, generation, last_ctr, last_seq, app_day: 0, app_count: 0, app_bytes: 0, added_at: now, wraps: None }
 }
 
 /// A refused result of §9.6 with its code's status.
