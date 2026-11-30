@@ -172,6 +172,7 @@ their own, the owner's rule of 2026-11-29 for that stage:
   gone, on a move waiting in stage 2); the lead: the joining note says only "Joined." now.
 - **s2-1 (builder X2):** `src/secret_field.rs`: one field for every SYNC secret (no undo copies, no
   clipboard; paste only for the create secret), with its two lib tests.
+- **H9 (the lead):** b2a-2 written into `device.md` §17.8.
 
 ## Token ledger
 

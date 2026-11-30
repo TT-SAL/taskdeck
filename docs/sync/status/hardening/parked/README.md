@@ -8,7 +8,6 @@ removed when its pull request merges.
 
 | Folder | Branch | What |
 |---|---|---|
-| `s23` | `hard-s23` | the android test fix for H5 (1b71271); S2's and S3's reproductions |
 | `h9-f` | `hard-f` | task 6: the spec text and the freeze |
 | `h10-r` | `hard-r` | task 7: the real release, nightly, the cutover runbook, and s1-1's fix (its last patch) |
 | `s1-repro` | `hard-s1` | S1's reproduction |
