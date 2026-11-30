@@ -128,22 +128,65 @@ fn unreadable(kind: FailureKind, ids: &[u64]) -> DeviceError {
 }
 
 /// `LegacyConfig` from `userconfig.toml`, read only (§9.2 step 1,
-/// DEV-CREATE-007): `coordinates` when the key holds two finite numbers
-/// (today's parser reads them as `f32`), `selected_colorscheme_id` when it
-/// parses as `u32`, clamped to 0 to 200,000.
-///
-/// The device has no TOML parser among its dependencies (DEV-GEN-011), so
-/// this reads the top-level `key = value` lines of the shape today's writer
-/// produces (finding f4-1).
+/// DEV-CREATE-007), as today's desktop reads it (`initialization.rs`
+/// `parse_config_text`): as TOML first, so that every shape TOML allows
+/// (a multi-line array, a quoted key, an inline table beside it) reads;
+/// when the file is not TOML, line by line, today's fallback (fit f4-1).
+/// `coordinates` when the key holds two finite numbers (today reads them
+/// as `f32`), `selected_colorscheme_id` when it reads as `u32`, clamped to
+/// 0 to 200,000. Only top-level keys count, as today's.
 pub(crate) fn read_config(files: &dyn FileLayer, dir: &Path) -> LegacyConfig {
-    let mut config = LegacyConfig { coordinates: None, selected_colorscheme_id: None };
+    let none = LegacyConfig { coordinates: None, selected_colorscheme_id: None };
     let path = dir.join(CONFIG);
     match size_of(files, &path) {
         Some(n) if n <= CONFIG_MAX => {}
-        _ => return config,
+        _ => return none,
     }
-    let Ok(bytes) = files.read(&path) else { return config };
-    let Ok(text) = std::str::from_utf8(&bytes) else { return config };
+    let Ok(bytes) = files.read(&path) else { return none };
+    let Ok(text) = std::str::from_utf8(&bytes) else { return none };
+    match text.parse::<toml::Table>() {
+        Ok(t) => config_from_toml(&t),
+        Err(_) => config_from_lines(text),
+    }
+}
+
+/// The two keys of a parsed `userconfig.toml`, by today's rules: a number
+/// as its text parsed again (`f32`, `u32`), so that `3`, `3.0` and `"3"`
+/// read as today's `HashMap<String, String>` read them.
+fn config_from_toml(t: &toml::Table) -> LegacyConfig {
+    fn text(v: &toml::Value) -> Option<String> {
+        match v {
+            toml::Value::String(s) => Some(s.clone()),
+            toml::Value::Integer(i) => Some(i.to_string()),
+            toml::Value::Float(f) => Some(f.to_string()),
+            toml::Value::Boolean(b) => Some(b.to_string()),
+            _ => None,
+        }
+    }
+    let coordinates = match t.get("coordinates") {
+        Some(toml::Value::Array(a)) => {
+            let nums: Option<Vec<f32>> = a.iter().map(|v| text(v).and_then(|s| s.trim().parse::<f32>().ok())).collect();
+            nums.filter(|n| n.len() == 2 && n.iter().all(|x| x.is_finite())).map(|n| [f64::from(n[0]), f64::from(n[1])])
+        }
+        Some(v) => text(v).and_then(|s| coordinates_text(&s)),
+        None => None,
+    };
+    let selected_colorscheme_id =
+        t.get("selected_colorscheme_id").and_then(text).and_then(|s| s.parse::<u32>().ok()).map(|x| x.min(200_000));
+    LegacyConfig { coordinates, selected_colorscheme_id }
+}
+
+/// `[a, b]` or `a, b` as two finite `f32`.
+fn coordinates_text(value: &str) -> Option<[f64; 2]> {
+    let inner = value.trim().trim_matches(|c| c == '[' || c == ']');
+    let nums: Option<Vec<f32>> = inner.split(',').map(|s| s.trim().parse::<f32>().ok()).collect();
+    nums.filter(|n| n.len() == 2 && n.iter().all(|x| x.is_finite())).map(|n| [f64::from(n[0]), f64::from(n[1])])
+}
+
+/// Today's fallback for a file that is not TOML: the `key = value` lines
+/// before the first `[table]`.
+fn config_from_lines(text: &str) -> LegacyConfig {
+    let mut config = LegacyConfig { coordinates: None, selected_colorscheme_id: None };
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
@@ -151,16 +194,10 @@ pub(crate) fn read_config(files: &dyn FileLayer, dir: &Path) -> LegacyConfig {
         }
         let Some((key, value)) = line.split_once('=') else { continue };
         let value = strip_comment(value.trim());
-        match key.trim() {
-            "coordinates" => {
-                let inner = value.trim_matches(|c| c == '[' || c == ']');
-                let nums: Option<Vec<f32>> = inner.split(',').map(|s| s.trim().parse::<f32>().ok()).collect();
-                config.coordinates = nums
-                    .filter(|n| n.len() == 2 && n.iter().all(|x| x.is_finite()))
-                    .map(|n| [f64::from(n[0]), f64::from(n[1])]);
-            }
+        match key.trim().trim_matches('"') {
+            "coordinates" => config.coordinates = coordinates_text(value),
             "selected_colorscheme_id" => {
-                config.selected_colorscheme_id = value.parse::<u32>().ok().map(|x| x.min(200_000));
+                config.selected_colorscheme_id = value.trim_matches('"').parse::<u32>().ok().map(|x| x.min(200_000));
             }
             _ => {}
         }
@@ -542,8 +579,17 @@ fn write_coordinates(files: &dyn FileLayer, dir: &Path, lat: i32, lon: i32) -> R
     let mut out = String::with_capacity(text.len() + line.len() + 1);
     let mut done = false;
     let mut in_table = false;
+    // The lines of a multi-line `coordinates` array after its first, dropped
+    // with it (the key's whole value is replaced, every other line kept).
+    let mut in_value = false;
     for l in text.split_inclusive('\n') {
         let t = l.trim_start();
+        if in_value {
+            if strip_comment(t).contains(']') {
+                in_value = false;
+            }
+            continue;
+        }
         if t.starts_with('[') {
             if !done {
                 out.push_str(&line);
@@ -552,14 +598,23 @@ fn write_coordinates(files: &dyn FileLayer, dir: &Path, lat: i32, lon: i32) -> R
             }
             in_table = true;
         }
-        let is_key = !in_table && t.split_once('=').is_some_and(|(k, _)| k.trim() == "coordinates");
-        if is_key && !done {
-            out.push_str(&line);
-            out.push('\n');
-            done = true;
-        } else if !is_key {
+        let value = t.split_once('=').filter(|(k, _)| !in_table && k.trim().trim_matches('"') == "coordinates").map(|(_, v)| v);
+        if let Some(v) = value {
+            let v = strip_comment(v.trim());
+            in_value = v.starts_with('[') && !v.contains(']');
+            if !done {
+                out.push_str(&line);
+                out.push('\n');
+                done = true;
+            }
+        } else {
             out.push_str(l);
         }
+    }
+    // A rewrite never turns a file today's desktop reads as TOML into one it
+    // reads only line by line (fit f4-1).
+    if text.parse::<toml::Table>().is_ok() && out.parse::<toml::Table>().is_err() {
+        return Err(write_failed());
     }
     if !done {
         if !out.is_empty() && !out.ends_with('\n') {
