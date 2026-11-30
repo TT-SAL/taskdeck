@@ -13,10 +13,59 @@
 //! The offline halves (the sealed entries, the wraps) are `crate::ops`.
 
 use taskdeck_backup::restore::{Restore, Restored};
+use taskdeck_device::DeviceError;
 use taskdeck_device::recovery_online::{AppendAnswer, FenceAnswer, RecoveryLink};
 use taskdeck_seal::{Chain, DevId, Head, OsEntropy, RecoveryKeys, chain_step};
 
 use crate::{ToolError, hex, ops};
+
+/// One page of the relay's log as the steps read it (relay.md §10.5).
+pub struct PageView {
+    pub head: Head,
+    pub relay_now: i64,
+    pub floor: u64,
+    pub truncated: bool,
+    /// `(seq, frame)`, ascending.
+    pub entries: Vec<(u64, Vec<u8>)>,
+}
+
+/// What the steps send: `RecoveryLink`'s calls (device.md §15.8, §25).
+pub trait Relay {
+    fn read_token(&mut self, backup_token: Option<&str>) -> Result<(), DeviceError>;
+    fn read_after(&mut self, after: u64) -> Result<PageView, DeviceError>;
+    fn fence(&mut self, frame: Vec<u8>, host: &str, door: [u8; 5], home_gen: u32) -> Result<FenceAnswer, DeviceError>;
+    fn reinstate(&mut self, dev: [u8; 16], first_epoch: u32, wraps: Vec<[u8; 96]>) -> Result<(), DeviceError>;
+    fn append(&mut self, frame: Vec<u8>) -> Result<AppendAnswer, DeviceError>;
+    fn revoke(&mut self, dev: [u8; 16]) -> Result<(), DeviceError>;
+}
+
+impl Relay for RecoveryLink<'_> {
+    fn read_token(&mut self, backup_token: Option<&str>) -> Result<(), DeviceError> {
+        RecoveryLink::read_token(self, backup_token)
+    }
+    fn read_after(&mut self, after: u64) -> Result<PageView, DeviceError> {
+        let p = RecoveryLink::read_after(self, after)?;
+        Ok(PageView {
+            head: Head { seq: p.head.seq, chain: Chain(p.head.chain) },
+            relay_now: p.relay_now,
+            floor: p.floor,
+            truncated: p.truncated,
+            entries: p.entries.into_iter().map(|e| (e.seq, e.frame)).collect(),
+        })
+    }
+    fn fence(&mut self, frame: Vec<u8>, host: &str, door: [u8; 5], home_gen: u32) -> Result<FenceAnswer, DeviceError> {
+        RecoveryLink::fence(self, frame, host, door, home_gen)
+    }
+    fn reinstate(&mut self, dev: [u8; 16], first_epoch: u32, wraps: Vec<[u8; 96]>) -> Result<(), DeviceError> {
+        RecoveryLink::reinstate(self, dev, first_epoch, wraps)
+    }
+    fn append(&mut self, frame: Vec<u8>) -> Result<AppendAnswer, DeviceError> {
+        RecoveryLink::append(self, frame)
+    }
+    fn revoke(&mut self, dev: [u8; 16]) -> Result<(), DeviceError> {
+        RecoveryLink::revoke(self, dev)
+    }
+}
 
 /// §15.8 step 2: a page after the backup's head is `truncated`.
 pub const TRUNCATED: &str = "device/recovery_truncated";
@@ -31,7 +80,7 @@ pub struct ReadToHead {
     pub relay_now: i64,
 }
 
-fn dev_err(e: taskdeck_device::DeviceError) -> ToolError {
+fn dev_err(e: DeviceError) -> ToolError {
     let mut m = String::from("the relay's answer");
     if let Some(s) = e.status {
         m = format!("HTTP {s}");
@@ -52,7 +101,7 @@ fn restore_err(e: taskdeck_backup::restore::RestoreError) -> ToolError {
 /// recomputed one, is `device/recovery_chain` (DEV-BKP-012); a page with
 /// `truncated` set is `device/recovery_truncated`, naming its `floor`
 /// (DEV-BKP-013). Nothing is handed on before the whole read checks out.
-pub fn read_to_head(link: &mut RecoveryLink<'_>, from: Head) -> Result<ReadToHead, ToolError> {
+pub fn read_to_head(link: &mut dyn Relay, from: Head) -> Result<ReadToHead, ToolError> {
     let mut frames = Vec::new();
     let mut cur = from;
     loop {
@@ -67,15 +116,15 @@ pub fn read_to_head(link: &mut RecoveryLink<'_>, from: Head) -> Result<ReadToHea
             ));
         }
         let had = page.entries.len();
-        for en in page.entries {
-            if en.seq != cur.seq + 1 {
-                return Err(ToolError::new(CHAIN, format!("seq {} follows {}", en.seq, cur.seq)));
+        for (seq, frame) in page.entries {
+            if seq != cur.seq + 1 {
+                return Err(ToolError::new(CHAIN, format!("seq {seq} follows {}", cur.seq)));
             }
-            let chain = chain_step(&cur.chain, en.seq, &en.frame);
-            cur = Head { seq: en.seq, chain };
-            frames.push((en.seq, en.frame));
+            let chain = chain_step(&cur.chain, seq, &frame);
+            cur = Head { seq, chain };
+            frames.push((seq, frame));
         }
-        let head = Head { seq: page.head.seq, chain: Chain(page.head.chain) };
+        let head = page.head;
         if cur.seq == head.seq {
             if cur.chain != head.chain {
                 return Err(ToolError::new(CHAIN, format!("the relay's chain at seq {} differs", head.seq)));
@@ -91,14 +140,14 @@ pub fn read_to_head(link: &mut RecoveryLink<'_>, from: Head) -> Result<ReadToHea
 /// Steps 1 and 2 on a restore: the read token (the backup's or minted for
 /// `dev_R`), then the frames after the restore's head pushed into it (the
 /// replay of step 3 is the caller's). Returns the relay's clock.
-pub fn top_up(link: &mut RecoveryLink<'_>, restore: &mut Restore) -> Result<i64, ToolError> {
+pub fn top_up(link: &mut dyn Relay, restore: &mut Restore) -> Result<i64, ToolError> {
     link.read_token(restore.read_token()).map_err(dev_err)?;
     read_more(link, restore)
 }
 
 /// Step 2 again (steps 5, 10 and 11): the frames after the restore's
 /// head, with the token the link holds.
-pub fn read_more(link: &mut RecoveryLink<'_>, restore: &mut Restore) -> Result<i64, ToolError> {
+pub fn read_more(link: &mut dyn Relay, restore: &mut Restore) -> Result<i64, ToolError> {
     let r = read_to_head(link, restore.head())?;
     let reached = restore.push_frames(r.frames).map_err(restore_err)?;
     if reached != r.head {
@@ -124,7 +173,7 @@ pub struct Fenced {
 /// `relay/conflict` the log is read again and the entry re-sealed once with
 /// `ctr = last_ctr + 1`. A second refusal is the relay's code.
 pub fn fence(
-    link: &mut RecoveryLink<'_>,
+    link: &mut dyn Relay,
     restore: &mut Restore,
     keys: &RecoveryKeys,
     host: &str,
@@ -170,7 +219,7 @@ pub struct Reinstated {
 /// sequenced or was refused, after `reinstate` returned the device to
 /// current (step 11 follows); `Err` ended before anything changed, or
 /// with the relay's code.
-fn attempt(link: &mut RecoveryLink<'_>, restore: &mut Restore, keys: &RecoveryKeys, dev: DevId, relay_now: i64) -> Result<Option<u64>, ToolError> {
+fn attempt(link: &mut dyn Relay, restore: &mut Restore, keys: &RecoveryKeys, dev: DevId, relay_now: i64) -> Result<Option<u64>, ToolError> {
     let r: Restored = restore.replay(keys).map_err(restore_err)?;
     // 6. The offer (DEV-BKP-014): nothing is sent otherwise.
     let offer = ops::reinstate_offer(&r, dev)?;
@@ -207,7 +256,7 @@ fn attempt(link: &mut RecoveryLink<'_>, restore: &mut Restore, keys: &RecoveryKe
 /// tool reads to the head and starts again once; after a second undo, or
 /// when `revoke` is refused, it ends with `device/recovery_reinstate`
 /// (DEV-BKP-016).
-pub fn reinstate(link: &mut RecoveryLink<'_>, restore: &mut Restore, keys: &RecoveryKeys, dev: DevId, relay_now: i64) -> Result<Reinstated, ToolError> {
+pub fn reinstate(link: &mut dyn Relay, restore: &mut Restore, keys: &RecoveryKeys, dev: DevId, relay_now: i64) -> Result<Reinstated, ToolError> {
     let mut now = relay_now;
     for undone in 0..2 {
         if let Some(seq) = attempt(link, restore, keys, dev, now)? {
