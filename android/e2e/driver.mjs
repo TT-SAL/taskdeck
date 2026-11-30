@@ -449,8 +449,12 @@ async function main() {
       const board = JSON.parse(await desk.board());
       const item = (board.items || []).find((i) => i.name === fromDesk);
       if (!item) throw new Error(`no ${fromDesk} on the desk's board`);
+      const before = engine(await desk.status()).head?.seq ?? 0;
       await desk.ok('submit', { intent: { op: 'rename', id: item.id, name: renamed } });
-      await until(() => desk.status(), synced);
+      // A rename waits under the naming hold (engine.md §9.3), which `queued` does not count: end the
+      // hold, then wait until the relay holds the rename (the head past where it was).
+      await desk.ok('release_hold', {});
+      await until(() => desk.status(), (st) => synced(st) && (engine(st).head?.seq ?? 0) > before);
     });
     // In forced idle the system firewalls the app's network outside a maintenance window, and it
     // runs jobs in those windows: step the idle state machine into one first (finding a-7).
