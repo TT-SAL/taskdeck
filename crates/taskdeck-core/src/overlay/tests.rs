@@ -382,3 +382,93 @@ fn events_that_tie_on_todays_key_are_sealed_in_one_order_however_they_were_hande
     assert_eq!(forward, Overlay::sealed(rotated.clone(), Vec::new()));
     assert_eq!(forward.digest(), Overlay::sealed(rotated, Vec::new()).digest());
 }
+
+fn ok_status(subscription: u64, events: usize) -> FetchStatus {
+    FetchStatus {
+        subscription,
+        at: at("2026-09-10T12:00:00+03:00"),
+        outcome: FetchOutcome::Ok { events, problems: Vec::new(), title: None },
+    }
+}
+
+fn many(subscription: u64, count: usize) -> Vec<OverlayEvent> {
+    (0..count)
+        .map(|k| event(subscription, day(2026, 9, 1) + chrono::TimeDelta::days((k / 20) as i64), (k % 20) as i32 * 60, (k % 20) as i32 * 60 + 30, &format!("e{k}")))
+        .collect()
+}
+
+fn shown(overlay: &Overlay, subscription: u64) -> usize {
+    overlay.events.iter().filter(|e| e.subscription == subscription).count()
+}
+
+#[test]
+fn a_big_feed_cannot_push_a_later_calendar_out_of_the_cap() {
+    // H17, review finding M5: the cap was taken before the sort, in the order
+    // the calendars were handed over, so a feed listed first filled it.
+    let mut events = many(1, EVENTS_MAX + 500);
+    events.extend(many(2, 40));
+    events.extend(many(3, 7));
+    let status = vec![ok_status(1, EVENTS_MAX + 500), ok_status(2, 40), ok_status(3, 7)];
+    let overlay = Overlay::sealed(events, status.clone());
+    assert_eq!(overlay.events.len(), EVENTS_MAX);
+    assert_eq!(shown(&overlay, 2), 40, "the later calendars are all there");
+    assert_eq!(shown(&overlay, 3), 7);
+    assert_eq!(shown(&overlay, 1), EVENTS_MAX - 47, "the big one keeps what is left");
+    assert!(overlay.is_cut());
+    // The status of the big feed shows the true count and says what was left out.
+    match overlay.status_for(1).map(|s| &s.outcome) {
+        Some(FetchOutcome::Ok { events, problems, .. }) => {
+            assert_eq!(*events, EVENTS_MAX - 47);
+            assert_eq!(problems.len(), 1);
+            assert!(problems[0].starts_with(CUT_NOTE) && problems[0].contains("547"), "{problems:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // The others' statuses carry no problem line.
+    assert!(matches!(overlay.status_for(2).map(|s| &s.outcome), Some(FetchOutcome::Ok { problems, events: 40, .. }) if problems.is_empty()));
+    // The order the calendars arrive in changes nothing.
+    let mut reversed = many(3, 7);
+    reversed.extend(many(2, 40));
+    reversed.extend(many(1, EVENTS_MAX + 500));
+    assert_eq!(Overlay::sealed(reversed, status).events, overlay.events);
+}
+
+#[test]
+fn two_big_feeds_share_the_cap_and_each_says_so() {
+    let overlay = Overlay::sealed(
+        [many(1, 4_000), many(2, 4_000)].concat(),
+        vec![ok_status(1, 4_000), ok_status(2, 4_000)],
+    );
+    assert_eq!((shown(&overlay, 1), shown(&overlay, 2)), (2_500, 2_500));
+    for id in [1, 2] {
+        match overlay.status_for(id).map(|s| &s.outcome) {
+            Some(FetchOutcome::Ok { events: 2_500, problems, .. }) => assert!(problems[0].contains("1500"), "{problems:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn an_overlay_within_the_cap_is_not_touched_and_a_failed_feed_that_lost_events_says_so() {
+    let fits = Overlay::sealed(many(1, EVENTS_MAX), vec![ok_status(1, EVENTS_MAX)]);
+    assert_eq!(fits.events.len(), EVENTS_MAX);
+    assert!(!fits.is_cut());
+    // A feed that failed keeps its previous events; if the cap cut those, its reason says so.
+    let failed = FetchStatus {
+        subscription: 1,
+        at: at("2026-09-10T12:00:00+03:00"),
+        outcome: FetchOutcome::Failed { why: "w".repeat(WHY_MAX_CHARS) },
+    };
+    let overlay = Overlay::sealed([many(1, EVENTS_MAX), many(2, 100)].concat(), vec![failed, ok_status(2, 100)]);
+    assert!(overlay.is_cut());
+    match overlay.status_for(1).map(|s| &s.outcome) {
+        Some(FetchOutcome::Failed { why }) => {
+            assert_eq!(why.chars().count(), WHY_MAX_CHARS);
+            assert!(why.contains(CUT_NOTE) && why.contains("100 events"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Sealing again changes nothing.
+    let again = Overlay::sealed(overlay.events.clone(), overlay.status.clone());
+    assert_eq!(again, overlay);
+}

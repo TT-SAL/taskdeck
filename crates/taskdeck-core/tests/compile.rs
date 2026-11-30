@@ -1161,3 +1161,46 @@ fn a_local_time_outside_the_range_is_out_of_range_not_a_gap() {
     let quick = Intent::QuickAdd { name: "q".into(), deadline: Some(WireTime::Naive(naive, "2026-03-29T02:00".into())) };
     assert_eq!(compile_in(&gap, &quick).err().map(|e| (e.0, e.2)), Some(("core/intent_json", "not a time: `2026-03-29T02:00`".to_owned())));
 }
+
+// spec: CORE-COMP-005
+#[test]
+fn reflow_refuses_on_an_overlay_the_cap_cut() {
+    // H17, review finding M5: a feed so big that the cap left events out would let
+    // Reflow plan blocks over meetings it cannot see; with the problem line on the
+    // calendar's status Reflow refuses instead, and the whole overlay plans as before.
+    use taskdeck_core::overlay::{EVENTS_MAX, FetchOutcome, FetchStatus};
+    let mut view = BoardData::empty();
+    let mut one = task(1, [4]);
+    one.blocks[0].start = at(540);
+    view.items = vec![one];
+    let big: Vec<OverlayEvent> = (0..EVENTS_MAX as i32 + 10)
+        .map(|k| OverlayEvent {
+            subscription: 1,
+            day: day(),
+            start: k % 1400,
+            end: k % 1400 + 1,
+            all_day: false,
+            free: false,
+            summary: format!("e{k}"),
+            location: String::new(),
+            description: String::new(),
+        })
+        .collect();
+    let status = |sub: u64, events: usize| FetchStatus {
+        subscription: sub,
+        at: chrono::DateTime::parse_from_rfc3339("2026-09-10T12:00:00+00:00").expect("time"),
+        outcome: FetchOutcome::Ok { events, problems: Vec::new(), title: None },
+    };
+    let cut = Overlay::sealed(big, vec![status(1, EVENTS_MAX + 10)]);
+    assert!(cut.is_cut());
+    let whole = Overlay::sealed(Vec::new(), vec![status(1, 0)]);
+    assert!(!whole.is_cut());
+    let reflow = Intent::Reflow { day: day(), from: Some(0) };
+    let run = |overlay: &Overlay| {
+        let cx = CompileCtx { view: &view, zone: &FixedZone(0), now: at(720), device_no: 1, overlay };
+        compile(&reflow, &cx, &mut IdMinter::new(1))
+    };
+    let e = run(&cut).expect_err("an overlay with events left out");
+    assert_eq!((e.code, e.status), ("core/overlay_cut", 409));
+    assert!(run(&whole).is_ok(), "an overlay with nothing left out reflows as before");
+}
