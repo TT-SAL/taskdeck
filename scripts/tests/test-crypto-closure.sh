@@ -3,7 +3,7 @@
 # outsider review's findings H4 and M8): every pinned version of a listed crate, in the root
 # lockfile and in each fuzz workspace's, has a line in supply-chain/reviews.txt; a cooldown
 # exemption for a listed crate has a source or delta review of that exact version; a baseline
-# line is only for what was pinned when the rule began; a note file exists. Also the shipped
+# line is only for what was pinned when the rule began, and only for the frozen set (H18, N4); a note file exists. Also the shipped
 # record: it passes, it lists the crates under the seal and TLS, and without its delta
 # review of curve25519-dalek 5.1.0 the shipped exemption fails.
 set -uo pipefail
@@ -30,7 +30,10 @@ printf '# closure\nhpke\nring\n' >"$S/crypto-closure.txt"
 printf 'x' >"$S/notes/note.md"
 EX="$TMP/exemptions.txt"
 : >"$EX"
-run() { python3 -I "$CC" --repo "$TMP" --dir "$S" --exemptions "$EX" "$@"; }
+# The baseline these cases may use (the shipped record's frozen list is the shipped record's, below).
+FROZEN="$TMP/frozen.txt"
+printf 'hpke 0.15.1\nring 0.17.14\n' >"$FROZEN"
+run() { python3 -I "$CC" --repo "$TMP" --dir "$S" --exemptions "$EX" --frozen "$FROZEN" "$@"; }
 
 lock "$TMP/Cargo.lock" hpke 0.15.1 ring 0.17.14 serde 1.0.0
 printf 'hpke 0.15.1 baseline 2026-11-30 owner - adopted before the rule\nring 0.17.14 baseline 2026-11-30 owner - adopted before the rule\n' >"$S/reviews.txt"
@@ -72,6 +75,10 @@ rec() { printf '%s\n' "$1" >"$S/reviews.txt"; printf 'ring 0.17.14 baseline 2026
 rec "hpke 0.15.1 baseline 2026-12-05 owner - adopted before the rule"
 expect "a baseline line after the rule began fails" 1 run --lockfile "$TMP/Cargo.lock"
 output_has "  says why" "a baseline entry is only for what was pinned when the rule began"
+rec "hpke 0.15.2 baseline 2026-11-30 owner - adopted"
+lock "$TMP/frozen2.lock" hpke 0.15.2 ring 0.17.14
+expect "a baseline line for a version outside the frozen set fails" 1 run --lockfile "$TMP/frozen2.lock"
+output_has "  says it is frozen" "the baseline is frozen: hpke 0.15.2 was not in it when the rule began and needs a source or delta review"
 rec "hpke 0.15.1 baseline 2026-11-30 owner x.md adopted"
 expect "a baseline line with a note file fails" 1 run --lockfile "$TMP/Cargo.lock"
 rec "hpke 0.15.1 source 2026-12-01 someone notes/none.md read the source"
@@ -117,5 +124,18 @@ expect "with only a baseline line, it still fails" 1 python3 -I "$CC" --repo "$R
 grep -v '^hpke ' "$SHIP/reviews.txt" >"$TMP/ship/reviews.txt"
 expect "without a line for hpke 0.15.1 the gate fails" 1 python3 -I "$CC" --repo "$REPO_DIR" --dir "$TMP/ship"
 output_has "  names it" "hpke 0.15.1 is pinned and has no entry"
+
+# H18 (N4): the baseline is frozen. A new baseline line for a new version of a listed crate fails,
+# with the dated 2026-11-30 line that the old check accepted, even in a pull request that also
+# changes the lockfile.
+cp "$SHIP/reviews.txt" "$TMP/ship/reviews.txt"
+echo "hpke 9.9.9 baseline 2026-11-30 owner - adopted before the review rule, no source review" >>"$TMP/ship/reviews.txt"
+lock "$TMP/newver.lock" hpke 9.9.9
+expect "a newly added baseline line for a new version fails" 1 python3 -I "$CC" --repo "$REPO_DIR" --dir "$TMP/ship" --lockfile "$TMP/newver.lock"
+output_has "  names it" "the baseline is frozen: hpke 9.9.9 was not in it when the rule began"
+cp "$SHIP/reviews.txt" "$TMP/ship/reviews.txt"
+echo "hpke 9.9.9 source 2026-12-01 someone notes/note.md read the source of 9.9.9" >>"$TMP/ship/reviews.txt"
+cp "$S/notes/note.md" "$TMP/ship/notes/note.md" 2>/dev/null || { mkdir -p "$TMP/ship/notes"; printf 'x' >"$TMP/ship/notes/note.md"; }
+expect "the same version with a real review line passes" 0 python3 -I "$CC" --repo "$REPO_DIR" --dir "$TMP/ship" --lockfile "$TMP/newver.lock"
 
 finish

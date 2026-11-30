@@ -719,3 +719,7 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   `test-workflow-fork-uploads.sh` (new), `test-supply-chain.sh`, `test-cooldown.sh`, `test-ci-changes.sh`,
   `test-ci-workflow.sh`. The fork condition on the uploads of `ci.yml` and `release.yml` is noted in
   `android.md` and `release.md`.
+- **2026-11-30, by stage `hardening` (builder H18, N4): `scripts/crypto-closure.py`,
+  `scripts/tests/test-crypto-closure.sh`, `supply-chain/reviews.txt` (its header).** The baseline is frozen:
+  `FROZEN_BASELINE` lists the 48 (crate, version) pairs of the baseline lines at 38971f8, and a baseline
+  line for any other pair fails the check. `--suggest` (which printed baseline lines) is removed.

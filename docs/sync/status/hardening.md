@@ -935,6 +935,15 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   object without `name`, a non-array, a list followed by a warning line, each failing closed for
   deploy, `--open` and `--close`; and a decoy whose `type` is `TOKEN_KEY`.
 
+- **N4 (supply chain, closes the H17-P reviewer's note on the baseline).** `scripts/crypto-closure.py`
+  holds `FROZEN_BASELINE`, the 48 (crate, version) pairs of the baseline lines at 38971f8; a baseline
+  line for another pair fails with "the baseline is frozen", so a new version needs a source or delta
+  line (`--suggest`, which printed baseline lines, is gone). `--frozen <file>` replaces the list for the
+  test's made-up records only; the gate never passes it. Test (`test-crypto-closure.sh`, fails on the
+  old script): a baseline line added for a new version on top of the shipped record fails, the same
+  version with a source line passes, and a made-up record's baseline line outside its frozen file fails.
+  SYNC.md section 7's residual 8 says so in a sentence.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
