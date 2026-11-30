@@ -770,7 +770,7 @@ Every exchange is classified by the table of `relay.md` §14.5 first, then by it
 | `429 relay/budget` as a frame result | inside `AppendResults` (`engine.md` §10.4) | "daily sync limit reached until 00:00 UTC" |
 | `429 relay/budget` as JSON answering `Hello`, `Read` or `Append` | `RelayRefused { req, … }` with `until` from the body | as above |
 | `429 relay/budget` or `429 relay/delete_budget` as JSON answering an `Admin` | `AdminResult { req, Err(RelayRefusal { status: 429, code, until }) }`, `until` from the body | the operation's result; nothing for the delete budget |
-| `401 relay/token_stale` | none: login and one retry (§10.3) | nothing |
+| `401 relay/token_stale`, answering a request or the socket's upgrade | none: login and one retry (§10.3); for the upgrade, one more upgrade with the new token, and a second `token_stale` ends the `Connect` as unreachable | nothing |
 | any JSON error answering a request of a `Connect`: `login-nonce` or `login` (§10.3), except a first `401 relay/no_nonce` or `409 relay/bad_gen`, which restarts the login once; `GET …/caps` (§10.3); or the socket upgrade (`relay.md` §11.1) | `RelayRefused { req: None, refusal }`, then `Disconnected { unreachable: false, paused_until_ms: None }`; the `Connect` counts as a failure (§10.7) | `engine.md` §11.9 |
 | `403 relay/fenced`, `403 relay/revoked`, `404 relay/no_board`, `409 relay/seeding` answering a whole request of an effect other than `Connect` | `RelayRefused { req, … }` | `engine.md` §11.9 |
 | any other JSON error answering an `Admin` or a `Blob` | `AdminResult` or `BlobResult` with `Err(RelayRefusal)` | the operation's result |
@@ -779,6 +779,7 @@ Every exchange is classified by the table of `relay.md` §14.5 first, then by it
 | socket close 4002 | none: it closes a socket the transport has already replaced (`relay.md` §11.3) | nothing |
 | socket close 4003 | login, then `Disconnected { unreachable: false }` | |
 | socket close 4004 or 1009 | `Disconnected { unreachable: false }` | |
+| a socket `error` message with status 429 or 507 (it carries no `until`) | `RelayRefused { req, until: Some(next 00:00 UTC) }`, the day the relay's budget ends | as the rows of 429 and 507 above |
 | any other socket close or socket error | `Disconnected { unreachable: true }` | |
 
 **A move's requests to its new relay** (`Door`, `Seed` and `SeedTail`, `engine.md` §28.3 stages 1, 3 and 4) go out while the session is on the old relay, so their outcome is never a `Disconnected`: anything other than an answer is an `AdminResult` refusal (`device/relay_unreachable`, `device/bad_answer`, `device/insecure_url`, or the new relay's own refusal), and the session on the old relay goes on. A `Door` or `Seed` for a host whose create secret this device does not hold is refused with `device/create_secret`. The `seed` answer's token is made durable for the new host (generation 1) before the `AdminOk` (DEV-LOGIN-001), and `seed-tail` and the session there use it.
@@ -803,6 +804,8 @@ The transport waits before it acts on a `Connect`:
 - no wait for the first `Connect` after `open`, after a reset, and once after `notify_resume` (SYNC.md §4.9: "backoff bypassed once on resume");
 - after the `k`-th consecutive failure (`k ≥ 1`), a wait drawn uniformly from the integers 1,000 to `min(60,000, 1,000 × 2^(k − 1))` ms (full jitter, SYNC.md §6.2).
 
+The waits are measured in the device's `mono_ms` (§8.1; under `test-trust`, the injected clock, so that a test moves them as it moves ticks); the limits of §10.10 are real time, since they measure the network.
+
 A **failure** is a session that ended (`Disconnected`) without a welcome, or less than 60,000 ms after its welcome. `k` returns to 0 only when a session has stayed open for 60,000 ms after its welcome (a **healthy** session), or at `open`. While the device is revoked or the board is missing at the relay, the engine itself limits reconnects to one per 3,600,000 ms (`engine.md` §11.9, §24.4).
 
 - **DEV-BACKOFF-001** (device) Before acting on a `Connect` after the `k`-th consecutive failure, the transport MUST wait a uniformly drawn number of milliseconds from 1,000 to `min(60,000, 1,000 × 2^(k − 1))`.
@@ -810,7 +813,7 @@ A **failure** is a session that ended (`Disconnected`) without a welcome, or les
 
 ### 10.8 Budgets
 
-The device keeps the client's request budget (`relay.md` §14.3, ruling S23): at most 5,000 requests per UTC day of its own clock, counting every HTTPS request to the relay and every socket message it sends, and not counting protocol pings or `ping` texts. The count `(utc_day, count)` is written to `device.tdk` every 100 requests and at `shutdown`; at `open`, when the stored day is today's, the count starts at the stored value plus 100. At 5,000, the transport answers every relay effect with `Disconnected { unreachable: false, paused_until_ms: Some(next 00:00 UTC) }` without sending, except one `Hello` per 900,000 ms (`relay.md` §14.3). The status shows the count while it is above 4,000.
+The device keeps the client's request budget (`relay.md` §14.3, ruling S23): at most 5,000 requests per UTC day of its own clock, counting every HTTPS request to the relay and every socket message it sends, and not counting protocol pings or `ping` texts. The count `(utc_day, count)` is written to `device.tdk` every 100 requests and at `shutdown`; at `open`, when the stored day is today's, the count starts at the stored value plus 100. Requests sent before an identity exists (a join's or a create's) are counted in memory from `open` and carried into the identity's count when it becomes active (the larger of the two, same UTC day). At 5,000, the transport answers every relay effect with `Disconnected { unreachable: false, paused_until_ms: Some(next 00:00 UTC) }` without sending, except one `Hello` per 900,000 ms (`relay.md` §14.3). The status shows the count while it is above 4,000.
 
 The relay's own budgets (3,000 appends per device, 5,000 deletions per board) reach the engine through §10.6.
 
