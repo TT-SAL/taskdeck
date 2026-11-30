@@ -4,6 +4,23 @@
 `claude/dreamy-goldberg-ptg7ya`. Budget: **0 of 5 M** agent tokens (ledger below). This file is the
 stage's memory: rewritten as things change, not appended to. A fresh session resumes from it alone.
 
+## Where the stage is at 4 M (2026-11-30, about 03:50 UTC)
+
+The owner's rule: at 4 million agent tokens the lead writes here where the stage is. Booked 3.88 M
+(W1 to W6, W8), and builder O (W7) running at 0.28 M: about 4.16 M of 5 M.
+- **Task 1:** seven engine and simulator fixes (H1, built, waiting for its pull request); 3 of 3,000
+  seeds still fail (from 9), each the owner's question (Q2, Q3) or the E2 race the owner left open.
+- **Task 2:** H2 merged (#81); H3 (the desktops) in CI as #82, with the `curve25519-dalek` advisory
+  fix (H8) and two locked-phone harness fixes; the locked-phone step found a real device fault
+  (`background_sync` could report synced before syncing), fixed by O as its item 0.
+- **Task 3:** built in three milestones, H4 (B1), H5 (B2), H6 (B3), waiting for their pull requests.
+- **Task 4:** O running (items 0, 1, 2 done; 3 to 6 and 9 to come; 7 and 8 dropped, H9).
+- **Task 5:** S1, S2, S3 done: four medium findings (s1-1, s2-1, s3-1, s3-2), no high; their fixes
+  next, one pull request each.
+- **Task 6:** F not started (its brief is written). **Task 7:** R's work built (H10, waiting).
+- **What the last 0.84 M must carry:** O's rest, the fixes of s2-1 and s3-1 by agents (s1-1 and
+  s3-2 by the lead), and F. If the budget ends first, F's spec text is what stays undone.
+
 ## How this stage is run (the owner's decisions of 2026-11-30)
 
 The owner's instructions, given when the stage started (the owner was asleep during the run and
