@@ -112,7 +112,17 @@ fn a_board_created_from_this_folder_pairs() {
     desk.pair_confirm();
     settle_both(&mut desk, &mut laptop, 2_000, "the join", |a, _, b, _| pairing(a) == "done" && pairing(b) == "done");
     settle_both(&mut desk, &mut laptop, 30_000, "the laptop holds the board", |a, _, b, _| converged(a, b));
-    let (bd, bl) = (desk.board(), laptop.board());
+    // The two reads are not one instant: an entry sequenced between them (a
+    // beat) can move one device's state hash (TT-SAL/taskdeck#87). Read both
+    // again, settled at one head, until they agree; a real divergence never does.
+    let (mut bd, mut bl) = (desk.board(), laptop.board());
+    for _ in 0..20 {
+        if bd.state_hash == bl.state_hash {
+            break;
+        }
+        settle_both(&mut desk, &mut laptop, 1_000, "the laptop holds the board", |a, _, b, _| converged(a, b));
+        (bd, bl) = (desk.board(), laptop.board());
+    }
     assert_eq!(bl.canonical, genesis.canonical, "the laptop holds the imported board unchanged");
     assert_eq!(bl.state_hash, bd.state_hash);
     assert!(text(&bl.canonical).contains("Fixture task, severity 1"));

@@ -184,8 +184,8 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
 
     // Two bases (seq 64, and seq 128 seven days of log clock later): the
     // first segment (§15.2: from the oldest base to the newest).
-    resettle(&mut standby, &mut [&mut desk]);
-    for i in 0..70 {
+    submit_settled(&mut standby, &mut desk, notes(0));
+    for i in 1..70 {
         desk.submit(notes(i));
     }
     drive(&mut standby, &mut [&mut desk], 30_000, Duration::from_secs(120), "70 edits", |_, s, b| {
@@ -198,8 +198,8 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
             n > 8 * 48 && synced(&s[0], None)
         }
     });
-    resettle(&mut standby, &mut [&mut desk]);
-    for i in 100..170 {
+    submit_settled(&mut standby, &mut desk, notes(100));
+    for i in 101..170 {
         desk.submit(notes(i));
     }
     drive(&mut standby, &mut [&mut desk], 30_000, Duration::from_secs(120), "70 more edits", |_, s, b| {
@@ -232,6 +232,22 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
     // newest 13 segments), the stick deletes nothing (DEV-BKP-008).
     let mut written: BTreeSet<String> = nightly(&own(&folder, &tag)).into_iter().collect();
     for _ in 0..45 {
+        let day = backup(&mut desk)["last_nightly_day"].clone();
+        pass_day(&mut standby, &mut [&mut desk]);
+        backup_until(&mut standby, &mut [&mut desk], 0, "the day's nightly file", |b| b["last_nightly_day"] != day);
+        written.extend(nightly(&own(&folder, &tag)));
+    }
+    // The second segment needs a base 64 entries past the first one's end,
+    // which only the days' beats make here, and a base made after a month's
+    // segment waits for the next month's (§15.2). A run whose beats fell short
+    // (TT-SAL/taskdeck#87: one entry short, at 191), or whose newest base came
+    // after the month's segment, passes more days, at most 40, until the
+    // newest base has its segment.
+    for _ in 0..40 {
+        let ends: Vec<u64> = segments(&own(&folder, &tag)).iter().map(|s| segment_key(s).1).collect();
+        if ends.len() >= 2 && ends.iter().max().copied() == crate_file_seqs(&desk.options().data, "base-").last().copied() {
+            break;
+        }
         let day = backup(&mut desk)["last_nightly_day"].clone();
         pass_day(&mut standby, &mut [&mut desk]);
         backup_until(&mut standby, &mut [&mut desk], 0, "the day's nightly file", |b| b["last_nightly_day"] != day);
@@ -372,6 +388,25 @@ pub(crate) fn resettle(standby: &mut Standby, devs: &mut [&mut Ctl]) {
     });
 }
 
+/// `submit` after [`resettle`]. Refused `engine/clock_unconfirmed` (the
+/// standby's clock runs on in real time while the devices' manual clocks do
+/// not, so after a long run of steps a measurement can still put the relay an
+/// hour off: low finding b2-6, seen on TT-SAL/taskdeck#87), the clocks are
+/// settled again and the submit repeated, at most five times; any other
+/// refusal fails at once.
+fn submit_settled(standby: &mut Standby, desk: &mut Ctl, intent: Value) {
+    for _ in 0..5 {
+        resettle(standby, &mut [&mut *desk]);
+        let a = desk.call("submit", json!({"intent": intent.clone()}));
+        if a["ok"] == json!(true) {
+            return;
+        }
+        assert_eq!(a["error"], json!("engine/clock_unconfirmed"), "`submit` was refused: {a}");
+    }
+    resettle(standby, &mut [&mut *desk]);
+    desk.submit(intent);
+}
+
 /// One day of clock for the relay and the devices, in steps of six hours.
 fn pass_day(standby: &mut Standby, devs: &mut [&mut Ctl]) {
     align(standby, devs);
@@ -428,8 +463,8 @@ fn purge_prompt_delete_before_and_the_failure_alarm() {
     let tag = tag_of(&desk.status());
     desk.call_ok("set_destinations", json!({"destinations": [{"path": folder, "kind": "folder", "label": "Disk"}]}));
     backup_until(&mut standby, &mut [&mut desk], 0, "a nightly file", |b| !b["last_nightly_day"].is_null());
-    resettle(&mut standby, &mut [&mut desk]);
-    for i in 0..150 {
+    submit_settled(&mut standby, &mut desk, notes(0));
+    for i in 1..150 {
         desk.submit(notes(i));
     }
     drive(&mut standby, &mut [&mut desk], 3_600_000, Duration::from_secs(120), "150 edits", |_, s, b| {
