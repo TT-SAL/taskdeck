@@ -51,7 +51,8 @@ pub use folder::{
     read_active, read_pending, read_store_descriptor, sync_dir, take_lock, write_pending,
 };
 pub use identity_dir::{IdentityStore, NewIdentity, Opened, UNSENT_TDK, base_name, segment_name};
-pub use settings::{DeviceSettings, RelayToken};
+pub(crate) use identity_dir::StoreReader;
+pub use settings::{DeviceSettings, ReadToken, RelayToken};
 
 /// `sync/active.tds`, `sync/pending.tds` and an identity's `store.tds`
 /// (device.md §6.1, §6.2).

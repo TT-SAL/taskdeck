@@ -25,7 +25,6 @@ use base64 as _;
 use flate2 as _;
 use serde_json as _;
 use subtle as _;
-use taskdeck_backup as _;
 use taskdeck_core as _;
 use taskdeck_seal as _;
 use taskdeck_sync as _;
@@ -67,6 +66,7 @@ const _: () = {
     let _ = security_framework::passwords::get_generic_password;
 };
 
+mod backup;
 mod create;
 mod draft;
 mod local;
@@ -523,7 +523,7 @@ impl Device {
 
     /// The device status (device.md §17.8), from the published view, the
     /// socket's state and today's request count (§10.8), the weather's age
-    /// (§13.1.3, DEV-WX-003). Backups are not built yet: they show as absent.
+    /// (§13.1.3, DEV-WX-003), the backup status (§15.6).
     pub fn status(&self) -> DeviceStatus {
         let p = self.view();
         let link = self.inner.net.link();
@@ -535,14 +535,7 @@ impl Device {
             requests_today: link.budget().today(self.inner.clock.wall_ms()),
             weather_age_ms: p.weather.as_ref().map(|w| self.inner.clock.wall_ms().saturating_sub(w.fetched_ms)),
             picture: if p.picture.is_some() { PictureStatus::Ready } else { PictureStatus::None },
-            backup: BackupStatus {
-                off_reason: None,
-                destinations: Vec::new(),
-                last_nightly_day: None,
-                last_segment: None,
-                alarms: Vec::new(),
-                pin_needed: None,
-            },
+            backup: p.backup.clone(),
             pairing: p.pairing.clone(),
             device_name: p.device_name.clone(),
             reminder_leads: p.leads,
@@ -954,34 +947,48 @@ impl Device {
 
     // ---------- backups (§17.11)
 
-    /// The backup destinations (device.md §17.11, §15.6).
+    /// The backup destinations (device.md §17.11, §15.6), from the
+    /// published view; empty off a desktop and in local-only mode.
     pub fn backup_destinations(&self) -> Vec<Destination> {
-        unimplemented!()
+        self.view().backup_destinations.clone()
     }
 
-    /// Replaces the backup destinations (device.md §17.11, §15.6).
+    /// Replaces the backup destinations (device.md §17.11, §15.6): at most
+    /// 4, each absolute, outside the data folder and a writable directory
+    /// (`device/destination_invalid`); the schedule is then evaluated.
     pub fn set_backup_destinations(&self, list: Vec<Destination>) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Backup(backup::BackupCall::SetDestinations { list, reply }))?
     }
 
-    /// The backup status (device.md §17.11, §15.6).
+    /// The backup status (device.md §17.11, §15.6), from the published view.
     pub fn backup_status(&self) -> BackupStatus {
-        unimplemented!()
+        self.view().backup.clone()
     }
 
-    /// Writes a backup now (device.md §17.11, §15.2).
+    /// Evaluates the backup schedule now, starting what is due on the
+    /// backup thread (device.md §17.11, §15.2); returns before it is written.
     pub fn backup_now(&self) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Backup(backup::BackupCall::Now { reply }))?
     }
 
-    /// Pins the recovery fingerprint (device.md §17.11, §15.5).
+    /// Pins the recovery fingerprint (device.md §17.11, §15.5,
+    /// DEV-BKP-007): the typed text, normalised as `seal.md` §5.2, must be
+    /// the membership's current recovery key fingerprint
+    /// (`device/fingerprint_mismatch`).
     pub fn pin_recovery_fingerprint(&self, typed: &str) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        let typed = typed.to_string();
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Backup(backup::BackupCall::Pin { typed, reply }))?
     }
 
-    /// Deletes backups older than `before_ms` (device.md §17.11, §15.6).
+    /// Deletes this writer's backups whose header `written_ms` is below
+    /// `before_ms`, in every destination present (device.md §17.11, §15.6,
+    /// DEV-BKP-009); the number deleted. Long: on the backup thread.
     pub fn delete_backups_before(&self, before_ms: i64) -> Result<u32, DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Backup(backup::BackupCall::DeleteBefore { before_ms, reply }))?
     }
 
     // ---------- picture, settings, export (§17.12)
@@ -1172,6 +1179,9 @@ pub struct Published {
     /// The latest `Notify(MoveCode)` and `Notify(MoveReport)` (§17.8).
     pub(crate) move_code: Option<String>,
     pub(crate) move_report: Option<(u64, bool)>,
+    /// The backup status and destinations (§15.6, §17.11).
+    pub(crate) backup: BackupStatus,
+    pub(crate) backup_destinations: Vec<Destination>,
 }
 
 impl Published {
@@ -1202,6 +1212,8 @@ impl Published {
             restore_targets: Vec::new(),
             move_code: None,
             move_report: None,
+            backup: BackupStatus::default(),
+            backup_destinations: Vec::new(),
         }
     }
 
@@ -1601,12 +1613,14 @@ pub enum PairState {
 // ---------- backups (§15)
 
 /// The kind of a backup destination (device.md §15.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DestinationKind {
     Folder,
     Offline,
 }
 
 /// A backup destination (device.md §15.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Destination {
     pub path: std::path::PathBuf,
     pub kind: DestinationKind,
@@ -1614,6 +1628,7 @@ pub struct Destination {
 }
 
 /// The status of one destination (device.md §15.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DestinationStatus {
     pub path: std::path::PathBuf,
     pub last_good_ms: Option<i64>,
@@ -1624,6 +1639,7 @@ pub struct DestinationStatus {
 }
 
 /// The backup status (device.md §15.6).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BackupStatus {
     pub off_reason: Option<&'static str>,
     pub destinations: Vec<DestinationStatus>,
@@ -1631,6 +1647,12 @@ pub struct BackupStatus {
     pub last_segment: Option<(String, u64)>,
     pub alarms: Vec<&'static str>,
     pub pin_needed: Option<String>,
+    /// The `before_ms` of a `Notify(PurgeBackups)` not yet acted on: the
+    /// "delete old backups" prompt (§15.6), until `delete_backups_before`.
+    pub purge_before_ms: Option<i64>,
+    /// The seqs a segment skipped (§15.2: its start base was missing or did
+    /// not list this device as current), from the latest that did.
+    pub segment_gap: Option<(u64, u64)>,
 }
 
 // ---------- key stores (§12)

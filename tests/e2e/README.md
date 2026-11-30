@@ -22,12 +22,14 @@ workspace member of its own, no dependency of its own.
 | `harness/worker.rs` | `Worker`: the Worker relay (`relay/worker.js`) under the pinned `wrangler dev` on `127.0.0.1`, stopped on drop; a missing wrangler fails the test (`bash scripts/dev-setup.sh relay` installs it) |
 | `harness/ctl.rs` | `Ctl`: a `taskdeck-devicectl` process driven by the protocol of §19.2, with typed helpers |
 | `harness/http.rs` | `http_get`, `http_request`: a minimal client over `TcpStream` (the base of the hostile proxy) |
+| `harness/recover.rs` | `recover`, `import_check`: `taskdeck-recover` (built on first use beside `taskdeck-devicectl`, the sheet on its standard input) and `taskdeck-devicectl import-check`, for the restore drill |
 | `harness/node.rs` | `find_node`: Node 22 or later (`TD_NODE`, then `PATH`, then the runner's tool cache) |
 | `first_sync.rs` | the milestone "device: first sync": `one_device_round_trip` and `first_sync` (two devices pair, edit both ways, restart) |
 | `operations.rs` | workflow W3: `revoke_with_three_devices` (the first epoch rotation with the real seal), `restore_to_a_point`, `re_pair_after_revoke` |
 | `wire.rs` | workflow W5, the wire check: `snapshot_duty`, `purge_history`, `move_board` (two standbys, the move code, `follow_address`), `close_board_alone`, `reset_trust_whole` (the compaction duty's test waits in `docs/sync/status/device/w5-compaction-duty.rs.txt` for a harness clock the test alone drives) |
 | `transport.rs` | milestone M1, the transport: `socket_push_on_the_worker` (two devices on sockets to the Worker, edits by push), `reconnect_after_an_outage` (the standby stops and comes back; backoff, the request count across a restart), `background_run_on_android` (`--platform android:34`: held until `background_sync`) |
 | `picture.rs` | milestone M2: `own_picture_on_the_phone` (`--platform android:34`: its own picture set, shown in `picture` and the snapshot, kept across a restart, re-made with other dials, cleared; the relay saw no blob upload) |
+| `backups.rs` | task 3 of stage `hardening` (device.md §15): `nightly_files_segments_retention_and_the_restore_drill` (a folder and an offline destination, nightly files and segments verified by `taskdeck-recover`, the retention over 45 days, foreign files untouched, a paired desktop pins and writes its own, the restore drill into a folder `import-check` opens) and `purge_prompt_delete_before_and_the_failure_alarm` |
 | `smoke.rs` | tests of the harness itself: the standby alone, and `Ctl` against a stand-in |
 | `stand_in_device.mjs` | the stand-in device of `smoke.rs` (a few commands of the protocol; not a model of the device) |
 | `ci.sh` | the CI entry |

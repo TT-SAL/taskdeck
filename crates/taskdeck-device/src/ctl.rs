@@ -336,11 +336,6 @@ const NOT_BUILT: &[&str] = &[
     "begin_recovery_change",
     "finish_recovery_change",
     "confirm_current_sheet",
-    "backup_now",
-    "backup_status",
-    "pin_fp",
-    "set_destinations",
-    "delete_backups_before",
     "fetch_now",
 ];
 
@@ -882,11 +877,87 @@ impl Ctl {
                         .map(|o| obj(json!({"synced": o.synced, "queued": o.queued, "head": o.head}))),
                 )
             }
+            // ---- backups (§17.11, §19.2)
+            "backup_now" if empty(&a) => answer(self.device.backup_now().map(|()| Map::new())),
+            "backup_status" if empty(&a) => answer(Ok(obj(backup_json(&self.device.backup_status())))),
+            "backup_destinations" if empty(&a) => {
+                let d: Vec<Value> = self.device.backup_destinations().iter().map(destination_json).collect();
+                answer(Ok(obj(json!({"destinations": d}))))
+            }
+            "pin_fp" => {
+                let Some(text) = a.string("text") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.pin_recovery_fingerprint(&text).map(|()| Map::new()))
+            }
+            "set_destinations" => {
+                let Some(Value::Array(list)) = a.value("destinations") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                let mut out = Vec::new();
+                for d in list {
+                    let Value::Object(mut o) = d else { return bad() };
+                    let kind = match o.remove("kind") {
+                        Some(Value::String(k)) if k == "folder" => crate::DestinationKind::Folder,
+                        Some(Value::String(k)) if k == "offline" => crate::DestinationKind::Offline,
+                        _ => return bad(),
+                    };
+                    let (Some(Value::String(path)), Some(Value::String(label))) = (o.remove("path"), o.remove("label")) else {
+                        return bad();
+                    };
+                    if !o.is_empty() {
+                        return bad();
+                    }
+                    out.push(crate::Destination { path: std::path::PathBuf::from(path), kind, label });
+                }
+                answer(self.device.set_backup_destinations(out).map(|()| Map::new()))
+            }
+            "delete_backups_before" => {
+                let Some(before_ms) = a.i53("before_ms") else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                answer(self.device.delete_backups_before(before_ms).map(|n| obj(json!({"deleted": n}))))
+            }
             "kill" => Step::Kill,
             c if NOT_BUILT.contains(&c) => bad(),
             _ => bad(),
         }
     }
+}
+
+fn destination_json(d: &crate::Destination) -> Value {
+    let kind = match d.kind {
+        crate::DestinationKind::Folder => "folder",
+        crate::DestinationKind::Offline => "offline",
+    };
+    json!({"path": d.path.to_string_lossy(), "kind": kind, "label": d.label})
+}
+
+/// `BackupStatus` (§15.6, §17.11) by §6.5's mapping.
+fn backup_json(b: &crate::BackupStatus) -> Value {
+    let dests: Vec<Value> = b
+        .destinations
+        .iter()
+        .map(|d| {
+            json!({
+                "path": d.path.to_string_lossy(), "last_good_ms": d.last_good_ms, "last_attempt_ms": d.last_attempt_ms,
+                "last_error": d.last_error, "files": d.files, "bytes": d.bytes,
+            })
+        })
+        .collect();
+    json!({
+        "off_reason": b.off_reason,
+        "destinations": dests,
+        "last_nightly_day": b.last_nightly_day.map(|d| d.format("%Y-%m-%d").to_string()),
+        "last_segment": b.last_segment.as_ref().map(|(m, s)| json!({"month": m, "seq": s})),
+        "alarms": b.alarms,
+        "pin_needed": b.pin_needed,
+        "purge_before_ms": b.purge_before_ms,
+        "segment_gap": b.segment_gap.map(|(a, z)| json!([a, z])),
+    })
 }
 
 fn ticket(t: u64) -> Map<String, Value> {
@@ -1052,6 +1123,7 @@ fn status_json(s: &DeviceStatus) -> Value {
     }
     m.insert("requests_today".into(), json!(s.requests_today));
     m.insert("pairing".into(), pair_json(&s.pairing));
+    m.insert("backup".into(), backup_json(&s.backup));
     m.insert("device_name".into(), json!(s.device_name));
     let picture = match s.picture {
         crate::PictureStatus::None => "none",
@@ -1078,10 +1150,34 @@ pub fn main() -> i32 {
                 2
             }
         },
-        Some("import-check") => {
-            eprintln!("taskdeck-devicectl: import-check is not built yet");
-            2
-        }
+        // `import_check(folder)` (§17.12, §18.2): the report and the
+        // SHA-256 of the genesis bytes, one JSON line; nothing written.
+        Some("import-check") => match args.get(1..) {
+            Some([folder]) => match crate::import_check(std::path::Path::new(folder)) {
+                Ok(c) => {
+                    let r = &c.report;
+                    println!(
+                        "{}",
+                        json!({
+                            "ok": true, "genesis_sha256": c.genesis_sha256,
+                            "items_task": r.items_task, "items_event": r.items_event, "items_routine": r.items_routine,
+                            "blocks": r.blocks, "archive_rows": r.archive_rows, "unreadable_lines": r.unreadable_lines,
+                            "subscriptions": r.subscriptions, "notes_scalars": r.notes_scalars,
+                            "renumbered": r.renumbered.len(), "warnings": r.warnings.len(),
+                        })
+                    );
+                    0
+                }
+                Err(e) => {
+                    println!("{}", json!({"ok": false, "error": e.code, "message": e.message}));
+                    1
+                }
+            },
+            _ => {
+                eprintln!("usage: taskdeck-devicectl import-check <folder>");
+                2
+            }
+        },
         _ => {
             eprintln!("usage: taskdeck-devicectl run --data <dir> --keys <dir> [options] | import-check <folder>");
             2
