@@ -124,7 +124,7 @@
       "storage": {
        "nonces": [
         {
-         "purpose": 1,
+         "purpose": 17,
          "dev": {
           "$dev": "alice"
          },
@@ -1828,9 +1828,10 @@
    ]
   },
   {
-   "name": "at most 64 nonces are kept: expired ones go first, then the oldest",
+   "name": "nonces are kept in pools: 4 per credential, purpose and device, and only the oldest of the pool goes",
    "clauses": [
     "RELAY-LOGIN-005",
+    "RELAY-LOGIN-001",
     "RELAY-TOKEN-005"
    ],
    "targets": [
@@ -1911,13 +1912,124 @@
     },
     "boards": {
      "main": {
-      "salt": "8e22f59fd6573e0ad99eee57c17d329f",
+      "salt": "87fb4ce76ac0bfff889226bc812bb120",
       "recovery": "rec",
       "first": "alice"
      }
     }
    },
    "steps": [
+    {
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200,
+      "json": {
+       "nonce": "$any",
+       "expires": {
+        "$time": 120000
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "route": "admin",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "params": {
+       "op": "register"
+      },
+      "body": {
+       "$admin": {
+        "op": "register",
+        "signer": "alice",
+        "args": {
+         "dev": "bob",
+         "sign_pk": "bob",
+         "frame_hash": {
+          "$hash": {
+           "$frame": {
+            "author": "alice",
+            "ctr": 1
+           }
+          }
+         }
+        },
+        "extra": {
+         "$frame": {
+          "author": "alice",
+          "ctr": 1
+         }
+        }
+       }
+      }
+     },
+     "expect": {
+      "status": 200,
+      "json": {
+       "seq": 2,
+       "chain": {
+        "$chain": 2
+       },
+       "token": {
+        "$token": {
+         "key": "bob"
+        }
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     },
+     "save": {
+      "ta": "nonce"
+     }
+    },
+    {
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "token": "bob",
+       "gen": 1
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     },
+     "save": {
+      "tb": "nonce"
+     }
+    },
     {
      "clock_ms": 1795000000000,
      "request": {
@@ -1951,9 +2063,6 @@
      },
      "expect": {
       "status": 200
-     },
-     "save": {
-      "second": "nonce"
      }
     },
     {
@@ -2002,6 +2111,9 @@
      },
      "expect": {
       "status": 200
+     },
+     "save": {
+      "fifth": "nonce"
      }
     },
     {
@@ -2082,6 +2194,786 @@
      },
      "expect": {
       "status": 200
+     },
+     "save": {
+      "last": "nonce"
+     }
+    },
+    {
+     "clock_ms": 1795000000020,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000021,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000022,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000023,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000024,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000025,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000026,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000027,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000028,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000029,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000040,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200,
+      "rows_written": 2,
+      "storage": {
+       "count": {
+        "nonces": 10
+       }
+      }
+     }
+    },
+    {
+     "clock_ms": 1795000000041,
+     "request": {
+      "route": "login",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$login": {
+        "dev": "alice",
+        "gen": 2,
+        "nonce": "$saved.first"
+       }
+      }
+     },
+     "expect": {
+      "status": 401,
+      "x_td_relay": "object",
+      "json": {
+       "error": "relay/no_nonce"
+      }
+     }
+    },
+    {
+     "clock_ms": 1795000000042,
+     "request": {
+      "route": "login",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "body": {
+       "$login": {
+        "dev": "alice",
+        "gen": 2,
+        "nonce": "$saved.last"
+       }
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000043,
+     "request": {
+      "route": "login",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$login": {
+        "dev": "bob",
+        "gen": 2,
+        "nonce": "$saved.tb"
+       }
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000050,
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 2
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000051,
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 2
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000052,
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 2
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000053,
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 2
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000054,
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 2
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000055,
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 2
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000060,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 2
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200,
+      "storage": {
+       "count": {
+        "nonces": 13
+       }
+      }
+     }
+    },
+    {
+     "clock_ms": 1795000000061,
+     "request": {
+      "route": "login",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "body": {
+       "$login": {
+        "dev": "alice",
+        "gen": 3,
+        "nonce": "$saved.ta"
+       }
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000240100,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200,
+      "storage": {
+       "count": {
+        "nonces": 1
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a flood of door nonces for a device never makes a login with its token fail",
+   "clauses": [
+    "RELAY-LOGIN-005",
+    "RELAY-LOGIN-001"
+   ],
+   "targets": [
+    "core",
+    "standby"
+   ],
+   "setup": {
+    "keys": {
+     "rec": {
+      "seed": "406ea94d2a282f51b7bf75961b3f6f451ea521898ee8e4ecfa5497ff432136d9"
+     },
+     "rec2": {
+      "seed": "601477a4d1e5778ea15d49216727e80cc794c8de6e4e04d6dd170ca9f7dac4a0"
+     },
+     "alice": {
+      "seed": "d7258a3b7d43ca1cd07b61a0999872ff60e30b743b79ea1f48ace40b1606ab9d"
+     },
+     "bob": {
+      "seed": "81efc1caf9812b36e07a48d5268e3b5bc48397197b4d5cb3008709576d42f990"
+     },
+     "carol": {
+      "seed": "8eb214c69f0bdc5fcdeca36d04c75c7204020776f4ec9a3a30f84667d2f8599b"
+     },
+     "dave": {
+      "seed": "b00c6eb651de49d9cdd12aaee777f98677c2845e459ee3e5f8e85e02429365c3"
+     },
+     "mallory": {
+      "seed": "f5fda7279333a092f9774792b52ed8b7892e30e1e59c071aa702e4e734386d81"
+     },
+     "x01": {
+      "seed": "c541dd567722aa2e735b5196f09abc2c43495194dd4a5de6eb0a97597e385390"
+     },
+     "x02": {
+      "seed": "78cbbea39ae17cf461e1b2d1c12348501f2e65fda21a989b0c97edd2e45d2a0e"
+     },
+     "x03": {
+      "seed": "e0396324fd4b366b168024b336200cb9c084e588da6ad6a424a86b34afa7cf3d"
+     },
+     "x04": {
+      "seed": "1cbcd73eceec3dbc0fc203d9b7a63c4a36368dcd7f0015e87219c53d2d00f38e"
+     },
+     "x05": {
+      "seed": "715822475f914aeee62a210afab07db0cf32a1072f9f4fd5a4d06b57c90318d7"
+     },
+     "x06": {
+      "seed": "f91ceeed2c0bb338053ecef97dd3162c83c5510a1899465faaacd0147270f7b3"
+     },
+     "x07": {
+      "seed": "515015d9ab078ce6103a49b0618c74da2b71e205cd5f47fc0d28e92b242966c6"
+     },
+     "x08": {
+      "seed": "30041a745f3cba26c91f697406419a964f72894a64a66add400bb9d33ac1d4a5"
+     },
+     "x09": {
+      "seed": "1ef715c81a83919eea91a82351b88a56fdc0a7554214afaac1fbc19d6597c067"
+     },
+     "x10": {
+      "seed": "a5fa98fbf2a6c8dd54ac0ee7204ee5efff2ffdd5c0828a019948aa51534b03da"
+     },
+     "x11": {
+      "seed": "0e7d7eaabe1c1fe60e0bc07017e65d425963be2bc453f9232a063615e9ffc6d0"
+     },
+     "x12": {
+      "seed": "b10f1e5a1eee54006e1dab34e420265838a3318837d54943eaea5c24b275cfc9"
+     },
+     "x13": {
+      "seed": "619eb578b0c6b23784272caaff31b03d6638bcf744eeeb8e667c13c162b8b235"
+     },
+     "x14": {
+      "seed": "83caaaade6cb5608c12752b417b97978032605aeda031d6a93363e7bc9b4454d"
+     },
+     "x15": {
+      "seed": "815840c1024ba1614b2304f51cde6589afa6fb7f692abbf2561170a6438e8167"
+     },
+     "x16": {
+      "seed": "2407c18b15fe4a5cd4d2031a8c6e79ce8780e4a303b1b8fc2bb61764847c3253"
+     }
+    },
+    "boards": {
+     "main": {
+      "salt": "436310157c8ae5c728289a9dab7fd917",
+      "recovery": "rec",
+      "first": "alice"
+     }
+    }
+   },
+   "steps": [
+    {
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200,
+      "json": {
+       "nonce": "$any",
+       "expires": {
+        "$time": 120000
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "route": "admin",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "params": {
+       "op": "register"
+      },
+      "body": {
+       "$admin": {
+        "op": "register",
+        "signer": "alice",
+        "args": {
+         "dev": "bob",
+         "sign_pk": "bob",
+         "frame_hash": {
+          "$hash": {
+           "$frame": {
+            "author": "alice",
+            "ctr": 1
+           }
+          }
+         }
+        },
+        "extra": {
+         "$frame": {
+          "author": "alice",
+          "ctr": 1
+         }
+        }
+       }
+      }
+     },
+     "expect": {
+      "status": 200,
+      "json": {
+       "seq": 2,
+       "chain": {
+        "$chain": 2
+       },
+       "token": {
+        "$token": {
+         "key": "bob"
+        }
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     },
+     "save": {
+      "ta": "nonce"
+     }
+    },
+    {
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "token": "bob",
+       "gen": 1
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     },
+     "save": {
+      "tb": "nonce"
+     }
+    },
+    {
+     "clock_ms": 1795000000000,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000001,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000002,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000003,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000004,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000005,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000006,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000007,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000008,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000009,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
      }
     },
     {
@@ -2093,7 +2985,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2125,7 +3017,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2157,7 +3049,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2189,7 +3081,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2221,7 +3113,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2253,7 +3145,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2285,7 +3177,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2317,7 +3209,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2349,7 +3241,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2381,7 +3273,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2413,7 +3305,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2445,7 +3337,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2477,7 +3369,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2509,7 +3401,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2541,7 +3433,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2573,7 +3465,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2605,7 +3497,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2637,7 +3529,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2669,7 +3561,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2701,7 +3593,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2733,7 +3625,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2765,7 +3657,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2797,7 +3689,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2829,7 +3721,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2861,7 +3753,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2893,7 +3785,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2925,7 +3817,7 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
@@ -2957,92 +3849,637 @@
        "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "bob"
       }
      },
      "expect": {
-      "status": 200,
-      "rows_written": 2,
-      "storage": {
-       "count": {
-        "nonces": 64
-       }
-      }
+      "status": 200
      }
     },
     {
      "clock_ms": 1795000000065,
      "request": {
-      "route": "login",
+      "route": "login-nonce",
       "board": "main",
       "cred": {
        "door": true
       },
       "body": {
-       "$login": {
-        "dev": "alice",
-        "gen": 2,
-        "nonce": "$saved.first"
-       }
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000066,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000067,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000068,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000069,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000070,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000071,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000072,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000073,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000074,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000075,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000076,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000077,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000078,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000079,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000080,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000081,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000082,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000083,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000084,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000085,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000086,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000087,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000088,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000089,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000090,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000091,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000092,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000093,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000094,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000095,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000096,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000097,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000098,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000099,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200
+     }
+    },
+    {
+     "clock_ms": 1795000000101,
+     "request": {
+      "route": "login-nonce",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "carol"
       }
      },
      "expect": {
       "status": 401,
       "x_td_relay": "object",
       "json": {
-       "error": "relay/no_nonce"
+       "error": "relay/unauthorized"
       }
      }
     },
     {
-     "clock_ms": 1795000000066,
+     "clock_ms": 1795000000102,
      "request": {
-      "route": "admin-nonce",
+      "route": "login",
       "board": "main",
       "cred": {
        "token": "alice",
        "gen": 1
       },
       "body": {
-       "$dev": "alice"
+       "$login": {
+        "dev": "alice",
+        "gen": 2,
+        "nonce": "$saved.ta"
+       }
       }
      },
      "expect": {
-      "status": 200,
-      "rows_written": 2,
-      "storage": {
-       "count": {
-        "nonces": 64
-       }
-      }
+      "status": 200
      }
     },
     {
-     "clock_ms": 1795000000067,
+     "clock_ms": 1795000000103,
      "request": {
       "route": "login",
       "board": "main",
       "cred": {
-       "door": true
+       "token": "bob",
+       "gen": 1
       },
       "body": {
        "$login": {
-        "dev": "alice",
+        "dev": "bob",
         "gen": 2,
-        "nonce": "$saved.second"
+        "nonce": "$saved.tb"
        }
       }
      },
      "expect": {
-      "status": 401,
-      "x_td_relay": "object",
-      "json": {
-       "error": "relay/no_nonce"
-      }
+      "status": 200
      }
     },
     {
-     "clock_ms": 1795000120010,
+     "clock_ms": 1795000000104,
      "request": {
       "route": "login-nonce",
       "board": "main",
@@ -3055,32 +4492,9 @@
      },
      "expect": {
       "status": 200,
-      "rows_written": 9,
       "storage": {
        "count": {
-        "nonces": 57
-       }
-      }
-     }
-    },
-    {
-     "clock_ms": 1795000240066,
-     "request": {
-      "route": "login-nonce",
-      "board": "main",
-      "cred": {
-       "door": true
-      },
-      "body": {
-       "$dev": "alice"
-      }
-     },
-     "expect": {
-      "status": 200,
-      "rows_written": 58,
-      "storage": {
-       "count": {
-        "nonces": 1
+        "nonces": 8
        }
       }
      }

@@ -333,6 +333,9 @@ pub(crate) struct Ident {
     /// Exported commands this identity resubmits once live (§24.5 step 3), one batch per
     /// identity they were exported from, oldest first.
     resubmit: Vec<(Vec<Vec<u8>>, u16)>,
+    /// The entry ids of each batch of `resubmit`, and of `unsent`, in export order.
+    resubmit_ids: Vec<Vec<[u8; 16]>>,
+    unsent_ids: Vec<[u8; 16]>,
     genesis: Option<(Vec<u8>, RelayTarget)>,
     max_alarm: u64,
     /// A contradicting welcome or page delivered with no alarm since: (line, what, L then).
@@ -448,6 +451,11 @@ pub(crate) struct World<'a> {
     /// `Enqueued` with an entry id: (entry id, ident, time, line).
     pub(crate) enqueued: Vec<([u8; 16], usize, u64, u64)>,
     pub(crate) cancelled: BTreeSet<[u8; 16]>,
+    /// Resubmissions waiting for their report: ticket -> (the old entry ids, in
+    /// export order; the new entry ids the resubmission queued).
+    resubmits: BTreeMap<u64, Resubmission>,
+    /// An exported unsent command's entry id -> the entry its replacing device queued for it.
+    pub(crate) resubmitted: BTreeMap<[u8; 16], [u8; 16]>,
     /// The entry ids of pairings' `DeviceAdded` frames that a relay's
     /// `register` acknowledged with a seq (§28.4 step 3), with the device each adds.
     pub(crate) registered: BTreeMap<[u8; 16], Dev>,
@@ -562,6 +570,9 @@ fn exp_draw(r: &mut SplitMix64, mean: u64) -> u64 {
     let x = g * 1024 + r.below(1024);
     (mean.saturating_mul(x) * 2 / 3072).max(1)
 }
+
+/// A resubmission's old entry ids, in export order, and the new ones it queued.
+type Resubmission = (Vec<[u8; 16]>, Vec<[u8; 16]>);
 
 fn ev_name(e: &Event<ToyCommand>) -> &'static str {
     match e {
@@ -760,6 +771,8 @@ impl<'a> World<'a> {
             entry_ops: BTreeMap::new(),
             enqueued: Vec::new(),
             cancelled: BTreeSet::new(),
+            resubmits: BTreeMap::new(),
+            resubmitted: BTreeMap::new(),
             #[cfg(test)]
             tamper_facts: None,
             #[cfg(test)]
@@ -987,6 +1000,8 @@ impl<'a> World<'a> {
             unloaded: false,
             asked: BTreeSet::new(),
             resubmit: Vec::new(),
+            resubmit_ids: Vec::new(),
+            unsent_ids: Vec::new(),
             genesis: None,
             max_alarm: 0,
             expect_alarm: None,

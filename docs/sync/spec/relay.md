@@ -343,6 +343,7 @@ The front builds a new request for the object; nothing the client sent is passed
 In the Worker these travel as the headers `X-TD-Cred`, `X-TD-Role`, `X-TD-Dev` (32 hex) and `X-TD-Gen` (decimal) on a request to `https://object/<route name>` passed to `stub.fetch`; the Worker removes every header whose name starts with `X-TD-` from the client's request before it adds them. On the standby they are arguments of the in-process call. The object is reachable only through its binding, so these fields cannot come from a client.
 
 - **RELAY-GATE-010** (relay) The front MUST pass to the object only the fields of §6.4 and the method, route, path parameters, query values and body, and MUST remove every client-supplied header whose name starts with `X-TD-` before it adds its own.
+- **RELAY-GATE-011** (relay) The front MUST collect the headers it receives in a structure that has no inherited members (a `Map`, or an object with a null prototype), so that a header whose name is a member of `Object.prototype` (such as `constructor`, `__proto__` or `toString`) is read as an ordinary header that no route looks at, and a request carrying one is answered as if it did not.
 
 ## 7. Storage schema
 
@@ -429,7 +430,7 @@ CREATE TABLE IF NOT EXISTS tickets (
 
 CREATE TABLE IF NOT EXISTS nonces (
   nonce   BLOB    PRIMARY KEY NOT NULL,   -- 32
-  purpose INTEGER NOT NULL,               -- 1 login, 2 admin
+  purpose INTEGER NOT NULL,               -- 1 login, 2 admin, plus 16 × the pool of the asking credential (§10.3)
   dev     BLOB    NOT NULL,               -- 16: the device that will log in, or the admin signer
   at      INTEGER NOT NULL                -- relay clock at issue
 ) WITHOUT ROWID;
@@ -571,7 +572,7 @@ One transaction then runs for frames `0` up to, but not including, the frame tha
 | T3b | found and its `hash` differs | result `conflict` with that row's `seq` and `frame`; stop |
 | T3c | not found (compacted, purged, or before the board's `base_seq`) | result `conflict` with `seq = 0` and no frame; stop |
 | T3d | `ctr > last_ctr + 1` | result `gap` with the author row's `last_ctr` and `last_seq`; stop |
-| T4 | for an author with `role = 1`: let `count = app_count` and `bytes = app_bytes` if `app_day` is today's UTC day, else 0 and 0; `count < 3,000` and `bytes + len(frame) ≤ 16,777,216` | else refused `429 relay/budget`; stop |
+| T4 | for an author with `role = 1`: let `count = app_count` and `bytes = app_bytes` if `app_day` is today's UTC day, else 0 and 0; `count < 3,000`, `bytes + len(frame) ≤ 16,777,216`, and `day_bytes + len(frame) ≤ 33,554,432`, where `day_bytes` is the sum of `app_bytes` over the role-1 rows whose `app_day` is today's UTC day, the frames of this request stored before this one included (§14.1) | else refused `429 relay/budget`; stop |
 | T5 | store: `seq = head_seq + 1`; `at` as RELAY-STORE-004; `chain = H(ctx("chain") ‖ head_chain ‖ u64 seq ‖ H(frame))`; insert the `log` row; the author's `last_ctr = ctr`, `last_seq = seq`, and for `role = 1` `app_day` = today, `app_count = count + 1`, `app_bytes = bytes + len(frame)`; the head becomes `(seq, chain)` | result `new` with `seq` and `chain` |
 
 "Stop" means no later frame of the batch is examined; their results are `skipped`. The frames stored before the stop stay stored: each was valid in order. Each author row is written once per batch, after its last frame, with its final values.
@@ -708,7 +709,7 @@ Login gives a device a token, on the board's relay or on a new relay after a re-
 
 Checks: a devices row for `dev` with `role = 1` (else `401 relay/unauthorized`); `state = 1` (else `403 relay/revoked`); `gen < 2^32 − 1` (else `409 relay/gen_exhausted`).
 
-Effects, in one transaction: delete every `nonces` row with `at < now − 120,000`; if 64 or more rows remain, delete the one with the smallest `(at, nonce)` until 63 remain; insert `(nonce, purpose 1, dev, now)` with a fresh 32-byte `nonce` from `crypto.getRandomValues`.
+Effects, in one transaction: delete every `nonces` row with `at < now − 120,000`; let the **pool** of the request be the credential that made it (0 a token, 1 the door, 2 the create secret) and `purpose' = purpose + 16 × pool`; if the table holds 4 or more rows with this `purpose'` and this `dev` (for the create secret: 8 or more rows with this `purpose'`, whatever the `dev`), delete those with the smallest `(at, nonce)` until 3 (7) remain; insert `(nonce, purpose', dev, now)` with `purpose` 1 and a fresh 32-byte `nonce` from `crypto.getRandomValues`. A later request names a nonce by `purpose` and `dev` alone, whatever pool it was issued in: a `login` and an admin request look for `purpose' mod 16 = purpose`. A nonce a door request asked for therefore never displaces one a token asked for, and each device has its own rows, so no request can make the login of a device with its token fail by asking for nonces (a flood with the door can still make the door's own nonces of that device fail, and a flood by a device's own token its own).
 
 Response (200):
 
@@ -745,7 +746,7 @@ Response (200):
 - **RELAY-LOGIN-002** (relay) The relay MUST delete a login nonce when a `login` names it, whether or not the login then succeeds.
 - **RELAY-LOGIN-003** (relay) The relay MUST verify the login signature over exactly the bytes of `seal.md` §16.1 with `origin` equal to its configured `RELAY_ORIGIN`, and MUST accept only `gen` equal to the stored generation plus one.
 - **RELAY-LOGIN-004** (relay) A successful login MUST set the device's stored generation to the signed one, so that every token with a lower generation is refused from then on, and MUST close the device's sockets with a lower generation.
-- **RELAY-LOGIN-005** (relay) The relay MUST keep at most 64 `nonces` rows, removing expired rows and then the oldest as §10.3 states when it issues a nonce.
+- **RELAY-LOGIN-005** (relay) The relay MUST keep nonces in pools by the credential that asked for them (token, door, create secret), at most 4 live rows per pool, purpose and device (at most 8 per purpose for the create secret), and when it issues a nonce MUST remove expired rows and then only the oldest row of the issuing request's own pool, purpose and device, as §10.3 states; no request may remove a row of another pool.
 - **RELAY-LOGIN-006** (relay) A successful `login` MUST carry in `wraps` the `first_epoch` and wraps stored on the device's row, unchanged and in their stored order, whenever the row stores them, and MUST omit the field otherwise.
 
 ### 10.4 `hello`
@@ -939,6 +940,9 @@ Answered by the front after the gate, with no object call and no row (`X-TD-Rela
 
 `GET /v1/b/{board}/socket` with `Upgrade: websocket` and a role-1 token. The Worker's gate passes it to the object; the object checks the token row (§8.2) and that the board is `open` or `fenced`, then creates a `WebSocketPair`, calls `ctx.acceptWebSocket(server, [<dev as 32 hex>])`, stores the attachment of §11.2 and answers 101 with the client end. A refused upgrade is an ordinary JSON error response. The standby has no socket (§15.2).
 
+Before it accepts, the object makes room, with no timer (RELAY-SHAPE-007): it closes with 4004 every socket of the board that has not said hello within 10,000 ms of its upgrade (`at` in §11.2), and, while the device has 4 sockets, the oldest of its sockets that has not said hello. A device has at most one socket that said hello (a later hello displaces the others, §11.3), so room can always be made, and the board has at most 64 sockets (16 current devices, 4 each).
+
+- **RELAY-SOCK-013** (relay) At an upgrade the object MUST close with 4004 every socket of the board that has not said hello within 10,000 ms of its own upgrade, and MUST close the oldest socket of the token's device that has not said hello, until that device has at most 3 sockets, before it accepts the new one; it MUST NOT use a timer for this, and MUST NOT close a socket that said hello.
 - **RELAY-SOCK-001** (relay) The object MUST accept a socket only for a role-1 token valid at the object (§8.2) on an `open` or `fenced` board, tagged with the device's `dev` as 32 hex characters.
 
 ### 11.2 Attachments
@@ -952,6 +956,7 @@ Each socket carries a serialised attachment (at most 2,048 bytes), the only per-
 | `session` | 32 hex, or absent before hello | from hello |
 | `features` | integer | from hello; 0 before hello |
 | `ready` | boolean | true once the welcome has been sent |
+| `at` | integer | the relay clock at the upgrade; absent after hello |
 
 ### 11.3 Hello and welcome
 
@@ -1044,7 +1049,7 @@ Between events the object hibernates; the attachment (§11.2) and SQLite are all
 | 4001 | another process of the same device said hello (§11.3) | does not reconnect on its own; `engine.md` decides |
 | 4002 | the same session said hello on a newer socket | nothing: it is already on the new socket |
 | 4003 | the device was revoked, or a login raised its generation | logs in again (or stops, when revoked) |
-| 4004 | protocol violation | reconnects with backoff; a repeat is a bug to report |
+| 4004 | protocol violation, a socket that said no hello within 10,000 ms of its upgrade, or the oldest such socket of a device that opens a fifth (§11.1) | reconnects with backoff; a repeat is a bug to report |
 | 1009 | message too big | as 4004 |
 | 1000, 1001, 1006, 1011, 1012 | platform or network | reconnects with backoff (`device.md`) |
 
@@ -1085,7 +1090,7 @@ An admin operation changes what the relay will accept, or deletes what it holds.
 | `purge` | 12 | empty | 132 (fixed) | T1 | a current device | §12.10 |
 | `mint_read_token` | 20 | empty | 140 (fixed) | T1, D | the writer named in `args`, a current device or the current recovery identity | §12.11 |
 | `revoke_read_token` | 16 | empty | 136 (fixed) | T1, D | a current device or the current recovery identity | §12.11 |
-| `recovery_register` | 80 | `u64 seq` (8) | 208 (fixed) | T1, D | the current recovery identity or a current device | §12.12 |
+| `recovery_register` | 80 | `u64 seq` (8) | 208 (fixed) | T1, D | the current recovery identity | §12.12 |
 
 "Current recovery identity" is the role-2 row with `state = 1`; "current device" a role-1 row with `state = 1`.
 
@@ -1136,12 +1141,13 @@ Effects, in one transaction: (frame mode) the append of §9.4 T5; then insert th
 
 Response (200): `{"seq": integer, "chain": hex32, "token": string}`: the `DeviceAdded`'s seq and chain (frame mode) or the named entry's (seq mode), and N's token with `gen = 1`.
 
-**Repeat.** When step 1 finds a role-1 row for `dev_N` with `state = 1` and the same `sign_pk_N`, and (frame mode) the frame's outcome is `dup` or (seq mode) step 4 passes: answer 200 with the stored seq and chain and a new token, `gen` = stored + 1 (one row written). A lost response is then retried with a fresh nonce.
+**Repeat.** When step 1 finds a role-1 row for `dev_N` with `state = 1` and the same `sign_pk_N`, the request is the retry of a registration whose answer was lost, and holds only for a device that has not logged in and was added at most 600,000 ms (a ticket's lifetime) ago: when the row's `gen` is not 1, or `now` is more than 600,000 ms after its `added_at`, answer `409 relay/target` (nothing is written but the nonce deletion of A4). Otherwise, when (frame mode) the frame's outcome is `dup` or (seq mode) step 4 passes, answer 200 with the stored seq and chain and the token with `gen` = 1 again, the one the lost response carried (nothing is written but that deletion). A lost response is then retried with a fresh nonce; no member can take a token for a device that is in use, or raise its generation.
 
 - **RELAY-REG-001** (relay) `register` MUST append the carried `DeviceAdded` frame and insert the new device's row in one transaction, or do neither.
 - **RELAY-REG-002** (relay) `register` MUST refuse with `400 relay/frame_mismatch` a carried or named frame whose hash differs from `frame_hash`, and MUST NOT register a key without such a frame.
 - **RELAY-REG-003** (relay) `register` MUST refuse a `dev` or `sign_pk` already present in any row with `409 relay/duplicate_key`, except the repeat of §12.3.
 - **RELAY-REG-004** (relay) `register` MUST refuse with `409 relay/device_cap` when 16 role-1 rows are current or 256 role-1 rows exist.
+- **RELAY-REG-005** (relay) `register` MUST answer a repeat (same `dev`, same `sign_pk`, a current role-1 row) with the device's token of generation 1 and no change to the row only while that row's `gen` is 1 and `now` is at most 600,000 ms after its `added_at`, and otherwise with `409 relay/target`; a repeat MUST NOT change any row's `gen`.
 
 ### 12.4 `revoke`
 
@@ -1304,12 +1310,15 @@ Registers a new recovery identity once the `K`-shape entry installing it has bee
 
 `args = dev_R[16] ‖ sign_pk[32] ‖ frame_hash[32]`; `extra` is `u64 seq`, the seq of the stored `K`-shape entry (8 bytes).
 
+The signer is the current recovery identity, the one this call retires (else `403 relay/not_signer`, A5): the change of the relay's recovery identity is authorised by the identity it replaces, and by no member, whatever it holds (RELAY-RECKEY-003). The sender of the `K`-shape entry sealed it with that identity's key and so holds it; the engine does not, and never sends this call (ENG-OPS-005).
+
 Checks, in order: `dev_R = H(ctx("recovery-dev") ‖ board_id ‖ sign_pk)[0..16]` (else `400 relay/bad_args`); `dev_R` and `sign_pk` are in no row (else the repeat below, or `409 relay/duplicate_key`); fewer than 64 role-2 rows (else `409 relay/device_cap`); a `log` row at `seq` with `seq ≥ purge_floor` and `hash = frame_hash` exists (else `400 relay/frame_mismatch`).
 
 Effects, in one transaction: every role-2 row with `state = 1` gets `state = 2` (retired: its later frames are refused at P6); insert the new row (`role = 2`, `state = 1`, `gen = 0`, `last_ctr = 0`, `last_seq = 0`, counters 0, `added_at = now`); every `read_tokens` row `state = 2` (the entry rotates). Response (200): `{"seq": integer, "chain": hex32}`, the named entry's seq and chain. **Repeat:** a row for `dev_R` with `role = 2`, `state = 1` and the same `sign_pk`, with the named `log` row passing the last check, is answered 200 with that entry's seq and chain and no write other than the nonce deletion of A4.
 
 - **RELAY-RECKEY-001** (relay) `recovery_register` MUST check that `dev_R` derives from `sign_pk` and the board id (SEAL-KEY-006) and that the `log` row at the seq in `extra`, at or above `purge_floor`, has the hash `frame_hash`, and MUST retire the previous current recovery identity and insert the new one in one transaction.
 - **RELAY-RECKEY-002** (relay) `recovery_register` MUST NOT append a frame, and MUST refuse with `400 relay/bad_body` an `extra` that is not exactly 8 bytes.
+- **RELAY-RECKEY-003** (relay) `recovery_register` MUST be accepted only when its signer is the current recovery identity (the role-2 row with `state = 1`), so that no member device can replace the relay's recovery identity: any other signer is refused `403 relay/not_signer` and nothing changes.
 
 ## 13. Blob retention
 
@@ -1349,9 +1358,12 @@ Each role-1 author may store at most 3,000 new frames per UTC day of the relay c
 
 The same author may also store at most 16,777,216 bytes of frames (16 MiB, the sum of `len(frame)` of the frames counted above) per UTC day, kept in `app_bytes` of the same row and reset in the same write. Without it, 3,000 frames of the 262,144-byte cap (§9.1) store 750 MiB a day, and one member device fills the free plan's 5 GB of storage (SYNC.md §6.2) in about a week, longer than compaction and purge can free (§14.2); at 16 MiB it takes about 300 days. A frame that would take the day past 16 MiB gets the same refused result `429 relay/budget`, so the device pauses its appends until 00:00 UTC as for the frame count; `appends_left` counts frames only. The typical day of §16.2 stores far less than 16 MiB.
 
+The budget above multiplies with the devices a member can register (up to 16 current): 256 MiB a day of frames would fill the free plan's 5 GB in about 20 days. So the board as a whole may store at most 33,554,432 bytes of frames (32 MiB) per UTC day, the sum of `app_bytes` over the role-1 rows whose `app_day` is that day (the existing counters; no column is added). A frame that would take the day's sum past 32 MiB, the frames of its own request stored before it included, gets the same refused result `429 relay/budget`; the frames §14.1 does not count (frames of a recovery identity, `restore_tail` and `seed-tail`) do not count here either. At 32 MiB the free plan's storage lasts about 150 days, and a request reads the `devices` rows once more (the sum). `hello` and the welcome show `appends_left` by frames only.
+
 - **RELAY-BUDGET-001** (relay) The object MUST refuse with `429 relay/budget` a new frame of a role-1 author that has already stored 3,000 new frames in the current UTC day of the relay clock, counting as §14.1 states.
 - **RELAY-BUDGET-002** (relay) The object MUST keep the append count and the append bytes only in the author's devices row and MUST reset them only when a frame of that author is stored on a later UTC day.
 - **RELAY-BUDGET-004** (relay) The object MUST refuse with `429 relay/budget` (the answer of RELAY-BUDGET-001) a new frame of a role-1 author whose length, added to the frame bytes that author has already stored as new frames in the current UTC day of the relay clock (`app_bytes`), would exceed 16,777,216 bytes, counting the frames §14.1 counts.
+- **RELAY-BUDGET-005** (relay) The object MUST refuse with `429 relay/budget` a new frame of a role-1 author whose length, added to the sum of `app_bytes` over the role-1 rows whose `app_day` is the current UTC day of the relay clock (the frames of the same request stored before it included), would exceed 33,554,432 bytes, and MUST NOT add a column or a row to keep that sum.
 
 ### 14.2 The delete budget
 
@@ -1367,7 +1379,7 @@ A device sends at most 5,000 requests per UTC day of its own clock: HTTPS reques
 
 | What | Cap | Enforced by |
 |---|---|---|
-| nonces | 64 rows; each 120,000 ms | RELAY-LOGIN-005, RELAY-ADMIN-001 |
+| nonces | 4 rows per pool, purpose and device, 8 per purpose for the create secret; each 120,000 ms | RELAY-LOGIN-005, RELAY-ADMIN-001 |
 | tickets | 4; each 600,000 ms | RELAY-PAIR-005, RELAY-PAIR-001 |
 | incomplete blobs | 3 | RELAY-BLOB-001 |
 | blob bytes declared | 805,306,368 | RELAY-BLOB-001 |
@@ -1433,20 +1445,20 @@ A client learns whether this relay pushes from `push` in `caps` (§10.9), in the
 
 ### 16.1 Rows written and read
 
-Rows written are exact. Rows read are upper bounds on the platform's counter, which counts every row a statement touches, the rows a write changes included, and depends on the query plan (measured by stage `relay` under `wrangler dev`). `f` is the number of frames stored, `a` the number of distinct authors among them (in a bound on rows read: among the frames of the request), `x` the number of rows a lazy cleanup deletes, `r` the `read_tokens` rows whose `state` changes, `d` the `log` rows deleted, `P` the parts of a deleted blob, `k` the entries returned, `e` the entries of a seed. `n`, `D`, `B`, `t` and `RT` are the rows in `nonces` (at most 64), `devices`, `blobs`, `tickets` (at most 4) and `read_tokens` when the request arrives. `A = 8 + 2n` is what every admin request reads before its own checks: the token's row three times, the board row twice, the signer's row twice, the nonces twice, and the nonce it deletes.
+Rows written are exact. Rows read are upper bounds on the platform's counter, which counts every row a statement touches, the rows a write changes included, and depends on the query plan (measured by stage `relay` under `wrangler dev`). `f` is the number of frames stored, `a` the number of distinct authors among them (in a bound on rows read: among the frames of the request), `x` the number of rows a lazy cleanup deletes, `r` the `read_tokens` rows whose `state` changes, `d` the `log` rows deleted, `P` the parts of a deleted blob, `k` the entries returned, `e` the entries of a seed. `n`, `D`, `B`, `t` and `RT` are the rows in `nonces` (at most 272: 4 per pool, purpose and device for at most 16 devices and the recovery identity, and 8 for the create secret), `devices`, `blobs`, `tickets` (at most 4) and `read_tokens` when the request arrives. `A = 8 + 2n` is what every admin request reads before its own checks: the token's row three times, the board row twice, the signer's row twice, the nonces twice, and the nonce it deletes.
 
 | Operation | Rows written | Rows read, at most |
 |---|---|---|
 | any gate refusal; `caps`; `door` | 0 (no object call) | 0 |
 | `create` | 5 (board, 2 devices, log row and its index) | 3 |
 | `create` repeat | 1 | 4 |
-| `login-nonce`, `admin-nonce` | 1 + `x` | 3 + 3`n` |
+| `login-nonce`, `admin-nonce` | 1 + `x` (`x` is 1 when the pool of the request was full, RELAY-LOGIN-005) | 4 + 3`n`; 12 + 3`n` when it was full |
 | `login` (success) | 2 (nonce, device) | 8 + 2`n` |
 | `login` (refused after the nonce was found) | 1 | 8 + 2`n` |
 | `hello`; socket upgrade; socket hello | 0 | 3 |
 | `read`, socket read of `k` entries | 0 | 4 + `k` |
-| append with `f` new frames by `a` authors (the rest `dup` or stopped) | `2f + a` | 5 + 3`a` + 2 × frames in the batch |
-| append whose frames are all `dup`, `conflict`, `gap` or refused | 0 | 5 + 3`a` + 2 × frames in the batch |
+| append with `f` new frames by `a` authors (the rest `dup` or stopped) | `2f + a` | 5 + 3`a` + 2 × frames in the batch + `D` |
+| append whose frames are all `dup`, `conflict`, `gap` or refused | 0 | 5 + 3`a` + 2 × frames in the batch + `D` |
 | `blob-begin` | 1 + Σ(1 + `P`) over blobs cleaned up | 4 + `B` + Σ(2 + `P`) |
 | `blob-begin` repeat | Σ(1 + `P`) over blobs cleaned up | 4 + `B` + Σ(2 + `P`) |
 | `blob-put` (part already stored, identical) | 0 | 4 |
@@ -1459,11 +1471,11 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | `slot-post`, `pair-close`, fifth try | 1 | 4 |
 | `slot-post` repeat of a stored slot | 1 for label `b` (the try); 0 for `c` and `d` | 4 |
 | `slot-get` | 0 (1 if it deletes an expired ticket) | 3 (4 if it deletes an expired ticket) |
-| `register` (frame mode) | 5 (nonce, log row and index, signer row, new device) | `A` + `D` + 6 |
+| `register` (frame mode) | 5 (nonce, log row and index, signer row, new device) | `A` + 2`D` + 6 |
 | `register` (seq mode) | 2 | `A` + `D` + 3 |
-| `register` repeat | 2 | `A` + `D` + 5 |
+| `register` repeat | 1 (the nonce) | `A` + `D` + 5 |
 | `revoke`, `reinstate` | 2 + `r` | `A` + `D` + 1 + `RT` |
-| `fence` | 2 (nonce, board); 5 with a stored frame | `A` + 1; `A` + 6 with a frame |
+| `fence` | 2 (nonce, board); 5 with a stored frame | `A` + 1; `A` + `D` + 6 with a frame |
 | `seed` | 2 + `e` (nonce, board, devices); plus every row deleted on a re-seed | 4 + 2`n` + `e`; plus every row deleted on a re-seed |
 | `seed-tail` | `2f + a`; + 1 (board) when it completes | 5 + 3`a` + 2`f` |
 | `compact` | 2 + `d` + Σ(1 + `P`) over genesis blobs | `A` + 8 + `B` + `d` + Σ(2 + `P`) |
@@ -1489,18 +1501,18 @@ SYNC.md §6.2's day, recomputed from §16.1: 3 devices (two desktops, one phone)
 |---|---|---|---|---|---|
 | socket upgrades (phone opens, desktop reconnects) | 70 | 70 | 70 | 0 | 210 |
 | socket hellos | 70 | 0 | 3.5 (70 ÷ 20) | 0 | 210 |
-| socket appends (edits and beats), each pushed to its own socket | 283 | 0 | 14.2 | 849 | 2,547 |
+| socket appends (edits and beats), each pushed to its own socket | 283 | 0 | 14.2 | 849 | 3,396 |
 | socket catch-up reads (6 entries each) | 70 | 0 | 3.5 | 0 | 700 |
 | background `hello` and `read` | 96 | 96 | 96 | 0 | 336 |
-| background appends | 20 | 20 | 20 | 60 | 140 |
+| background appends | 20 | 20 | 20 | 60 | 200 |
 | compaction (`admin-nonce`, `compact` deleting 305) | 2 | 2 | 2 | 1 + 307 | 3 + 324 |
 | snapshot every 3.3 days (begin, 3 parts, one older snapshot deleted), per day | 4 ÷ 3.3 | 1.2 | 1.2 | 11 ÷ 3.3 = 3.3 | 46 ÷ 3.3 = 14 |
 | retries and `caps` | 10 | 10 | 5 | 0 | 15 |
-| **total** | | **≈ 199** | **≈ 215** | **≈ 1,220** | **≈ 4,499** |
+| **total** | | **≈ 199** | **≈ 215** | **≈ 1,220** | **≈ 5,408** |
 | free-plan daily limit | | 100,000 | 100,000 | 100,000 | 5,000,000 |
-| **share** | | **0.20%** | **0.22%** | **1.22%** | **0.09%** |
+| **share** | | **0.20%** | **0.22%** | **1.22%** | **0.11%** |
 
-Measured by the suite under `wrangler dev` on 2026-11-24, with the day's snapshot counted whole: 202 Worker requests, 218 object requests, 1,226 rows written and 4,376 rows read.
+Measured by the suite under `wrangler dev` on 2026-11-24, before the board-wide byte budget (§14.1) added the `devices` rows to the reads of an append, with the day's snapshot counted whole: 202 Worker requests, 218 object requests, 1,226 rows written and 4,376 rows read.
 
 Duration, on R3 §6's model (each event 50 ms at 128 MB): about 610 events × 0.05 s × 0.125 GB ≈ 3.8 GB-s of 13,000 (0.03%); the real figure is among SYNC.md §11's measurements, taken in the owner's rehearsal. Storage is not a daily limit: after a year, with compaction, about 0.15 GB of 5 GB (SYNC.md §6.2).
 
@@ -1511,12 +1523,12 @@ SYNC.md §6.2's import: 5,000 commands of another board brought in as ordinary c
 | Item | Count | Worker requests | Object requests | Rows written | Rows read |
 |---|---|---|---|---|---|
 | `login-nonce` and `login`, each day | 4 | 4 | 4 | 6 | 26 |
-| appends (188 on the first day, 125 on the second) | 313 | 313 | 313 | 2 × 5,000 + 313 = 10,313 | 313 × (5 + 3 + 2 × 16) = 12,520 |
-| **total** | | **317** | **317** | **10,319** | **12,546** |
+| appends (188 on the first day, 125 on the second) | 313 | 313 | 313 | 2 × 5,000 + 313 = 10,313 | 313 × (5 + 3 + 2 × 16 + 3) = 13,459 |
+| **total** | | **317** | **317** | **10,319** | **13,485** |
 | free-plan daily limit | | 100,000 | 100,000 | 100,000 | 5,000,000 |
-| **share** | | **0.32%** | **0.32%** | **10.32%** | **0.25%** |
+| **share** | | **0.32%** | **0.32%** | **10.32%** | **0.27%** |
 
-Measured by the suite under `wrangler dev` on 2026-11-24: 317 Worker requests, 317 object requests, 10,319 rows written and 6,900 rows read.
+Measured by the suite under `wrangler dev` on 2026-11-24, before the board-wide byte budget (§14.1): 317 Worker requests, 317 object requests, 10,319 rows written and 6,900 rows read.
 
 - **RELAY-ROWS-003** (relay) The conformance suite MUST store the import of §16.2 (5,000 new frames of one role-1 author, 16 per `append`, over two UTC days of the relay clock as the append budget allows) against the Worker target and MUST fail unless the Worker requests, object requests, rows written and rows read it measures, summed over both days, each stay below 20% of the daily limit of the table.
 
@@ -1619,7 +1631,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | `relay/duplicate_key` | the id or key is already registered (409) | §12.3, §12.12 | the device generates new keys and pairs again |
 | `relay/device_cap` | too many devices or recovery identities (409) | §12.3, §12.5, §12.12 | revoke a device first |
 | `relay/frame_mismatch` | the carried or named frame's hash differs from the signed one (400) | §12.3, §12.9, §12.12 | a client bug |
-| `relay/target` | the target or seq range is not allowed in the relay's state (409) | §12.4, §12.5, §12.7, §12.8, §12.10, §12.11 | re-read state; usually already done |
+| `relay/target` | the target or seq range is not allowed in the relay's state (409) | §12.3, §12.4, §12.5, §12.7, §12.8, §12.10, §12.11 | re-read state; usually already done |
 | `relay/last_device` | the revocation would leave no current device (409) | §12.4 | refuse in the UI (ruling S14) |
 | `relay/home_gen` | the fence's home generation is not above the stored one (409) | §12.6 | a client bug |
 | `relay/not_next` | the tail does not start at the relay head + 1 (409, with `head`) | §12.7, §12.9 | compare `head` with its own chain: equal means an earlier request landed, so resume after it; a fork means a re-home |
@@ -1658,7 +1670,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | page | 256 entries and 1,048,576 bytes of frames (at least one entry) | | RELAY-READ-001 |
 | `limit` | 1 to 256 | entries | RELAY-ENC-002 |
 | login and admin nonce lifetime | 120,000 | ms | RELAY-LOGIN-001, RELAY-ADMIN-001 |
-| nonces stored | 64 | rows | RELAY-LOGIN-005 |
+| nonces stored | 4 per pool, purpose and device; 8 per purpose for the create secret | rows | RELAY-LOGIN-005 |
 | ticket lifetime | 600,000 | ms | RELAY-PAIR-001 |
 | tickets per board | 4 | tickets | RELAY-PAIR-005 |
 | slot-B tries | 5 (the fifth burns) | posts | RELAY-PAIR-003 |
@@ -1673,6 +1685,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | other blobs kept | 2 per author | blobs | RELAY-BLOB-005 |
 | append budget | 3,000 | new frames per role-1 author per UTC day | RELAY-BUDGET-001 |
 | append bytes | 16,777,216 | frame bytes of new frames per role-1 author per UTC day | RELAY-BUDGET-004 |
+| append bytes of a board | 33,554,432 | frame bytes of new frames of all role-1 authors together per UTC day | RELAY-BUDGET-005 |
 | delete budget | 5,000 | `log` rows per board per UTC day | RELAY-COMPACT-005 |
 | compaction age | 31,536,000,000 | ms (365 days) of relay clock | RELAY-COMPACT-003 |
 | compaction keep list | 131,072 | seqs | RELAY-COMPACT-001 |
@@ -1752,7 +1765,7 @@ Wycheproof `ed25519_test.json` and `seal`'s `seal-signatures.json`, `seal-frame.
 
 **`engine.md`.**
 - Requires: the engine's model relay implements every clause owned by `engine` here (the sequencing outcomes, the read pages, the floors and push), and the faults of SYNC_PLAN.md §6.5 on top.
-- Requires, of the engine's duties: compaction sends `below_seq` no higher than `head_seq − 16,384` (RELAY-COMPACT-007) and no higher than the snapshot acknowledged by a device other than the snapshot's author, lists every control entry and every recorded Skip target below `below_seq` as `keep_seq`, is signed by a device other than that author, and repeats daily while `more` is true (§12.8); purge appends the rotation with `purge_before`, then sends `purge`, and repeats daily until `done = purge_floor` (§12.10); after a purge the shared picture is re-uploaded under the new epoch (§13.3); restore tail ends each request at its first control entry and, before the next request, sends for that entry, when clients accepted it, the seq-mode `register` or `recovery_register`, `revoke`, `reinstate`, `fence` without a frame, or `purge` for a rotation that carries `purge_before` (§12.9); the sender of a recovery-key change appends its `K`-shape entry as an ordinary entry and sends `recovery_register` only after classifying it `Accept` (§12.12); a revocation sends `revoke` before appending its `R`-shape entry, and retries that entry until it is sequenced (§12.4); the move appends the `Fence` with the `fence` operation on the old relay, using the new relay's door (§10.9, §12.6), and reads the old relay through that `Fence` before it seeds; when the old relay does not answer, or the moving device is under an evidence stop (it then fences the old relay without a frame), the `Fence` is an ordinary append on the new relay after the seed, never a `fence` there; the seeding device uploads only a snapshot it sealed itself (§12.7); seeding sends a tail from `first_seq = min(S + 1, max(1, purge_seq, last_seq + 1 − 16,384))` (`seal.md` §16.2 `seed`), every device and recovery identity of the membership at the end of the tail, and each author's counter before the tail (§12.7), and resumes a seed tail or restore tail after a lost answer from the `head` of `relay/not_next` (§4.2).
+- Requires, of the engine's duties: compaction sends `below_seq` no higher than `head_seq − 16,384` (RELAY-COMPACT-007) and no higher than the snapshot acknowledged by a device other than the snapshot's author, lists every control entry and every recorded Skip target below `below_seq` as `keep_seq`, is signed by a device other than that author, and repeats daily while `more` is true (§12.8); purge appends the rotation with `purge_before`, then sends `purge`, and repeats daily until `done = purge_floor` (§12.10); after a purge the shared picture is re-uploaded under the new epoch (§13.3); restore tail ends each request at its first control entry and, before the next request, sends for that entry, when clients accepted it, the seq-mode `register`, `revoke`, `reinstate`, `fence` without a frame, or `purge` for a rotation that carries `purge_before` (§12.9); the sender of a recovery-key change appends its `K`-shape entry as an ordinary entry and sends `recovery_register` only after classifying it `Accept` (§12.12); a revocation sends `revoke` before appending its `R`-shape entry, and retries that entry until it is sequenced (§12.4); the move appends the `Fence` with the `fence` operation on the old relay, using the new relay's door (§10.9, §12.6), and reads the old relay through that `Fence` before it seeds; when the old relay does not answer, or the moving device is under an evidence stop (it then fences the old relay without a frame), the `Fence` is an ordinary append on the new relay after the seed, never a `fence` there; the seeding device uploads only a snapshot it sealed itself (§12.7); seeding sends a tail from `first_seq = min(S + 1, max(1, purge_seq, last_seq + 1 − 16,384))` (`seal.md` §16.2 `seed`), every device and recovery identity of the membership at the end of the tail, and each author's counter before the tail (§12.7), and resumes a seed tail or restore tail after a lost answer from the `head` of `relay/not_next` (§4.2).
 - Requires: the engine decides what `second`, `displaced` and close code 4001 mean (an alarm policy that tolerates one displacement after a crash and restart), what `truncated` triggers, and how it reconciles with `last_ctr`, `last_seq`, `gap` and `conflict` (SYNC.md §4.3 rules 3 and 4, V1-16), never trusting `at` or `relay_now` (RELAY-STORE-006).
 - Requires: snapshot uploads use purpose 1 for periodic snapshots, 2 for the pairing bundle's, 3 for the genesis snapshot of an imported board, and 4 for the shared picture (§10.7).
 - Provides: nothing to the relay; the relay reads no engine data.

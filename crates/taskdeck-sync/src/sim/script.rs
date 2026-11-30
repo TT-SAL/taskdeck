@@ -379,6 +379,7 @@ pub(crate) struct Case {
     pub restore_tails: Vec<RestoreTry>,
     pub owed: Vec<RestoreTry>,
     pub deletions: Vec<(usize, super::world::Deletion, u64, u64)>,
+    pub resubmitted: BTreeMap<[u8; 16], [u8; 16]>,
 }
 
 impl Case {
@@ -405,6 +406,7 @@ impl Case {
             restore_tails: Vec::new(),
             owed: Vec::new(),
             deletions: Vec::new(),
+            resubmitted: BTreeMap::new(),
         }
     }
 
@@ -436,6 +438,7 @@ impl Case {
             restore_tails: &self.restore_tails,
             owed: &self.owed,
             deletions: &self.deletions,
+            resubmitted: &self.resubmitted,
             t_f: 86_400_000,
         };
         check::check(&f)
@@ -1829,6 +1832,33 @@ mod tests {
         assert_eq!(c.check(), Vec::new());
         c.idents[0].evidence = vec![alarm(30, AlarmKind::Fork, &[frame])];
         assert_eq!(c.check(), both, "an alarm before the fork");
+    }
+
+    // Q2, option 1 (branch hard-e-question, for the owner): invariant 3 for an
+    // edit whose device was retired after a `ReplaceReady` that named it, its
+    // unsent command exported and resubmitted by the replacing device (§24.5
+    // steps 1 and 3) under a new entry id: held when the reference log holds
+    // the resubmitted entry once. Not when the device was retired otherwise,
+    // nor when the resubmitted entry is not in the reference log.
+    #[test]
+    fn a_resubmitted_edit_of_a_retired_device_holds_once_the_reference_log_holds_it() {
+        let mut reference = HandLog::new(7);
+        reference.set(1, 1);
+        let old = reference.desk.new_entry_id().expect("an entry id");
+        let (_, new) = reference.set(2, 2);
+        let mut c = Case::of(&reference);
+        c.enqueued.push((old, 0, 0, 8));
+        c.idents.push(settled(reference.desk_dev(), 0, Vec::new()));
+        retire(&mut c.idents[0], 60, true, 0, 0);
+        let bare = |c: &Case| c.check().into_iter().filter(|v| v.0 == 3).count();
+        assert_eq!(bare(&c), 1, "without the resubmission");
+        c.resubmitted.insert(old, new);
+        assert_eq!(bare(&c), 0, "resubmitted, and held once by the reference log");
+        retire(&mut c.idents[0], 60, false, 0, 0);
+        assert_eq!(bare(&c), 1, "a device retired otherwise");
+        retire(&mut c.idents[0], 60, true, 0, 0);
+        c.resubmitted.insert(old, [0xee; 16]);
+        assert_eq!(bare(&c), 1, "a resubmission the reference log does not hold");
     }
 
     /// `x` was retired at trace line `at`, after a `ReplaceReady` that named

@@ -5,7 +5,7 @@
 //! Rules: `evid.tail` is the restore in progress. Frames come from the durable
 //! log (`ReadLog`), at most 64 frames and 1,048,576 bytes a request; a request
 //! ends with the first control entry it contains, and the repairs that entry
-//! needs at the relay (`RegisterSeq`, `RecoveryRegisterSeq`, `Revoke`, `Fence`
+//! needs at the relay (`RegisterSeq`, `Revoke`, `Fence`
 //! without a frame, `Purge`) go out before the next request. The evidence is
 //! resolved only by a welcome whose head is the log head with this device's
 //! chain, or is beyond it (ENG-EVID-005).
@@ -193,9 +193,18 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             }
         }
         for r in &v.recovery {
-            if r.since_seq == s && s > 1 {
-                // ENG-OPS-005: only in seq mode, only for an entry classified `Accept`.
-                out.push_back(AdminRequest::RecoveryRegisterSeq { seq: s, dev_r: r.dev_r, sign_pk: r.sign_pk, frame_hash });
+            if r.since_seq == s && s > 1 && restored {
+                // ENG-OPS-005: `recovery_register` needs the signature of the recovery identity
+                // the relay holds (relay.md §12.12), which no device holds: nothing is sent. The
+                // relay keeps its old recovery identity until the sheet's owner registers the new
+                // one or the board is moved (§28.3).
+                self.alarm(
+                    AlarmKind::RelayProtocol,
+                    Some(s),
+                    None,
+                    Some("engine/restore_incomplete"),
+                    Evidence::Request { request: "admin/recovery_register".to_owned() },
+                );
             }
         }
         for d in &v.devices {

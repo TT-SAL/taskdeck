@@ -142,6 +142,7 @@ impl World<'_> {
                 restore_tails: &self.restore_tails,
                 owed: &self.owed,
                 deletions: &self.deletions,
+                resubmitted: &self.resubmitted,
                 t_f: self.t_f,
             };
             check::check(&facts)

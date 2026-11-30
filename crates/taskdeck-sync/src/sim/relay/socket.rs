@@ -16,6 +16,8 @@ pub(crate) struct Socket {
     pub session: Option<[u8; 16]>,
     pub features: u32,
     pub ready: bool,
+    /// The relay clock at the upgrade (§11.2).
+    pub at: i64,
 }
 
 /// A message the relay sends on a socket (§11.3), or its close (§11.6).
@@ -48,13 +50,34 @@ pub struct Out {
 
 impl ModelRelay {
     /// The upgrade (§11.1): a role-1 token valid at the object on an open or
-    /// fenced board. The socket starts without a session and not ready.
-    pub fn socket_open(&mut self, cred: &Cred) -> Result<SocketId, RelayRefusal> {
+    /// fenced board. The socket starts without a session and not ready. The
+    /// closes that made room for it (RELAY-SOCK-013) come with the id.
+    pub fn socket_open(&mut self, now: i64, cred: &Cred) -> Result<(SocketId, Vec<Out>), RelayRefusal> {
         let row = self.token_route(cred, &[Some(BoardState::Open), Some(BoardState::Fenced)])?;
+        let out = self.make_room(now, &row.dev);
         let id = self.next_socket;
         self.next_socket += 1;
-        self.sockets.insert(id, Socket { dev: row.dev, generation: row.gen_of(cred), session: None, features: 0, ready: false });
-        Ok(id)
+        self.sockets.insert(id, Socket { dev: row.dev, generation: row.gen_of(cred), session: None, features: 0, ready: false, at: now });
+        Ok((id, out))
+    }
+
+    /// RELAY-SOCK-013: every socket that has said no hello for 10,000 ms is closed with 4004, and
+    /// the oldest such socket of the device while it has 4.
+    fn make_room(&mut self, now: i64, dev: &Dev) -> Vec<Out> {
+        let mut idle: Vec<(i64, SocketId, bool)> = self.sockets.iter().filter(|(_, s)| !s.ready).map(|(id, s)| (s.at, *id, s.dev == *dev)).collect();
+        idle.sort_unstable();
+        let mut mine = self.sockets.values().filter(|s| s.dev == *dev).count();
+        let mut out = Vec::new();
+        for (at, id, own) in idle {
+            if at >= now - 10_000 && !(own && mine >= 4) {
+                continue;
+            }
+            out.push(self.close(id, 4004));
+            if own {
+                mine -= 1;
+            }
+        }
+        out
     }
 
     /// The client closed the socket (or the network did).

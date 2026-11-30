@@ -1,21 +1,19 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 11:55 UTC): every pull request of the stage merged (#80 to #93); the report
-below. Not the exit: the follow-up security review the owner asked for found relay-side weaknesses
-that need the owner's decision before the cutover (Q7).** Lead: the session on branch
-`claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
-appended to.
+**State (2026-11-30, 13:00 UTC): every pull request of the stage merged (#80 to #94); H16, the
+relay fixes of the follow-up review and the owner's decisions, up as its own pull request. Not the
+exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
 
-**Can the cutover go ahead? Not yet: first decide Q7.** Everything the stage was asked to build is
-merged, each pull request green on every job. But the follow-up review (two Haiku agents, at the
-owner's word of this morning) found four weaknesses in the relay that a later fix could reach only
-by redeploying the relay, one of them only by moving the board to a new address: AS-1, N-1, AS-2,
-AS-3 (Q7). Fix them first (one pull request: `relay.md` text, vectors, the relay and its tests;
-about 0.5 to 1 M Sonnet tokens), or accept them in writing. Then follow
-`docs/sync/runbooks/cutover.md`. README §8.1's "known open items that would need [a relay change]:
-none" was written before that review; Q7's pull request corrects it.
+**Can the cutover go ahead? Yes, once H16 is merged.** Everything the stage was asked to build is
+merged, each pull request green on every job. The follow-up review the owner asked for found relay
+weaknesses that a later fix could reach only by redeploying the relay. The owner decided them (H16):
+the high and outsider-reachable ones are fixed in H16 (AS-2 the login-nonce flood, AS-1 the recovery
+identity, N-1 the register repeat, AS-3 a board-wide byte budget, AS-32 and AS-28), and the
+member-only ones are accepted as known limits (README §8.1). Then follow
+`docs/sync/runbooks/cutover.md`.
 
 **What works, merged on `day-planner`:**
 - **Task 1, the engine's seeds (H1, #83):** seven engine and simulator fixes, each with a test that
@@ -254,6 +252,15 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   from a seed in code it does not touch; stop on anything else).
 - **H15. The follow-up security review (the owner's word).** Two Haiku agents at `max`: a list of
   attack surfaces, then its verification and more (Q7).
+- **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
+  device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
+  exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
+  Spend no effort where it is not needed. Answers: **Q1** no change (a local terminal is trusted);
+  **Q2** option 1 (applied in H16); **Q3, Q4** option 1, not implemented (they would clear two seeds
+  only, so `nightly.yml` stays red either way); **Q5** option 1 (written in H16); **Q6** option 1 (as
+  built); **Q7** the relay's high and outsider-reachable items fixed in H16 (AS-2, AS-1, N-1, AS-3,
+  AS-32, AS-28; the page-injection path checked: none); the member-only items accepted as known
+  limits (README §8.1); the other lows not worth their effort left.
 - **H7. Status commits wait while a pull request is in CI.** A push to the branch restarts the pull
   request's CI (an emulator round is close to an hour), so while one runs the lead commits status on
   the local branch `hard-status` (worktree `/home/user/taskdeck-status`) and merges it into the branch
@@ -426,6 +433,7 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 
 | W11: the landing agent (`sonnet`), after the owner's word (H14) | 1 | — | 0.08 M | 0.08 M | (beyond the budget) |
 | W12 (wf_037b1360-61b): the follow-up review, two Haiku at `max`, at the owner's word (Q7) | 2 | — | 0.92 M | 0.92 M | (beyond the budget) |
+| W13 (wf_cc72eb71-510): H16, a Sonnet builder and an independent Sonnet reviewer (no blocking finding, no fix round) | 2 | — | 0.67 M | 0.67 M | (beyond the budget) |
 
 **The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
 lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
@@ -527,6 +535,19 @@ the owner's machines, accounts or keys. What each printed, shortened:
 ## Low findings
 
 Left as they are (plan §7), unless the line says otherwise.
+
+- **h16-1 (H16's reviewer).** `recovery_register` now takes the current recovery identity's
+  signature only (AS-1). After a relay rollback that loses an accepted recovery-key change, a device
+  restoring the tail cannot register the new key: it raises `engine/restore_incomplete`, and the
+  relay keeps the old recovery identity until someone registers the new key with the OLD sheet (no
+  tool command does that yet) or the board moves. Rare: it needs a Cloudflare rollback across a
+  recovery-key change.
+- **h16-2 (H16's reviewer).** A register answer lost and retried more than 600,000 ms after the
+  device was added fails the pairing (`relay/target`); the user pairs again, and the orphan row
+  counts toward the device cap until revoked.
+- **h16-3 (H16's reviewer).** A door holder can still race the door pool of one device or of the
+  recovery signer, but only with that device's 16-byte id, which the address does not carry; it can
+  no longer fail a token holder's login (AS-2).
 
 - **l-1 (seen by the lead in the literal run of the cutover's container steps).** `relay/deploy.sh`
   leaves wrangler's anonymous usage telemetry on (it printed `Cloudflare collects anonymous telemetry
