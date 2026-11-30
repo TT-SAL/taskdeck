@@ -330,7 +330,9 @@ pub(crate) struct Ident {
     /// The engine loaded no replica at a `Start` (it refused it).
     unloaded: bool,
     asked: BTreeSet<String>,
-    resubmit: Option<(Vec<Vec<u8>>, u16)>,
+    /// Exported commands this identity resubmits once live (§24.5 step 3), one batch per
+    /// identity they were exported from, oldest first.
+    resubmit: Vec<(Vec<Vec<u8>>, u16)>,
     genesis: Option<(Vec<u8>, RelayTarget)>,
     max_alarm: u64,
     /// A contradicting welcome or page delivered with no alarm since: (line, what, L then).
@@ -984,7 +986,7 @@ impl<'a> World<'a> {
             op_done: Vec::new(),
             unloaded: false,
             asked: BTreeSet::new(),
-            resubmit: None,
+            resubmit: Vec::new(),
             genesis: None,
             max_alarm: 0,
             expect_alarm: None,
@@ -1828,6 +1830,50 @@ mod tests {
     // `PairFailed` with the device its pairing adds, every `OpDone` with its
     // ticket, at their trace lines; and the operation an outbox record
     // belongs to (`OutboxRecord.op`).
+    // `device.md` §18.4, engine.md §24.5 step 1 (device.md L14): a re-pair
+    // exports the old identity's unsent edits first, also when its machine
+    // sleeps and its process is not running: the simulated user starts it for
+    // the export, then retires it. Quiet seed 3 at its end; the laptop
+    // (identity 1) queues an edit and its machine goes to sleep with the edit
+    // in its durable outbox; the re-pair exports it.
+    #[test]
+    fn a_re_pair_exports_a_sleeping_identitys_unsent_edits() {
+        let cfg = SimConfig::named("quiet").expect("quiet");
+        let mut w = quiet_world(&cfg, u64::MAX);
+        w.workload_on = true;
+        let eid = edit(&mut w, 1, 7, 70);
+        w.stop_proc(1);
+        let m = w.idents[1].machine;
+        w.machines[m].awake = false;
+        assert!(w.idents[1].store.live_outbox().iter().any(|r| r.entry_id == eid), "the premise: the edit is in the durable outbox");
+        assert!(w.idents[1].proc.is_none() && w.idents[1].unsent.is_none(), "the premise: asleep, nothing exported");
+        w.begin_repair(1);
+        let (cmds, _) = w.idents[1].unsent.clone().expect("the re-pair exported the sleeping identity's unsent edits");
+        assert!(!cmds.is_empty(), "the export holds the edit");
+        assert!(w.idents[1].retired && w.idents[1].proc.is_none(), "the old identity is retired and runs no more");
+        assert!(!w.machines[m].awake, "the machine sleeps on");
+    }
+
+    // §24.5 (device.md L14): a re-pair hands the replacing device every export
+    // the user holds. The laptop (identity 1) still has another identity's
+    // exported commands to resubmit when its own machine is re-paired before it
+    // went live: the replacing identity resubmits those first, then the
+    // laptop's own export (no real user drops an export by re-pairing again).
+    #[test]
+    fn a_re_pair_carries_on_the_exports_not_yet_resubmitted() {
+        let cfg = SimConfig::named("quiet").expect("quiet");
+        let mut w = quiet_world(&cfg, u64::MAX);
+        w.workload_on = true;
+        let pending = ToyMachine::new(false).encode(&ToyCommand::Set { key: 9, value: 90 });
+        w.idents[1].resubmit = vec![(vec![pending.clone()], 7)];
+        let n = w.idents.len();
+        w.begin_repair(1);
+        assert!(run_until(&mut w, 600_000, |w| w.idents.len() > n), "the premise: the laptop's machine is paired again");
+        let batches = w.idents[n].resubmit.clone();
+        assert_eq!(batches.first(), Some(&(vec![pending], 7)), "the pending export goes first: {batches:?}");
+        assert_eq!(batches.len(), 2, "then the laptop's own export: {batches:?}");
+    }
+
     #[test]
     fn reports_and_operations_are_recorded() {
         let cfg = SimConfig::named("quiet").expect("quiet");

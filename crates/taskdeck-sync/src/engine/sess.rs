@@ -382,6 +382,22 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         }
         // Steps 2 and 3.
         let mut evidence = self.check_head(w.head, w.last_ctr, ForkSource::Welcome);
+        // Step 3 for the relay's own acknowledgement: `last_seq` is the seq of this device's last
+        // frame the relay holds (§11.3); above the head the welcome shows, the relay withholds what
+        // it says it holds, and a reconcile towards it would wait for a page that never comes.
+        if w.last_seq.is_some_and(|q| q > w.head.seq) {
+            evidence = true;
+            if !self.has_unresolved(AlarmKind::RelayBehind) {
+                let local_head = self.log_head();
+                self.raise_evidence(
+                    AlarmKind::RelayBehind,
+                    None,
+                    None,
+                    None,
+                    Evidence::RelayBehind { relay_head: w.head, relay_last_ctr: w.last_ctr, local_head, ack: None },
+                );
+            }
+        }
         // Step 4.
         self.sess.fenced = w.fenced;
         // Step 5: the reconcile (§11.3).
@@ -407,7 +423,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         }
         if evidence || self.evidence_stop() {
             // ENG-SESS-008: only step 1; nothing is read, no `restored`, no `w`.
-            self.repair_on_welcome(w.head, r);
+            self.repair_on_welcome(w.head, r, q);
             return;
         }
         self.sess.relay_head = Some(w.head);

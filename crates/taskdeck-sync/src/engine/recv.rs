@@ -235,9 +235,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if keys_changed {
             ops.push(PersistOp::WriteIdentity(self.sealer.export_identity()));
         }
-        if let Some(acks) = self.take_ack_puts() {
-            ops.push(acks);
-        }
+        // The acknowledgement `Put`s go last: `persist` adds them (§12.3 step 8, §10.4).
         let pid = self.persist(ops);
         if pid == 0 {
             return;
