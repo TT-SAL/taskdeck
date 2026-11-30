@@ -408,7 +408,7 @@ The body is a JSON object with integer members `blur` and `light`, each 0 to 4,2
 | `body_b64` | decoded length 1 to 6,291,456 bytes, else `400 bridge/picture_too_large` `{"error":"That request is too large."}`; the first three bytes `FF D8 FF`, else `400 bridge/picture_format` `{"error":"That file is not a picture this can read."}` | `set_own_picture(bytes)` | `{"ok": true, "id": <the id set_own_picture returned>}` |
 | neither, or both | — | none | `400 bridge/picture_format` as above |
 
-Facade errors map as §6.5 states; `device/needs_sync` (a phone not yet paired) answers `400 {"error":"Pair this phone with the board first; then it can keep a picture of its own."}`. The own picture is the phone's own Look (SYNC.md §3: "its own Look"); it never syncs. "Use the desk's picture" clears it, and the phone shows the board's shared picture again.
+Facade errors map as §6.5 states; `device/needs_sync` (a phone not yet paired) answers `400 {"error":"Pair this phone with the board first; then it can keep a picture of its own."}`. The own picture is the phone's own Look (SYNC.md §3: "its own Look"); it never syncs. "Use the desk's picture" clears it, and then the page shows no picture (the board's shared picture was removed, `device.md` §14).
 
 #### 6.4.5 `POST /api/place`
 

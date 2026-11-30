@@ -390,7 +390,7 @@ Overlay: `serde_json` compact bytes of `taskdeck_core::overlay::Overlay` (`core.
 | `clean` | 4 + c | vb32 | the re-encoded JPEG of §14.2 step 6, at most 4,194,304 bytes |
 | `blur`, `light` | 2 | u8, u8 | the look dials the `look` bytes were made with (0 to 100 each) |
 | `look` | 4 + l | vb32 | the JPEG the interfaces show (§14.2 step 7), at most 4,194,304 bytes |
-| `top` | 3 | bytes | the average RGB of the top eighth of `look` |
+| `top` | 3 | bytes | the average RGB of the top eighth of the pixels `look` was encoded from (taken before the JPEG encode, as today) |
 | | **77 + c + l** | | |
 
 #### 6.4.12 Weather (kind 14)
@@ -857,14 +857,14 @@ A timeout is a failure of §10.6's first row.
 
 `taskdeck-device` has one cargo feature for test-only trust, **`test-trust`**. No default feature set of any crate in the workspace enables it, and no crate a release artifact is built from depends on `taskdeck-device` with it (SYNC_PLAN.md §3.4). It enables exactly:
 
-1. relay targets and ICS URLs with the scheme `http` whose host is `127.0.0.1`, `[::1]` or `localhost`, for the standby relay and the fetcher test server on loopback (`relay.md` §15.2). A stored relay target holds a host and no scheme (`engine.md` §37 `RelayTarget`), so the scheme follows from the host: with the feature, a relay host `127.0.0.1` or `localhost`, with or without a port, is reached over `http` and every other over `https`. `begin_create` takes `https://<host>`, a bare host, or, with the feature, `http://<host>` for those two hosts; any other `scheme://` is `device/insecure_url`. `[::1]` is not a host of `seal.md` §5.4, so it is offered for ICS URLs only. The login origin stays `relay_origin(host)` = `https://<host>` over `http` too (§10.3), which is the origin the standby relay checks a login against;
+1. relay targets and ICS URLs with the scheme `http` whose host is `127.0.0.1`, `[::1]` or `localhost`, for the standby relay and the fetcher test server on loopback (`relay.md` §15.2). A stored relay target holds a host and no scheme (`engine.md` §37 `RelayTarget`), so the scheme follows from the host: with the feature, a relay host `127.0.0.1` or `localhost`, with or without a port, is reached over `http` and every other over `https`. `begin_create` takes `https://<host>`, a bare host, or, with the feature, `http://<host>` for those two hosts; any other `scheme://` is `device/insecure_url`. `[::1]` is not a host of `seal.md` §5.4, so it is offered for ICS URLs only. An ICS URL, or a redirect target, whose host is one of the three loopback names is reached over `http` whatever its scheme (the core refuses an `http` subscription URL, so the tests subscribe to `https://127.0.0.1:<port>/…`), and an `http` loopback `Location` is followed. The login origin stays `relay_origin(host)` = `https://<host>` over `http` too (§10.3), which is the origin the standby relay checks a login against;
 2. `TrustRoots::Extra(pem)`: one additional trust anchor, a test certificate, added to the platform verifier's roots;
 3. the address guard's exception for loopback addresses when the URL's host is one of the three loopback names of item 1 (§13.1.4);
 4. the test key stores `FileKeyStore` and `MemoryKeyStore` (§12.6);
 5. `CrashFiles` (§7.6) and an injectable clock (`OpenOptions.clock`);
 6. the binary `taskdeck-devicectl` (§19), whose target has `required-features = ["test-trust"]`;
 7. the constant `TEST_TRUST_MARKER = "taskdeck-test-trust-enabled-6f1c2a"`, which `open` passes to `std::hint::black_box` so that every build with the feature contains the string;
-8. the test hooks of the end-to-end suite (§20.2): a state-machine wrapper that advertises supported rules `[1, 2]` with version 2 equal to version 1, a hook that corrupts the board bytes handed to `seal_snapshot`, a hook that makes the ICS parse panic for one URL, a test resolver for the address guard, and seeded jitter.
+8. the test hooks of the end-to-end suite (§20.2): a state-machine wrapper that advertises supported rules `[1, 2]` with version 2 equal to version 1, a hook that corrupts the board bytes handed to `seal_snapshot`, a hook that makes the ICS parse panic for one URL, a test resolver for the address guard, a loopback origin for Open-Meteo (reached over `http`, still through the guard), and seeded jitter; they are set with `set_test_hooks` and read by the next `open`, and with the feature the fetchers run only once the hooks are set.
 
 Without the feature none of these items exists in the compiled crate: the code is behind `#[cfg(feature = "test-trust")]`, not a runtime switch.
 
