@@ -200,15 +200,45 @@ const MAX_TRANSITIONS: usize = 4_096;
 /// parser reads no clock.
 const RULE_BUDGET_FACTOR: usize = 200;
 
-/// The steps left of one `parse`'s budget (brief c4, bound 7).
-#[derive(Debug)]
-struct StepBudget {
-    left: usize,
+/// How often (in steps and in events) the caller's stop callback is asked:
+/// every this many calls of `Watch::halted`, so that a clock read behind it
+/// costs nothing next to the work between two asks.
+const STOP_EVERY: u32 = 64;
+
+/// The caller's stop callback (`parse_until`), asked now and then from inside
+/// the expansion loops; once it said stop it keeps saying it (H17, review
+/// finding L5).
+struct Watch<'s> {
+    stop: &'s dyn Fn() -> bool,
+    ticks: u32,
+    stopped: bool,
 }
 
-impl StepBudget {
-    fn for_file(limits: &Limits) -> Self {
-        StepBudget { left: limits.max_rule_steps.saturating_mul(RULE_BUDGET_FACTOR) }
+impl Watch<'_> {
+    fn halted(&mut self) -> bool {
+        if !self.stopped {
+            self.ticks = self.ticks.wrapping_add(1);
+            if self.ticks.is_multiple_of(STOP_EVERY) && (self.stop)() {
+                self.stopped = true;
+            }
+        }
+        self.stopped
+    }
+}
+
+/// The steps left of one `parse`'s budget (brief c4, bound 7), and the
+/// caller's watch.
+struct StepBudget<'s> {
+    left: usize,
+    watch: Watch<'s>,
+}
+
+impl<'s> StepBudget<'s> {
+    fn for_file(limits: &Limits, stop: &'s dyn Fn() -> bool) -> Self {
+        StepBudget {
+            left: limits.max_rule_steps.saturating_mul(RULE_BUDGET_FACTOR),
+            watch: Watch { stop, ticks: 0, stopped: false },
+        }
     }
 
     /// The most steps the next rule may take: its own limit, or what is
@@ -303,6 +333,26 @@ pub fn parse(
     limits: Limits,
     zone: &(impl Zone + ?Sized),
 ) -> Result<Parsed, String> {
+    parse_until(text, from, until, limits, zone, &|| false)
+}
+
+/// The `Err` of [`parse_until`] when `stop` said stop (nothing of the file is
+/// returned; a caller keeps what it had).
+pub const PARSE_STOPPED: &str = "stopped";
+
+/// [`parse`] that asks `stop` now and then from inside the loops that walk
+/// the rules and the events, and gives up with `Err(PARSE_STOPPED)` as soon as
+/// it says so (H17, review finding L5: the step budget counts steps, not
+/// time). The parser still reads no clock: the clock, a deadline or a quit
+/// flag is the caller's, behind `stop`.
+pub fn parse_until(
+    text: &str,
+    from: NaiveDate,
+    until: NaiveDate,
+    limits: Limits,
+    zone: &(impl Zone + ?Sized),
+    stop: &dyn Fn() -> bool,
+) -> Result<Parsed, String> {
     let lines = unfold(text, limits.max_lines)?;
     let lines: Vec<Line> = lines.iter().filter_map(|line| split_line(line)).collect();
     let harvest = harvest(lines, &limits)?;
@@ -311,7 +361,7 @@ pub fn parse(
     // One budget for every rule this call follows (core.md §14.6, bound 7):
     // the zones' observances first, wherever the file lists its VTIMEZONEs,
     // as the parser reads them; then the events in file order.
-    let mut budget = StepBudget::for_file(&limits);
+    let mut budget = StepBudget::for_file(&limits, stop);
     let zones = Zones::build(
         harvest.zones,
         from.year().saturating_sub(1),
@@ -331,6 +381,9 @@ pub fn parse(
 
     let mut occurrences: Vec<Occurrence> = Vec::new();
     for event in &series {
+        if budget.watch.halted() {
+            return Err(PARSE_STOPPED.to_string());
+        }
         if occurrences.len() >= limits.max_occurrences {
             problems.note(TOO_MANY_OCCURRENCES);
             break;
@@ -342,6 +395,10 @@ pub fn parse(
                 .into_iter()
                 .take(room),
         );
+    }
+
+    if budget.watch.stopped {
+        return Err(PARSE_STOPPED.to_string());
     }
 
     // Sorted so a calendar that did not change parses equal however it was
@@ -1177,12 +1234,13 @@ fn expand<Z: Zone + ?Sized>(
     // (brief c4, bound 7). A rule the budget cuts short is a rule that ran
     // out of steps, as one that reached `max_rule_steps` on its own.
     let allowed = budget.allowed(limits);
-    let (expansion, steps) = walk(rule, start, from, until, limits, allowed, zone);
+    let (expansion, steps) = walk(rule, start, from, until, limits, allowed, zone, &mut budget.watch);
     budget.spend(steps);
     expansion
 }
 
 /// `expand`'s walk, taking at most `allowed` steps; also the steps it took.
+#[allow(clippy::too_many_arguments)] // the rule, its window, the limits, the zone and the watch
 fn walk<Z: Zone + ?Sized>(
     rule: &Recurrence,
     start: NaiveDate,
@@ -1191,6 +1249,7 @@ fn walk<Z: Zone + ?Sized>(
     limits: &Limits,
     allowed: usize,
     zone: &Z,
+    watch: &mut Watch<'_>,
 ) -> (Expansion, usize) {
     let mut days: Vec<NaiveDate> = Vec::new();
     let mut produced: u32 = 0;
@@ -1209,16 +1268,63 @@ fn walk<Z: Zone + ?Sized>(
         None => until,
     };
 
+    // A rule that ends before the window has no day in it, whatever its COUNT
+    // (H17, L5: a yearly rule with an UNTIL long ago was walked year by year).
+    if last < from {
+        return (Expansion { days, exhausted_budget: false }, 0);
+    }
+
     // Where the walk stands: a day for daily and weekly, a (year, month) for
     // monthly and yearly.
     let mut cursor = start;
     let (mut year, mut month) = (start.year(), start.month());
 
+    // Without a COUNT nothing before the window needs counting, so the walk
+    // starts at the last period that ends before the window (H17, L5), always
+    // a whole number of the rule's own intervals from `start`, and at least
+    // one period early (a period reaches past its first day).
+    if rule.count.is_none() {
+        let behind = from.signed_duration_since(start).num_days();
+        match rule.freq {
+            Freq::Daily => {
+                let skip = (behind / interval - 1).max(0);
+                if let Some(next) = skip.checked_mul(interval).and_then(TimeDelta::try_days).and_then(|d| cursor.checked_add_signed(d)) {
+                    cursor = next;
+                }
+            }
+            Freq::Weekly => {
+                let skip = (behind / (7 * interval) - 2).max(0);
+                if let Some(next) = skip.checked_mul(7 * interval).and_then(TimeDelta::try_days).and_then(|d| cursor.checked_add_signed(d)) {
+                    cursor = next;
+                }
+            }
+            Freq::Monthly => {
+                let step = interval.clamp(1, 1200);
+                let months = (from.year() as i64 - year as i64) * 12 + (from.month() as i64 - month as i64);
+                let skip = (months / step - 1).max(0);
+                let total = year as i64 * 12 + (month as i64 - 1) + skip * step;
+                year = total.div_euclid(12) as i32;
+                month = (total.rem_euclid(12) + 1) as u32;
+            }
+            Freq::Yearly => {
+                let step = interval.clamp(1, 1000);
+                let years = from.year() as i64 - year as i64;
+                let skip = (years / step - 1).max(0);
+                year = (year as i64 + skip * step).clamp(1, 9999) as i32;
+            }
+        }
+    }
+
+    // The work of one period, in steps: the dates its lists make (H17, L5: a
+    // yearly rule with twelve months and thirty-one days is 372 dates a step,
+    // which the old count of one step hid).
+    let cost = step_cost(rule);
+
     loop {
-        if steps >= allowed {
+        if steps >= allowed || watch.halted() {
             return (Expansion { days, exhausted_budget: true }, steps);
         }
-        steps += 1;
+        steps = steps.saturating_add(cost);
         if let Some(count) = rule.count
             && produced >= count
         {
@@ -1305,6 +1411,18 @@ fn walk<Z: Zone + ?Sized>(
     }
 
     (Expansion { days, exhausted_budget: false }, steps)
+}
+
+/// What one period of `rule` costs the walk, in steps: one, and one for each
+/// date its `BY…` lists ask for (an `nth_weekday` is up to five).
+fn step_cost(rule: &Recurrence) -> usize {
+    let lists = |month_days: usize, days: usize| month_days.max(if days == 0 { 1 } else { 0 }) + days * 5;
+    1 + match rule.freq {
+        Freq::Daily => 0,
+        Freq::Weekly => rule.by_day.len(),
+        Freq::Monthly => lists(rule.by_month_day.len(), rule.by_day.len()),
+        Freq::Yearly => rule.by_month.len().max(1) * lists(rule.by_month_day.len(), rule.by_day.len()),
+    }
 }
 
 fn week_start_of(day: NaiveDate) -> NaiveDate {
