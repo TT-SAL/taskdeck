@@ -327,6 +327,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#82 | H3, "desktop: the rehearsal's fixes": builder D's r-4 to r-8; the lead's `curve25519-dalek` 5.1.0 in both lockfiles (H8); O's item 0 cherry-picked (H11) with the lead's test fix; the lead's locked-phone harness fixes (the naming hold, the step leaving the foreground, the job re-forced below the desk's head, the job's debug trace with its status, the 30 s wait for a fresh core's view). Seven rounds: supply chain red on the new advisory; seal red on its fuzz lockfile; the engine's default seeds red once (a known family); `lockedSync` red in five rounds until the job's own status showed the rename stored and the step reading a freshly opened core too early; round 7 green on all 29 jobs | 479b32e |
 | TT-SAL/taskdeck#81 | H2, "android: the rehearsal's fixes": builder A's r-1, r-2, r-3, r-11 and the locked-phone steps, and the lead's three driver commits. Round 1: Kotlin compiled at first, 28 instrumented tests green at API 36, `pairOnScreen` and `ownPicture` passing; both emulators red at `lockedSync` (the forced job carried nothing). Round 2 (the job in a maintenance window): the same, the job made no request. Round 3 (the job's debug trace): green. Round 4 (the driver waits for the trace, since the first two failures were the next `am instrument` cutting the run short): green | c99c41a |
 | TT-SAL/taskdeck#80 | H0: the owner's decisions and the plan (status only) | dd8bb3f |
 

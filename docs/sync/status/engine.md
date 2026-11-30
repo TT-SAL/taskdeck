@@ -164,6 +164,15 @@ decisions of 2026-11-29)"; its agents E1 and E1a):
   an admin request is out over HTTPS (`Link::set_admin_busy`). An engine fix with a simulator case
   would let that hold go.
 
+## Changes by the hardening session
+
+- **H1 (`docs/sync/status/hardening.md`, builder E, 2026-11-30):** 203003b and b146041 (the simulated
+  user's re-pair exports a sleeping identity's edits, L14), 804bcb4 (an acknowledgement in the next
+  `Persist`), 0a9351d (a welcome whose `last_seq` is above its head is `RelayBehind`), 853c872
+  (resends in counter order, a Skip under a halt first), fedacdc and 45d25d6 (a move's seed base and
+  `C_S`); regression files; 3 of 3,000 seeds still fail (the owner's questions Q2 and Q3 of
+  `hardening.md`, and E2). The seeds of e-1 and of "Open, and lows" below pass now except E2.
+
 ## Open, and lows
 
 - **E2 (`gate` 17163374614648704878 at base 17163374614648704531; first named by `seal`).**
