@@ -283,6 +283,8 @@ pub(crate) enum Call {
     Picture(crate::picture::PictureCall),
     /// The backup calls (§17.11).
     Backup(crate::backup::BackupCall),
+    /// The recovery-key change's requests (§18.5).
+    Recovery(crate::recovery_change::RecoveryCall),
 }
 
 /// A change of the per-device settings (§16).
@@ -744,6 +746,9 @@ impl Runtime {
                     self.conn += 1;
                     s.relay = Some(relay.clone());
                     let conn = self.conn;
+                    // §10.3 case 4: a revoked engine's `Connect` logs in.
+                    let revoked = s.engine.status().stops.iter().any(|x| matches!(x.kind, taskdeck_sync::StopKind::Revoked { .. }));
+                    self.net.submit(Job::Revoked(revoked));
                     self.net.submit(Job::Effect { conn, effect: Effect::Connect { relay } });
                 }
                 Effect::Disconnect => {
@@ -908,6 +913,7 @@ impl Runtime {
             Call::Identity(c) => self.identity_call(c),
             Call::Picture(c) => self.picture_call(c),
             Call::Backup(c) => self.backup_call(c),
+            Call::Recovery(c) => self.recovery_call(c),
         }
     }
 
@@ -1309,6 +1315,7 @@ fn refuse(c: Call, e: DeviceError) {
         Call::Identity(c) => c.refuse(e),
         Call::Picture(c) => c.refuse(e),
         Call::Backup(c) => c.refuse(e),
+        Call::Recovery(c) => c.refuse(e),
     }
 }
 

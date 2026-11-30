@@ -79,9 +79,17 @@ pub(crate) enum Job {
     /// §12.11): signed by this device, with its token, to the session's
     /// relay; the answer goes back as `Back::ReadToken`.
     MintReadToken { epoch: u32 },
+    /// Whether the engine is stopped `Revoked` (engine.md §24.4), sent
+    /// before each `Connect`: while it is, every `Connect` logs in, even
+    /// with a stored token (device.md §10.3 case 4).
+    Revoked(bool),
     /// `shutdown`: the socket thread is stopped and joined, then this one.
     Stop,
 }
+
+/// The wraps of a reinstatement in a `login` answer (relay.md §10.3,
+/// ruling S24): `first_epoch` and the wraps in epoch order.
+pub(crate) type MissedWraps = (u32, Vec<[u8; 96]>);
 
 /// What the transport hands the sync thread.
 pub(crate) enum Back {
@@ -148,6 +156,7 @@ pub(crate) fn run(s: Start) {
         held: VecDeque::new(),
         reopened: None,
         hello_now: std::cell::Cell::new(false),
+        revoked: false,
     };
     loop {
         if w.ready() {
@@ -257,6 +266,8 @@ struct Worker {
     reopened: Option<u64>,
     /// A `Hello`'s request is being sent (the budget's one exception).
     hello_now: std::cell::Cell<bool>,
+    /// The engine is stopped `Revoked` (`Job::Revoked`, §10.3 case 4).
+    revoked: bool,
 }
 
 impl Worker {
@@ -349,6 +360,7 @@ impl Worker {
                 }
             }
             Job::Relogin { conn, reopen } => self.relogin(conn, reopen),
+            Job::Revoked(v) => self.revoked = v,
         }
         true
     }
@@ -411,10 +423,7 @@ impl Worker {
         match &out {
             Outcome::Refused(r) if r.code == TOKEN_STALE => {
                 let door = None;
-                match self.login(host, door) {
-                    Ok(()) => {}
-                    Err(o) => return Err(o),
-                }
+                self.login(host, door)?;
                 let t = self.tokens.get(host).map(|t| t.token.clone()).unwrap_or_default();
                 Ok(self.exchange(&build(Auth::Token(t))))
             }
@@ -426,9 +435,10 @@ impl Worker {
     /// token or the door, `sign_login` with the origin of this device's own
     /// target, `login`; a first `no_nonce` or `bad_gen` restarts it once
     /// (DEV-LOGIN-003). The new token is durable before this returns
-    /// (DEV-LOGIN-001). `MissedRoots` is not sent here: no reinstatement is
-    /// built (the caller ignores `wraps`).
-    fn login(&mut self, host: &str, door: Option<[u8; 5]>) -> Result<(), Outcome> {
+    /// (DEV-LOGIN-001). The answer's `wraps` (a reinstatement's missed
+    /// roots, relay.md §10.3), parsed strictly, go to the engine as
+    /// `MissedRoots` right after the login (§10.3, §10.5), and are returned.
+    fn login(&mut self, host: &str, door: Option<[u8; 5]>) -> Result<Option<MissedWraps>, Outcome> {
         let Some(cfg) = self.cfg.as_ref() else { return Err(Outcome::Bad) };
         let (board, dev) = (cfg.board, cfg.dev);
         let base = format!("/v1/b/{}", hex(&board));
@@ -494,14 +504,22 @@ impl Worker {
                     let token = Zeroizing::new(o.string("token").ok_or(Outcome::Bad)?);
                     let gen2 = u32::try_from(o.u53("gen").ok_or(Outcome::Bad)?).map_err(|_| Outcome::Bad)?;
                     let push = o.boolean("push").ok_or(Outcome::Bad)?;
-                    // `wraps` is parsed by presence only: no reinstatement yet.
-                    o.take("wraps");
+                    let wraps = match o.take("wraps") {
+                        None => None,
+                        Some(v) => Some(parse_wraps(v).ok_or(Outcome::Bad)?),
+                    };
                     o.finish().ok_or(Outcome::Bad)?;
                     if !wire::is_token(&token) || gen2 != generation {
                         return Err(Outcome::Bad);
                     }
                     let t = RelayToken { host: host.to_string(), generation: gen2, push: Some(push), token };
-                    return self.store_token(t);
+                    self.store_token(t)?;
+                    // §10.3: the missed roots go to the engine right after
+                    // the login that carried them, before any other input.
+                    if let Some((first_epoch, wraps)) = wraps.clone() {
+                        self.send(self.conn, Event::MissedRoots { first_epoch, wraps });
+                    }
+                    return Ok(wraps);
                 }
                 Outcome::Refused(r) if attempt == 0 && matches!(r.code.as_str(), "relay/no_nonce" | "relay/bad_gen") => {
                     continue;
@@ -660,7 +678,9 @@ impl Worker {
             }
             None => {}
         }
-        if !self.tokens.contains_key(&host)
+        // §10.3 cases 1 and 4: no token for the host, or the engine is
+        // stopped `Revoked` (so that a reinstatement's wraps arrive).
+        if (!self.tokens.contains_key(&host) || self.revoked)
             && let Err(o) = self.login(&host, Some(relay.door))
         {
             return self.end_connect(conn, o);
@@ -762,7 +782,7 @@ impl Worker {
             return self.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
         }
         self.socket_conn = None;
-        match login {
+        match login.map(|_| ()) {
             Ok(()) if self.reopened != Some(conn) => {
                 self.reopened = Some(conn);
                 self.open_socket(conn, &host);
@@ -1296,6 +1316,26 @@ fn other_relay(o: Outcome) -> RelayRefusal {
     }
 }
 
+/// A login answer's `wraps` (relay.md §10.3): `{"first_epoch", "wraps"}`,
+/// `first_epoch` at least 1, 1 to 256 wraps of 192 hex characters each.
+fn parse_wraps(v: serde_json::Value) -> Option<MissedWraps> {
+    let mut o = Obj::new(v)?;
+    let first = u32::try_from(o.u53("first_epoch")?).ok().filter(|e| *e >= 1)?;
+    let list = match o.take("wraps")? {
+        serde_json::Value::Array(a) => a,
+        _ => return None,
+    };
+    o.finish()?;
+    if list.is_empty() || list.len() > 256 {
+        return None;
+    }
+    let mut wraps = Vec::with_capacity(list.len());
+    for w in list {
+        wraps.push(crate::strict_json::hex_exact::<96>(w.as_str()?)?);
+    }
+    Some((first, wraps))
+}
+
 /// `{"seq", "chain"}` (relay.md §12.6, §12.12); `{}` too when `empty_ok`.
 fn parse_seq_chain(body: &[u8], empty_ok: bool) -> Option<AdminOk> {
     let mut o = wire::json_obj(body)?;
@@ -1353,4 +1393,23 @@ pub(crate) fn parse_blob_meta(body: &[u8]) -> Option<BlobMeta> {
     };
     o.finish()?;
     Some(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_wraps;
+    use serde_json::json;
+
+    /// relay.md §10.3: a login's `wraps` parse strictly (device.md §10.3
+    /// case 4): `first_epoch` at least 1, 1 to 256 wraps of 192 hex.
+    #[test]
+    fn login_wraps_parse_strictly() {
+        let w = "ab".repeat(96);
+        let (first, wraps) = parse_wraps(json!({"first_epoch": 2, "wraps": [w, w]})).expect("parses");
+        assert_eq!((first, wraps.len(), wraps[0][0]), (2, 2, 0xab));
+        assert!(parse_wraps(json!({"first_epoch": 0, "wraps": [w]})).is_none());
+        assert!(parse_wraps(json!({"first_epoch": 2, "wraps": []})).is_none());
+        assert!(parse_wraps(json!({"first_epoch": 2, "wraps": ["ab"]})).is_none());
+        assert!(parse_wraps(json!({"first_epoch": 2, "wraps": [w], "x": 1})).is_none());
+    }
 }

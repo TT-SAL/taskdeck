@@ -1,7 +1,8 @@
 //! `taskdeck-recover` (device.md §15.8) for the restore drill: the binary of
 //! the recovery crate, built on first use beside `taskdeck-devicectl` (the
-//! same target directory), run with the recovery sheet on its standard
-//! input, never on its command line.
+//! same target directory) with `test-trust`, so that its online steps reach
+//! the standby over loopback http (device.md §11.1 item 1), run with the
+//! recovery sheet on its standard input, never on its command line.
 
 use super::DEVICECTL;
 use std::io::Write;
@@ -15,7 +16,7 @@ pub fn recover_bin() -> PathBuf {
     BIN.get_or_init(|| {
         let dir = PathBuf::from(DEVICECTL).parent().expect("the binaries' directory").to_path_buf();
         let status = Command::new(env!("CARGO"))
-            .args(["build", "--locked", "-p", "taskdeck-recover", "--bin", "taskdeck-recover"])
+            .args(["build", "--locked", "-p", "taskdeck-recover", "--features", "test-trust", "--bin", "taskdeck-recover"])
             .stdout(Stdio::null())
             .status()
             .expect("cargo runs");

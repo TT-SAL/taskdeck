@@ -77,7 +77,7 @@ These hold for all code in `crates/taskdeck-device/` except its tests, benches a
 |---|---|---|---|
 | `taskdeck-device` | `device` | store, transport, key-store trait and the desktop key stores, fetchers, blobs, backup scheduling, the facade, the adapters that implement `taskdeck_sync::StateMachine` over `taskdeck-core` and `taskdeck_sync::Sealer` over `taskdeck-seal` (decision D6) | core, seal, sync, backup |
 | `taskdeck-devicectl` | `device` | a binary target of `taskdeck-device`, `required-features = ["test-trust"]` (§19) | `taskdeck-device` |
-| `taskdeck-recover` | `recovery` | the recovery tool (SYNC_PLAN.md §6.8): the backup reader, the replay and the online steps of §15.8 | backup, seal, core, and `taskdeck-device` with default features for `recovery_online::RecoveryLink` (§15.8, §25; lead ruling 3 of the workspace brief) |
+| `taskdeck-recover` | `recovery` | the recovery tool (SYNC_PLAN.md §6.8): the backup reader, the replay and the online steps of §15.8 | backup, seal, core, and `taskdeck-device` with default features for `recovery_online::RecoveryLink` (§15.8, §25; lead ruling 3 of the workspace brief); its own feature `test-trust`, which only turns on the device's (§11), for the end-to-end suite |
 | `tests/e2e/` | `device` | the end-to-end suite (§20) | the standby relay, devicectl |
 | `taskdeck-android` | `android-shell`, then `android` (SYNC_PLAN.md §4) | the JNI library: the facade behind JNI, the Keystore key store over the bridge (§12.5) | `taskdeck-device` with default features (V3-17) |
 | `src/` | `desktop` | `TaskApp` on the facade | `taskdeck-device` with default features |
@@ -2265,15 +2265,15 @@ pub struct SealSealer { /* over taskdeck-seal */ }
 
 // ---------- recovery tool online steps (§15.8)
 pub mod recovery_online {
-    pub struct RecoveryLink { /* transport to one relay, door credential */ }
+    pub struct RecoveryLink<'k> { /* transport to one relay, door credential; borrows the sheet's keys */ }
     pub enum FenceAnswer { Fenced { seq: u64, chain: [u8; 32] },             // the Fence is sequenced
                            Counter { last_ctr: u64, last_seq: u64 } }        // 409 relay/gap or relay/conflict (§15.8 step 5)
     pub enum AppendAnswer { Stored { seq: u64, chain: [u8; 32] },            // new or dup (§15.8 step 9)
                             Gap { last_ctr: u64, last_seq: u64 },            // re-seal once (§15.8 step 9)
                             Conflict { seq: u64 } }                          // §15.8 step 11
-    impl RecoveryLink {
-        pub fn new(address: &str, recovery: &taskdeck_seal::RecoveryKeys, trust: super::TrustRoots)
-            -> Result<Self, super::DeviceError>;
+    impl<'k> RecoveryLink<'k> {
+        pub fn new(address: &str, recovery: &'k taskdeck_seal::RecoveryKeys, trust: super::TrustRoots)
+            -> Result<RecoveryLink<'k>, super::DeviceError>;          // nothing sent; every admin request signed with `recovery`
         pub fn read_token(&mut self, backup_token: Option<&str>) -> Result<(), super::DeviceError>;   // §15.8 step 1: the backup's token, else epoch 1, then the refusal's read_epoch
         pub fn read_after(&mut self, after: u64) -> Result<taskdeck_sync::Page, super::DeviceError>;
         pub fn fence(&mut self, frame: Vec<u8>, host: &str, door: [u8; 5], home_gen: u32)
@@ -2283,6 +2283,7 @@ pub mod recovery_online {
         pub fn append(&mut self, frame: Vec<u8>) -> Result<AppendAnswer, super::DeviceError>;   // §15.8 step 9: one frame of dev_R with the door; a refused result is the error
         pub fn revoke(&mut self, dev: [u8; 16]) -> Result<(), super::DeviceError>;              // §15.8 step 11: admin-nonce, then revoke, with the door
     }
+    pub fn home_gen(membership: &[u8]) -> Option<u32>;   // a canonical membership's home_gen (§15.8 step 5: the Fence's is one above)
 }
 
 // ---------- test-only (§11)

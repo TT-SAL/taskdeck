@@ -6,7 +6,16 @@
 //! taskdeck-recover verify      --address <relay address> <file>...
 //! taskdeck-recover restore     --address <relay address> --out <new or empty folder>
 //!                              --start <nightly file> [<segment file>...]
+//! taskdeck-recover top-up      --address <relay address> --out <new or empty folder>
+//!                              --start <nightly file> [<segment file>...]
+//! taskdeck-recover fence       --address <old relay address> --new-address <new relay address>
+//!                              --start <nightly file> [<segment file>...]
+//! taskdeck-recover reinstate   --address <relay address> --device <dev id hex>
+//!                              --start <nightly file> [<segment file>...]
 //! ```
+//!
+//! `top-up`, `fence` and `reinstate` are the online steps of §15.8: they
+//! reach the relay the sheet's address names, with its door.
 //!
 //! The relay address is the one printed on the recovery sheet: the board id
 //! and the relay are taken from it, never from a file (SEAL-BKP-004). The
@@ -18,14 +27,19 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use taskdeck_device::recovery_online::RecoveryLink;
 use taskdeck_recover::{
-    ToolError, address, describe, hex, read_file, restore_to_folder, sheet, verify,
+    Prepared, ToolError, address, describe, hex, online, prepare, read_file, replay_to_folder,
+    restore_to_folder, sheet, verify,
 };
 
 const USAGE: &str = "usage:
   taskdeck-recover check-sheet --address <relay address>
   taskdeck-recover verify      --address <relay address> <file>...
   taskdeck-recover restore     --address <relay address> --out <new or empty folder> --start <nightly file> [<segment file>...]
+  taskdeck-recover top-up      --address <relay address> --out <new or empty folder> --start <nightly file> [<segment file>...]
+  taskdeck-recover fence       --address <old relay address> --new-address <new relay address> --start <nightly file> [<segment file>...]
+  taskdeck-recover reinstate   --address <relay address> --device <dev id hex> --start <nightly file> [<segment file>...]
 The recovery sheet's 56 characters are read from standard input.";
 
 struct Args {
@@ -33,6 +47,8 @@ struct Args {
     address: Option<String>,
     out: Option<PathBuf>,
     start: Option<PathBuf>,
+    new_address: Option<String>,
+    device: Option<String>,
     files: Vec<PathBuf>,
 }
 
@@ -43,6 +59,8 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         address: None,
         out: None,
         start: None,
+        new_address: None,
+        device: None,
         files: Vec::new(),
     };
     while let Some(x) = it.next() {
@@ -50,6 +68,8 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--address" => a.address = Some(it.next().ok_or("--address needs a value")?),
             "--out" => a.out = Some(PathBuf::from(it.next().ok_or("--out needs a value")?)),
             "--start" => a.start = Some(PathBuf::from(it.next().ok_or("--start needs a value")?)),
+            "--new-address" => a.new_address = Some(it.next().ok_or("--new-address needs a value")?),
+            "--device" => a.device = Some(it.next().ok_or("--device needs a value")?),
             s if s.starts_with("--") => return Err(format!("unknown option {s}")),
             _ => a.files.push(PathBuf::from(x)),
         }
@@ -149,11 +169,137 @@ fn run(a: Args) -> Result<(), ToolError> {
             );
             Ok(())
         }
+        "top-up" => {
+            let out = a
+                .out
+                .clone()
+                .ok_or_else(|| ToolError::new("recovery/usage", "--out is required"))?;
+            taskdeck_recover::check_output(&out)?;
+            let (k, mut p) = load(&a, &addr)?;
+            let mut link = link(addr_text, &k)?;
+            let from = p.restore.head().seq;
+            online::top_up(&mut link, &mut p.restore)?;
+            println!("topped up from seq {from} to the relay head {}", p.restore.head().seq);
+            let r = replay_to_folder(&out, p, &k)?;
+            report(&r, &out);
+            Ok(())
+        }
+        "fence" => {
+            let new_text = a
+                .new_address
+                .as_deref()
+                .ok_or_else(|| ToolError::new("recovery/usage", "--new-address is required"))?;
+            let new = address::parse(new_text)
+                .map_err(|c| ToolError::new(c, "the new relay address does not parse"))?;
+            if new.board == addr.board {
+                return Err(ToolError::new("recovery/usage", "the new board is the old one"));
+            }
+            let (k, mut p) = load(&a, &addr)?;
+            let mut link = link(addr_text, &k)?;
+            let now = online::top_up(&mut link, &mut p.restore)?;
+            let f = online::fence(&mut link, &mut p.restore, &k, &new.host, new.door, now)?;
+            println!(
+                "the old board is fenced at seq {} (home_gen {}), pointing at {}",
+                f.seq, f.home_gen, new.host
+            );
+            println!("move code: {}", f.move_code);
+            println!(
+                "Type this move code on each of the old board's devices: they follow the Fence and are offered to pair again with the new board."
+            );
+            Ok(())
+        }
+        "reinstate" => {
+            let dev_text = a
+                .device
+                .as_deref()
+                .ok_or_else(|| ToolError::new("recovery/usage", "--device is required"))?;
+            let dev = parse_dev(dev_text)?;
+            let (k, mut p) = load(&a, &addr)?;
+            let mut link = link(addr_text, &k)?;
+            let now = online::top_up(&mut link, &mut p.restore)?;
+            let r = online::reinstate(&mut link, &mut p.restore, &k, dev, now)?;
+            println!(
+                "device {} reinstated by the entry at seq {} ({} undo before it)",
+                hex(&dev.0),
+                r.seq,
+                r.undone
+            );
+            println!("It receives the missed roots at its next login.");
+            Ok(())
+        }
         other => Err(ToolError::new(
             "recovery/usage",
             format!("unknown command {other}"),
         )),
     }
+}
+
+/// The files of `--start` and the segments, verified with the sheet read
+/// from standard input and chained.
+fn load(
+    a: &Args,
+    addr: &address::Address,
+) -> Result<(taskdeck_seal::RecoveryKeys, Prepared), ToolError> {
+    let start = a
+        .start
+        .as_ref()
+        .ok_or_else(|| ToolError::new("recovery/usage", "--start is required"))?;
+    let start_bytes = read_file(start)?;
+    let segs = a
+        .files
+        .iter()
+        .map(|f| read_file(f))
+        .collect::<Result<Vec<_>, _>>()?;
+    let k = keys()?;
+    let p = prepare(&start_bytes, &segs, &addr.board, &k)?;
+    println!("start: {}", describe(&p.start));
+    for s in &p.segments {
+        println!("segment: {}", describe(s));
+    }
+    Ok((k, p))
+}
+
+/// The link to the relay of the sheet's address (DEV-BKP-011), verified
+/// with the platform's roots.
+fn link<'k>(
+    address: &str,
+    k: &'k taskdeck_seal::RecoveryKeys,
+) -> Result<RecoveryLink<'k>, ToolError> {
+    RecoveryLink::new(address, k, taskdeck_device::TrustRoots::Platform)
+        .map_err(|e| ToolError::new(e.code, "the relay address"))
+}
+
+fn parse_dev(text: &str) -> Result<taskdeck_seal::DevId, ToolError> {
+    let t = text.trim();
+    let bad = || ToolError::new("recovery/usage", "--device takes the 32 hex characters of a device id");
+    if t.len() != 32 {
+        return Err(bad());
+    }
+    let mut d = [0u8; 16];
+    for (i, b) in d.iter_mut().enumerate() {
+        *b = u8::from_str_radix(t.get(2 * i..2 * i + 2).ok_or_else(bad)?, 16).map_err(|_| bad())?;
+    }
+    Ok(taskdeck_seal::DevId(d))
+}
+
+fn report(r: &taskdeck_recover::RestoreReport, out: &std::path::Path) {
+    for s in &r.unused {
+        println!("not needed (nothing after the start): {}", describe(s));
+    }
+    println!(
+        "restored to seq {} with state hash {}",
+        r.restored.head.seq,
+        hex(&r.restored.state_hash)
+    );
+    println!(
+        "{} items and {} archive rows written to {}",
+        r.restored.board.items.len(),
+        r.restored.board.archive.len(),
+        out.display()
+    );
+    println!(
+        "Open this folder in TaskDeck on a desktop and choose \"Create board from this folder\"."
+    );
 }
 
 fn main() -> ExitCode {

@@ -243,6 +243,21 @@ pub(crate) fn parse_hello(body: &[u8]) -> Option<Welcome> {
 
 /// An error body (relay.md §4.2) as a `RelayRefusal`.
 pub(crate) fn parse_refusal(status: u16, body: &[u8]) -> Option<RelayRefusal> {
+    parse_refusal_extra(status, body).map(|(r, _)| r)
+}
+
+/// The fields of an error body that `RelayRefusal` does not carry
+/// (relay.md §4.2): the recovery tool's online steps read them (device.md
+/// §15.8 steps 1, 5 and 9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RefusalExtra {
+    pub(crate) read_epoch: Option<u64>,
+    /// `(last_ctr, last_seq)`, present together or not at all.
+    pub(crate) counters: Option<(u64, u64)>,
+}
+
+/// An error body (relay.md §4.2), strictly parsed, with its extra fields.
+pub(crate) fn parse_refusal_extra(status: u16, body: &[u8]) -> Option<(RelayRefusal, RefusalExtra)> {
     let mut o = json_obj(body)?;
     let code = o.string("error")?;
     if !is_code(&code) {
@@ -261,15 +276,17 @@ pub(crate) fn parse_refusal(status: u16, body: &[u8]) -> Option<RelayRefusal> {
         None => None,
         Some(v) => Some(head_of(v)?),
     };
-    // Parsed and not passed on (device.md §10.6).
-    o.opt_u53("read_epoch").ok()?;
+    // Parsed; the engine's transport does not pass them on (device.md §10.6).
+    let read_epoch = o.opt_u53("read_epoch").ok()?;
     let last_ctr = o.opt_u53("last_ctr").ok()?;
     let last_seq = o.opt_u53("last_seq").ok()?;
-    if last_ctr.is_some() != last_seq.is_some() {
-        return None;
-    }
+    let counters = match (last_ctr, last_seq) {
+        (Some(c), Some(s)) => Some((c, s)),
+        (None, None) => None,
+        _ => return None,
+    };
     o.finish()?;
-    Some(RelayRefusal { status, code, until, head, index })
+    Some((RelayRefusal { status, code, until, head, index }, RefusalExtra { read_epoch, counters }))
 }
 
 /// A relay token's text form (relay.md §5.1): `TD1.` and 92 base64url

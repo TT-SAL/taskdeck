@@ -1,7 +1,7 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 07:00 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1
-and H4 merged (#83, #84), H5 up; the pull requests going up one at a time; not final.** Lead: the session on branch
+**State (2026-11-30, 07:30 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1,
+H4 and H5 merged (#83 to #85), H6 up; the pull requests going up one at a time; not final.** Lead: the session on branch
 `claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
 appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
 
@@ -15,7 +15,7 @@ simulator fixes (seeds failing: 3 of 3,000 at the lead's bases, each the owner's
 one more found by CI, e-5, a fault of the simulator's oracle).
 
 **Built, checked by its builder and the lead, waiting for its pull request** (in this order):
-H5 and H6 backups and recovery (H5 in CI), H7 the open items, the four security fixes
+H6 the recovery tool online and the recovery-key change (in CI), H7 the open items, the four security fixes
 (s1-1 to s3-2), H9 the freeze, H10 the real release.
 
 **What does not work, or was not done:** see "Not done" at the end of this report (written when the
@@ -340,6 +340,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#85 | H5, "device: backups from any awake desktop": builder B2's backup thread, its spec text and the desktop's Backups rows; the lead's android test fix (4dde914). Round 1: green on every job (the branch's push run cancelled, H13) | e572e43 |
 | TT-SAL/taskdeck#84 | H4, "recovery: backups and the recovery tool": builder B1's `taskdeck-backup` and `taskdeck-recover` offline, the device's `store::write_legacy_files`, and the lead's e2e retry of the live-session background run. Round 1: the android stage red from Maven Central's 429 during Gradle's resolution, again (the job re-run: green; H5 gives `android/ci.sh` a bounded retry); the branch's push run cancelled (H13) | 5b5c5f6 |
 | TT-SAL/taskdeck#83 | H1, "engine: the simulator's seeds hold": builder E's seven fixes with their regression files. Round 1: the android stage red from Maven Central's `429 Too Many Requests` during Gradle's dependency resolution (the job re-run: green); the branch's push run red at its own base (the commit id 7374383034038109481) from a new seed, 7374383034038109496 (e-5: the simulator's oracle, not the engine) | 6d71f40 |
 | TT-SAL/taskdeck#82 | H3, "desktop: the rehearsal's fixes": builder D's r-4 to r-8; the lead's `curve25519-dalek` 5.1.0 in both lockfiles (H8); O's item 0 cherry-picked (H11) with the lead's test fix; the lead's locked-phone harness fixes (the naming hold, the step leaving the foreground, the job re-forced below the desk's head, the job's debug trace with its status, the 30 s wait for a fresh core's view). Seven rounds: supply chain red on the new advisory; seal red on its fuzz lockfile; the engine's default seeds red once (a known family); `lockedSync` red in five rounds until the job's own status showed the rename stored and the step reading a freshly opened core too early; round 7 green on all 29 jobs | 479b32e |
