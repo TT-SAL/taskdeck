@@ -12,7 +12,7 @@ export const LIMITS = Object.freeze({
   maxAppendBody: 4194373, maxSocketMessage: 4194378,
   deadlineBaseMs: 10000, deadlineBytesPerSecond: 65536,
   pageEntries: 256, pageBytes: 1048576, maxLimit: 256,
-  nonceLifetimeMs: 120000, noncesPerDevice: 4, noncesCreate: 8, doorNoncesPerDay: 256,
+  nonceLifetimeMs: 120000, noncesPerDevice: 4, noncesCreate: 8, doorNoncesPerDay: 256, restoreFramesPerDay: 16384, restoreBytesPerDay: 67108864,
   ticketLifetimeMs: 600000, maxTickets: 4, maxTries: 5,
   slotA: 84, slotBMin: 155, slotBMax: 278, slotC: 100, slotDMin: 76, slotDMax: 16076,
   minBlob: 67, maxBlob: 67108864, partBytes: 1048576, maxParts: 64,
@@ -641,7 +641,10 @@ export const SQL = Object.freeze({
   seed_chain    BLOB,
   nonce_day     INTEGER NOT NULL DEFAULT 0,
   nonce_login   INTEGER NOT NULL DEFAULT 0,
-  nonce_admin   INTEGER NOT NULL DEFAULT 0
+  nonce_admin   INTEGER NOT NULL DEFAULT 0,
+  restore_day   INTEGER NOT NULL DEFAULT 0,
+  restore_frames INTEGER NOT NULL DEFAULT 0,
+  restore_bytes INTEGER NOT NULL DEFAULT 0
 )`,
     `CREATE TABLE IF NOT EXISTS devices (
   dev      BLOB    PRIMARY KEY NOT NULL,
@@ -711,7 +714,11 @@ export const SQL = Object.freeze({
     'ALTER TABLE board ADD COLUMN nonce_day INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE board ADD COLUMN nonce_login INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE board ADD COLUMN nonce_admin INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN restore_day INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN restore_frames INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN restore_bytes INTEGER NOT NULL DEFAULT 0',
   ]),
+  boardRestore: 'UPDATE board SET restore_day = ?, restore_frames = ?, restore_bytes = ? WHERE one = 1',
   boardNonces: 'UPDATE board SET nonce_day = ?, nonce_login = ?, nonce_admin = ? WHERE one = 1',
   boardFence: 'UPDATE board SET state = 2, home_gen = ?, fence_host = ?, fence_door = ? WHERE one = 1',
   boardOpen: 'UPDATE board SET state = 1, seed_signer = NULL, seed_last_seq = NULL, seed_chain = NULL WHERE one = 1',
@@ -978,7 +985,7 @@ export class BoardCore {
     for (const q of SQL.schema) this.s.run(q);
     // A board created before RELAY-BUDGET-004 gains the column, 0 in every row (§7.1).
     if (!this.s.all(SQL.devColumns).some((c) => c.name === 'app_bytes')) this.s.run(SQL.devAddBytes);
-    // A board created before RELAY-BUDGET-006 gains the three columns, 0 in its row (§7.1).
+    // A board created before RELAY-BUDGET-006 gains the six columns, 0 in its row (§7.1).
     if (!this.s.all(SQL.boardColumns).some((c) => c.name === 'nonce_day')) for (const q of SQL.boardAddNonce) this.s.run(q);
   }
 
@@ -2004,9 +2011,14 @@ const ADMIN = {
     const head = c.head(board), n = p.a.hashes.length;
     if (p.a.first !== head.seq + 1) fail('relay/not_next', { head: { seq: head.seq, chain: hex(head.chain) } });
     if (!ctEqual(p.x.chainBefore, head.chain)) fail('relay/chain_mismatch');
+    // RELAY-BUDGET-007: the frames stored this way have a budget of their own, by board and UTC day.
+    const day = Math.floor(now / DAY), today = board.restore_day === day;
+    const frames = (today ? board.restore_frames : 0) + n, bytes = (today ? board.restore_bytes : 0) + p.x.frames.reduce((t, f) => t + f.length, 0);
+    if (frames > LIMITS.restoreFramesPerDay || bytes > LIMITS.restoreBytesPerDay) fail('relay/budget', { until: (day + 1) * DAY });
     const out = c.tail(pre, n, now, head, (i) => {
       if (!ctEqual(frameHash(p.x.frames[i]), p.a.hashes[i])) fail('relay/frame_mismatch', { index: i });
     }, null);
+    c.run(SQL.boardRestore, day, frames, bytes);
     return { json: { head: { seq: out.head.seq, chain: hex(out.head.chain) } }, after: () => c.push(out.stored, now) };
   },
 

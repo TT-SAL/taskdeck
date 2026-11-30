@@ -70,6 +70,10 @@ pub struct BoardRow {
     pub compact_snap: Option<[u8; 16]>,
     pub del_day: i64,
     pub del_count: u64,
+    /// UTC day of `restore_frames` and `restore_bytes` (RELAY-BUDGET-007).
+    pub restore_day: i64,
+    pub restore_frames: u64,
+    pub restore_bytes: u64,
     pub read_epoch: u32,
     pub home_gen: u32,
     pub fence_host: Option<String>,

@@ -484,6 +484,24 @@ repository), what changed, the test.
   migration), the rows families updated by one row. The model relay does not model nonces
   (`relay_conformance.rs` skips the nonce routes), so its code is unchanged and its comments say
   so. The runbook text cannot be driven by a test.
+- **Unverified lows 3 and 6: `restore_tail` and `seed-tail` frames skip the budgets.** Checked who can
+  call each. `restore_tail` takes the nonce and the signature of any current device, over a member's
+  token or the door, with frames of any registered author at the head: a plain member can store its own
+  frames through it without any budget. Now it has a budget of its own, by board and UTC day: 16,384
+  frames and 64 MiB (twice the board's 32 MiB), `429 relay/budget` with `until` beyond, nothing
+  stored (RELAY-BUDGET-007; three more columns of the board row, `restore_day`, `restore_frames`,
+  `restore_bytes`, added to older boards with the nonce columns by RELAY-STORE-009). A separate
+  budget, so that the engine's restore after a rollback is not refused by the day's normal appends.
+  `seed-tail` is reachable only while a board is seeding, and a board is seeded only by `admin/seed`,
+  which takes the create secret alone; so it stays uncounted, and relay.md §14.1 says why (next to the
+  recovery identity's frames, which only its holder can author). The model relay has the same budget
+  (`crates/taskdeck-sync/src/sim/relay/admin.rs`). Tests: the two new cases of `relay-restore.json`
+  (`cases-c.mjs`: 64 requests of 1 MiB, then the 65th; 256 requests of 64 frames, then the 257th, by a
+  member and by the recovery identity; the next day), run by both the JavaScript suite and
+  `relay_conformance.rs`; they fail on the old code. **Open for the engine:** `engine.md` §21.3's
+  `restore_result` turns any refusal it does not know, a `429` too, into a `relay/protocol` alarm and
+  drops the tail; a restore of more than 16,384 frames in a UTC day would meet it (a rollback of days
+  of a busy board is a few thousand frames, so not in normal use). Not changed here (stage `engine`'s).
 
 #### The content paths and the phone (builder E2, branch `h17-device`)
 

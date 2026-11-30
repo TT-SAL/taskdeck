@@ -19,6 +19,9 @@ pub(crate) const APPEND_BUDGET: u32 = 3_000;
 pub(crate) const APPEND_BYTES: u64 = 16 * 1_048_576;
 /// RELAY-BUDGET-005: frame bytes of all role-1 authors together per UTC day.
 pub(crate) const BOARD_BYTES: u64 = 32 * 1_048_576;
+/// RELAY-BUDGET-007: frames and frame bytes `restore_tail` may store per board and UTC day.
+pub(crate) const RESTORE_FRAMES: u64 = 16_384;
+pub(crate) const RESTORE_BYTES: u64 = 64 * 1_048_576;
 /// Log rows compaction and purge may delete per UTC day (`relay.md` §14.2).
 pub(crate) const DELETE_BUDGET: u64 = 5_000;
 

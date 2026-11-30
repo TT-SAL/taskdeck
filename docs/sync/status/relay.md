@@ -408,3 +408,7 @@ it; every other check stands before the operation's first write.
   and RELAY-STORE-009: the door's login and admin nonces are counted in the board row (256 each a UTC
   day, then `429 relay/budget`), on a fenced board too; the three columns are added to older boards. A
   door nonce writes one row more. A relay change, due before the cutover's deploy.
+- **2026-11-30, by stage `hardening` (second outsider review, unverified lows 3 and 6, builder E1, H17):
+  `relay/relay-core.js`, its vectors, relay.md §7.1, §12.9, §14.1, §16.1.** RELAY-BUDGET-007: the frames of
+  `restore_tail` are counted in the board row (16,384 frames and 64 MiB a UTC day, `429 relay/budget`
+  beyond); `seed-tail` stays uncounted, with its reason in §14.1. The restore row writes one row more.

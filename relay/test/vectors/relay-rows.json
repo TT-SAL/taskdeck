@@ -3727,7 +3727,7 @@
    ]
   },
   {
-   "name": "restore_tail: 1 + 2f + a",
+   "name": "restore_tail: 2 + 2f + a (the board row counts the budget)",
    "clauses": [
     "RELAY-ROWS-001"
    ],
@@ -3809,7 +3809,7 @@
     },
     "boards": {
      "main": {
-      "salt": "01b3ef49fb3f64c619ff523cab7d9d94",
+      "salt": "661e7ba86c62a85631a674bfcb7ae122",
       "recovery": "rec",
       "first": "alice"
      }
@@ -3985,7 +3985,7 @@
      },
      "expect": {
       "status": 200,
-      "rows_written": 9,
+      "rows_written": 10,
       "rows_read_max": 20
      }
     }

@@ -107,8 +107,8 @@ export const rows = [
   rw('fence with its frame', [
     adm('fence', 'alice', T('alice'), { host: 'new.relay.test', door: '0102030405', home_gen: 2 }, 5, READS.fence(true), { extra: F('alice', 2) }),
   ]),
-  rw('restore_tail: 1 + 2f + a', [
-    adm('restore_tail', 'alice', T('alice'), { first_seq: 3, hashes: [H(F('alice', 2)), H(F('rec', 2)), H(F('alice', 3))] }, 9, READS.restore(3, 2),
+  rw('restore_tail: 2 + 2f + a (the board row counts the budget)', [
+    adm('restore_tail', 'alice', T('alice'), { first_seq: 3, hashes: [H(F('alice', 2)), H(F('rec', 2)), H(F('alice', 3))] }, 10, READS.restore(3, 2),
       { extra: { $cat: [{ $chain: 2 }, { $frames: [F('alice', 2), F('rec', 2), F('alice', 3)] }] } }),
   ]),
   rw('purge: 2 + r + d and the blobs it deletes', [

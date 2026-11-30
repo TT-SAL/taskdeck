@@ -1427,7 +1427,8 @@ fn board_json(relay: &ModelRelay, b: &taskdeck_sync::sim::relay::BoardRow) -> Va
     json!({"one": 1, "schema": 1, "board_id": hex(&relay.board_id()), "state": b.state as u8, "created_at": b.created_at,
         "base_seq": b.base_seq, "base_chain": hex(&b.base_chain), "compact_floor": b.compact_floor,
         "purge_floor": b.purge_floor, "purge_done": b.purge_done, "compact_snap": b.compact_snap.map(|x| hex(&x)),
-        "del_day": b.del_day, "del_count": b.del_count, "read_epoch": b.read_epoch, "home_gen": b.home_gen,
+        "del_day": b.del_day, "del_count": b.del_count, "restore_day": b.restore_day, "restore_frames": b.restore_frames,
+        "restore_bytes": b.restore_bytes, "read_epoch": b.read_epoch, "home_gen": b.home_gen,
         "fence_host": b.fence_host, "fence_door": b.fence_door.map(|x| hex(&x)), "seed_signer": b.seed_signer.map(|x| hex(&x)),
         "seed_last_seq": b.seed_last_seq, "seed_chain": b.seed_chain.map(|x| hex(&x))})
 }
