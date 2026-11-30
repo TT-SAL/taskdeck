@@ -609,33 +609,21 @@ pub fn import_summary(flow: &CreateFlow) -> Option<String> {
     flow.import_report().map(crate::import_check::summary)
 }
 
-/// After a board was created from this folder (`device.md` §18.2, SYNC.md
-/// §9 step 6): the folder the facade set the plain files aside in
-/// (`pre-sync-<stamp>`; it does not return the name, notes.md b4-3, so the
-/// newest such folder).
-pub fn after_create_from_folder(data_dir: &std::path::Path) -> Option<String> {
-    newest_folder(data_dir, "pre-sync-")
+/// Where a join or a "Create board from this folder" kept the local board
+/// (`device.md` §18.2, §18.4; SYNC.md §9 step 6): the facade names the
+/// folder (`status().set_aside`) until the user acknowledges it, and the
+/// SYNC section shows its path until then.
+pub fn set_aside_line(status: &taskdeck_device::DeviceStatus, data_dir: &std::path::Path) -> Option<String> {
+    let folder = status.set_aside.as_ref()?;
+    Some(format!(
+        "This folder's own files were moved aside, untouched, into {}; an old TaskDeck can open that folder.",
+        data_dir.join(folder).display()
+    ))
 }
 
-/// The folder a join set the plain files aside in (`local-<stamp>`,
-/// `device.md` §18.4): the facade does not report its name after a join
-/// (notes.md b2-3), so the newest such folder in the data folder.
-pub fn set_aside_folder(data_dir: &std::path::Path) -> Option<String> {
-    newest_folder(data_dir, "local-")
-}
-
-/// The newest folder of `data_dir` whose name starts with `prefix` (the
-/// stamps sort by time).
-fn newest_folder(data_dir: &std::path::Path, prefix: &str) -> Option<String> {
-    let mut found: Vec<String> = std::fs::read_dir(data_dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.starts_with(prefix))
-        .collect();
-    found.sort();
-    found.pop()
+/// The user has seen where the local board was kept (`device.md` §18.2).
+pub fn ack_set_aside(device: &Device) -> Result<(), DeviceError> {
+    device.ack_set_aside()
 }
 
 /* ──────────────────────────── what the screens show ──────────────────────────── */

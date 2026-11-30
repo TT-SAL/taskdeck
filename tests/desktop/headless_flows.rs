@@ -487,15 +487,21 @@ fn create_from_this_folder() {
         assert!(line.starts_with(&format!("{} tasks, {} events", r.items_task, r.items_event)), "{line}");
     });
     assert_eq!(imported, 19, "MIGRATION.json: today's open of legacy-main/small gives 19 items");
-    // After `finish`: where the files went.
-    let folder = deck_sync::after_create_from_folder(a.deck.data_dir()).expect("a pre-sync folder");
+    // After `finish`: where the files went, the SYNC section's "Local board"
+    // row until acknowledged (device.md §18.2).
+    let status = a.device().status();
+    let folder = status.set_aside.clone().expect("a pre-sync folder");
     assert!(folder.starts_with("pre-sync-"), "{folder}");
     let aside = data.join(&folder);
+    let line = deck_sync::set_aside_line(&status, a.deck.data_dir()).expect("the row");
+    assert!(line.contains(&aside.display().to_string()), "the row shows the path: {line}");
     for name in ["read_at_startup.json", "archived.jsonl", "notepad_text.json"] {
         assert_eq!(std::fs::read(aside.join(name)).ok(), std::fs::read(legacy.join(name)).ok(), "{name} moved untouched");
         assert!(!data.join(name).exists(), "{name} no longer in the data folder");
     }
     assert!(aside.join("userconfig.toml").exists() && aside.join("colorschemes.json").exists(), "copied for an old build");
+    deck_sync::ack_set_aside(a.device()).expect("acknowledged");
+    assert!(deck_sync::set_aside_line(&a.device().status(), a.deck.data_dir()).is_none(), "the row is gone once acknowledged");
     assert_eq!(a.device().mode(), Mode::Synced);
     a.deck.refresh();
     let names = |deck: &Deck| {
