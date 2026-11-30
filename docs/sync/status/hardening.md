@@ -490,6 +490,16 @@ Each builder fills its own part; the lead fills the pull request rows.
   reader is unchanged: it hands both on as before, and the engine decides. Spec: ENG-SESS-003,
   §11.1, §11.6, §21.1. Test: `sess_tests::a_second_or_displaced_socket_is_a_relay_claim_with_a_slow_reconnect`
   (it replaces the test of the old behaviour; on the old code the engine stops with `identity_clone`).
+- **M4 (medium, accepted by the owner, no code).** Written as a residual in SYNC.md §7 (the row
+  "Relay tampering, rollback, forking, withholding") and as a known limit in the spec README §8.1:
+  a relay can keep devices on separate forks until their frames meet; `Fork` evidence then; the
+  fingerprint in Settings and on the phone's sync line lets the owner compare by hand before. A
+  re-home from one side seeds from that side's log: the other side's devices stop with `Fork`
+  evidence and keep their log and board, but what they applied after the fork is not carried (no
+  code carries it: the owner moves from the side whose edits matter, or enters them again; edits
+  made after the stop go with re-pair and resubmit). The same cell names the two duplicate cases the
+  changes above leave: a re-seal after a rejoin the user confirmed over the frame's seq (H1), and a
+  resubmit of a frame whose answer never came (M3).
 
 ### H17-P: the supply chain and the release tools (builder P, branch `h17-supply`)
 
