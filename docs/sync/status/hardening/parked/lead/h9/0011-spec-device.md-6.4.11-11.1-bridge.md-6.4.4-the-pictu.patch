@@ -1,0 +1,75 @@
+From 6b6e10798d688c0ceb20aa15242ced60f97eea9e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 07:05:39 +0000
+Subject: [PATCH 11/19] =?UTF-8?q?spec:=20device.md=20=C2=A76.4.11,=20?=
+ =?UTF-8?q?=C2=A711.1;=20bridge.md=20=C2=A76.4.4:=20the=20picture's=20top?=
+ =?UTF-8?q?=20colour,=20loopback=20ICS=20and=20the=20fetchers'=20test=20ho?=
+ =?UTF-8?q?oks,=20a=20cleared=20own=20picture=20(device=20fit=20p1-6,=20x1?=
+ =?UTF-8?q?-1,=20x1-4,=20p1-2)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ docs/sync/spec/CHANGES.md | 1 +
+ docs/sync/spec/bridge.md  | 2 +-
+ docs/sync/spec/device.md  | 6 +++---
+ 3 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/docs/sync/spec/CHANGES.md b/docs/sync/spec/CHANGES.md
+index aa1c73e..460df85 100644
+--- a/docs/sync/spec/CHANGES.md
++++ b/docs/sync/spec/CHANGES.md
+@@ -49,3 +49,4 @@ Every change to a spec in this folder after stage `foundation` merges gets one r
+ | 2026-11-30 | device | none | §10.6 (a move's `Door`, `Seed` and `SeedTail` to its new relay end as `AdminResult` refusals, never as a `Disconnected` of the session on the old relay; `device/create_secret` without the host's secret; the seed's token durable before the `AdminOk`) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` f5-5), written by stage `hardening`'s lead (task 6) as `net::Worker::admin` does it. | device |
+ | 2026-11-30 | device | none | §18.4 (the re-pair's precondition as `status()` shows it, else `engine/not_eligible`; an aborted or failed join leaves the old identity active) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` f5-7, its device half; the engine half, `ResubmitReport.origin_state`, was made moot by the runtime computing the minter itself), written by stage `hardening`'s lead (task 6) as `flows::Runtime::re_pair` does it. | device |
+ | 2026-11-30 | device | none | §10.6 (`token_stale` on the socket's upgrade; a socket `error` of 429 or 507 is `RelayRefused` until the next 00:00 UTC), §10.7 (the backoff's waits in `mono_ms`, §10.10's limits in real time), §10.8 (requests before an identity exists counted in memory and carried into its count) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` t1-9, t1-12, t1-3, t1-1), written by stage `hardening`'s lead (task 6) as `taskdeck-net` does it. Not written: t1-4 (a flow's requests outside the foreground), which would loosen DEV-NET-013; t1-5 (the over-budget `Hello`), which asks a reading of the owner's. | device |
++| 2026-11-30 | device, bridge | none | device.md §6.4.11 (`top` from the pixels before the encode), §11.1 item 1 (loopback ICS URLs and redirect targets over `http` with `test-trust`) and item 8 (the Open-Meteo origin hook; the fetchers wait for the hooks); bridge.md §6.4.4 (a cleared own picture leaves the page with none) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` p1-6, x1-1, x1-4, p1-2), written by stage `hardening`'s lead (task 6) as the code does it. Not written: p1-1 (the button's words "Remove my picture" need the page fork changed with them). | device, android |
+diff --git a/docs/sync/spec/bridge.md b/docs/sync/spec/bridge.md
+index b1a4ab7..870e0b1 100644
+--- a/docs/sync/spec/bridge.md
++++ b/docs/sync/spec/bridge.md
+@@ -408,7 +408,7 @@ The body is a JSON object with integer members `blur` and `light`, each 0 to 4,2
+ | `body_b64` | decoded length 1 to 6,291,456 bytes, else `400 bridge/picture_too_large` `{"error":"That request is too large."}`; the first three bytes `FF D8 FF`, else `400 bridge/picture_format` `{"error":"That file is not a picture this can read."}` | `set_own_picture(bytes)` | `{"ok": true, "id": <the id set_own_picture returned>}` |
+ | neither, or both | — | none | `400 bridge/picture_format` as above |
+ 
+-Facade errors map as §6.5 states; `device/needs_sync` (a phone not yet paired) answers `400 {"error":"Pair this phone with the board first; then it can keep a picture of its own."}`. The own picture is the phone's own Look (SYNC.md §3: "its own Look"); it never syncs. "Use the desk's picture" clears it, and the phone shows the board's shared picture again.
++Facade errors map as §6.5 states; `device/needs_sync` (a phone not yet paired) answers `400 {"error":"Pair this phone with the board first; then it can keep a picture of its own."}`. The own picture is the phone's own Look (SYNC.md §3: "its own Look"); it never syncs. "Use the desk's picture" clears it, and then the page shows no picture (the board's shared picture was removed, `device.md` §14).
+ 
+ #### 6.4.5 `POST /api/place`
+ 
+diff --git a/docs/sync/spec/device.md b/docs/sync/spec/device.md
+index b955657..c6178fe 100644
+--- a/docs/sync/spec/device.md
++++ b/docs/sync/spec/device.md
+@@ -390,7 +390,7 @@ Overlay: `serde_json` compact bytes of `taskdeck_core::overlay::Overlay` (`core.
+ | `clean` | 4 + c | vb32 | the re-encoded JPEG of §14.2 step 6, at most 4,194,304 bytes |
+ | `blur`, `light` | 2 | u8, u8 | the look dials the `look` bytes were made with (0 to 100 each) |
+ | `look` | 4 + l | vb32 | the JPEG the interfaces show (§14.2 step 7), at most 4,194,304 bytes |
+-| `top` | 3 | bytes | the average RGB of the top eighth of `look` |
++| `top` | 3 | bytes | the average RGB of the top eighth of the pixels `look` was encoded from (taken before the JPEG encode, as today) |
+ | | **77 + c + l** | | |
+ 
+ #### 6.4.12 Weather (kind 14)
+@@ -857,14 +857,14 @@ A timeout is a failure of §10.6's first row.
+ 
+ `taskdeck-device` has one cargo feature for test-only trust, **`test-trust`**. No default feature set of any crate in the workspace enables it, and no crate a release artifact is built from depends on `taskdeck-device` with it (SYNC_PLAN.md §3.4). It enables exactly:
+ 
+-1. relay targets and ICS URLs with the scheme `http` whose host is `127.0.0.1`, `[::1]` or `localhost`, for the standby relay and the fetcher test server on loopback (`relay.md` §15.2). A stored relay target holds a host and no scheme (`engine.md` §37 `RelayTarget`), so the scheme follows from the host: with the feature, a relay host `127.0.0.1` or `localhost`, with or without a port, is reached over `http` and every other over `https`. `begin_create` takes `https://<host>`, a bare host, or, with the feature, `http://<host>` for those two hosts; any other `scheme://` is `device/insecure_url`. `[::1]` is not a host of `seal.md` §5.4, so it is offered for ICS URLs only. The login origin stays `relay_origin(host)` = `https://<host>` over `http` too (§10.3), which is the origin the standby relay checks a login against;
++1. relay targets and ICS URLs with the scheme `http` whose host is `127.0.0.1`, `[::1]` or `localhost`, for the standby relay and the fetcher test server on loopback (`relay.md` §15.2). A stored relay target holds a host and no scheme (`engine.md` §37 `RelayTarget`), so the scheme follows from the host: with the feature, a relay host `127.0.0.1` or `localhost`, with or without a port, is reached over `http` and every other over `https`. `begin_create` takes `https://<host>`, a bare host, or, with the feature, `http://<host>` for those two hosts; any other `scheme://` is `device/insecure_url`. `[::1]` is not a host of `seal.md` §5.4, so it is offered for ICS URLs only. An ICS URL, or a redirect target, whose host is one of the three loopback names is reached over `http` whatever its scheme (the core refuses an `http` subscription URL, so the tests subscribe to `https://127.0.0.1:<port>/…`), and an `http` loopback `Location` is followed. The login origin stays `relay_origin(host)` = `https://<host>` over `http` too (§10.3), which is the origin the standby relay checks a login against;
+ 2. `TrustRoots::Extra(pem)`: one additional trust anchor, a test certificate, added to the platform verifier's roots;
+ 3. the address guard's exception for loopback addresses when the URL's host is one of the three loopback names of item 1 (§13.1.4);
+ 4. the test key stores `FileKeyStore` and `MemoryKeyStore` (§12.6);
+ 5. `CrashFiles` (§7.6) and an injectable clock (`OpenOptions.clock`);
+ 6. the binary `taskdeck-devicectl` (§19), whose target has `required-features = ["test-trust"]`;
+ 7. the constant `TEST_TRUST_MARKER = "taskdeck-test-trust-enabled-6f1c2a"`, which `open` passes to `std::hint::black_box` so that every build with the feature contains the string;
+-8. the test hooks of the end-to-end suite (§20.2): a state-machine wrapper that advertises supported rules `[1, 2]` with version 2 equal to version 1, a hook that corrupts the board bytes handed to `seal_snapshot`, a hook that makes the ICS parse panic for one URL, a test resolver for the address guard, and seeded jitter.
++8. the test hooks of the end-to-end suite (§20.2): a state-machine wrapper that advertises supported rules `[1, 2]` with version 2 equal to version 1, a hook that corrupts the board bytes handed to `seal_snapshot`, a hook that makes the ICS parse panic for one URL, a test resolver for the address guard, a loopback origin for Open-Meteo (reached over `http`, still through the guard), and seeded jitter; they are set with `set_test_hooks` and read by the next `open`, and with the feature the fetchers run only once the hooks are set.
+ 
+ Without the feature none of these items exists in the compiled crate: the code is behind `#[cfg(feature = "test-trust")]`, not a runtime switch.
+ 
+-- 
+2.43.0
+

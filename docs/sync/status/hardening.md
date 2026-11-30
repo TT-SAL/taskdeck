@@ -1,7 +1,7 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 07:30 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1,
-H4 and H5 merged (#83 to #85), H6 up; the pull requests going up one at a time; not final.** Lead: the session on branch
+**State (2026-11-30, 08:35 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1,
+H4, H5 and H6 merged (#83 to #86), H7 up; the pull requests going up one at a time; not final.** Lead: the session on branch
 `claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
 appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
 
@@ -15,7 +15,7 @@ simulator fixes (seeds failing: 3 of 3,000 at the lead's bases, each the owner's
 one more found by CI, e-5, a fault of the simulator's oracle).
 
 **Built, checked by its builder and the lead, waiting for its pull request** (in this order):
-H6 the recovery tool online and the recovery-key change (in CI), H7 the open items, the four security fixes
+H7 the open items (in CI), H7 the open items, the four security fixes
 (s1-1 to s3-2), H9 the freeze, H10 the real release.
 
 **What does not work, or was not done:** see "Not done" at the end of this report (written when the
@@ -340,6 +340,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#86 | H6, "device: the recovery tool online and the recovery-key change": builder B3's `RecoveryLink`, the tool's top-up, fence and reinstate, the revoked device's login, the recovery-key change and its desktop row. Round 1 and its re-run: the device job red on H5's backups e2e wait, the desk at 01:27 local before §15.2's 03:00, where a day's step had ended (the lead's fix eaa5185 in this pull request; the lead's experiment moved the day loop to 01:00 UTC and reproduced the failure with the old helper); round 2 green | baf4fa2 |
 | TT-SAL/taskdeck#85 | H5, "device: backups from any awake desktop": builder B2's backup thread, its spec text and the desktop's Backups rows; the lead's android test fix (4dde914). Round 1: green on every job (the branch's push run cancelled, H13) | e572e43 |
 | TT-SAL/taskdeck#84 | H4, "recovery: backups and the recovery tool": builder B1's `taskdeck-backup` and `taskdeck-recover` offline, the device's `store::write_legacy_files`, and the lead's e2e retry of the live-session background run. Round 1: the android stage red from Maven Central's 429 during Gradle's resolution, again (the job re-run: green; H5 gives `android/ci.sh` a bounded retry); the branch's push run cancelled (H13) | 5b5c5f6 |
 | TT-SAL/taskdeck#83 | H1, "engine: the simulator's seeds hold": builder E's seven fixes with their regression files. Round 1: the android stage red from Maven Central's `429 Too Many Requests` during Gradle's dependency resolution (the job re-run: green); the branch's push run red at its own base (the commit id 7374383034038109481) from a new seed, 7374383034038109496 (e-5: the simulator's oracle, not the engine) | 6d71f40 |
@@ -364,10 +365,55 @@ file.
 - **`android:`** 4dde914 (B2's `BackupStatus` fields in the android test) and 8b3dbfd (`android/ci.sh`'s
   Gradle run again on Maven's 429), in H5; **`desktop:`** b4bedb3 (builder B2), in H5; **`device:`**
   7afae5c and 83d49ab (builder B2), in H5: each noted in its stage's file.
+- **H6:** builder B3's `device:` (f7772ea, 927f506, 03826d4) and `desktop:` (8866685) commits;
+  **H7:** builder O's `device:`, `desktop:` and `android:` (24a8953) commits and the lead's two: each
+  noted in its stage's file.
+
+## The cutover runbook's container steps
+
+Builder R ended before its report (W4), so the lead ran literally, on 2026-11-30 at the top of the
+stack (H10 and s1-1 on H4 to H9), every step of `docs/sync/runbooks/cutover.md` that needs none of
+the owner's machines, accounts or keys. What each printed, shortened:
+
+- **`deploy-relay.md` steps 4, 6 to 9** (cutover step 15 before the login): `node --version` →
+  `v22.23.5`; `npm ci` in `scripts/wrangler` → `found 0 vulnerabilities`; `"$WRANGLER" --version` →
+  `4.166.0`; `bash relay/deploy.sh --dry-run` → `Total Upload: 86.45 KiB / gzip: 23.02 KiB`, the
+  binding `env.BOARD (Board) Durable Object`, `--dry-run: exiting now.`, then `README.md`,
+  `worker.js`, `worker.js.map`: what the runbook says to expect. Nothing was uploaded and no login
+  was made. Wrangler also printed its notice that it collects anonymous usage telemetry (low
+  finding l-1).
+- **Step 19's import check**, twice, on a copy of `fixtures/legacy-main/small` with the Linux build
+  (`TaskDeck --import-check <folder>`): both times `import check passed`, `items: 16 tasks, 3
+  events, 0 routines`, `warnings: none`, `genesis sha256: 8a7d7287…ec425023`; the folder unchanged
+  (`diff -r`). (`legacy-main/dst-edges` is refused with `instant_range`, as
+  `tests/desktop/import_check.rs` expects of it.)
+- **Step 14's tag check** (`install-macos.md` R1, the block between its `verify-tag` markers): run by
+  `scripts/tests/test-release-verify-tag.sh` with a throwaway key and a throwaway origin: the
+  owner's signed tag on `day-planner` passes and is checked out; an unsigned tag with a forged
+  script, a tag signed by another key and a signed tag off `day-planner` are refused and nothing is
+  checked out; no script of a tag ran.
+- **The recovery tool** (steps 25 and 32), the Linux build: `taskdeck-recover` lists its commands,
+  each with `--address`; **step 25's `check-sheet` and step 32's `verify`, written without
+  `--address`, stopped at once with `recovery/usage: --address is required`**: the owner would
+  have stopped at step 25 of the cutover. Fixed in H10 (the commit "the cutover runbook's
+  recovery-tool steps give --address"); with the address both commands ask for the sheet (`Type the
+  56 characters of the recovery sheet (spaces allowed), then Enter:`). The restore itself, from a
+  made-up board's nightly file and segments to a folder `import_check` opens with the board's state
+  hash, is what `tests/e2e/backups.rs` runs through the same binary (green in #85 and locally).
+- **Not run here:** `apk-sign.sh` with a throwaway key needs an APK, and Gradle cannot reach Maven
+  Central from this container (a-2): `release.yml`'s dry run runs `scripts/release/test-apk-sign.sh`
+  on the APK it builds, on the H10 pull request. `gh attestation verify` needs a release that was
+  attested (only a pushed `v*` tag is), so its first run is the owner's, in step 14.
 
 ## Low findings
 
 Left as they are (plan §7), unless the line says otherwise.
+
+- **l-1 (seen by the lead in the literal run of the cutover's container steps).** `relay/deploy.sh`
+  leaves wrangler's anonymous usage telemetry on (it printed `Cloudflare collects anonymous telemetry
+  about your usage of Wrangler`), so the owner's deploy reports command usage to Cloudflare; no
+  board data, token or secret is in it. `WRANGLER_SEND_METRICS=false` in `deploy.sh` turns it off: a
+  script change, needing no relay redeploy.
 
 - **a-1 (H2; taken into brief O as item 9).** The engine keeps `last_synced_ms` only in its session,
   so after the process dies the phone's sync line says "Not synced yet" although a background job
@@ -412,7 +458,9 @@ Left as they are (plan §7), unless the line says otherwise.
   failed once with `engine/clock_unconfirmed` on a machine loaded by two simulator builds beside it,
   and passed alone: the standby's clock runs in real time while the devices' do not (83d49ab's
   cause). Brief O's item 8 (one clock the test drives for the standby and the devices) would remove
-  it.
+  it. On #86's CI, `purge_prompt_delete_before_and_the_failure_alarm` waited 90 s for a nightly file
+  that was not due before 03:00 local (§15.2), the day's step having ended at 01:27: #86's eaa5185
+  steps the clocks past 03:00 and asks `backup_now` again.
 - **e-1 (H1).** The 1,000-seed step is not in `crates/taskdeck-sync/ci.sh`: three seeds of 3,000 still
   fail (Q2, Q3, E2).
 - **e-2 (H1; the E2 family, left open by the owner on 2026-11-28).** Seed 522: device 1 fenced the old

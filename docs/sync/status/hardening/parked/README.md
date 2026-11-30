@@ -8,7 +8,6 @@ removed when its pull request merges.
 
 | Folder | Branch | What |
 |---|---|---|
-| `h6-b3` | `hard-b3` | task 3: the recovery tool online, the recovery-key change |
 | `h7-o` | `hard-o` | task 4: the open items that can lose data |
 | `s23` | `hard-s23` | the android test fix for H5 (1b71271); S2's and S3's reproductions |
 | `x2`, `x3`, `x4` | `hard-x2`, `hard-x3`, `hard-x4` | the fixes of s2-1, s3-1, s3-2 |

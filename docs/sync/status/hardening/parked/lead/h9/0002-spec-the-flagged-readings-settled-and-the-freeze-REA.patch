@@ -1,8 +1,8 @@
 From c223239dff29d8abad24e011897c9e01559e078b Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 30 Nov 2026 04:36:23 +0000
-Subject: [PATCH 2/5] =?UTF-8?q?spec:=20the=20flagged=20readings=20settled?=
- =?UTF-8?q?=20and=20the=20freeze=20(README=20=C2=A78.1)?=
+Subject: [PATCH 02/19] =?UTF-8?q?spec:=20the=20flagged=20readings=20settle?=
+ =?UTF-8?q?d=20and=20the=20freeze=20(README=20=C2=A78.1)?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

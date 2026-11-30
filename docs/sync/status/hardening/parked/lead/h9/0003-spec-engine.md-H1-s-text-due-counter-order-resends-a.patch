@@ -1,8 +1,8 @@
 From ef601f7003f0546bf3d2f170165f4ac6fef6f6e2 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 30 Nov 2026 06:12:10 +0000
-Subject: [PATCH 3/5] spec: engine.md: H1's text due (counter-order resends, a
- welcome's last_seq above its head, the seed's base)
+Subject: [PATCH 03/19] spec: engine.md: H1's text due (counter-order resends,
+ a welcome's last_seq above its head, the seed's base)
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

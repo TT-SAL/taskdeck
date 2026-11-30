@@ -167,6 +167,9 @@ their own, the owner's rule of 2026-11-29 for that stage:
   headless test `backups_from_the_sync_section`.
 - **H6 (builder B3, 8866685):** the recovery-key row: Change the recovery key behind device
   authentication (`device.md` §18.5).
+- **H7 (builder O, the lead):** d19218b (the Local board row names the set-aside folder until Got
+  it), 5867c24 (an edit refused with `device/create_in_progress` says why), 379b9aa (The old relay is
+  gone, on a move waiting in stage 2); the lead: the joining note says only "Joined." now.
 
 ## Token ledger
 

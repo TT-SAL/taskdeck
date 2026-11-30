@@ -1,0 +1,41 @@
+From 86518ffaecbd586978823ad81a91af81fc3daf70 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 07:06:03 +0000
+Subject: [PATCH 12/19] =?UTF-8?q?spec:=20engine.md=20=C2=A728.3=20step=204?=
+ =?UTF-8?q?:=20a=20follow's=20candidate=20session=20(device=20fit=20e1-2)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ docs/sync/spec/CHANGES.md | 1 +
+ docs/sync/spec/engine.md  | 2 +-
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/docs/sync/spec/CHANGES.md b/docs/sync/spec/CHANGES.md
+index 460df85..c6ba5c3 100644
+--- a/docs/sync/spec/CHANGES.md
++++ b/docs/sync/spec/CHANGES.md
+@@ -50,3 +50,4 @@ Every change to a spec in this folder after stage `foundation` merges gets one r
+ | 2026-11-30 | device | none | §18.4 (the re-pair's precondition as `status()` shows it, else `engine/not_eligible`; an aborted or failed join leaves the old identity active) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` f5-7, its device half; the engine half, `ResubmitReport.origin_state`, was made moot by the runtime computing the minter itself), written by stage `hardening`'s lead (task 6) as `flows::Runtime::re_pair` does it. | device |
+ | 2026-11-30 | device | none | §10.6 (`token_stale` on the socket's upgrade; a socket `error` of 429 or 507 is `RelayRefused` until the next 00:00 UTC), §10.7 (the backoff's waits in `mono_ms`, §10.10's limits in real time), §10.8 (requests before an identity exists counted in memory and carried into its count) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` t1-9, t1-12, t1-3, t1-1), written by stage `hardening`'s lead (task 6) as `taskdeck-net` does it. Not written: t1-4 (a flow's requests outside the foreground), which would loosen DEV-NET-013; t1-5 (the over-budget `Hello`), which asks a reading of the owner's. | device |
+ | 2026-11-30 | device, bridge | none | device.md §6.4.11 (`top` from the pixels before the encode), §11.1 item 1 (loopback ICS URLs and redirect targets over `http` with `test-trust`) and item 8 (the Open-Meteo origin hook; the fetchers wait for the hooks); bridge.md §6.4.4 (a cleared own picture leaves the page with none) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` p1-6, x1-1, x1-4, p1-2), written by stage `hardening`'s lead (task 6) as the code does it. Not written: p1-1 (the button's words "Remove my picture" need the page fork changed with them). | device, android |
++| 2026-11-30 | engine | none | §28.3 "On every other device" step 4 (while a follow lasts, its candidate takes every `Connect`; a `Start` reopens it; the operation's timeout ends it) | none | Spec text due from stage `device` (`docs/sync/status/device/fit.md` e1-2, a decision of builder E1 there), written by stage `hardening`'s lead (task 6). No format or protocol change. | engine |
+diff --git a/docs/sync/spec/engine.md b/docs/sync/spec/engine.md
+index e72c6e8..a3aa77b 100644
+--- a/docs/sync/spec/engine.md
++++ b/docs/sync/spec/engine.md
+@@ -1881,7 +1881,7 @@ SYNC.md §6.7, `relay.md` §12.6, §12.7, `seal.md` §12.7, §15.4.
+ 1. An accepted `Fence` (from the old relay's log): banner `Moved`, status `move_pending { host, home_gen, fence_seq }`; sending to the old relay stops, and reading it ends at the `Fence` (it is fenced, §12.2).
+ 2. `UserAction::MoveCode { text }`: refused with `engine/move_locked` while `wall_ms` is below the lockout, and with `engine/move_no_fence` while no accepted `Fence` awaits a code (no `move_pending`); otherwise `Sealer::check_move_code` against the latest accepted `Fence`: a failure (`seal/move_code`) raises the count and, at 5 failures in a row, locks entry for 3,600,000 ms; a success sets `meta.relay` from the `Fence` item, resets the count, and connects. In the same `handle` call the engine emits `Notify(MoveCodeResult { result })`: `Ok(())` on a success, else `Err` with the code.
+ 3. On the new relay, the usual checks apply: the device reads after its log head; a relay head below it is `RelayBehind`, which this device repairs by restore tail (§21.3), carrying what it holds beyond the seeded tail; a relay whose base is above its log head answers a `truncated` page and leads to a rejoin (§19.7). Its outbox is reconciled and resubmitted by §11.3.
+-4. When the old relay is gone and the device holds no `Fence`: `Operation::FollowAddress { host, door, code }`, `code` being the move code the user typed with the address. While `wall_ms` is below the lockout of ENG-MOVE-002 it ends with `engine/move_locked`. Otherwise the engine reads from the new relay as a candidate, without sending; it follows only if the log there holds an accepted `Fence` at `f` naming exactly that host and door and `Sealer::check_move_code(f, H(Fence frame), code)` accepts `code`. No such `Fence`: the operation ends with `engine/move_no_fence`; a wrong code: it ends with `seal/move_code`, which counts toward the lockout of ENG-MOVE-002 like a wrong `UserAction::MoveCode`. On either failure its target stays the old relay.
++4. When the old relay is gone and the device holds no `Fence`: `Operation::FollowAddress { host, door, code }`, `code` being the move code the user typed with the address. While `wall_ms` is below the lockout of ENG-MOVE-002 it ends with `engine/move_locked`. Otherwise the engine reads from the new relay as a candidate, without sending; it follows only if the log there holds an accepted `Fence` at `f` naming exactly that host and door and `Sealer::check_move_code(f, H(Fence frame), code)` accepts `code`. No such `Fence`: the operation ends with `engine/move_no_fence`; a wrong code: it ends with `seal/move_code`, which counts toward the lockout of ENG-MOVE-002 like a wrong `UserAction::MoveCode`. On either failure its target stays the old relay. While the follow lasts, every `Connect` of the session table (§11.1) goes to the candidate, under the `Offline` row's guards (a login refused there is tried again once per 3,600,000 ms); a `Start` that finds the follow's record opens the candidate again; the operation's timeout (§28.8) ends the follow with `engine/op_timeout`, and the old relay is the target again.
+ 
+ A move is never followed automatically (SYNC.md §6.7).
+ 
+-- 
+2.43.0
+

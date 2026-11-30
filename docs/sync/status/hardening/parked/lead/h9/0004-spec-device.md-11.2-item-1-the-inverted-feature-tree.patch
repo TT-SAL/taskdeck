@@ -1,9 +1,9 @@
 From 9c0259e8b01e7378289653ea5802d204d1584628 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 30 Nov 2026 06:14:57 +0000
-Subject: [PATCH 4/5] =?UTF-8?q?spec:=20device.md=20=C2=A711.2=20item=201:?=
- =?UTF-8?q?=20the=20inverted=20feature=20trees=20the=20release=20check=20r?=
- =?UTF-8?q?uns=20(release=20m1-1)?=
+Subject: [PATCH 04/19] =?UTF-8?q?spec:=20device.md=20=C2=A711.2=20item=201?=
+ =?UTF-8?q?:=20the=20inverted=20feature=20trees=20the=20release=20check=20?=
+ =?UTF-8?q?runs=20(release=20m1-1)?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

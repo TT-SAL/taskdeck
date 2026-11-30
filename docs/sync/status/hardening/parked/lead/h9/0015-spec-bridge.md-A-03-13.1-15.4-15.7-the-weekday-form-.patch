@@ -1,0 +1,70 @@
+From 28461a4f9737507857e15edba1ebea7a83dec455 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 07:07:47 +0000
+Subject: [PATCH 15/19] =?UTF-8?q?spec:=20bridge.md=20A-03,=20=C2=A713.1,?=
+ =?UTF-8?q?=20=C2=A715.4,=20=C2=A715.7:=20the=20weekday=20form,=20Adopt's?=
+ =?UTF-8?q?=20device,=20the=20due=20keys,=20the=20sync-problem=20notificat?=
+ =?UTF-8?q?ion=20(android=20p2a-5,=20s3-3,=20r4-1,=20r4-5)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ docs/sync/spec/CHANGES.md | 1 +
+ docs/sync/spec/bridge.md  | 8 ++++----
+ 2 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/docs/sync/spec/CHANGES.md b/docs/sync/spec/CHANGES.md
+index 6effd86..1d3deb4 100644
+--- a/docs/sync/spec/CHANGES.md
++++ b/docs/sync/spec/CHANGES.md
+@@ -53,3 +53,4 @@ Every change to a spec in this folder after stage `foundation` merges gets one r
+ | 2026-11-30 | engine | none | §28.3 "On every other device" step 4 (while a follow lasts, its candidate takes every `Connect`; a `Start` reopens it; the operation's timeout ends it) | none | Spec text due from stage `device` (`docs/sync/status/device/fit.md` e1-2, a decision of builder E1 there), written by stage `hardening`'s lead (task 6). No format or protocol change. | engine |
+ | 2026-11-30 | device | none | §12.4 (the Keychain tests use a temporary keychain passed in, not one made the default) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` f6-7), written by stage `hardening`'s lead (task 6) as `platform::keychain` does it. | device |
+ | 2026-11-30 | bridge | none | §5.2 (`HEAD` and `OPTIONS` reach §6.6's 404), §5.4 (`hello` of a failed core carries no `sync`), §9.3 (`onReceivedSslError` not overridden), §11.3 (the device name made to fit `seal.md` §5.5) | none | Spec text due at the consolidation from stage `android` (`docs/sync/status/android/notes.md` p2b-6, p2b-5, p2b-3, j1-12), written by stage `hardening`'s lead (task 6) as the shell does it. | android |
++| 2026-11-30 | bridge | none | §8.3 A-03 (the weekday form only before `now`), §13.1 (the device `Adopt` names), §15.4 step 6 (every due key into `notified`), §15.7 (the fields read, the cancel rule, `sync_seen`) | none | Spec text due at the consolidation from stage `android` (`docs/sync/status/android/notes.md` p2a-5, s3-3, r4-1, r4-5), written by stage `hardening`'s lead (task 6) as the page and the shell do it. Not written: p2a-6 (four page strings that still say "desk" need the page fork changed with S-11). | android |
+diff --git a/docs/sync/spec/bridge.md b/docs/sync/spec/bridge.md
+index a220951..659e4cc 100644
+--- a/docs/sync/spec/bridge.md
++++ b/docs/sync/spec/bridge.md
+@@ -684,7 +684,7 @@ Line numbers are the fork base's (§2). The page stays one file with one inline
+ | 6 | `last_synced_ms` is present | `Not synced since <time(last_synced_ms)>` |
+ | 7 | otherwise | `Not synced yet` |
+ 
+-followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doomed> will be refused` when `doomed > 0`, and ` · <banners> device change<s> to review` when `banners > 0` (`<s>` is `s` unless the count is 1). `time(ms)` is `toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })` when `ms` falls on today's local date; else `toLocaleDateString(undefined, { weekday: 'short' })` + ' ' + that time when it is less than 6 × 86,400,000 ms before `now`; else `toLocaleDateString(undefined, { day: 'numeric', month: 'short' })`. Before the first `sync` data (in `hello`), the text is `Not synced yet`. `refreshStale()` redraws the line on every `sync` event and on the existing 60-second timer. The line has no control and nothing hides it: "Don't warn" is gone (A-05) and no setting touches it (V3-6; DOCUMENTATION.md:2817). The Tray sheet (`renderTraySheet`, phone.html:5208) gains, as its last element, `el('div', { class: 'section actions' }, [el('button', { text: 'Devices and sync', onclick: () => api('/api/screen', { method: 'POST', body: '{"name":"devices"}' }) })])`.
++followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doomed> will be refused` when `doomed > 0`, and ` · <banners> device change<s> to review` when `banners > 0` (`<s>` is `s` unless the count is 1). `time(ms)` is `toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })` when `ms` falls on today's local date; else `toLocaleDateString(undefined, { weekday: 'short' })` + ' ' + that time when it is before `now` and less than 6 × 86,400,000 ms before it (an instant after `now` and not today, such as the end of a pause, takes the date form); else `toLocaleDateString(undefined, { day: 'numeric', month: 'short' })`. Before the first `sync` data (in `hello`), the text is `Not synced yet`. `refreshStale()` redraws the line on every `sync` event and on the existing 60-second timer. The line has no control and nothing hides it: "Don't warn" is gone (A-05) and no setting touches it (V3-6; DOCUMENTATION.md:2817). The Tray sheet (`renderTraySheet`, phone.html:5208) gains, as its last element, `el('div', { class: 'section actions' }, [el('button', { text: 'Devices and sync', onclick: () => api('/api/screen', { method: 'POST', body: '{"name":"devices"}' }) })])`.
+ `syncText(sync, now)` stands alone between `/* td:syncText:begin */` and `/* td:syncText:end */`, using no other name of the page, so that CI runs it in Node 22 (with `TZ=UTC` and `LANG=en_GB.UTF-8`) against the vectors of §19.
+ - Result: the masthead always says how fresh the board is.
+ 
+@@ -1192,7 +1192,7 @@ The native screens are plain framework views (no AppCompat, no Compose, §12.4)
+ | Devices: join a board | while the phone is unpaired (no engine and the mode is not `key_lost`): the line "On a desktop that holds the board, choose Pair a device; then join here with the address and the code it shows, and the six digits after." (the shell's `JOIN_LINE`) | Join a board (opens Pair, `PairActivity`) | all |
+ | Devices: health | the line "Notifications, exact alarms, battery optimisation and the WebView version." | Open Health (opens `HealthActivity`) | all |
+ | Devices: banners | each unacknowledged banner with its author's name and key fingerprint | Acknowledge (`ack_banner`) | all |
+-| Devices: alarms | each alarm with its evidence, as text | Dismiss (`dismiss_alarm`) for one that does not stop the engine; the stop's action: `ConfirmRejoin` (`confirm_rejoin`), `RePair` (opens Pair in re-pair mode), `Adopt` (type the fingerprint, `adopt`), `UseThisCopy` (`use_this_copy`); `RestoreTail`, `ReHome`, `ReplaceDevice` show "Do this from a desktop."; `Restart` shows "Close TaskDeck and open it again."; `Wait` shows the stop's kind | `Adopt`, `UseThisCopy`: API 30 and auth |
++| Devices: alarms | each alarm with its evidence, as text | Dismiss (`dismiss_alarm`) for one that does not stop the engine; the stop's action: `ConfirmRejoin` (`confirm_rejoin`), `RePair` (opens Pair in re-pair mode), `Adopt` (type the fingerprint, `adopt`, for the `author` of the alarm the stop names, `StopView.alarm`; with no such author the row says "Do this from a desktop."), `UseThisCopy` (`use_this_copy`); `RestoreTail`, `ReHome`, `ReplaceDevice` show "Do this from a desktop."; `Restart` shows "Close TaskDeck and open it again."; `Wait` shows the stop's kind | `Adopt`, `UseThisCopy`: API 30 and auth |
+ | Devices: rejoin | while `status().engine.stops` holds the stop of kind `Rejoin` (`engine.md` §19.7 step 1), the line "This device was away longer than the relay keeps its history. Rebuild it from the newest checked snapshot? Changes not yet sent stay queued and are sent after the rebuild." | Rebuild (`confirm_rejoin`) | all |
+ | Devices: the clock | the skew when `clock.warning` | Confirm the clock (`confirm_clock`) | all |
+ | Devices: continuity | `ContinuityUnchecked { from }` of `status().warnings`, with its seq | Acknowledge (`ack_continuity`) | all |
+@@ -1314,7 +1314,7 @@ Reminders are computed in the core (`core.md` §14.5, `Published::reminders` wit
+ 3. `R' = reminders(t − 3,600,000, t + 540,000)`.
+ 4. Due: every record of `R'` with `fire_ms < t + 540,000` whose key is not notified, and every DP snooze with `fire_ms < t + 540,000` whose key is a record of `R'` (a snooze of a reminder that is gone, because the item was finished or moved elsewhere, posts nothing).
+ 5. Post the due reminders in ascending `(fire_ms, key)`: at most 9 notifications, then, when more remain, one more with the tag `more`, the title `TaskDeck` and the text `<n> more reminders` (no names).
+-6. Add the posted keys to `notified`; remove the fired snoozes.
++6. Add every due key of step 4 to `notified`, those counted in step 5's `<n> more reminders` too (so that they do not stay candidates and fire again at once); remove the fired snoozes.
+ 7. Reschedule (§15.3) with `now = t`.
+ 8. `finish()` the pending result no later than 9,000 ms after `onReceive`; step 2's sync is skipped when less than 6,000 ms remain.
+ 
+@@ -1365,7 +1365,7 @@ It holds reminder keys (a kind, an item id, a sid and an instant), times and int
+ 
+ ### 15.7 Sync problems
+ 
+-The watcher posts, on channel `sync` with tag `sync`, the notification `TaskDeck sync stopped` / `Open TaskDeck to see why.` when `sync.halted` or `sync.stopped` turns true, or the number of alarms in `status` grows, while `MainActivity` is not started; it cancels the tag when both are false. A job run checks the same after `background_sync`. The text holds no board text.
++The watcher posts, on channel `sync` with tag `sync`, the notification `TaskDeck sync stopped` / `Open TaskDeck to see why.` when `sync.halted` or `sync.stopped` turns true, or the number of alarms in `status` grows, while `MainActivity` is not started; it cancels the tag when both are false and no alarm was added in that check. `halted` is `engine.halt` not null, `stopped` a non-empty `engine.stops`, the alarms `engine.alarms`'s length, all read from `status`; the last state seen is kept in the shell's preference `sync_seen` (`halted,stopped,alarms`, no board text), so that a job's fresh process compares with it. A job run checks the same after `background_sync`. The text holds no board text.
+ 
+ ## 16. Budgets and the timing harness
+ 
+-- 
+2.43.0
+
