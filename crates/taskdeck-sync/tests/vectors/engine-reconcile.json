@@ -824,6 +824,7 @@
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 41,
@@ -844,6 +845,7 @@
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 41,
@@ -864,6 +866,7 @@
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 41,
@@ -884,6 +887,7 @@
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 41,
@@ -904,6 +908,7 @@
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 41,
@@ -923,6 +928,7 @@
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 41,
@@ -932,17 +938,18 @@
         "acknowledged": null,
         "alarm": "RelayProtocol",
         "rehello": true,
-        "conflicts_after": 1,
+        "conflicts_after": 0,
         "identity_clone": false,
-        "cleared": "x"
+        "cleared": null
       }
     },
     {
-      "name": "open_own fails, third in a row: identity_clone",
+      "name": "open_own fails after two restored copies: no identity_clone",
       "kind": "conflict",
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 41,
@@ -952,16 +959,18 @@
         "acknowledged": null,
         "alarm": "RelayProtocol",
         "rehello": true,
-        "conflicts_after": 3,
-        "identity_clone": true
+        "conflicts_after": 2,
+        "identity_clone": false,
+        "cleared": null
       }
     },
     {
-      "name": "seq = 0: the relay no longer holds the counter",
+      "name": "seq = 0: the relay says it no longer holds the counter",
       "kind": "conflict",
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 0,
@@ -971,17 +980,18 @@
         "acknowledged": null,
         "alarm": null,
         "rehello": true,
-        "conflicts_after": 1,
+        "conflicts_after": 0,
         "identity_clone": false,
-        "cleared": "x"
+        "cleared": null
       }
     },
     {
-      "name": "seq = 0, third in a row: identity_clone",
+      "name": "seq = 0 after two restored copies: no identity_clone",
       "kind": "conflict",
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 0,
@@ -991,8 +1001,9 @@
         "acknowledged": null,
         "alarm": null,
         "rehello": true,
-        "conflicts_after": 3,
-        "identity_clone": true
+        "conflicts_after": 2,
+        "identity_clone": false,
+        "cleared": null
       }
     },
     {
@@ -1001,6 +1012,7 @@
       "clauses": [
         "ENG-RECON-005",
         "ENG-RECON-006",
+        "ENG-RECON-010",
         "§11.4"
       ],
       "seq": 41,

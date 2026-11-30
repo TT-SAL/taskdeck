@@ -341,7 +341,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §4.3 | rule 2 send: Counters are assigned at seal time; seal, fsync the frame, transmit; retries resend identical bytes | ENG-SEND-002, ENG-SEND-003, SEAL-FRAME-005, ENG-SEALER-005 |
 | §4.3 | rule 3 reconcile: On hello, if the relay's last_ctr is ahead, fetch those frames, check this device signed them and drop outbox entries already sequenced | ENG-RECON-001, ENG-RECON-002, ENG-RECON-004 |
 | §4.3 | rule 3 restored copy: A restored folder or VM catches up fully before sending | ENG-RECON-001, ENG-SEND-007, ENG-UI-004 |
-| §4.3 | rule 4 conflict: On 409 conflict a matching entry_id is the ack; otherwise warn, re-seal, and stop after three repeats | ENG-RECON-005, ENG-RECON-006 |
+| §4.3 | rule 4 conflict: On 409 conflict a matching entry_id is the ack; a frame this device signed otherwise warns, re-seals, and stops after three repeats; a claim the device cannot check is settled by its own log | ENG-RECON-005, ENG-RECON-006, ENG-RECON-010 |
 | §4.3 | rule 5 echo: Acknowledged own entries must return at their seq with the same hash | ENG-ECHO-001, ENG-ECHO-002 |
 | §4.3 | rule 6 lock: One identity per folder: a contended lock refuses sync | DEV-LOCK-001, DEV-LOCK-002, ENG-SESS-004 |
 | §4.3 | rule 6 cloud folders: Cloud-synced data folders are refused | DEV-OPEN-001 |

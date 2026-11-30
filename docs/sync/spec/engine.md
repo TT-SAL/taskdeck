@@ -650,7 +650,7 @@ Every entry this device authors goes through the outbox, in the order it was enq
 | `banners` | list of `Banner`, at most 256 | §14.2 |
 | `relay` | `RelayTarget { host, door, home_gen }` | where this device syncs |
 | `prev_session` | `Option<[16]>` | the session id of the previous process (§11.6) |
-| `conflicts` | u32 | consecutive unmatched 409 conflicts (§11.4) |
+| `conflicts` | u32 | consecutive 409 conflicts whose frame opens as this device's own and matches no record (§11.4) |
 | `clock` | `Option<(i64, i64)>` | the user's last clock confirmation: `(wall_ms, skew_ms)` (§27.2) |
 | `last_beat_ms` | i64 | `wall_ms` of the last beat this device composed; 0 in the first `Meta` of a new replica (genesis or join, §19.8), so its first beat is due as soon as it is eligible (§23.1) |
 | `duties` | `DutyState` | §29.3 |
@@ -975,15 +975,27 @@ SYNC.md §4.3 rule 4. A `conflict` result for the record `x` sealed at counter `
 | `seq ≠ 0` and `Sealer::open_own(M_K, frame)` returns an `entry_id` that is `x`'s | the relay holds `x` as sealed by an earlier copy: `x.ack = (seq, chain at seq once known)`, `x.frame_hash = H(relay frame)`; `conflicts = 0` |
 | `seq ≠ 0` and the `entry_id` is another record `y`'s | `y` is acknowledged at `seq` as above; `x`'s frame is cleared for re-sealing; `conflicts = 0` |
 | `seq ≠ 0` and the `entry_id` is no record's | "restored from a copy": alarm `restored_copy` (no stop); `x`'s frame is cleared for re-sealing; `conflicts += 1` |
-| `seq ≠ 0` and `open_own` fails | the relay presented a frame this device did not sign: alarm `relay_protocol` naming the counter; `conflicts += 1`; `x` is cleared for re-sealing |
-| `seq = 0` | the relay no longer holds that counter's frame (compacted, purged or before its base): `x` is cleared for re-sealing; `conflicts += 1` |
+| `seq ≠ 0` and `open_own` fails | the relay presented a frame this device did not sign: alarm `relay_protocol` naming the counter; a claim, settled below; `x` keeps its frame; `conflicts` unchanged |
+| `seq = 0` | the relay says it no longer holds that counter's frame (compacted, purged or before its base): a claim, settled below; `x` keeps its frame; `conflicts` unchanged |
 
-After any conflict the engine re-runs the reconcile (a new `Hello`) before it seals again. When `conflicts` reaches 3, the engine stops with `identity_clone` (§21.1) instead of re-sealing (SYNC.md §4.3 rule 4: "stop after three repeats"); `conflicts` returns to 0 at the next `new` or `dup` result.
+After any conflict the engine re-runs the reconcile (a new `Hello`) before it seals again. When `conflicts` reaches 3, the engine stops with `identity_clone` (§21.1) instead of re-sealing (SYNC.md §4.3 rule 4: "stop after three repeats"); `conflicts` returns to 0 at the next `new` or `dup` result. Only a frame that opens as this device's own under `M_K` counts: the relay cannot make one, so it is evidence of a copy of this device. A claim never counts, so the relay's word alone never stops the engine (ENG-HALT-001).
+
+**Claims.** A `conflict` with `seq = 0`, or with a frame `open_own` refuses, is the relay's word, which the device cannot check when it comes; the relay may hold `x` at some seq and have served it to the other devices, so re-sealing `x` on that word would apply one command twice. The engine keeps the claim in memory (the record, `c`, and whether `seq` was 0) and settles it from its own log when the reconcile that the conflict asked for is complete (§11.3: the log has reached the welcome's `last_seq`). With `a` this device's `last_ctr` in `M_K` then:
+
+| Case | Action |
+|---|---|
+| `x` has left the outbox, holds an acknowledgement, or no longer holds its frame at `c` | nothing: the claim is settled already |
+| `x` is `seen` (the log holds its frame) | nothing is sealed again; with `seq = 0` and `x.seen` at or above the larger of the last `floor` and `purge_floor` the relay sent, the relay claimed it lacks a frame it holds: alarm `relay_protocol` with `relay/conflict` naming that seq |
+| `a ≥ c` and `x` is not `seen` | the log passed counter `c` without `x`'s frame: another frame of this device holds that counter (§11.3 step 3, §13.1), or a rejoin passed over it (§19.7). `x`'s frame is cleared for re-sealing |
+| `a < c` | the relay's own reconcile shows no frame at counter `c`, so its claim contradicts its welcome: with `seq = 0`, alarm `relay_protocol` with `relay/conflict` naming the counter; `x` keeps its frame and is sent again, identical, after the next welcome the session asks for on its own schedule (§11.1), not at once |
+
+Neither row stops the engine. A frame the relay never stored is answered `new` at its resend; one it holds comes back with the log and is `seen`, so the record settles once (§12.4).
 
 A `gap (last_ctr r, last_seq q)` result: if any record holds an acknowledgement for a counter above `r`, evidence `relay_behind` (a counter gap the device holds acks for, SYNC.md §4.8); otherwise the engine resends, identical, from the record with counter `r + 1`.
 
 - **ENG-RECON-005** (engine) On a `conflict` whose frame opens as one of its own records, the engine MUST treat that record as acknowledged at the conflict's seq and MUST NOT re-seal it.
-- **ENG-RECON-006** (engine) On a `conflict` that matches no record, the engine MUST re-seal the conflicting record under a new counter after a new reconcile, and MUST stop with `identity_clone` after three such conflicts in a row.
+- **ENG-RECON-006** (engine) On a `conflict` whose frame opens as this device's own and matches no record, the engine MUST re-seal the conflicting record under a new counter after a new reconcile, and MUST stop with `identity_clone` after three such conflicts in a row; a conflict with `seq = 0` or with a frame `open_own` refuses MUST NOT count toward that stop.
+- **ENG-RECON-010** (engine) On a `conflict` with `seq = 0`, or with a frame `open_own` refuses, the engine MUST keep the record's frame and MUST settle the claim by the table "Claims" of §11.4 when the reconcile it asked for is complete: it MUST clear the frame for re-sealing only when this device's `last_ctr` in `M_K` has reached the record's counter and the record is not `seen`, MUST raise `relay_protocol` and send the frame again, identical, after the next welcome the session asks for on its own schedule when that `last_ctr` is below the counter, and MUST NOT halt or stop on the claim.
 - **ENG-RECON-007** (engine) On a `gap` result, the engine MUST raise `relay_behind` when it holds an acknowledgement for a counter above the relay's `last_ctr`, and otherwise MUST resend its frames from the counter after the relay's `last_ctr`.
 
 ### 11.5 Echo check

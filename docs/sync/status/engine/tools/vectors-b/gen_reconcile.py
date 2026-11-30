@@ -104,12 +104,15 @@ def conflict_case(name, seq, open_own, before):
         cleared = "x"
         inc = True
     elif seq != 0 and open_own == "error":
+        # ENG-RECON-010: a frame that does not open as this device's own is the relay's
+        # word alone: an alarm; x keeps its frame until the device's log settles it, and
+        # the conflict counts toward no stop.
         e["alarm"] = "RelayProtocol"
-        cleared = "x"
-        inc = True
+        after = before
     else:
-        cleared = "x"
-        inc = True
+        # ENG-RECON-010: seq 0 ("no frame held any more") is the relay's word alone: x
+        # keeps its frame until the device's log settles it; no count.
+        after = before
     if inc:
         after = before + 1
     e["conflicts_after"] = after
@@ -119,7 +122,7 @@ def conflict_case(name, seq, open_own, before):
         # re-sealing": whether x's frame is still cleared is not decided (README).
         e["cleared"] = cleared
     return {"name": name, "kind": "conflict",
-            "clauses": ["ENG-RECON-005", "ENG-RECON-006", "§11.4"],
+            "clauses": ["ENG-RECON-005", "ENG-RECON-006", "ENG-RECON-010", "§11.4"],
             "seq": seq, "open_own": open_own, "conflicts_before": before, "expected": e}
 
 
@@ -185,9 +188,9 @@ def main():
         conflict_case("no record's entry, second in a row", 41, "none", 1),
         conflict_case("no record's entry, third in a row: identity_clone", 41, "none", 2),
         conflict_case("open_own fails: relay_protocol", 41, "error", 0),
-        conflict_case("open_own fails, third in a row: identity_clone", 41, "error", 2),
-        conflict_case("seq = 0: the relay no longer holds the counter", 0, "none", 0),
-        conflict_case("seq = 0, third in a row: identity_clone", 0, "none", 2),
+        conflict_case("open_own fails after two restored copies: no identity_clone", 41, "error", 2),
+        conflict_case("seq = 0: the relay says it no longer holds the counter", 0, "none", 0),
+        conflict_case("seq = 0 after two restored copies: no identity_clone", 0, "none", 2),
         conflict_case("a match resets the count", 41, "x", 2),
     ]
     R = lambda *spec: [{"ctr": c, "ack": a} for c, a in spec]  # noqa: E731

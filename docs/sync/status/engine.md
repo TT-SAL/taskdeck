@@ -174,6 +174,8 @@ decisions of 2026-11-29)"; its agents E1 and E1a):
   `hardening.md`, and E2). The seeds of e-1 and of "Open, and lows" below pass now except E2.
 - **s3-1 (builder X3):** the simulator's model relay keeps RELAY-BUDGET-004; `relay_conformance`
   compares `app_bytes`.
+- **H17-S H1 (`hardening.md`, builder S, 2026-11-30):** a `conflict` with seq 0 or an unopenable
+  frame is a claim settled by the device's own log (ENG-RECON-010); `engine/outsider_tests.rs`.
 
 ## Open, and lows
 

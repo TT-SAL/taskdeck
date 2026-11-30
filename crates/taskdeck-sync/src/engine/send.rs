@@ -30,6 +30,10 @@ pub(crate) struct Send {
     pub await_welcome: bool,
     /// The counters of the unmatched conflicts in a row.
     pub conflict_ctrs: Vec<u64>,
+    /// Conflicts the device could not check when they came (§11.4, ENG-RECON-010): the record,
+    /// the counter it was sealed with, and whether the relay said it holds no frame there
+    /// (seq 0). Settled by the device's own log when the reconcile they asked for completes.
+    pub claims: Vec<([u8; 16], u64, bool)>,
     /// Records acknowledged through a conflict whose chain value is not known yet.
     pub chain_pending: Vec<[u8; 16]>,
     /// A `gap` result's `last_ctr`: the relay holds this device's frames up to that counter, so
@@ -424,36 +428,44 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
     fn on_conflict(&mut self, id: &[u8; 16], seq: u64, frame: &[u8]) {
         let Some(x) = self.rec_index(id) else { return };
         let ctr = self.outbox[x].r.ctr.unwrap_or(0);
+        let opened = match (seq, self.mk.as_ref()) {
+            (0, _) | (_, None) => None,
+            (_, Some(m)) => self.sealer.open_own(m, frame).ok(),
+        };
         let mut matched = false;
-        if seq != 0 {
-            let opened = match self.mk.as_ref() {
-                Some(m) => self.sealer.open_own(m, frame).ok(),
-                None => None,
-            };
-            match opened {
-                Some(eid) => match self.rec_index(&eid) {
-                    Some(y) => {
-                        // ENG-RECON-005: the relay holds that record as an earlier copy sealed it.
-                        let hash = self.sealer.frame_hash(frame);
-                        self.outbox[y].r.frame_hash = Some(hash);
-                        self.acknowledge(&eid, seq, None);
-                        if y != x {
-                            self.clear_frame(x);
-                        }
-                        matched = true;
-                    }
-                    None => {
-                        self.alarm(
-                            AlarmKind::RestoredCopy,
-                            None,
-                            None,
-                            None,
-                            Evidence::RestoredCopy { entries: 1 },
-                        );
+        let mut counted = false;
+        match opened {
+            Some(eid) => match self.rec_index(&eid) {
+                Some(y) => {
+                    // ENG-RECON-005: the relay holds that record as an earlier copy sealed it.
+                    let hash = self.sealer.frame_hash(frame);
+                    self.outbox[y].r.frame_hash = Some(hash);
+                    self.acknowledge(&eid, seq, None);
+                    if y != x {
                         self.clear_frame(x);
                     }
-                },
+                    matched = true;
+                }
                 None => {
+                    // A frame signed with this device's own key that no record holds: a copy of
+                    // this device sealed that counter (ENG-RECON-006).
+                    self.alarm(
+                        AlarmKind::RestoredCopy,
+                        None,
+                        None,
+                        None,
+                        Evidence::RestoredCopy { entries: 1 },
+                    );
+                    self.clear_frame(x);
+                    counted = true;
+                }
+            },
+            None => {
+                // ENG-RECON-010: the relay's word alone, which this device cannot check now: seq 0
+                // ("no frame held any more"), or a frame that does not open as its own. The
+                // record keeps its frame and the claim counts toward no stop; the reconcile
+                // below settles it from the device's own log (`settle_claims`).
+                if seq != 0 {
                     self.alarm(
                         AlarmKind::RelayProtocol,
                         Some(seq),
@@ -461,16 +473,15 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                         Some("relay/conflict"),
                         Evidence::Request { request: format!("append ctr {ctr}") },
                     );
-                    self.clear_frame(x);
                 }
+                self.send.claims.retain(|c| c.0 != *id);
+                self.send.claims.push((*id, ctr, seq == 0));
             }
-        } else {
-            self.clear_frame(x);
         }
         if matched {
             self.meta.conflicts = 0;
             self.send.conflict_ctrs.clear();
-        } else {
+        } else if counted {
             self.meta.conflicts = self.meta.conflicts.saturating_add(1);
             self.send.conflict_ctrs.push(ctr);
         }
@@ -482,6 +493,62 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             // ENG-RECON-006.
             let ctrs = std::mem::take(&mut self.send.conflict_ctrs);
             self.identity_clone(None, ctrs);
+        }
+    }
+
+    /// §11.4 (ENG-RECON-010): when the reconcile a conflict asked for is complete, each claim
+    /// the device could not check is settled by its own log. `a` is this device's `last_ctr`
+    /// in `M_K`, `c` the counter the record was sealed with:
+    /// - the record is gone or `seen`: the log holds its frame; a seq-0 claim about a frame the
+    ///   log holds at or above the relay's own floor contradicts the relay: `relay_protocol`;
+    /// - `a ≥ c` and the record is not `seen`: the log passed counter `c` without this frame
+    ///   (another frame holds it, or a rejoin passed over it): re-sealed (D9);
+    /// - `a < c`: the relay's own reconcile shows no frame at `c`, so its claim contradicts
+    ///   it: `relay_protocol`; the frame is kept and sent again, identical, after the next
+    ///   welcome the engine asks for on its own schedule (no halt, ENG-HALT-001).
+    pub(crate) fn settle_claims(&mut self) {
+        if self.send.claims.is_empty() {
+            return;
+        }
+        let a = self.me().map_or(0, |d| d.last_ctr);
+        let floor = self.sess.floor.max(self.sess.purge_floor);
+        let mut refuted = false;
+        for (id, ctr, seq0) in std::mem::take(&mut self.send.claims) {
+            let Some(i) = self.rec_index(&id) else { continue };
+            let r = &self.outbox[i].r;
+            if r.ctr != Some(ctr) || r.frame.is_none() || r.ack.is_some() {
+                continue; // re-sealed or acknowledged since
+            }
+            if let Some(s) = r.seen {
+                if seq0 && s >= floor {
+                    self.alarm(
+                        AlarmKind::RelayProtocol,
+                        Some(s),
+                        None,
+                        Some("relay/conflict"),
+                        Evidence::Request { request: format!("append ctr {ctr}") },
+                    );
+                }
+                continue;
+            }
+            if a >= ctr {
+                self.clear_frame(i);
+                continue;
+            }
+            if seq0 {
+                self.alarm(
+                    AlarmKind::RelayProtocol,
+                    None,
+                    None,
+                    Some("relay/conflict"),
+                    Evidence::Request { request: format!("append ctr {ctr}") },
+                );
+            }
+            refuted = true;
+        }
+        if refuted {
+            // No `need_hello`: the next welcome is the one the session asks for on its own.
+            self.send.await_welcome = true;
         }
     }
 

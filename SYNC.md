@@ -144,7 +144,7 @@ Every signature begins with a NUL-terminated context naming its use, so no signe
 1. *Enqueue*: compile; trial-apply under `catch_unwind`, so a command that panics locally is never queued; add a random 128-bit `entry_id`; fsync the outbox.
 2. *Send*: assign counters at seal time; seal, fsync the frame, transmit; retries resend identical bytes.
 3. *Reconcile on hello*: if the relay's `last_ctr` is ahead, fetch those frames, check this device signed them, and drop outbox entries whose `entry_id` is already sequenced; a restored folder or VM catches up fully before sending.
-4. *409 conflict*: a matching `entry_id` is the ack; otherwise warn "restored from a copy", re-seal, and stop after three repeats.
+4. *409 conflict*: a matching `entry_id` is the ack; a frame this device signed that matches no entry warns "restored from a copy", re-seals, and stops after three repeats. "No frame held any more", or a frame this device did not sign, is the relay's word alone: the frame is kept and the device's own log decides after the next reconcile (re-seal only when the log passed that counter without the frame; otherwise an alarm and the identical frame again). No such claim counts toward the stop.
 5. *Echo check*: acknowledged own entries must return at their seq with the same hash.
 6. *One identity per folder*: a contended lock refuses sync (today it only warns, paths.rs:96-120 [V]); cloud-synced data folders are refused. No relay answer ever deletes local data or keys (V2-21).
 

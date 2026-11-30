@@ -487,6 +487,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             self.touch_meta();
         }
         self.sess.w = Some(r);
+        // §11.4 (ENG-RECON-010): the conflicts this reconcile was asked for are settled now.
+        self.settle_claims();
     }
 
     /// A record matched, by `entry_id`, an own frame sequenced at a counter of the restored range.
