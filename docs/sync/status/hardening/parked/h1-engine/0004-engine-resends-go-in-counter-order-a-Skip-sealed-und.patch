@@ -1,0 +1,164 @@
+From 853c8725af4f5fe5e3e4499984bc5c40c7f27778 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 01:45:45 +0000
+Subject: [PATCH 4/7] =?UTF-8?q?engine:=20resends=20go=20in=20counter=20ord?=
+ =?UTF-8?q?er,=20a=20Skip=20sealed=20under=20a=20halt=20first=20(=C2=A710.?=
+ =?UTF-8?q?2,=20ENG-HALT-006)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Under a crash halt only the Skip is sealed (ENG-HALT-006), so it takes the
+next counter ahead of earlier records left unsealed. When another device's
+Skip clears the halt before the relay holds this one, those records are
+sealed after it with higher counters but stand before it in order; the send
+loop resent them first and the relay answered gap to every batch, a loop
+every 10 ms to the end (gate 2026113319: invariants 3, 6). Step 3 now takes
+the framed records of R in counter order, then new seals. Test:
+a_skip_sealed_under_a_halt_goes_before_the_edits_sealed_after_it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-sync/src/engine/flow_tests.rs | 76 +++++++++++++++++++
+ crates/taskdeck-sync/src/engine/send.rs       | 27 ++++---
+ .../tests/regress/2026113319.json             |  1 +
+ 3 files changed, 95 insertions(+), 9 deletions(-)
+ create mode 100644 crates/taskdeck-sync/tests/regress/2026113319.json
+
+diff --git a/crates/taskdeck-sync/src/engine/flow_tests.rs b/crates/taskdeck-sync/src/engine/flow_tests.rs
+index 9aeb5c7..999d0f7 100644
+--- a/crates/taskdeck-sync/src/engine/flow_tests.rs
++++ b/crates/taskdeck-sync/src/engine/flow_tests.rs
+@@ -1086,3 +1086,79 @@ fn a_welcome_whose_last_seq_is_above_its_head_is_relay_behind() {
+     let st = a.e.status();
+     assert!(st.stops.is_empty() && st.session == SessionState::Live && st.head.seq == q, "{st:?}");
+ }
++
++/// `gate` 2026113319: two devices skip the same crash-halting entry. A's Skip
++/// is sealed under the halt (ENG-HALT-006) ahead of an edit A queued before it
++/// and left unsealed, and A's append is lost; B's Skip lands first and clears
++/// the halt. A's edit is then sealed with the counter after its Skip's, but
++/// stands before it in `order`: the frames go in counter order, the Skip first.
++/// The model relay stores no frame above a gap and skips the rest of the batch
++/// (`relay.md` §9.4, §11.4), so an edit sent first is answered `gap` for ever.
++// spec: ENG-HALT-006 ENG-SEND-004 ENG-SEND-006
++#[test]
++fn a_skip_sealed_under_a_halt_goes_before_the_edits_sealed_after_it() {
++    let (mut a, f1) = creator(51);
++    let mut hub = Hub::with_genesis(&a, &f1);
++    let mut b = join(&mut hub, &mut a, 52, "Laptop");
++    let mut c = join(&mut hub, &mut a, 53, "Phone");
++    hub.settle(&mut [&mut a, &mut b, &mut c]);
++    poison(&mut c);
++    hub.settle(&mut [&mut c, &mut b, &mut a]);
++    let p = hub.log.len() as u64;
++    assert!(a.e.status().halt.is_some() && b.e.status().halt.is_some(), "the premise: a crash halt at {p}");
++    a.set(3, 3, 30);
++    a.fx.clear();
++    a.feed(Event::Op { ticket: 81, op: Operation::Skip { seq: p } });
++    // A's Skip goes out and is lost.
++    let lost = a.fx.iter().any(|x| matches!(x, Effect::Append { .. }));
++    assert!(lost, "the premise: A sent its Skip");
++    a.fx.clear();
++    a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
++    b.feed(Event::Op { ticket: 82, op: Operation::Skip { seq: p } });
++    hub.settle(&mut [&mut b]);
++    assert_eq!(op_result(&b, 82), Some(Ok(())));
++    // A connects again: every frame of each `Append` in counter order.
++    a.tick(1_000);
++    let me = a.dev();
++    let mut sent = Vec::new();
++    for _ in 0..200 {
++        let Some(fx) = a.fx.pop_front() else { break };
++        match fx {
++            Effect::Connect { .. } => {
++                a.feed(Event::Connected { push: false });
++            }
++            Effect::Hello => {
++                let w = hub.welcome(&a);
++                a.feed(Event::Welcome(w));
++            }
++            Effect::Read { req, after, limit } => {
++                let page = hub.page(&a, after, limit);
++                a.feed(Event::Page { req: Some(req), page });
++            }
++            Effect::Append { req, frames } => {
++                let ctrs: Vec<u64> = frames.iter().map(|f| a.e.sealer().frame_author(f).expect("a frame").1).collect();
++                sent.push(ctrs.clone());
++                // The relay's batch rule: a gap stops the batch (`relay.md` §9.4).
++                let (last, _) = hub.ctrs.get(&me).copied().unwrap_or((0, 0));
++                let ok = ctrs.iter().enumerate().all(|(j, c)| *c == last + 1 + j as u64);
++                let results = if ok { hub.append(a.e.sealer(), frames) } else { hub.append(a.e.sealer(), Vec::new()) };
++                let mut results = results;
++                if !ok {
++                    let last_seq = hub.ctrs.get(&me).map_or(0, |x| x.1);
++                    results.push(crate::AppendResult::Gap { last_ctr: last, last_seq });
++                    results.extend((1..ctrs.len()).map(|_| crate::AppendResult::Skipped));
++                }
++                a.feed(Event::AppendResults { req, results });
++            }
++            _ => {}
++        }
++    }
++    assert!(!sent.is_empty(), "the premise: A sends again");
++    for ctrs in &sent {
++        assert!(ctrs.windows(2).all(|w| w[1] == w[0] + 1), "an Append's frames in counter order: {:?}", &sent[..sent.len().min(3)]);
++    }
++    hub.settle(&mut [&mut a, &mut b, &mut c]);
++    let st = a.e.status();
++    assert!(st.halt.is_none(), "B's Skip cleared A's halt");
++    assert_eq!(st.queued, 0, "A's Skip and edit both reached the relay: {sent:?}");
++}
+diff --git a/crates/taskdeck-sync/src/engine/send.rs b/crates/taskdeck-sync/src/engine/send.rs
+index 8768914..a6ebe7c 100644
+--- a/crates/taskdeck-sync/src/engine/send.rs
++++ b/crates/taskdeck-sync/src/engine/send.rs
+@@ -114,19 +114,28 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
+             }
+             return;
+         }
+-        // Step 3: resends.
++        // Step 3: resends, in counter order. Without a halt the records with a frame lead `R` and
++        // their counters rise with `order` (ENG-SEND-004). A Skip sealed under a crash halt
++        // (ENG-HALT-006) took the next counter ahead of earlier records left unsealed; when the
++        // halt has ended before the relay held the Skip, those records are sealed after it with
++        // higher counters, and the relay stores no frame above a gap (§11.4): the Skip goes first.
++        let mut framed: Vec<usize> = r.iter().copied().filter(|&i| self.outbox[i].r.frame.is_some()).collect();
++        framed.sort_by_key(|&i| self.outbox[i].r.ctr);
+         let mut batch: Vec<usize> = Vec::new();
+         let mut bytes = 0usize;
+-        let mut k = 0;
+-        while k < r.len() && batch.len() < lim::BATCH_FRAMES {
+-            let x = &self.outbox[r[k]].r;
+-            let Some(f) = &x.frame else { break };
+-            if x.via != Via::Append || bytes + f.len() > lim::BATCH_BYTES {
++        for &i in &framed {
++            let x = &self.outbox[i].r;
++            let f = x.frame.as_ref().map_or(0, Vec::len);
++            if batch.len() >= lim::BATCH_FRAMES || x.via != Via::Append || bytes + f > lim::BATCH_BYTES {
+                 break;
+             }
+-            bytes += f.len();
+-            batch.push(r[k]);
+-            k += 1;
++            bytes += f;
++            batch.push(i);
++        }
++        // Step 4 goes on from the first record of `R` without a frame.
++        let mut k = r.iter().position(|&i| self.outbox[i].r.frame.is_none()).unwrap_or(r.len());
++        if batch.len() < framed.len() {
++            k = r.len(); // the resends fill the batch, or stop before a record that goes alone
+         }
+         // Step 4: new seals, in order (ENG-SEND-004), behind the epoch gate (ENG-EPOCH-001).
+         let epoch_now = self.vk.epoch;
+diff --git a/crates/taskdeck-sync/tests/regress/2026113319.json b/crates/taskdeck-sync/tests/regress/2026113319.json
+new file mode 100644
+index 0000000..937fdea
+--- /dev/null
++++ b/crates/taskdeck-sync/tests/regress/2026113319.json
+@@ -0,0 +1 @@
++{"spec": "engine.md §31", "cases": [{"name": "gate seed 2026113319: two devices skipped one crash-halting entry; dev 2's Skip, sealed under the halt ahead of an edit left unsealed, was lost and the other Skip cleared the halt; the edit, sealed after the Skip with the next counter but earlier in order, went first, and the relay answered gap to every batch to the end (invariants 3, 6); resends now go in counter order", "seed": 2026113319, "config": {"devices": 4, "days": 1, "faults": {"loss_ppm": 20000, "dup_ppm": 10000, "delay_ms": 1500, "disconnects_per_hour": 1, "crash_ppm": 5000, "skew_ms": 900000, "rollbacks": 1, "fork": true, "withhold": true, "injected": 2}, "ops": {"revoke": 1, "skip": true, "rules_upgrade": true, "purge": 1, "move_relay": true, "restore": 1, "recovery_key": 1, "poison": 1}, "rules2": [false, true, false, true]}, "invariant": 3, "trace_sha256": "60acf4f63d1a26d302a9d235f4556630987ca0d3ede33f7839be2f07e8befe81", "first_bad_line": 8316}]}
+-- 
+2.43.0
+

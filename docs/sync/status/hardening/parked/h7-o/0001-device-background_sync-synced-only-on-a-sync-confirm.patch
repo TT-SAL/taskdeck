@@ -1,0 +1,201 @@
+From 546d2a381057067afa9aad44f1b61639cf6aab01 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:44:05 +0000
+Subject: [PATCH 01/14] =?UTF-8?q?device:=20background=5Fsync:=20synced=20o?=
+ =?UTF-8?q?nly=20on=20a=20sync=20confirmed=20during=20the=20run;=20a=20ses?=
+ =?UTF-8?q?sion=20welcomed=20before=20the=20run=20ends=20for=20a=20fresh?=
+ =?UTF-8?q?=20one=20(TT-SAL/taskdeck#82,=20device.md=20=C2=A710.9)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-device/src/lib.rs      | 14 +++++++--
+ crates/taskdeck-device/src/net/link.rs | 33 ++++++++++++++++++++
+ crates/taskdeck-device/src/net/mod.rs  | 17 +++++++++++
+ tests/e2e/transport.rs                 | 42 ++++++++++++++++++++++++++
+ 4 files changed, 103 insertions(+), 3 deletions(-)
+
+diff --git a/crates/taskdeck-device/src/lib.rs b/crates/taskdeck-device/src/lib.rs
+index 079b017..1bb5eeb 100644
+--- a/crates/taskdeck-device/src/lib.rs
++++ b/crates/taskdeck-device/src/lib.rs
+@@ -788,8 +788,9 @@ impl Device {
+ 
+     /// Syncs within a budget (device.md §17.9, §10.9): a background run lets
+     /// one `Connect` through over HTTPS only, and returns when the engine is
+-    /// `Live` with nothing queued, or when `budget_ms` (at most 600,000) has
+-    /// passed (DEV-NET-014); then `Connect` is held again.
++    /// `Live` with nothing queued after a sync confirmed during the run, or
++    /// when `budget_ms` (at most 600,000) has passed (DEV-NET-014); then
++    /// `Connect` is held again.
+     pub fn background_sync(&self, budget_ms: u32) -> Result<BackgroundOutcome, DeviceError> {
+         let budget = std::time::Duration::from_millis(u64::from(budget_ms.min(600_000)));
+         let deadline = std::time::Instant::now() + budget;
+@@ -802,10 +803,17 @@ impl Device {
+     }
+ 
+     fn background_wait(&self, deadline: std::time::Instant) -> Result<BackgroundOutcome, DeviceError> {
++        // TT-SAL/taskdeck#82: synced only on a sync confirmed during this run
++        // (a welcome or a page that showed the relay's head at or below `L`),
++        // never on a session's state from before it.
++        let start = self.inner.clock.wall_ms();
+         self.notify_resume()?;
+         let outcome = |s: &Option<taskdeck_sync::Status>| match s {
+             Some(st) => BackgroundOutcome {
+-                synced: st.session == taskdeck_sync::SessionState::Live && st.queued == 0 && st.board_seq == st.head.seq,
++                synced: st.session == taskdeck_sync::SessionState::Live
++                    && st.queued == 0
++                    && st.board_seq == st.head.seq
++                    && st.last_synced_ms.is_some_and(|t| t >= start),
+                 queued: st.queued,
+                 head: st.head.seq,
+             },
+diff --git a/crates/taskdeck-device/src/net/link.rs b/crates/taskdeck-device/src/net/link.rs
+index 42194f1..68bf064 100644
+--- a/crates/taskdeck-device/src/net/link.rs
++++ b/crates/taskdeck-device/src/net/link.rs
+@@ -235,6 +235,19 @@ impl Backoff {
+         }
+     }
+ 
++    /// Whether session `conn` has had its welcome.
++    pub(crate) fn welcomed(&self, conn: u64) -> bool {
++        matches!(self.session, Some((c, Some(_))) if c == conn)
++    }
++
++    /// Session `conn` ended by the device itself (a background run's fresh
++    /// session, §10.9): neither a failure nor a healthy session.
++    pub(crate) fn forget(&mut self, conn: u64) {
++        if self.session.is_some_and(|(c, _)| c == conn) {
++            self.session = None;
++        }
++    }
++
+     #[cfg(test)]
+     pub(crate) fn failures(&self) -> u32 {
+         self.failures
+@@ -355,6 +368,12 @@ impl Link {
+         self.backoff().ended(conn, mono_ms);
+     }
+ 
++    /// Session `conn` ended by the device itself, not judged (§10.9).
++    pub(crate) fn retire(&self, conn: u64) {
++        self.dead.store(conn, Ordering::SeqCst);
++        self.backoff().forget(conn);
++    }
++
+     pub(crate) fn is_dead(&self, conn: u64) -> bool {
+         conn != 0 && self.dead.load(Ordering::SeqCst) == conn
+     }
+@@ -514,6 +533,20 @@ mod tests {
+         assert_eq!(b.connect(8, 0), None, "no wait after a reset");
+     }
+ 
++    /// §10.9: a session the device ends itself for a background run is
++    /// neither a failure nor a healthy session.
++    #[test]
++    fn backoff_forgets_a_retired_session() {
++        let mut b = Backoff::default();
++        assert_eq!(b.connect(1, 0), None);
++        assert!(!b.welcomed(1), "no welcome yet");
++        b.welcome(1, 10);
++        assert!(b.welcomed(1) && !b.welcomed(2));
++        b.forget(1);
++        assert_eq!(b.failures(), 0, "not a failure");
++        assert_eq!(b.connect(2, 20), None, "no wait after it");
++    }
++
+     /// §11.1 item 8: the seeded jitter repeats.
+     #[cfg(feature = "test-trust")]
+     #[test]
+diff --git a/crates/taskdeck-device/src/net/mod.rs b/crates/taskdeck-device/src/net/mod.rs
+index fec4911..468efef 100644
+--- a/crates/taskdeck-device/src/net/mod.rs
++++ b/crates/taskdeck-device/src/net/mod.rs
+@@ -354,6 +354,7 @@ impl Worker {
+             Job::Background(on) => {
+                 if on {
+                     self.bg = Some(1);
++                    self.fresh_session();
+                 } else if self.bg.take().is_some() {
+                     self.quiet();
+                 }
+@@ -377,6 +378,22 @@ impl Worker {
+         self.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
+     }
+ 
++    /// §10.9 (TT-SAL/taskdeck#82): a background run syncs on a session of
++    /// its own. A session that had its welcome before the run (kept from an
++    /// earlier foreground) only polls every 30,000 ms, so the head it shows
++    /// is old: it ends `Disconnected { unreachable: false }`, not counted
++    /// against the backoff, and the run's `Connect` brings a fresh welcome.
++    /// A session still waiting for its welcome is left: that welcome is new.
++    fn fresh_session(&mut self) {
++        let conn = self.conn;
++        if conn == 0 || self.pending.is_some() || self.link.is_dead(conn) || !self.link.backoff().welcomed(conn) {
++            return;
++        }
++        self.close_socket();
++        self.link.retire(conn);
++        self.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
++    }
++
+     /// One exchange through the budget (§10.8), classified by relay.md
+     /// §14.5 first (DEV-NET-011). `hello` marks a `Hello`'s request, the one
+     /// request let through over the budget every 900,000 ms.
+diff --git a/tests/e2e/transport.rs b/tests/e2e/transport.rs
+index 8803722..d8e27b8 100644
+--- a/tests/e2e/transport.rs
++++ b/tests/e2e/transport.rs
+@@ -191,3 +191,45 @@ fn background_run_on_android() {
+     assert_eq!(phone.shutdown(), 0);
+     assert_eq!(desk.shutdown(), 0);
+ }
++
++/// §10.9 (TT-SAL/taskdeck#82, the emulator's locked-phone step): a phone
++/// left in the foreground keeps a live session that polls every 30,000 ms,
++/// so it still shows the head from before the desk's edit. A background run
++/// then returns synced only on a sync confirmed during the run, with the
++/// edit on the board and at the desk's head, not on the session's old state.
++#[test]
++fn background_run_on_a_live_session() {
++    let standby = Standby::start();
++    let dir = tempfile::tempdir().unwrap();
++    let mut desk = start(dir.path(), "desk");
++    create_on(&mut desk, standby.url(), standby.create_secret(), "desk");
++    settle(&mut desk, 30_000, "genesis", |s, _| synced(s, None));
++
++    let mut opts = CtlOptions::in_dir(dir.path(), "phone");
++    opts.platform = "android:34".into();
++    let mut phone = Ctl::start(opts);
++    phone.call_ok("set_foreground", json!({"visible": true}));
++    pair(&mut desk, &mut phone, "phone");
++    settle_both(&mut desk, &mut phone, 30_000, "the phone joined", |a, _, b, _| converged(a, b));
++    let before = phone.status();
++    assert_eq!(before["engine"]["session"], json!("live"), "the phone is live: {before}");
++
++    desk.submit(add("While the phone looks away"));
++    let sd = settle(&mut desk, 30_000, "the desk's edit", |s, b| synced(s, None) && b.contains("While the phone looks away"));
++    assert!(head(&sd) > head(&before), "the desk moved the head");
++    // A second of the phone's clock: no poll is due, the session stays live on the old head.
++    phone.clock_advance(1_000);
++    let s = phone.status();
++    assert_eq!(s["engine"]["session"], json!("live"), "still live: {s}");
++    assert_eq!(head(&s), head(&before), "the phone still shows the old head: {s}");
++
++    let r = phone
++        .try_call("background_sync", json!({"budget_ms": 20_000}), Duration::from_secs(40))
++        .unwrap_or_else(|e| panic!("background_sync: {e}"));
++    assert_eq!(r["ok"], json!(true), "background_sync: {r}");
++    assert_eq!(r["synced"], json!(true), "the run synced: {r}");
++    assert_eq!(r["head"], json!(head(&sd)), "at the desk's head: {r}");
++    assert!(text(&phone.board().canonical).contains("While the phone looks away"), "the edit arrived: {r}");
++    assert_eq!(phone.shutdown(), 0);
++    assert_eq!(desk.shutdown(), 0);
++}
+-- 
+2.43.0
+

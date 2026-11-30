@@ -1,0 +1,27 @@
+From 1b71271c3bedd4b47863ee23282bfe71515c7768 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:42:41 +0000
+Subject: [PATCH] android: the backup status test takes the two new fields by
+ default (B2's BackupStatus)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-android/src/facade_json.rs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/crates/taskdeck-android/src/facade_json.rs b/crates/taskdeck-android/src/facade_json.rs
+index 988c2a4..c96a68b 100644
+--- a/crates/taskdeck-android/src/facade_json.rs
++++ b/crates/taskdeck-android/src/facade_json.rs
+@@ -259,6 +259,7 @@ mod tests {
+             last_segment: Some(("seg".into(), 4)),
+             alarms: vec!["backup/x"],
+             pin_needed: None,
++            ..Default::default()
+         };
+         assert_eq!(
+             b.to_json(),
+-- 
+2.43.0
+

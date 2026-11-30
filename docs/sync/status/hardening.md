@@ -1,8 +1,40 @@
 # Stage `hardening`: status
 
-**State (2026-11-30): started; not final.** Lead: the session on branch
-`claude/dreamy-goldberg-ptg7ya`. Budget: **0 of 5 M** agent tokens (ledger below). This file is the
-stage's memory: rewritten as things change, not appended to. A fresh session resumes from it alone.
+**State (2026-11-30, 05:30 UTC): every task built; the agent budget spent (5.00 M of 5 M); the
+pull requests going up one at a time; not final.** Lead: the session on branch
+`claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
+appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
+
+## The report (draft, kept current while the pull requests land)
+
+**What works now, merged on `day-planner`:** H0 (#80) and H2 (#81): the phone's rehearsal fixes
+(r-1 the page's styles, r-2 the own picture, r-3 and r-11 pairing behind a native screen) and the
+locked-phone background sync as emulator steps.
+
+**Built, checked by its builder and the lead, waiting for its pull request** (in this order):
+H3 desktop fixes (#82, in CI: r-4 to r-8, the `curve25519-dalek` advisory, the phone's background
+run), H1 engine seeds, H4 to H6 backups and recovery, H7 the open items, the four security fixes
+(s1-1 to s3-2), H9 the freeze, H10 the real release.
+
+**What does not work, or was not done:** see "Not done" at the end of this report (written when the
+pull requests have landed).
+
+## Where the stage is at 4 M (2026-11-30, about 03:50 UTC)
+
+The owner's rule: at 4 million agent tokens the lead writes here where the stage is. Booked 3.88 M
+(W1 to W6, W8), and builder O (W7) running at 0.28 M: about 4.16 M of 5 M.
+- **Task 1:** seven engine and simulator fixes (H1, built, waiting for its pull request); 3 of 3,000
+  seeds still fail (from 9), each the owner's question (Q2, Q3) or the E2 race the owner left open.
+- **Task 2:** H2 merged (#81); H3 (the desktops) in CI as #82, with the `curve25519-dalek` advisory
+  fix (H8) and two locked-phone harness fixes; the locked-phone step found a real device fault
+  (`background_sync` could report synced before syncing), fixed by O as its item 0.
+- **Task 3:** built in three milestones, H4 (B1), H5 (B2), H6 (B3), waiting for their pull requests.
+- **Task 4:** O running (items 0, 1, 2 done; 3 to 6 and 9 to come; 7 and 8 dropped, H9).
+- **Task 5:** S1, S2, S3 done: four medium findings (s1-1, s2-1, s3-1, s3-2), no high; their fixes
+  next, one pull request each.
+- **Task 6:** F not started (its brief is written). **Task 7:** R's work built (H10, waiting).
+- **What the last 0.84 M must carry:** O's rest, the fixes of s2-1 and s3-1 by agents (s1-1 and
+  s3-2 by the lead), and F. If the budget ends first, F's spec text is what stays undone.
 
 ## How this stage is run (the owner's decisions of 2026-11-30)
 
@@ -125,6 +157,27 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   yet" offline until the time of the last sync survives a restart (brief O, item 9), because the
   owner's rehearsal step 44 reads that line; the step still proves the rename came from the
   background job alone.
+- **H9. Task 4 trimmed for the budget:** builder O takes items 0 to 6 and 9 of its brief; items 7
+  (reset trust on the same relay end to end; the engine's own tests cover it, f7-5) and 8 (the
+  compaction duty's e2e test, the harness clock) are not done this stage. Item 0 is the device's
+  `background_sync` returning `synced` on a state from before its run (below, the locked-phone step).
+- **H10. Integration fixes by the lead:** B2's two new `BackupStatus` fields broke an initializer in
+  `taskdeck-android`'s tests (1b71271 on `hard-s23`; it goes into H5's pull request); `src/deck_sync.rs`
+  (D's and B2's tests side by side) and the device's module list (B3's `recovery_change`, R's
+  `release_key`) merged by hand.
+- **H11. O's item 0 rides in H3 (#82).** The locked-phone step merged in H2 fails at random on any
+  pull request that runs the emulators while `background_sync` can report synced on a state from
+  before its run (three rounds of #82 showed `{"synced":true,"head":7}` with the relay at 8; two
+  harness fixes of the lead, the naming hold and the step leaving the foreground, did not remove
+  it). O's fix (546d2a3) is cherry-picked into #82 (73c5cc1) so that `day-planner` holds a test that
+  passes; O's own pull request (H7) then carries the same change.
+- **H8. A security fix of a locked crate inside the cooldown.** RUSTSEC-2026-0620 (published
+  2026-11-29, `curve25519-dalek` 5.0.0's AVX-512 backend) failed `cargo deny` and `cargo audit` on
+  every pull request that marks all areas (first on TT-SAL/taskdeck#82). TaskDeck never enables that
+  backend, but the gate rightly refuses the version: `cargo update -p curve25519-dalek` to 5.1.0 (one
+  package, the same dependencies) with a line in `scripts/cooldown-exemptions.txt`, the reason the
+  lead's, expiring 2026-12-31 (5.1.0 is seven days old on 2026-12-06; the line is removed then, or it
+  fails the cooldown from 2027-01-01). SYNC.md §8: "within a week of a relevant advisory".
 - **H7. Status commits wait while a pull request is in CI.** A push to the branch restarts the pull
   request's CI (an emulator round is close to an hour), so while one runs the lead commits status on
   the local branch `hard-status` (worktree `/home/user/taskdeck-status`) and merges it into the branch
@@ -138,6 +191,32 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   that is not in `Cargo.lock` (for example `rpassword`) or `unsafe` in a crate that forbids it, so it
   is the owner's (plan §3.5). **Recommended:** allow `rpassword` (one small crate, used by the tool
   only). Until then the recovery runbook says to clear the terminal and close it after a recovery.
+- **Q2 (task 1, seed 15121885314429973714; asked on 2026-11-29 as `device.md` Q2, closed then as
+  "later"): invariant 3 and a retired device's resubmitted edit.** With the simulated user fixed as
+  the owner chose (L14, now 203003b and b146041), a sleeping device's held edit is exported and
+  resubmitted by its replacing device under a new entry id, and the reference log holds it once; the
+  check tracks the old id, and its "retired while cut off" outcome wants at least one relay
+  acknowledgement (`check.rs`, `retired_cut_off`). Options: (1) invariant 3 gains the outcome "its
+  device was retired after a `ReplaceReady` that named it, its unsent command was exported and
+  resubmitted by the replacing device, and the reference log holds that command once"; (2) keep the
+  text and the seed as a known failure. **Recommended: 1.** It is built and tested, not merged: the
+  patch `docs/sync/status/hardening/q2-option1.patch` (builder E's 9898a78, on top of H1; `git am` it
+  and it clears this seed).
+- **Q3 (task 1, seed 15121885314429973668): an accepted purge, then a rollback to before it.** An
+  accepted purge set every device's log floor at 88; the relay then rolled back to 74, a state from
+  before the purge, and made up a frame at 75. Every device raised `RelayBehind`, but the frames of 75
+  to 87 were deleted by the purge on every device, by design, so invariant 2's "a device that holds
+  its frame raised an alarm" cannot hold; the entries survive in every device's board. Options: (1)
+  invariant 2's "never lost silently" also accepts a frame that an accepted purge deleted from every
+  device that held it, when a device raised an evidence alarm after the fault; (2) the simulator never
+  rolls back to before an accepted purge (a relay restored from an old backup can); (3) an engine
+  change so that this state offers a re-home (finding e-3). **Recommended: 1.** Not prepared.
+- **Q4 (task 1, seed 9082504638601879953): an alarm raised before the rollback.** A device raised
+  `RelayBehind` for its acknowledged entry at 178 (withheld) before the rollback dropped 178, and the
+  alarm was still unresolved through the rollback; the check wants the alarm raised after the fault,
+  which §31.7's text does not say. Options: (1) also accept an evidence alarm raised before the fault
+  and still unresolved at it, by a device that held the frame; (2) keep the strict reading.
+  **Recommended: 1.** Not changed (an invariant's reading is the owner's).
 
 ## Spec text due (for H9)
 
@@ -162,6 +241,40 @@ Filled from the builders' reports, beside what the earlier stages left (`device/
   wrapped; a Code with the address's shape (34 base32 characters) is answered with "That is the
   second half of the address"".
 
+- **From H6 (builder B3):** §15.8 step 5: the tool shows the `Fence`'s move code
+  (`taskdeck_seal::move_code`), without which the old board's devices cannot follow it (`engine.md`
+  §28.3, §28.7). §18.5: "the test backup is sealed to the new key" cannot be read back
+  (`read_backup` step 10 wants the projection's current recovery key, the old one until the K entry):
+  built as a fresh root wrapped to the new key and unwrapped with the retyped seed. §18.5 and §21: the
+  codes `device/recovery_change_refused` and `device/recovery_change_timeout` (600,000 ms without this
+  device's classification). §10.3 and §10.5's `Connect` row: `MissedRoots` after every login whose
+  answer carries wraps (a re-login on `token_stale` inside a request too; `engine.md` §24.4 already
+  says "after each login"). §15.8 step 2, DEV-BKP-013: `top-up` stops with its code and writes
+  nothing (`restore` gives the backup as it is), the same for `device/recovery_chain` and
+  `device/recovery_token`. §15.8 steps 5 and 9: the tool's entries take `at_ms` from the relay's
+  `relay_now` of the last page read. Step 10's "classifies the entry at s Accept": the replay's
+  accepted control entries hold seq `s` with `DeviceReinstated{dev}`. §19.2: `finish_recovery_change`
+  takes `clock_step_ms`; `confirm_sheet` acts on an open `RecoveryChangeFlow`. The tool's commands
+  (`top-up`, `fence --new-address`, `reinstate --device`) and output get a table in §15.8, with the
+  retry rule (repeatable requests retried with §10.7's waits, signed admin operations sent once) and
+  the tool's own §10.8 budget.
+- **From H5 (builder B2):** §15.6: whether an `offline` destination (a USB stick, often absent) may
+  be set while absent (the code applies the text: it must exist when set). §17.11: `backup_now` starts
+  the work on the backup thread and returns before the file is written. §15.1 condition 6: "or can
+  mint now" read as "a token is held (for any epoch), or no mint for the current epoch has failed in
+  this evaluation"; after a failed mint an older epoch's token is used. §20's restore drill: the state
+  hash that `taskdeck-recover restore` prints is the one equal to the backed-up board's (the legacy
+  folder carries no `notes_rev`, so `import_check`'s `genesis_sha256` differs); `import_check` only
+  opens the folder with the same content. §19.2: `backup_destinations` beyond the table.
+- **From H1 (builder E):** `engine.md` §11.2 step 3 and ENG-SESS-002: a welcome whose `last_seq` is
+  above `head.seq` is evidence `relay_behind`; §21.3 step 5 and ENG-EVID-005 then want `last_seq` ≤
+  head before the stop ends (§11.1's table assumes `q ≤ head.seq`). §10.2 step 3, ENG-SEND-001 and
+  ENG-SEND-004: resends go in counter order, which equals `order` except for a Skip sealed under a
+  crash halt (ENG-HALT-006) ahead of earlier unsealed records; ENG-SEND-004 names that exception.
+  §28.3 stage 3: the seed's base at or below `first_seq − 1` is one above which the device holds every
+  frame (log floor at most base + 1), and `C_S` is read from the chain index or from a base at `S`
+  (§7.10), as `chain_before` already is. `api-simulator.md`: the simulated user's resubmissions are a
+  queue carried across re-pairs, and a sleeping identity's process is started for the export.
 - **From H4 (builder B1):** `device.md` §15.3: a segment over 200 MiB is split at bases, so that each
   part's membership and chain come from a base (DEV-BKP-005); one base interval over 200 MiB stays one
   segment (`seal.md` §23's 256 MiB still bounds it). §15.8 step 3: a Skip or `ResetTo` reaching before
@@ -180,15 +293,35 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
-| W2 (wf_e76abb60-0a9): B1 alone, `opus` at `high`, beside W1's E (cache writes 0.32 M) | 1 | 0.38 M | 0.47 M | 0.47 M | 0.47 M (W1 booked when it ends) |
+| W1 (wf_b2d9d864-7f4): E 0.89 M (`high`) ∥ A 0.31 M (`medium`), then D 0.24 M (`medium`) (cache writes 1.15 M) | 3 | 0.88 M | 1.43 M | 1.43 M | 1.43 M |
+| W2 (wf_e76abb60-0a9): B1 alone, `opus` at `high`, beside W1's E (cache writes 0.32 M) | 1 | 0.38 M | 0.47 M | 0.47 M | 1.90 M |
+| W3 (wf_208b790b-91a): B2 alone, `opus` at `high`, beside E then R (cache writes 0.39 M) | 1 | 0.44 M | 0.53 M | 0.53 M | 2.43 M |
+| W4 (wf_87830642-3f1): R alone, `opus` at `medium`, beside B2 and B3 (cache writes 0.26 M; ended before its report) | 1 | 0.32 M | 0.38 M | 0.38 M | 2.81 M |
+| W6 (wf_41301fe3-0f9): S1 alone, `opus` at `high`, beside B3 (cache writes 0.13 M) | 1 | 0.13 M | 0.15 M | 0.15 M | 2.96 M |
+| W5 (wf_c633766f-ea5): B3 alone, `opus` at `high`, beside R then S1 (cache writes 0.39 M) | 1 | 0.44 M | 0.53 M | 0.53 M | 3.49 M |
+| W8 (wf_651b4441-63a): S2 0.23 M then S3 0.16 M, `opus` at `high`, beside O (cache writes 0.33 M) | 2 | 0.38 M | 0.39 M | 0.39 M | 3.88 M |
+| W9 (wf_dd3552a4-1dd): X2 0.10 M ∥ X3 0.12 M, `opus` at `medium`, beside O (cache writes 0.17 M) | 2 | 0.25 M | 0.22 M | 0.25 M | 4.13 M |
+| W7 (wf_645c2a7b-b38): O alone, `opus` at `high` (cache writes 0.58 M), stopped by the guard at 0.71 M | 1 | — | 0.71 M | 0.71 M | 4.84 M |
+| W10 (wf_42ca3bc0-b0c): F alone, `sonnet` at `high` (cache writes 0.14 M), stopped by the lead at the budget | 1 | — | 0.16 M | 0.16 M | **5.00 M** |
+
+**The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
+lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
+text where it is short, and the report.
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
-| wf_208b790b-91a | W3: B2 (brief `b2-backups.md`, worktree `taskdeck-b2` on B1's commits) | running | |
+| wf_42ca3bc0-b0c | W10: F (worktree `taskdeck-f`: every branch merged), the cut brief: this stage's list, the flagged readings, the freeze | stopped by the lead at 0.16 M (the budget) before it committed | its edits kept by the lead as 400c9d4 (`bridge.md` §9.6, §13.1, §14.1 for r-1, r-3, r-11, m3-2; `device.md` §15.1, §15.3, §15.8, §18.5, §19.2, §21, §24 for B1, B2, B3, D); the lead wrote a17e15e (DEV-GEN-001 and DEV-GEN-003 settled, SEAL-FRAME-005 stands, README §8.1 "Frozen at the cutover", `CHANGES.md`); `spec-lint` ok |
+| wf_dd3552a4-1dd | W9: X2 (s2-1) ∥ X3 (s3-1), beside O | done (13 min, 85 tool uses) | **X2:** f589f04 (desktop: `src/secret_field.rs`, one field for every SYNC secret: a fixed id per field, its undo history cleared every frame, its egui state removed when its sheet or flow closes, copy and cut dropped, paste dropped except for the create secret; all 11 secret fields of `src/ui.rs` through it, their look unchanged; the reproduction script replaced by the lib tests `the_seed_leaves_no_undo_copy_and_never_reaches_the_clipboard` and `the_pairing_code_field_takes_no_paste`, both failing without the fix); its checks: the root package's 210 and 190 lib tests, headless 11. **X3:** adb1303 (spec: `relay.md` RELAY-BUDGET-004, 16 MiB of frames per author per UTC day, RELAY-STORE-008 and §7.1's `app_bytes` column with its migration, RELAY-BUDGET-002 resets the bytes too; `CHANGES.md`), 13e1805 (relay: `decide` refuses past 16 MiB with the frame budget's `429 relay/budget`; `migrate` adds the column to an old board; a vector case in `relay-budget.json`; scan and worker tests; the reproduction now `relay/test/storage-fill.test.mjs`: 5 GB lasts about 298 days), caa10cb (engine: the model relay keeps the same rule; `relay_conformance` compares `app_bytes`); its checks: the relay suite on core 169, standby 109, worker 120 (pinned wrangler, nothing deployed), `relay_conformance` 16, the simulator's unit tests 87 |
+| wf_651b4441-63a | W8: S2 then S3 (worktree `taskdeck-s23`: every branch merged), beside O | done (16 min, 127 tool uses) | **S2:** one finding, **s2-1 (medium)**: the recovery seed retyped at create, reset trust or a recovery-key change stays in egui's undo memory for the rest of the run after the zeroized string is wiped, Ctrl+C or Ctrl+X puts it on the system clipboard, and the pairing code field takes a paste and keeps undo copies (plan §3.4, SYNC.md §5.5, §5.3 step 3; worse than desktop notes b2-5); reproduction `tests/security/s2/repro-egui-secret-fields.sh` (b2ea8ba). Covered and sound: the relay's logging (none) and `wrangler.toml` (observability off, preview URLs off); the token gate, the create secret and the door; the pairing slots and the pairing cryptography; the device's network (no redirects, no proxy, tokens only in `Authorization`); data at rest on the desktop (every identity file sealed, `L_d` under DPAPI or the Keychain); backups sealed to the pinned key; the recovery tool's seed handling; capture exclusion and printing; Android at rest and on screen; the release artifacts against test-trust. **S3:** two findings, **s3-1 (medium)**: one member device can append 3,000 frames of 262,144 bytes a day (the only append limit counts frames), about 750 MiB a day, filling the free plan's 5 GB in about 6.4 days, an outage of weeks (compaction keeps a year, purge 5,000 rows a day); a relay change (`tests/security/s3/relay-storage-fill.test.mjs`, 2b9cb2a). **s3-2 (medium)**: a desktop clock that once ran ahead (to 2027-06-18) stops nightly backups until that date comes round, and `backup_stale` never fires (`tests/e2e/s3_backup_clock.rs`, f984b72). Covered and sound: the relay's gate, sequencing, compaction, purge, blob retention and admin operations; the backup writer's write-and-check; the restore's chain; the store's replace procedure |
+| wf_645c2a7b-b38 | W7: O (brief `o-open-items.md`, worktree `taskdeck-o` on B3's commits), first item 0 | **stopped by the lead's budget guard** at 0.71 M (H5: 150% of its 0.40 M share), every item committed, before its report | 546d2a3 (item 0: `background_sync` synced only on a sync confirmed during the run; a session welcomed before the run ends for a fresh one; e2e `transport::background_run_on_a_live_session`), 850ec20 (item 1: a re-pair's resubmit durable in the new identity and resumed at `open`, exactly once; devicectl `--abort-at`), a60ca2e and d19218b (item 2: the set-aside folder in `status().set_aside` until `ack_set_aside`, durable; the desktop's Local board row names it), 9649bf2 and 5867c24 (item 3: local-only submits held during a create from this folder, `device/create_in_progress`; the desktop says why), 8ae1716 (item 4: a create's source durable at step 7, `resume_create` sets the files aside from it), 755ecbb and 379b9aa (item 5: `old_relay_gone()`, e2e of a move whose old standby is stopped; the desktop's Moving row), 26e05b9 and 083982a (item 6: `toml` 0.9 for reading `userconfig.toml` as the desktop reads it, the line reader as fallback, a coordinates rewrite that never breaks TOML), 92037d4 and 24a8953 (item 9: the last sync's time kept in `device.tdk`, served until the engine has a newer one; `lockedSync` wants "Not synced since" again), f7b0a1c (spec: `device.md` §16, §18.4, §25 and `CHANGES.md` for the new calls and fields). Items 7 and 8 not done (H9). Its last runs are unknown (no report): the lead runs the device suites when its pull request goes up |
+| wf_c633766f-ea5 | W5: B3 (brief `b3-online.md`, worktree `taskdeck-b3` on B2's commits) | done (39 min, 174 tool uses) | f7772ea (device: `RecoveryLink` over the transport, one path for the tool and the desktop's change; a revoked device logs in at every `Connect`; the recovery-key change, `src/recovery_change.rs`), 962fb91 and 75c005e (recovery: the tool's `top-up --out`, `fence --new-address`, `reinstate --device`, over a `Relay` trait with scripted-relay tests of the chain check, the truncated page and the undo), 927f506 (device: the login's missed roots after every login; the change's sheet test as a wrap to the new key; e2e of the change, top-up, reinstate, truncated top-up, fence), d101561 (recovery: `fence` prints the move code for the old board's devices), 8866685 (desktop: "Change the recovery key" behind device authentication, the current sheet typed, the new one printed and retyped, capture excluded), 25e2302 (spec: `device.md` §25 `RecoveryLink<'k>`, `recovery_online::home_gen`; §4.1 the tool's `test-trust` feature), 03826d4. Its checks: the device crate's 138 and 148 tests, clippy clean, the recovery crates (the new `online` 3 of 3, failing without the truncated check), the root package's 198, headless 10 (`change_the_recovery_key_from_the_sync_section`), `tests/e2e/ci.sh` 33 of 34 (the known `first_sync` flake; it passed alone), every row of `recovery.gate`; `spec-coverage recovery` 32 of 36 |
+| wf_41301fe3-0f9 | W6: S1, aim "get code onto a device" (worktree `taskdeck-s1`: the branch, B1 and B2, R) | done (4 min, 33 tool uses) | one finding, **s1-1 (medium)**: the owner's tag check (`release-mode.sh verify-tag`, run from the checked-out tag) runs code from the tag it checks, so anyone with push access but without the release key can push an unsigned tag whose own script prints every line the runbook asks for, and `release.yml` (which also runs that script at the tag's commit) builds, attests and publishes it; the owner's later runbook steps would then hand that checkout's scripts the APK key's passphrase, the signing keychain's password and the Cloudflare token. Reproduction `tests/security/s1/repro-tag-self-verify.sh` (3de7eb8 on `hard-s1`, throwaway keys and origin): 3 reproduced, the trusted copy of the script refuses the same tag. Fix: verify with typed commands and an `allowed_signers` copy kept outside the repository before any checkout; a tag ruleset for `v*` as defence in depth; the runbooks say what the attestation proves. Covered and sound: `release.yml`'s permissions, pins and artifact flow; `release-mode.sh` run honestly; `assets.sh`; Gradle's verification and wrapper; Cargo sources; Android's exported components, `PendingIntent`s, backup and cleartext; the WebView's settings, origin, bridge and policy; the fetchers' body caps |
+| wf_87830642-3f1 | W4: R (brief `r-release.md`, worktree `taskdeck-r`), beside B2 and B3 | ended early (21 min, 138 tool uses): its last message waited for two background runs instead of reporting | 089f1b7 (device: the release key's fingerprint on the sheet, from the build), 56195eb (desktop: the headless create flow checks the sheet's release key), 1dd59f9 (scripts: dev-setup installs the fuzz toolchain and cargo-fuzz), 3d14219 (release: the real release on a signed `v*` tag, and `nightly.yml`), b5e880b (release: release mode names `day-planner`'s `allowed_signers` in its refusals), 37ccd03 (release: the cutover runbook, verifying a release in the install runbooks). No report: the lead ran its "Done means" in its worktree (`scripts/tests/run.sh`: all 23 suites passed) and reviews it at integration (H10) |
+| wf_208b790b-91a | W3: B2 (brief `b2-backups.md`, worktree `taskdeck-b2` on B1's commits) | done (42 min, 163 tool uses) | 7afae5c (device: `src/backup.rs`, the backup thread of §15.1 to §15.7 reading the log and bases through `store::StoreReader`, never blocking the sync thread, stopped by `shutdown`; the backup-read token through `Job::MintReadToken`, kept zeroizing; the pinned fingerprint and `pin_needed`; the purge prompt; the facade's backup calls; devicectl's backup commands and `import-check`; e2e `tests/e2e/backups.rs` and the harness's `recover.rs`), a757e2d (spec: `BackupStatus` gains `purge_before_ms` and `segment_gap`, `device.tdk`'s backup two optional fields, devicectl's forms), b4bedb3 (desktop: the Backups rows of Settings → SYNC, a typed folder path), 83d49ab (device: the e2e test measures the relay's skew again; `ci.sh` builds `taskdeck-recover` first). Its checks: the device crate's 134 and 144 tests, clippy clean, `tests/e2e/ci.sh` 31 passed (fourth run; two earlier runs met `engine/clock_unconfirmed` in the new test, fixed, and one `first_sync` flake, b2-1), the recovery crates, the root package's 198 and headless 9. **The drill end to end:** nightly files and segments verified by `taskdeck-recover verify`, retention over 45 days exactly §15.6's set, an offline stick, foreign files untouched, a paired laptop pinning and writing its own tag, `restore` printing the desk's state hash, a restore chained through segments from an older nightly, the purge's deletion by `written_ms`, `backup_failed` raised and cleared |
 | wf_e76abb60-0a9 | W2: B1 (brief `b1-recovery.md`, worktree `taskdeck-b1`) | done (27 min, 127 tool uses) | 0bd6717 (device: `store::write_legacy_files` writes a restored board as a local-only folder), 4d12729 (spec: its line in `device.md` §25 and `CHANGES.md`), e960385 (recovery: `Cargo.lock`, `sha2` for the backup crate, `zeroize` and `tempfile` for the tool: all already locked), f401976 (recovery: `taskdeck-backup`'s `write`, `names`, `meta`, `retention`, `restore`; `taskdeck-recover`'s `address`, `sheet`, `verify`, `restore_to_folder`, `ops` and the commands `check-sheet`, `verify`, `restore`; tests `restore` 9, `forged` 8, `drill` 2, `ops` 2, `sheet` 4). Its checks: the two crates' 30 tests, `stage.sh recovery` passed, clippy clean, the device crate's 122 and 132 tests; `spec-coverage recovery` 30 of 36 (the 6 left are the online steps and the device's). Findings b1-1 to b1-5; Q1 |
-| wf_b2d9d864-7f4 | W1: E ∥ A, then D | A, D done; E running | A: 5d683d4, e4c1f16 (H2, merged #81). D: 362c820, 1b67bfc, 6a62814 (H3) |
+| wf_b2d9d864-7f4 | W1: E ∥ A, then D | done (100 min, 426 tool uses) | A: 5d683d4, e4c1f16 (H2, merged #81). D: 362c820, 1b67bfc, 6a62814 (H3). **E (H1):** 203003b and b146041 (the simulated user: a sleeping identity's process started for its export, L14; the exports not yet resubmitted carried across a re-pair), 804bcb4 (an acknowledgement is put in the next `Persist` whatever it holds, §10.4), 0a9351d (a welcome whose `last_seq` is above its head is `RelayBehind`, §11.2 step 3), 853c872 (resends in counter order, a Skip sealed under a halt first, §10.2, ENG-HALT-006: without it a device appended every 10 ms and met `gap` to the end), fedacdc and 45d25d6 (a move's seed from a base whose frames above it the device holds; `C_S` from the base, §28.3 stage 3); each with a test that fails without it and regression files 15121885314429973672, 2026113481, 2026113558, 14940337513401812398, 2026113319, 179, 15121885314429973459. The older seeds of e-1 and `engine.md` (5629730191618204898, 11128315989682063640, 3996381313176633862, 17731659848299532453, 2626537340951043349, 3996381313176634032, 3996381313176634077, 2626537340951043333) and 512 pass now. **1,000 seeds at each of the lead's three bases: 2, 1 and 0 fail** (before: 3, 3, 3): 15121885314429973714 (Q2, its fix ready), 15121885314429973668 (Q3), 522 (E2, below). Q4 is an older seed. Unit tests 261, regressions, conformance, clippy, wasm pass. The 1,000-seed CI step not added (they do not all pass) |
 
 ## Pull requests
 
@@ -226,6 +359,44 @@ Left as they are (plan §7), unless the line says otherwise.
   changes the mode in place).
 - **a-6.** Cancel hidden after the join is persisted is reported by the E2E step, not asserted (the
   window can be shorter than one poll).
+- **s1-1 fixed by the lead** (1d33dab on `hard-r`, its own pull request after H10): the release is
+  checked with `git verify-tag` against `~/.taskdeck-signing/allowed_signers`, a copy kept outside the
+  repository, before anything of the tag is checked out or run; a `v*` tag ruleset; regression test
+  `scripts/tests/test-release-verify-tag.sh` runs the runbook's own block (the signed tag passes; an
+  unsigned tag with a forged script, another key's signature and a signed tag off `day-planner` are
+  refused with nothing checked out; 6 failures on the old commands).
+- **s3-2 fixed by the lead** (ea8739a on `hard-x4`, its own pull request after H5): a nightly day
+  recorded after tomorrow counts as before today (tomorrow's, a clock moved back by a day, still
+  writes no second file, B2's rule); `backup_stale` also fires when the last nightly instant is more
+  than 25 hours ahead; S3's e2e test kept as `tests/e2e/backup_clock.rs` (it failed before), a unit
+  case beside B2's.
+- **x2-1.** egui's galley cache and the accessibility tree may hold a secret field's text for a frame
+  or two after its sheet closes; egui gives no hook to wipe them.
+- **x2-2 (decided by the lead).** The create secret fields still take a paste (copy, cut and undo are
+  blocked there too): the secret comes from the relay's deploy output and is on the clipboard already,
+  and its hint says "pasted"; blocking it would protect nothing.
+- **b2-1 (H5).** `tests/e2e/first_sync.rs:222` failed once on "the same state hash" in a full run and
+  passed 3 of 3 alone: likely the test reads the two boards separately after `converged`.
+- **b2-2.** The root package's `cargo clippy --all-targets -- -D warnings` fails on `build.rs:1`
+  (`single_component_path_imports`), as before; not a CI step.
+- **b2-3.** The app has no folder picker (Export legacy says why: no new dependency): a destination
+  is a typed path.
+- **b2-4.** `shutdown` cancels the backup job between files, not inside one: a very large write could
+  take it past 10,000 ms.
+- **b2-5.** A panic on the backup thread drops its answer, so that attempt is not marked failed.
+- **e-1 (H1).** The 1,000-seed step is not in `crates/taskdeck-sync/ci.sh`: three seeds of 3,000 still
+  fail (Q2, Q3, E2).
+- **e-2 (H1; the E2 family, left open by the owner on 2026-11-28).** Seed 522: device 1 fenced the old
+  relay at 55 before it had read 54, a frame the relay made up that a lost push hid from it; classified
+  afterwards, it took the seed's `first_seq` above `S`, and the move ended `engine/move_tail`; every
+  device stays on a fenced relay with no move. ENG-MOVE-010 checks only frames classified before stage
+  2. The root is E2's (the relay's `fence` has no head condition); an engine-side fix (the mover goes
+  on as for a relay that is gone, the followers follow by address) needs no relay change, so it can
+  come in an app update after the cutover.
+- **e-3.** A `RelayBehind` stop offers `RestoreTail` when the relay's head is below every device's
+  log floor, where no restore tail is possible (`status.rs` `stop_action`); a re-home is the way out.
+- **e-4 (not reproduced).** `send.rs` `on_conflict` clears one record's frame and leaves later sealed
+  records: the counter-order resend now covers it, untested for this case.
 - **b1-1 (H4).** A restore cannot cross a recovery-key change: the old sheet cannot unwrap later
   rotations (`seal/missing_root`) and the new sheet cannot open files sealed before it
   (`seal/backup_recipient`); the user restores from a nightly file written after the change. By

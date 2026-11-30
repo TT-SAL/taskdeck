@@ -1,0 +1,97 @@
+From 45d25d6812ba58e54bbb2f3f101205c2148c31b5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 02:12:09 +0000
+Subject: [PATCH 6/7] =?UTF-8?q?engine:=20a=20move's=20fresh=20snapshot=20t?=
+ =?UTF-8?q?akes=20C=5FS=20from=20the=20base=20when=20the=20chain=20index?=
+ =?UTF-8?q?=20lacks=20it=20(=C2=A728.3=20stage=203,=20=C2=A77.10)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The mover's log began at S + 1 and only its base at S held C_S; the
+snapshot's material read C_S from the chain index alone, found none, and
+the move ended engine/local_fault after the old relay was fenced (gate
+15121885314429973459: invariants 3, 6). chain_held reads the base too.
+Test: a_move_seeds_from_a_snapshot_at_the_seq_below_its_log.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-sync/src/engine/movement.rs   |  3 +-
+ .../taskdeck-sync/src/engine/relay_tests.rs   | 40 +++++++++++++++++++
+ .../tests/regress/15121885314429973459.json   |  1 +
+ 3 files changed, 43 insertions(+), 1 deletion(-)
+ create mode 100644 crates/taskdeck-sync/tests/regress/15121885314429973459.json
+
+diff --git a/crates/taskdeck-sync/src/engine/movement.rs b/crates/taskdeck-sync/src/engine/movement.rs
+index 461f056..91b8ee0 100644
+--- a/crates/taskdeck-sync/src/engine/movement.rs
++++ b/crates/taskdeck-sync/src/engine/movement.rs
+@@ -778,7 +778,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
+         if self.hashes.get(&s).is_some_and(|h| h.hash != hash) {
+             return fail(self);
+         }
+-        let Some(chain) = self.chain_at(s) else { return fail(self) };
++        // `C_S` from the chain index, or from the base at `S` when the log begins above it (§7.10).
++        let Some(chain) = self.chain_held(s) else { return fail(self) };
+         let material =
+             SnapshotMaterial { seq: s, chain, hash_version: 1, state_hash: hash, board, membership: at_s.2.clone() };
+         let Some(mk) = self.mk.clone() else { return fail(self) };
+diff --git a/crates/taskdeck-sync/src/engine/relay_tests.rs b/crates/taskdeck-sync/src/engine/relay_tests.rs
+index 5cacd42..aaac76b 100644
+--- a/crates/taskdeck-sync/src/engine/relay_tests.rs
++++ b/crates/taskdeck-sync/src/engine/relay_tests.rs
+@@ -2670,3 +2670,43 @@ fn a_move_seeds_from_a_base_whose_frames_above_it_the_device_holds() {
+         .expect("the seed");
+     assert!(first_seq > high, "the replay starts at a base with the frames above it: {first_seq}, bases {bases:?}");
+ }
++
++// spec: ENG-MOVE-003
++#[test]
++fn a_move_seeds_from_a_snapshot_at_the_seq_below_its_log() {
++    // `gate` 15121885314429973459: the mover's log began at `S + 1` and its chain index no longer
++    // held `C_S` (§7.10), which only its base at `S` held. The fresh snapshot took `C_S` from the
++    // chain index, found none, and the move ended `engine/local_fault` after the old relay was
++    // fenced: a fenced relay, and no move. `C_S` now comes from the base as well.
++    const NEW: &str = "relay2.test";
++    let (mut net, mut a) = board(495);
++    a.set(1, 1, 1);
++    net.settle(&mut [&mut a]);
++    let mut b = pair(&mut net, &mut a, 496, "Laptop", 1);
++    let mut k = 1u64;
++    while net.log_len() < 140 {
++        k += 1;
++        a.set(k, (k % 50) as u8, k as i64);
++        net.settle(&mut [&mut a, &mut b]);
++    }
++    for _ in 0..3 {
++        a.advance(86_400_000);
++        b.advance(86_400_000);
++        net.settle(&mut [&mut a, &mut b]);
++    }
++    let high = *b.store.bases.keys().last().expect("a base");
++    let snaps: Vec<u64> = b.e.registry.snapshots.iter().map(|r| r.info.seq).collect();
++    assert!(snaps.contains(&high), "the premise: a snapshot at the newest base {high}: {snaps:?}");
++    // B's log begins at `S + 1`, and B holds `C_S` only in its base.
++    let floor = high + 1;
++    b.store.floor_chain = None;
++    b.store.log.retain(|s, _| *s >= floor);
++    b.store.log_floor = floor;
++    b.restart(497);
++    net.settle(&mut [&mut a, &mut b]);
++    assert!(b.e.chain_at(high).is_none(), "the premise: the chain index lacks C_{high}");
++    net.add_relay(NEW);
++    b.feed(Event::Op { ticket: 9, op: Operation::Move { host: NEW.to_owned() } });
++    net.settle(&mut [&mut a, &mut b]);
++    assert_eq!(op_result(&b, 9), Some(Ok(())));
++}
+diff --git a/crates/taskdeck-sync/tests/regress/15121885314429973459.json b/crates/taskdeck-sync/tests/regress/15121885314429973459.json
+new file mode 100644
+index 0000000..19863f7
+--- /dev/null
++++ b/crates/taskdeck-sync/tests/regress/15121885314429973459.json
+@@ -0,0 +1 @@
++{"spec": "engine.md §31", "cases": [{"name": "gate seed 15121885314429973459: a move's fresh snapshot at S took C_S from the chain index, which no longer held it (the log began at S + 1, C_S only in the base); the move ended engine/local_fault after the old relay was fenced and the devices stayed on the fenced relay (invariants 3, 6); C_S now also comes from the base", "seed": 15121885314429973459, "config": {"devices": 4, "days": 1, "faults": {"loss_ppm": 20000, "dup_ppm": 10000, "delay_ms": 1500, "disconnects_per_hour": 1, "crash_ppm": 5000, "skew_ms": 900000, "rollbacks": 1, "fork": true, "withhold": true, "injected": 2}, "ops": {"revoke": 1, "skip": true, "rules_upgrade": true, "purge": 1, "move_relay": true, "restore": 1, "recovery_key": 1, "poison": 1}, "rules2": [false, true, false, true]}, "invariant": 3, "trace_sha256": "2f4d165af89827fbec188056b36471df6e8cc0f8f2fef361e0f2493cb5f0f94e", "first_bad_line": 8376}]}
+-- 
+2.43.0
+

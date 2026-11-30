@@ -1,0 +1,588 @@
+From 13e1805ef35b0d80137bc444550a43cc720aba14 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 04:11:29 +0000
+Subject: [PATCH 2/3] relay: a byte budget of 16 MiB of frames per author per
+ UTC day (RELAY-BUDGET-004)
+
+decide refuses with 429 relay/budget a frame that would take the author's
+stored frame bytes of the day past 16 MiB; devices.app_bytes holds them,
+added by migrate to a board created before (RELAY-STORE-008). The S3
+reproduction moves to relay/test/storage-fill.test.mjs as the regression
+test; new vector in relay-budget.json (finding s3-1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ relay/relay-core.js                  |  26 ++-
+ relay/test/scan.test.mjs             |  19 +-
+ relay/test/storage-fill.test.mjs     |  30 ++-
+ relay/test/vectors/cases-c.mjs       |   9 +
+ relay/test/vectors/relay-budget.json | 334 +++++++++++++++++++++++++++
+ relay/test/worker.test.mjs           |   2 +-
+ 6 files changed, 394 insertions(+), 26 deletions(-)
+
+diff --git a/relay/relay-core.js b/relay/relay-core.js
+index 29ce18b..ef48f17 100644
+--- a/relay/relay-core.js
++++ b/relay/relay-core.js
+@@ -70,6 +70,7 @@ const E = (code, extra) => new RelayError(ERRORS[code], code, extra);
+ const MAX = Number.MAX_SAFE_INTEGER;
+ const MAXGEN = 4294967295;
+ const DAY = 86400000;
++const APPEND_BYTES = 16777216; // RELAY-BUDGET-004: frame bytes per role-1 author per UTC day
+ const MIB = 1048576;
+ const te = new TextEncoder();
+ const EMPTY = new Uint8Array(0);
+@@ -589,7 +590,8 @@ export const SQL = Object.freeze({
+   app_day  INTEGER NOT NULL,
+   app_count INTEGER NOT NULL,
+   added_at INTEGER NOT NULL,
+-  wraps    BLOB
++  wraps    BLOB,
++  app_bytes INTEGER NOT NULL DEFAULT 0
+ ) WITHOUT ROWID`,
+     `CREATE TABLE IF NOT EXISTS log (
+   seq   INTEGER PRIMARY KEY NOT NULL,
+@@ -649,7 +651,9 @@ export const SQL = Object.freeze({
+   devAll: 'SELECT dev, sign_pk, role, state, gen FROM devices',
+   devInsert: 'INSERT INTO devices (dev, sign_pk, role, state, gen, last_ctr, last_seq, app_day, app_count, added_at, wraps) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, NULL)',
+   devGen: 'UPDATE devices SET gen = ? WHERE dev = ?',
+-  devCounters: 'UPDATE devices SET last_ctr = ?, last_seq = ?, app_day = ?, app_count = ? WHERE dev = ?',
++  devCounters: 'UPDATE devices SET last_ctr = ?, last_seq = ?, app_day = ?, app_count = ?, app_bytes = ? WHERE dev = ?',
++  devColumns: 'PRAGMA table_info(devices)',
++  devAddBytes: 'ALTER TABLE devices ADD COLUMN app_bytes INTEGER NOT NULL DEFAULT 0',
+   devRevoke: 'UPDATE devices SET state = 2, gen = ?, wraps = NULL WHERE dev = ?',
+   devReinstate: 'UPDATE devices SET state = 1, wraps = ? WHERE dev = ?',
+   devRetire: 'UPDATE devices SET state = 2 WHERE role = 2 AND state = 1',
+@@ -898,6 +902,8 @@ export class BoardCore {
+ 
+   migrate() {
+     for (const q of SQL.schema) this.s.run(q);
++    // A board created before RELAY-BUDGET-004 gains the column, 0 in every row (§7.1).
++    if (!this.s.all(SQL.devColumns).some((c) => c.name === 'app_bytes')) this.s.run(SQL.devAddBytes);
+   }
+ 
+   // One request of §10.1 that passed the gate: a Reply, or { socket: true, reply } for an accepted upgrade.
+@@ -1034,7 +1040,7 @@ export class BoardCore {
+     let a = authors.get(f.key);
+     if (a === undefined) {
+       const row = this.one(SQL.devGet, f.dev);
+-      a = row ? { row, last_ctr: row.last_ctr, last_seq: row.last_seq, app_day: row.app_day, app_count: row.app_count, dirty: false } : null;
++      a = row ? { row, last_ctr: row.last_ctr, last_seq: row.last_seq, app_day: row.app_day, app_count: row.app_count, app_bytes: row.app_bytes, dirty: false } : null;
+       authors.set(f.key, a);
+     }
+     return a;
+@@ -1049,7 +1055,10 @@ export class BoardCore {
+       return { t: 2, seq: row.seq, frame: this.one(SQL.logFrame, row.seq).frame };
+     }
+     if (f.ctr > a.last_ctr + 1) return { t: 3, last_ctr: a.last_ctr, last_seq: a.last_seq };
+-    if (a.row.role === 1 && (a.app_day === day ? a.app_count : 0) >= 3000) return refused('relay/budget');
++    if (a.row.role === 1) { // RELAY-BUDGET-001 (frames) and RELAY-BUDGET-004 (bytes)
++      const today = a.app_day === day;
++      if ((today ? a.app_count : 0) >= 3000 || (today ? a.app_bytes : 0) + f.frame.length > APPEND_BYTES) return refused('relay/budget');
++    }
+     return { t: 0 };
+   }
+   // T5 of §9.4: the log row at head + 1; the author row is written by flush().
+@@ -1057,16 +1066,19 @@ export class BoardCore {
+     const seq = head.seq + 1, at = Math.max(now, head.at), chain = chainStep(head.chain, seq, f.hash);
+     this.run(SQL.logInsert, seq, f.dev, f.ctr, f.hash, chain, at, f.frame);
+     a.last_ctr = f.ctr; a.last_seq = seq; a.dirty = true;
+-    if (budget && a.row.role === 1) { a.app_count = (a.app_day === day ? a.app_count : 0) + 1; a.app_day = day; }
++    if (budget && a.row.role === 1) {
++      const today = a.app_day === day;
++      a.app_count = (today ? a.app_count : 0) + 1; a.app_bytes = (today ? a.app_bytes : 0) + f.frame.length; a.app_day = day;
++    }
+     return { seq, chain, at, frame: f.frame };
+   }
+   flush(authors) {
+-    for (const a of authors.values()) if (a && a.dirty) this.run(SQL.devCounters, a.last_ctr, a.last_seq, a.app_day, a.app_count, a.row.dev);
++    for (const a of authors.values()) if (a && a.dirty) this.run(SQL.devCounters, a.last_ctr, a.last_seq, a.app_day, a.app_count, a.app_bytes, a.row.dev);
+   }
+   // §9.4 for a batch whose frames passed §9.3 up to pre.stop.
+   sequence(board, pre, total, now, own) {
+     const results = [], stored = [], authors = new Map(), day = Math.floor(now / DAY);
+-    if (own) authors.set(hex(own.dev), { row: own, last_ctr: own.last_ctr, last_seq: own.last_seq, app_day: own.app_day, app_count: own.app_count, dirty: false });
++    if (own) authors.set(hex(own.dev), { row: own, last_ctr: own.last_ctr, last_seq: own.last_seq, app_day: own.app_day, app_count: own.app_count, app_bytes: own.app_bytes, dirty: false });
+     let head = this.head(board), stopped = false;
+     for (const f of pre.ok) {
+       const a = this.author(authors, f);
+diff --git a/relay/test/scan.test.mjs b/relay/test/scan.test.mjs
+index 5c3a662..743ed64 100644
+--- a/relay/test/scan.test.mjs
++++ b/relay/test/scan.test.mjs
+@@ -194,7 +194,7 @@ test('the schema is exactly the tables, columns, keys and index of §7.1, and ru
+   assert.deepEqual(objects, ['index log_dev_ctr', 'table blobs', 'table board', 'table devices', 'table log', 'table nonces', 'table parts', 'table read_tokens', 'table tickets']);
+   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((r) => `${r.name}:${r.type}${r.notnull ? '!' : ''}${r.pk ? '*' : ''}`).join(' ');
+   assert.equal(cols('board'), 'one:INTEGER* schema:INTEGER! board_id:BLOB! state:INTEGER! created_at:INTEGER! base_seq:INTEGER! base_chain:BLOB! compact_floor:INTEGER! purge_floor:INTEGER! purge_done:INTEGER! compact_snap:BLOB del_day:INTEGER! del_count:INTEGER! read_epoch:INTEGER! home_gen:INTEGER! fence_host:TEXT fence_door:BLOB seed_signer:BLOB seed_last_seq:INTEGER seed_chain:BLOB');
+-  assert.equal(cols('devices'), 'dev:BLOB!* sign_pk:BLOB! role:INTEGER! state:INTEGER! gen:INTEGER! last_ctr:INTEGER! last_seq:INTEGER! app_day:INTEGER! app_count:INTEGER! added_at:INTEGER! wraps:BLOB');
++  assert.equal(cols('devices'), 'dev:BLOB!* sign_pk:BLOB! role:INTEGER! state:INTEGER! gen:INTEGER! last_ctr:INTEGER! last_seq:INTEGER! app_day:INTEGER! app_count:INTEGER! added_at:INTEGER! wraps:BLOB app_bytes:INTEGER!');
+   assert.equal(cols('log'), 'seq:INTEGER!* dev:BLOB! ctr:INTEGER! hash:BLOB! chain:BLOB! at:INTEGER! frame:BLOB!');
+   assert.equal(cols('blobs'), 'id:BLOB!* slot:INTEGER! purpose:INTEGER! seq:INTEGER! author:BLOB! size:INTEGER! parts:INTEGER! sha256:BLOB! received:INTEGER! complete:INTEGER! at:INTEGER!');
+   assert.equal(cols('parts'), 'pk:INTEGER!* data:BLOB!');
+@@ -209,6 +209,23 @@ test('the schema is exactly the tables, columns, keys and index of §7.1, and ru
+   db.close();
+ });
+ 
++// spec: RELAY-STORE-008
++// spec: RELAY-BUDGET-004
++test('a board created before the byte budget gains app_bytes, 0 in every devices row, once', () => {
++  const db = new DatabaseSync(':memory:');
++  const old = core.SQL.schema.map((q) => q.replace(',\n  app_bytes INTEGER NOT NULL DEFAULT 0', ''));
++  assert.notDeepEqual(old, core.SQL.schema);
++  for (const q of old) db.exec(q);
++  db.exec("INSERT INTO devices (dev, sign_pk, role, state, gen, last_ctr, last_seq, app_day, app_count, added_at) VALUES (x'01', x'02', 1, 1, 1, 7, 7, 20000, 7, 0)");
++  const c = new core.BoardCore({ storage: core.sqliteStorage(db), config: null, board: null });
++  c.migrate();
++  assert.deepEqual({ ...db.prepare('SELECT app_count, app_bytes FROM devices').get() }, { app_count: 7, app_bytes: 0 });
++  const v = db.prepare('PRAGMA schema_version').get().schema_version;
++  c.migrate();
++  assert.equal(db.prepare('PRAGMA schema_version').get().schema_version, v, 'the second run changed nothing');
++  db.close();
++});
++
+ // spec: RELAY-OBJ-005
+ test('the relay clock is read once for each request and each socket message', async () => {
+   const db = new DatabaseSync(':memory:');
+diff --git a/relay/test/storage-fill.test.mjs b/relay/test/storage-fill.test.mjs
+index 05b1972..7a3e533 100644
+--- a/relay/test/storage-fill.test.mjs
++++ b/relay/test/storage-fill.test.mjs
+@@ -1,24 +1,19 @@
+-// Security pass S3 (lose or corrupt the data): one member device, within the
+-// relay's only append limit (3,000 new frames per UTC day, RELAY-BUDGET-001),
+-// stores 3,000 frames of the 262,144-byte frame cap in one relay day: about
+-// 750 MiB a day, so the free plan's 5 GB of Durable Object storage
+-// (SYNC.md §6.2) is full in about seven days. Nothing in the relay limits the
+-// bytes a device stores, compaction never deletes rows younger than 365 days
+-// (§12.8 step 7), and purge deletes at most 5,000 rows a day, so the board
+-// (and every other object of the account) stays refused long after the device
+-// is revoked. The fix needs a relay redeploy, which the cutover freezes.
+-//
+-// Run: node --test tests/security/s3/relay-storage-fill.test.mjs
+-// Expected to FAIL on the branch it was written on (hard-s23).
++// Security pass S3, finding s3-1: one member device, within the relay's frame
++// budget (3,000 new frames per UTC day, RELAY-BUDGET-001), stored 3,000 frames
++// of the 262,144-byte cap in one relay day (750 MiB), so the free plan's 5 GB of
++// Durable Object storage (SYNC.md §6.2) was full in about 6.4 days, and
++// compaction and purge would take weeks to free it. RELAY-BUDGET-004 stops an
++// author's day at 16 MiB of stored frame bytes: the 5 GB lasts about 298 days.
++// spec: RELAY-BUDGET-004
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+-import { World, CoreTarget, decodeResults } from '../../../relay/test/lib/harness.mjs';
+-import { KEYS, NOW, DAY, T, req } from '../../../relay/test/vectors/dsl.mjs';
++import { World, CoreTarget, decodeResults } from './lib/harness.mjs';
++import { KEYS, NOW, DAY, T, req } from './vectors/dsl.mjs';
+ 
+ const FREE_STORAGE = 5e9; // bytes of SQLite-backed Durable Object storage on Workers Free
+ const FRAME_CAP = 262144;
+ 
+-test('one device fills the free plan storage in days without leaving the append budget', async () => {
++test('one device stores at most 16 MiB of frames in a relay day, so it cannot fill the free plan storage in 30 days', async () => {
+   const target = new CoreTarget();
+   const w = new World({ keys: KEYS, clock_ms: NOW, boards: { main: { salt: '5353332d73746f726167652d66696c6c', recovery: 'rec', first: 'alice' } } }, target);
+   await w.init();
+@@ -34,11 +29,12 @@ test('one device fills the free plan storage in days without leaving the append
+     }
+   }
+   const db = target.obj(w.board('main').hex).db;
+-  const { n, bytes } = db.prepare('SELECT count(*) AS n, sum(length(frame)) AS bytes FROM log').get();
++  const { n, bytes } = db.prepare('SELECT count(*) AS n, sum(length(frame)) AS bytes FROM log WHERE seq > 1').get(); // the Genesis frame at seq 1 is not the device's
+   const perDay = Number(bytes);
+   const days = FREE_STORAGE / perDay;
+   console.log(`one relay day: ${stored} frames of ${FRAME_CAP} bytes stored for one device (then ${refusedAt}); ${n} log rows, ${(perDay / 2 ** 20).toFixed(0)} MiB; 5 GB full in ${days.toFixed(1)} days`);
+   await w.stop();
+-  // A bound any byte budget would meet: one device cannot fill the account's storage within 30 days.
++  assert.equal(refusedAt, 'relay/budget');
++  assert.ok(perDay <= 16 * 2 ** 20, `one device stored ${perDay} bytes in one relay day`);
+   assert.ok(days >= 30, `one device stores ${(perDay / 2 ** 20).toFixed(0)} MiB in one relay day; the 5 GB of the free plan is full in ${days.toFixed(1)} days`);
+ });
+diff --git a/relay/test/vectors/cases-c.mjs b/relay/test/vectors/cases-c.mjs
+index f6b7e3b..3790793 100644
+--- a/relay/test/vectors/cases-c.mjs
++++ b/relay/test/vectors/cases-c.mjs
+@@ -218,6 +218,7 @@ export const compactF = [
+ 
+ // ---------- relay-budget.json (§14)
+ const U = NEXT_DAY;
++const BIG = { body_len: 262144 - 48 - 64 }; // a frame of the 262,144-byte cap
+ export const budgetF = [
+   kase('budget', 'a device stores 3,000 new frames in a UTC day of the relay clock, and no more', ['RELAY-BUDGET-001', 'RELAY-BUDGET-002', 'RELAY-HELLO-001', 'RELAY-ENC-006'], [
+     step(req('hello', T('alice')), { status: 200, json: { head: '$any', last_ctr: 2999, last_seq: 3000, appends_left: 1, relay_now: '$any', floor: 1, purge_floor: 1, state: 'open', door: '$any', push: '$push' } }),
+@@ -233,6 +234,14 @@ export const budgetF = [
+     append(T('alice'), [F('alice', 3001)], [N(3003)], 200, { rows_written: 3, storage: { devices: { alice: { app_count: 1, app_day: Math.floor(NOW / DAY) + 1 } } } }),
+     step(req('hello', T('alice')), { status: 200, json: { head: '$any', last_ctr: 3001, last_seq: 3003, appends_left: 2999, relay_now: U, floor: 1, purge_floor: 1, state: 'open', door: '$any', push: '$push' } }),
+   ], { targets: LOCAL, state: [fillLog('alice', T('alice'), 1, 2999)] }),
++  kase('budget', 'a device stores at most 16 MiB of frames in a UTC day of the relay clock', ['RELAY-BUDGET-004', 'RELAY-BUDGET-002', 'RELAY-SEQ-011'], [
++    append(T('alice'), [F('alice', 64, BIG), F('alice', 65), F('alice', 66)], [N(65), REF(429, 'relay/budget'), 'skipped'], 429, { rows_written: 3, storage: { devices: { alice: { app_count: 64, app_bytes: 64 * 262144, app_day: Math.floor(NOW / DAY) } } } }),
++    append(T('alice'), [F('alice', 65)], [REF(429, 'relay/budget')], 429, { rows_written: 0 }),
++    append(T('alice'), [F('rec', 2, BIG)], [N(66)], 200, { rows_written: 3 }),
++    step(req('hello', T('alice')), { status: 200, json: { head: '$any', last_ctr: 64, last_seq: 65, appends_left: 2936, relay_now: '$any', floor: 1, purge_floor: 1, state: 'open', door: '$any', push: '$push' } }),
++    at(U - 1, append(T('alice'), [F('alice', 65)], [REF(429, 'relay/budget')], 429, { rows_written: 0 })),
++    at(U, append(T('alice'), [F('alice', 65, BIG)], [N(67)], 200, { rows_written: 3, storage: { devices: { alice: { app_count: 1, app_bytes: 262144, app_day: Math.floor(NOW / DAY) + 1 } } } })),
++  ], { targets: LOCAL, state: [{ fill_log: { board: 'main', cred: T('alice'), author: 'alice', from_ctr: 1, count: 63, frame: BIG } }] }),
+   kase('budget', 'a storage call that throws rolls the request back', ['RELAY-BUDGET-003', 'RELAY-OBJ-006', 'RELAY-OBJ-007'], [
+     { storage_fault: 'UPDATE devices' },
+     append(T('alice'), [F('alice', 1), F('alice', 2)], undefined, 507, { ...err(507, 'relay/storage_refused'), results: undefined, storage: { log: [1], devices: { alice: { last_ctr: 0, last_seq: 0, app_count: 0 } } } }),
+diff --git a/relay/test/vectors/relay-budget.json b/relay/test/vectors/relay-budget.json
+index 3fcae80..91bc8e3 100644
+--- a/relay/test/vectors/relay-budget.json
++++ b/relay/test/vectors/relay-budget.json
+@@ -571,6 +571,340 @@
+     }
+    ]
+   },
++  {
++   "name": "a device stores at most 16 MiB of frames in a UTC day of the relay clock",
++   "clauses": [
++    "RELAY-BUDGET-004",
++    "RELAY-BUDGET-002",
++    "RELAY-SEQ-011"
++   ],
++   "targets": [
++    "core",
++    "standby"
++   ],
++   "setup": {
++    "keys": {
++     "rec": {
++      "seed": "406ea94d2a282f51b7bf75961b3f6f451ea521898ee8e4ecfa5497ff432136d9"
++     },
++     "rec2": {
++      "seed": "601477a4d1e5778ea15d49216727e80cc794c8de6e4e04d6dd170ca9f7dac4a0"
++     },
++     "alice": {
++      "seed": "d7258a3b7d43ca1cd07b61a0999872ff60e30b743b79ea1f48ace40b1606ab9d"
++     },
++     "bob": {
++      "seed": "81efc1caf9812b36e07a48d5268e3b5bc48397197b4d5cb3008709576d42f990"
++     },
++     "carol": {
++      "seed": "8eb214c69f0bdc5fcdeca36d04c75c7204020776f4ec9a3a30f84667d2f8599b"
++     },
++     "dave": {
++      "seed": "b00c6eb651de49d9cdd12aaee777f98677c2845e459ee3e5f8e85e02429365c3"
++     },
++     "mallory": {
++      "seed": "f5fda7279333a092f9774792b52ed8b7892e30e1e59c071aa702e4e734386d81"
++     },
++     "x01": {
++      "seed": "c541dd567722aa2e735b5196f09abc2c43495194dd4a5de6eb0a97597e385390"
++     },
++     "x02": {
++      "seed": "78cbbea39ae17cf461e1b2d1c12348501f2e65fda21a989b0c97edd2e45d2a0e"
++     },
++     "x03": {
++      "seed": "e0396324fd4b366b168024b336200cb9c084e588da6ad6a424a86b34afa7cf3d"
++     },
++     "x04": {
++      "seed": "1cbcd73eceec3dbc0fc203d9b7a63c4a36368dcd7f0015e87219c53d2d00f38e"
++     },
++     "x05": {
++      "seed": "715822475f914aeee62a210afab07db0cf32a1072f9f4fd5a4d06b57c90318d7"
++     },
++     "x06": {
++      "seed": "f91ceeed2c0bb338053ecef97dd3162c83c5510a1899465faaacd0147270f7b3"
++     },
++     "x07": {
++      "seed": "515015d9ab078ce6103a49b0618c74da2b71e205cd5f47fc0d28e92b242966c6"
++     },
++     "x08": {
++      "seed": "30041a745f3cba26c91f697406419a964f72894a64a66add400bb9d33ac1d4a5"
++     },
++     "x09": {
++      "seed": "1ef715c81a83919eea91a82351b88a56fdc0a7554214afaac1fbc19d6597c067"
++     },
++     "x10": {
++      "seed": "a5fa98fbf2a6c8dd54ac0ee7204ee5efff2ffdd5c0828a019948aa51534b03da"
++     },
++     "x11": {
++      "seed": "0e7d7eaabe1c1fe60e0bc07017e65d425963be2bc453f9232a063615e9ffc6d0"
++     },
++     "x12": {
++      "seed": "b10f1e5a1eee54006e1dab34e420265838a3318837d54943eaea5c24b275cfc9"
++     },
++     "x13": {
++      "seed": "619eb578b0c6b23784272caaff31b03d6638bcf744eeeb8e667c13c162b8b235"
++     },
++     "x14": {
++      "seed": "83caaaade6cb5608c12752b417b97978032605aeda031d6a93363e7bc9b4454d"
++     },
++     "x15": {
++      "seed": "815840c1024ba1614b2304f51cde6589afa6fb7f692abbf2561170a6438e8167"
++     },
++     "x16": {
++      "seed": "2407c18b15fe4a5cd4d2031a8c6e79ce8780e4a303b1b8fc2bb61764847c3253"
++     }
++    },
++    "boards": {
++     "main": {
++      "salt": "46bea02200ef9f90e8a3227b2135135d",
++      "recovery": "rec",
++      "first": "alice"
++     }
++    },
++    "state": [
++     {
++      "fill_log": {
++       "board": "main",
++       "cred": {
++        "token": "alice",
++        "gen": 1
++       },
++       "author": "alice",
++       "from_ctr": 1,
++       "count": 63,
++       "frame": {
++        "body_len": 262032
++       }
++      }
++     }
++    ]
++   },
++   "steps": [
++    {
++     "request": {
++      "route": "append",
++      "board": "main",
++      "cred": {
++       "token": "alice",
++       "gen": 1
++      },
++      "body": {
++       "$batch": [
++        {
++         "$frame": {
++          "author": "alice",
++          "ctr": 64,
++          "body_len": 262032
++         }
++        },
++        {
++         "$frame": {
++          "author": "alice",
++          "ctr": 65
++         }
++        },
++        {
++         "$frame": {
++          "author": "alice",
++          "ctr": 66
++         }
++        }
++       ]
++      }
++     },
++     "expect": {
++      "status": 429,
++      "x_td_relay": "object",
++      "results": [
++       {
++        "status": "new",
++        "seq": 65
++       },
++       {
++        "status": "refused",
++        "http_status": 429,
++        "code": "relay/budget"
++       },
++       "skipped"
++      ],
++      "rows_written": 3,
++      "storage": {
++       "devices": {
++        "alice": {
++         "app_count": 64,
++         "app_bytes": 16777216,
++         "app_day": 20775
++        }
++       }
++      }
++     }
++    },
++    {
++     "request": {
++      "route": "append",
++      "board": "main",
++      "cred": {
++       "token": "alice",
++       "gen": 1
++      },
++      "body": {
++       "$batch": [
++        {
++         "$frame": {
++          "author": "alice",
++          "ctr": 65
++         }
++        }
++       ]
++      }
++     },
++     "expect": {
++      "status": 429,
++      "x_td_relay": "object",
++      "results": [
++       {
++        "status": "refused",
++        "http_status": 429,
++        "code": "relay/budget"
++       }
++      ],
++      "rows_written": 0
++     }
++    },
++    {
++     "request": {
++      "route": "append",
++      "board": "main",
++      "cred": {
++       "token": "alice",
++       "gen": 1
++      },
++      "body": {
++       "$batch": [
++        {
++         "$frame": {
++          "author": "rec",
++          "ctr": 2,
++          "body_len": 262032
++         }
++        }
++       ]
++      }
++     },
++     "expect": {
++      "status": 200,
++      "x_td_relay": "object",
++      "results": [
++       {
++        "status": "new",
++        "seq": 66
++       }
++      ],
++      "rows_written": 3
++     }
++    },
++    {
++     "request": {
++      "route": "hello",
++      "board": "main",
++      "cred": {
++       "token": "alice",
++       "gen": 1
++      }
++     },
++     "expect": {
++      "status": 200,
++      "json": {
++       "head": "$any",
++       "last_ctr": 64,
++       "last_seq": 65,
++       "appends_left": 2936,
++       "relay_now": "$any",
++       "floor": 1,
++       "purge_floor": 1,
++       "state": "open",
++       "door": "$any",
++       "push": "$push"
++      }
++     }
++    },
++    {
++     "clock_ms": 1795046399999,
++     "request": {
++      "route": "append",
++      "board": "main",
++      "cred": {
++       "token": "alice",
++       "gen": 1
++      },
++      "body": {
++       "$batch": [
++        {
++         "$frame": {
++          "author": "alice",
++          "ctr": 65
++         }
++        }
++       ]
++      }
++     },
++     "expect": {
++      "status": 429,
++      "x_td_relay": "object",
++      "results": [
++       {
++        "status": "refused",
++        "http_status": 429,
++        "code": "relay/budget"
++       }
++      ],
++      "rows_written": 0
++     }
++    },
++    {
++     "clock_ms": 1795046400000,
++     "request": {
++      "route": "append",
++      "board": "main",
++      "cred": {
++       "token": "alice",
++       "gen": 1
++      },
++      "body": {
++       "$batch": [
++        {
++         "$frame": {
++          "author": "alice",
++          "ctr": 65,
++          "body_len": 262032
++         }
++        }
++       ]
++      }
++     },
++     "expect": {
++      "status": 200,
++      "x_td_relay": "object",
++      "results": [
++       {
++        "status": "new",
++        "seq": 67
++       }
++      ],
++      "rows_written": 3,
++      "storage": {
++       "devices": {
++        "alice": {
++         "app_count": 1,
++         "app_bytes": 262144,
++         "app_day": 20776
++        }
++       }
++      }
++     }
++    }
++   ]
++  },
+   {
+    "name": "a storage call that throws rolls the request back",
+    "clauses": [
+diff --git a/relay/test/worker.test.mjs b/relay/test/worker.test.mjs
+index e8b2421..d114d00 100644
+--- a/relay/test/worker.test.mjs
++++ b/relay/test/worker.test.mjs
+@@ -109,7 +109,7 @@ test('a new board object runs the schema while it blocks other events, and regis
+   c.storage.sql.exec = (q) => { statements.push(q); return { toArray: () => [], rowsWritten: 0 }; };
+   const b = new Board(c, envOf().env);
+   await c.blocked;
+-  assert.deepEqual(statements, [...core.SQL.schema]);
++  assert.deepEqual(statements, [...core.SQL.schema, core.SQL.devColumns, core.SQL.devAddBytes]); // this fake reports no columns, so the core adds app_bytes
+   assert.deepEqual([c.auto.request, c.auto.response], ['ping', 'pong']);
+   assert.equal(typeof b.webSocketMessage, 'function');
+   assert.equal(b.alarm, undefined);
+-- 
+2.43.0
+

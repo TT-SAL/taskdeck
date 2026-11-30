@@ -1,0 +1,679 @@
+From 927f506bf30e7975cc903059ca06eb41c4f0ef86 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:27:55 +0000
+Subject: [PATCH 3/8] =?UTF-8?q?device:=20the=20login's=20missed=20roots=20?=
+ =?UTF-8?q?after=20every=20login;=20the=20change's=20sheet=20test=20as=20a?=
+ =?UTF-8?q?=20wrap=20to=20the=20new=20key;=20e2e:=20the=20recovery-key=20c?=
+ =?UTF-8?q?hange,=20top-up,=20reinstate,=20truncated=20top-up,=20fence=20(?=
+ =?UTF-8?q?device.md=20=C2=A710.3,=20=C2=A715.8,=20=C2=A718.5)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-device/src/backup.rs          |  42 ---
+ crates/taskdeck-device/src/net/mod.rs         |  20 +-
+ crates/taskdeck-device/src/recovery_change.rs |  36 +-
+ tests/e2e/backups.rs                          |  18 +-
+ tests/e2e/ci.sh                               |   2 +-
+ tests/e2e/harness/recover.rs                  |   7 +-
+ tests/e2e/main.rs                             |   1 +
+ tests/e2e/recovery.rs                         | 337 ++++++++++++++++++
+ 8 files changed, 383 insertions(+), 80 deletions(-)
+ create mode 100644 tests/e2e/recovery.rs
+
+diff --git a/crates/taskdeck-device/src/backup.rs b/crates/taskdeck-device/src/backup.rs
+index 7e17faf..70f1db5 100644
+--- a/crates/taskdeck-device/src/backup.rs
++++ b/crates/taskdeck-device/src/backup.rs
+@@ -888,48 +888,6 @@ impl Runtime {
+         })
+     }
+ 
+-    /// The test backup of a recovery-key change (§18.5, as §18.1 step 6,
+-    /// V1-17): a nightly file of the confirmed state, sealed in memory to
+-    /// `pinned` with no read token, never written anywhere.
+-    pub(crate) fn backup_test_file(&self, pinned: RecoveryPublic) -> Result<Vec<u8>, DeviceError> {
+-        let s = self.synced.as_ref().ok_or_else(|| err("engine/not_eligible"))?;
+-        let keys = s.engine.sealer().device_keys().ok_or_else(|| err("device/sheet_test_failed"))?;
+-        let history: Option<Vec<HistoryRecord>> =
+-            s.engine.sealer().history().iter().map(|(_, b)| HistoryRecord::from_bytes(b).ok()).collect();
+-        let history = history.ok_or_else(|| err("device/sheet_test_failed"))?;
+-        let roots = s.engine.sealer().held_roots();
+-        let (c, head) = s.engine.confirmed();
+-        let sm = crate::adapt::CoreMachine::new();
+-        use taskdeck_sync::StateMachine as _;
+-        let membership = s.engine.membership_bytes();
+-        let board = sm.canonical_bytes(c);
+-        let state_hash = taskdeck_sync::state_hash(1, &sm.board_hash(c), &membership);
+-        let now = self.clock.wall_ms();
+-        let meta = BackupMeta {
+-            app: self.build_id().to_string(),
+-            device_no: s.engine.device_no().unwrap_or(1),
+-            home_gen: u64::from(crate::adapt::home_gen_of(&membership).unwrap_or(1)),
+-            kind: MetaKind::Nightly,
+-            log_floor: s.store.settings().log_floor,
+-            relay_door: s.relay.as_ref().map_or([0; 5], |t| t.door),
+-            relay_host: s.relay.as_ref().map_or_else(String::new, |t| t.host.clone()),
+-            writer_name: s.store.settings().device_name.clone(),
+-            written_ms: u64::try_from(now).unwrap_or(0),
+-            zone_offset_s: 0,
+-        };
+-        let common = Common {
+-            board: BoardId(s.board),
+-            history: &history,
+-            roots: &roots,
+-            read_token: None,
+-            meta: &meta,
+-            pinned_recovery: pinned,
+-        };
+-        let state = Confirmed { membership: &membership, board: &board, head: Head { seq: head.seq, chain: Chain(head.chain) }, state_hash };
+-        let input = bw::nightly_input(&common, &state).map_err(|_| err("device/sheet_test_failed"))?;
+-        taskdeck_seal::write_backup(&keys, input, &mut OsEntropy).map_err(|_| err("device/sheet_test_failed"))
+-    }
+-
+     fn backup_record(&self) -> Record {
+         self.synced.as_ref().map(|s| Record::read(s.store.settings())).unwrap_or_default()
+     }
+diff --git a/crates/taskdeck-device/src/net/mod.rs b/crates/taskdeck-device/src/net/mod.rs
+index 644d3e3..d145e72 100644
+--- a/crates/taskdeck-device/src/net/mod.rs
++++ b/crates/taskdeck-device/src/net/mod.rs
+@@ -406,8 +406,6 @@ impl Worker {
+         match &out {
+             Outcome::Refused(r) if r.code == TOKEN_STALE => {
+                 let door = None;
+-                // The wraps of a reinstatement go only with a `Connect`'s
+-                // login (§10.3); the next `Connect` while revoked logs in again.
+                 self.login(host, door)?;
+                 let t = self.tokens.get(host).map(|t| t.token.clone()).unwrap_or_default();
+                 Ok(self.exchange(&build(Auth::Token(t))))
+@@ -421,8 +419,8 @@ impl Worker {
+     /// target, `login`; a first `no_nonce` or `bad_gen` restarts it once
+     /// (DEV-LOGIN-003). The new token is durable before this returns
+     /// (DEV-LOGIN-001). The answer's `wraps` (a reinstatement's missed
+-    /// roots, relay.md §10.3) are returned, parsed strictly; the caller of a
+-    /// `Connect` hands them to the engine as `MissedRoots` (§10.5).
++    /// roots, relay.md §10.3), parsed strictly, go to the engine as
++    /// `MissedRoots` right after the login (§10.3, §10.5), and are returned.
+     fn login(&mut self, host: &str, door: Option<[u8; 5]>) -> Result<Option<MissedWraps>, Outcome> {
+         let Some(cfg) = self.cfg.as_ref() else { return Err(Outcome::Bad) };
+         let (board, dev) = (cfg.board, cfg.dev);
+@@ -498,7 +496,13 @@ impl Worker {
+                         return Err(Outcome::Bad);
+                     }
+                     let t = RelayToken { host: host.to_string(), generation: gen2, push: Some(push), token };
+-                    return self.store_token(t).map(|()| wraps);
++                    self.store_token(t)?;
++                    // §10.3: the missed roots go to the engine right after
++                    // the login that carried them, before any other input.
++                    if let Some((first_epoch, wraps)) = wraps.clone() {
++                        self.send(self.conn, Event::MissedRoots { first_epoch, wraps });
++                    }
++                    return Ok(wraps);
+                 }
+                 Outcome::Refused(r) if attempt == 0 && matches!(r.code.as_str(), "relay/no_nonce" | "relay/bad_gen") => {
+                     continue;
+@@ -660,10 +664,8 @@ impl Worker {
+         // §10.3 cases 1 and 4: no token for the host, or the engine is
+         // stopped `Revoked` (so that a reinstatement's wraps arrive).
+         if !self.tokens.contains_key(&host) || self.revoked {
+-            match self.login(&host, Some(relay.door)) {
+-                Ok(Some((first_epoch, wraps))) => self.send(conn, Event::MissedRoots { first_epoch, wraps }),
+-                Ok(None) => {}
+-                Err(o) => return self.end_connect(conn, o),
++            if let Err(o) = self.login(&host, Some(relay.door)) {
++                return self.end_connect(conn, o);
+             }
+         }
+         let needs_caps = self.tokens.get(&host).is_some_and(|t| t.push.is_none());
+diff --git a/crates/taskdeck-device/src/recovery_change.rs b/crates/taskdeck-device/src/recovery_change.rs
+index 0a048e3..eeb8802 100644
+--- a/crates/taskdeck-device/src/recovery_change.rs
++++ b/crates/taskdeck-device/src/recovery_change.rs
+@@ -49,9 +49,6 @@ pub(crate) enum RecoveryCall {
+     /// current recovery record and the current devices; `engine/op_busy`
+     /// while an operation runs.
+     Context { reply: Sender<Result<Box<Context>, DeviceError>> },
+-    /// A nightly file of the confirmed state sealed in memory to `pinned`,
+-    /// with no read token (the test backup of §18.1 step 6).
+-    TestBackup { pinned: RecoveryPublic, reply: Sender<Result<Vec<u8>, DeviceError>> },
+     /// Whether this device has classified the entry at `seq` yet, and if so
+     /// whether it installed `new_dev` as the current recovery identity.
+     Classified { seq: u64, new_dev: [u8; 16], reply: Sender<Result<Option<bool>, DeviceError>> },
+@@ -63,9 +60,6 @@ impl RecoveryCall {
+             RecoveryCall::Context { reply } => {
+                 let _ = reply.send(Err(e));
+             }
+-            RecoveryCall::TestBackup { reply, .. } => {
+-                let _ = reply.send(Err(e));
+-            }
+             RecoveryCall::Classified { reply, .. } => {
+                 let _ = reply.send(Err(e));
+             }
+@@ -89,9 +83,6 @@ impl Runtime {
+             RecoveryCall::Context { reply } => {
+                 let _ = reply.send(self.recovery_context().map(Box::new));
+             }
+-            RecoveryCall::TestBackup { pinned, reply } => {
+-                let _ = reply.send(self.backup_test_file(pinned));
+-            }
+             RecoveryCall::Classified { seq, new_dev, reply } => {
+                 let r = self.synced.as_ref().ok_or_else(|| err("engine/not_eligible")).and_then(|s| {
+                     let (_, head) = s.engine.confirmed();
+@@ -209,8 +200,11 @@ impl Flow {
+     }
+ 
+     /// §18.5, as §18.1 step 6: the retyped new sheet decodes to the held
+-    /// seed (constant time), then a test backup sealed to the new key opens
+-    /// with the retyped seed's keys.
++    /// seed (constant time), then the test: a fresh root wrapped to the new
++    /// key, as the entry's rotation wraps it, opens with the retyped seed's
++    /// keys and gives that root back. (A backup file sealed to the new key
++    /// cannot be read before the entry installs it: `read_backup` requires
++    /// the key the history makes current, seal.md §21.6 step 10.)
+     pub(crate) fn confirm_sheet(&mut self, typed: &str) -> Result<(), DeviceError> {
+         let retyped = RecoverySeed::from_sheet(typed).map_err(se)?;
+         let a = self.seed.to_sheet();
+@@ -218,15 +212,25 @@ impl Flow {
+         if !bool::from(a.as_bytes().ct_eq(b.as_bytes())) {
+             return Err(err("device/sheet_mismatch"));
+         }
+-        let pinned = self.seed.keys().public();
+-        let file = ask(&self.inner.tx, |reply| Call::Recovery(RecoveryCall::TestBackup { pinned, reply }))?
+-            .map_err(|_| err("device/sheet_test_failed"))?;
+-        taskdeck_seal::read_backup(&file, &BoardId(self.ctx.board), &retyped.keys())
+-            .map_err(|_| err("device/sheet_test_failed"))?;
++        self.wrap_test(&retyped.keys()).map_err(|_| err("device/sheet_test_failed"))?;
+         self.confirmed = true;
+         Ok(())
+     }
+ 
++    fn wrap_test(&self, retyped: &RecoveryKeys) -> Result<(), DeviceError> {
++        let board = BoardId(self.ctx.board);
++        let e = self.ctx.epoch + 1;
++        let new = self.seed.keys().public();
++        let root = EpochRoot::generate(&mut OsEntropy).map_err(se)?;
++        let commit = root.commitment(&board, e);
++        let w = wrap_root(&root, &board, e, &commit, new.dev(&board), &new.hpke_pk, &mut OsEntropy).map_err(se)?;
++        let back = taskdeck_seal::unwrap_root(&w, &board, e, &commit, &taskdeck_seal::Recipient::Recovery(retyped, board)).map_err(se)?;
++        if !bool::from(back.to_bytes()[..].ct_eq(&root.to_bytes()[..])) {
++            return Err(err("device/sheet_test_failed"));
++        }
++        Ok(())
++    }
++
+     /// The `K`-shape entry (seal.md §12.1): `RecoveryKeyChange` with the
+     /// new public keys, then `EpochRotated` to `E + 1` with a fresh root
+     /// wrapped to every current device and to the new recovery key, under
+diff --git a/tests/e2e/backups.rs b/tests/e2e/backups.rs
+index 15e8d4d..571915b 100644
+--- a/tests/e2e/backups.rs
++++ b/tests/e2e/backups.rs
+@@ -25,7 +25,7 @@ use std::time::Duration;
+ const DAY: u64 = 86_400_000;
+ 
+ /// Creates a board on `standby` and returns the recovery sheet.
+-fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> Sheet {
++pub(crate) fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> Sheet {
+     dev.create(standby.url(), standby.create_secret(), Source::Empty, name);
+     let sheet = dev.sheet();
+     dev.confirm_sheet(&sheet.sheet);
+@@ -34,16 +34,16 @@ fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> Sheet {
+     sheet
+ }
+ 
+-fn notes(i: usize) -> Value {
++pub(crate) fn notes(i: usize) -> Value {
+     json!({"op": "set_notes", "text": format!("note {i}")})
+ }
+ 
+-fn backup(dev: &mut Ctl) -> Value {
++pub(crate) fn backup(dev: &mut Ctl) -> Value {
+     dev.call_ok("backup_status", json!({}))
+ }
+ 
+ /// The writer tag of a device: the first 4 bytes of its `dev` in hex (§2).
+-fn tag_of(s: &Value) -> String {
++pub(crate) fn tag_of(s: &Value) -> String {
+     let dev = s["engine"]["devices"]
+         .as_array()
+         .and_then(|d| d.iter().find(|r| r["is_self"] == json!(true)))
+@@ -59,11 +59,11 @@ fn names(dir: &Path) -> BTreeSet<String> {
+         .unwrap_or_default()
+ }
+ 
+-fn own(dir: &Path, tag: &str) -> BTreeSet<String> {
++pub(crate) fn own(dir: &Path, tag: &str) -> BTreeSet<String> {
+     names(dir).into_iter().filter(|n| n.starts_with("TaskDeck-") && n.ends_with(&format!("-{tag}.tdbk"))).collect()
+ }
+ 
+-fn nightly(set: &BTreeSet<String>) -> Vec<String> {
++pub(crate) fn nightly(set: &BTreeSet<String>) -> Vec<String> {
+     set.iter().filter(|n| !n.contains("-seg-")).cloned().collect()
+ }
+ 
+@@ -72,7 +72,7 @@ fn segments(set: &BTreeSet<String>) -> Vec<String> {
+ }
+ 
+ /// `(date, seq)` of a nightly name `TaskDeck-<YYYYMMDD>-<seq>-<tag>.tdbk`.
+-fn nightly_key(n: &str) -> (String, u64) {
++pub(crate) fn nightly_key(n: &str) -> (String, u64) {
+     let p: Vec<&str> = n.trim_end_matches(".tdbk").split('-').collect();
+     (p[1].to_string(), p[2].parse().unwrap())
+ }
+@@ -84,7 +84,7 @@ fn segment_key(n: &str) -> (u64, u64) {
+ }
+ 
+ /// Runs the backup schedule now and waits until `done` accepts the status.
+-fn backup_until(standby: &mut Standby, devs: &mut [&mut Ctl], who: usize, what: &str, mut done: impl FnMut(&Value) -> bool) -> Value {
++pub(crate) fn backup_until(standby: &mut Standby, devs: &mut [&mut Ctl], who: usize, what: &str, mut done: impl FnMut(&Value) -> bool) -> Value {
+     devs[who].call_ok("backup_now", json!({}));
+     let mut last = Value::Null;
+     drive(standby, devs, 1_000, Duration::from_secs(90), what, |_, s, _| {
+@@ -343,7 +343,7 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
+ /// so that a skew measured in the middle of a long step (the relay's clock
+ /// moved, the device's not yet) no longer blocks composing (`engine.md`
+ /// §27.2).
+-fn resettle(standby: &mut Standby, devs: &mut [&mut Ctl]) {
++pub(crate) fn resettle(standby: &mut Standby, devs: &mut [&mut Ctl]) {
+     align(standby, devs);
+     drive(standby, devs, 30_000, Duration::from_secs(60), "synced again", |_, s, _| s.iter().all(|x| synced(x, None)));
+     drive(standby, devs, 30_000, Duration::from_secs(60), "a fresh measurement", {
+diff --git a/tests/e2e/ci.sh b/tests/e2e/ci.sh
+index 51e524b..55d9483 100644
+--- a/tests/e2e/ci.sh
++++ b/tests/e2e/ci.sh
+@@ -43,7 +43,7 @@ echo "wrangler: $TASKDECK_WRANGLER"
+ echo "::endgroup::"
+ 
+ echo "::group::device e2e: taskdeck-recover (the restore drill's tool)"
+-if ! cargo build --locked -p taskdeck-recover --bin taskdeck-recover; then
++if ! cargo build --locked -p taskdeck-recover --features test-trust --bin taskdeck-recover; then
+     echo "::endgroup::"
+     echo "device e2e: FAILED: taskdeck-recover does not build"
+     exit 1
+diff --git a/tests/e2e/harness/recover.rs b/tests/e2e/harness/recover.rs
+index b742b78..f9c1afb 100644
+--- a/tests/e2e/harness/recover.rs
++++ b/tests/e2e/harness/recover.rs
+@@ -1,7 +1,8 @@
+ //! `taskdeck-recover` (device.md §15.8) for the restore drill: the binary of
+ //! the recovery crate, built on first use beside `taskdeck-devicectl` (the
+-//! same target directory), run with the recovery sheet on its standard
+-//! input, never on its command line.
++//! same target directory) with `test-trust`, so that its online steps reach
++//! the standby over loopback http (device.md §11.1 item 1), run with the
++//! recovery sheet on its standard input, never on its command line.
+ 
+ use super::DEVICECTL;
+ use std::io::Write;
+@@ -15,7 +16,7 @@ pub fn recover_bin() -> PathBuf {
+     BIN.get_or_init(|| {
+         let dir = PathBuf::from(DEVICECTL).parent().expect("the binaries' directory").to_path_buf();
+         let status = Command::new(env!("CARGO"))
+-            .args(["build", "--locked", "-p", "taskdeck-recover", "--bin", "taskdeck-recover"])
++            .args(["build", "--locked", "-p", "taskdeck-recover", "--features", "test-trust", "--bin", "taskdeck-recover"])
+             .stdout(Stdio::null())
+             .status()
+             .expect("cargo runs");
+diff --git a/tests/e2e/main.rs b/tests/e2e/main.rs
+index b34037d..b072171 100644
+--- a/tests/e2e/main.rs
++++ b/tests/e2e/main.rs
+@@ -15,6 +15,7 @@ mod genesis;
+ mod notes;
+ mod operations;
+ mod picture;
++mod recovery;
+ mod smoke;
+ mod transport;
+ mod wire;
+diff --git a/tests/e2e/recovery.rs b/tests/e2e/recovery.rs
+new file mode 100644
+index 0000000..d02c314
+--- /dev/null
++++ b/tests/e2e/recovery.rs
+@@ -0,0 +1,337 @@
++//! The recovery tool's online steps and the recovery-key change end to end
++//! against the standby (device.md §15.8, §18.5, §10.3 case 4; plan §6.7
++//! task 11's second half):
++//!
++//! - the recovery-key change on one desktop, seen on the other: the banner
++//!   `RecoveryChanged`, its backups stopped until it pins the new
++//!   fingerprint, then written again;
++//! - a backup older than the head topped up to the relay head by
++//!   `taskdeck-recover top-up` and restored, its state hash the desk's;
++//! - a device revoked by another reinstated by the tool: it logs in,
++//!   receives its wraps, reads what it missed, and its edit arrives once;
++//! - after a purge, a top-up of the old backup stops with
++//!   `device/recovery_truncated` and writes nothing;
++//! - the old board fenced after a restore to a new board, its devices
++//!   offered re-pair.
++
++use crate::backups::{backup, backup_until, create, nightly, nightly_key, own, resettle, tag_of};
++use crate::first_sync::{add, head, synced, text};
++use crate::harness::{Ctl, Sheet, Source, Standby, import_check, recover};
++use crate::operations::{dev_of, pair};
++use crate::wire::{align, drive, drive_on};
++use serde_json::{Value, json};
++use std::path::{Path, PathBuf};
++use std::time::Duration;
++
++fn s(p: &Path) -> String {
++    p.to_string_lossy().into_owned()
++}
++
++/// `taskdeck-recover <command> --address <a> <extra…> --start <start> <segments…>`.
++fn tool(command: &str, sheet: &Sheet, address: &str, extra: &[String], start: &Path) -> crate::harness::Recovered {
++    let mut args = vec![command.to_string(), "--address".into(), address.to_string()];
++    args.extend(extra.iter().cloned());
++    args.push("--start".into());
++    args.push(s(start));
++    let a: Vec<&str> = args.iter().map(String::as_str).collect();
++    recover(&a, &sheet.sheet)
++}
++
++/// The desk's newest nightly file in `folder` after a `backup_now`.
++fn nightly_now(standby: &mut Standby, devs: &mut [&mut Ctl], folder: &Path, tag: &str) -> PathBuf {
++    let before = nightly(&own(folder, tag)).len();
++    let day = backup(devs[0])["last_nightly_day"].clone();
++    if !day.is_null() {
++        // One nightly file a day (§15.2): the next day's.
++        align(standby, devs);
++        drive(standby, devs, 21_600_000, Duration::from_secs(60), "a day", {
++            let mut n = 0;
++            move |_, _, _| {
++                n += 1;
++                n > 4
++            }
++        });
++    }
++    backup_until(standby, devs, 0, "a nightly file", |b| b["last_nightly_day"] != day);
++    let all = nightly(&own(folder, tag));
++    assert!(all.len() > before || day.is_null(), "{all:?}");
++    let newest = all.into_iter().max_by_key(|n| nightly_key(n).1).expect("a nightly file");
++    folder.join(newest)
++}
++
++fn banner(s: &Value, kind: &str) -> bool {
++    s["engine"]["banners"].as_array().is_some_and(|b| b.iter().any(|x| x["kind"] == json!(kind)))
++}
++
++fn stops(s: &Value) -> Vec<String> {
++    s["engine"]["stops"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
++}
++
++fn revoked(s: &Value) -> bool {
++    stops(s).iter().any(|k| k.starts_with("Revoked"))
++}
++
++/// §18.5 on the desk, seen on the laptop (DEV-BKP-007, ENG-OPS-005): the
++/// current sheet checked, the new one shown and retyped, the `K`-shape
++/// entry accepted everywhere, `recovery_register` sent; the laptop shows
++/// `RecoveryChanged` and stops its backups until it pins the new
++/// fingerprint, then writes files the new sheet verifies.
++#[test]
++fn recovery_key_change_seen_on_the_other_desktop() {
++    crate::harness::recover_bin();
++    let mut standby = Standby::start();
++    let dir = tempfile::tempdir().unwrap();
++    let folder = dir.path().join("backups");
++    std::fs::create_dir_all(&folder).unwrap();
++    let mut desk = Ctl::start_in(dir.path(), "desk");
++    let mut laptop = Ctl::start_in(dir.path(), "laptop");
++    align(&mut standby, &mut [&mut desk, &mut laptop]);
++    let sheet = create(&mut desk, &standby, "desk");
++    drive(&mut standby, &mut [&mut desk], 30_000, Duration::from_secs(60), "genesis", |_, s, _| synced(&s[0], None));
++    pair(&mut desk, &mut laptop, "laptop");
++    align(&mut standby, &mut [&mut desk, &mut laptop]);
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(90), "the laptop synced", |_, s, b| {
++        synced(&s[1], None) && b[0] == b[1]
++    });
++    laptop.call_ok("set_destinations", json!({"destinations": [{"path": folder, "kind": "folder", "label": "Cloud"}]}));
++    laptop.call_ok("pin_fp", json!({"text": sheet.recovery_fp}));
++    let ltag = tag_of(&laptop.status());
++    let lb = backup_until(&mut standby, &mut [&mut laptop, &mut desk], 0, "the laptop's first nightly file", |b| !b["last_nightly_day"].is_null());
++    assert_eq!(lb["off_reason"], Value::Null, "{lb}");
++
++    // The current sheet first: a wrong one is refused.
++    desk.call_ok("begin_recovery_change", json!({}));
++    assert_eq!(desk.call_err("confirm_current_sheet", json!({"text": "0".repeat(56)})).split('/').next(), Some("seal"));
++    desk.call_ok("confirm_current_sheet", json!({"text": sheet.sheet}));
++    let new = desk.call_ok("sheet", json!({}));
++    let new_sheet = new["sheet"].as_str().unwrap().to_string();
++    let new_fp = new["recovery_fp"].as_str().unwrap().to_string();
++    assert_ne!(new_fp, sheet.recovery_fp);
++    assert_eq!(new["address"], json!(sheet.address), "the board's current relay address");
++    assert_eq!(desk.call_err("confirm_sheet", json!({"text": sheet.sheet})), "device/sheet_mismatch");
++    desk.call_ok("confirm_sheet", json!({"text": new_sheet}));
++    let f = desk.call_ok("finish_recovery_change", json!({"clock_step_ms": 1000}));
++    align(&mut standby, &mut [&mut desk, &mut laptop]);
++    let seq = f["seq"].as_u64().expect("the seq of the accepted entry");
++    assert!(seq > 1, "{f}");
++    eprintln!("the K-shape entry at seq {seq}");
++
++    // The laptop: the banner, its backups stopped (DEV-BKP-007).
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(90), "the change on the laptop", |_, s, _| {
++        banner(&s[1], "RecoveryChanged") && head(&s[1]) >= seq
++    });
++    let lb = backup(&mut laptop);
++    assert_eq!(lb["off_reason"], json!("device/backup_unpinned"), "{lb}");
++    assert_eq!(lb["pin_needed"], json!(new_fp), "{lb}");
++    let before = nightly(&own(&folder, &ltag)).len();
++    laptop.call_ok("backup_now", json!({}));
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 1_000, Duration::from_secs(20), "no file while unpinned", {
++        let mut n = 0;
++        move |_, _, _| {
++            n += 1;
++            n > 5
++        }
++    });
++    assert_eq!(nightly(&own(&folder, &ltag)).len(), before, "nothing written unpinned");
++    assert_eq!(laptop.call_err("pin_fp", json!({"text": sheet.recovery_fp})), "device/fingerprint_mismatch", "the old key no longer pins");
++    laptop.call_ok("pin_fp", json!({"text": new_fp}));
++    // The desk took its own new key with the retyped sheet.
++    assert_eq!(backup(&mut desk)["pin_needed"], Value::Null);
++
++    // Writing again, to the new key: the new sheet verifies the file, the old does not.
++    let file = nightly_now(&mut standby, &mut [&mut laptop, &mut desk], &folder, &ltag);
++    let ok = recover(&["verify", "--address", &sheet.address, &s(&file)], &new_sheet);
++    assert!(ok.ok, "the new sheet verifies: {}\n{}", ok.stdout, ok.stderr);
++    let old = recover(&["verify", "--address", &sheet.address, &s(&file)], &sheet.sheet);
++    assert!(!old.ok, "the old sheet does not: {}", old.stdout);
++
++    // The board goes on with the new key: an edit each way.
++    resettle(&mut standby, &mut [&mut desk, &mut laptop]);
++    laptop.submit(add("After the new key"));
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(90), "an edit after the change", |_, s, b| {
++        synced(&s[0], None) && b[0].contains("After the new key") && b[0] == b[1]
++    });
++    for d in [&mut desk, &mut laptop] {
++        assert_eq!(d.shutdown(), 0);
++    }
++}
++
++/// §15.8 steps 1 to 3 and 6 to 11, and DEV-BKP-013: an old nightly file
++/// topped up to the relay head and restored with the desk's state hash; the
++/// laptop, revoked by the desk, reinstated by the tool (it logs in at its
++/// next `Connect`, receives its wraps, reads what it missed, and its edit
++/// arrives once); after a purge the old file's top-up stops with
++/// `device/recovery_truncated` and writes nothing.
++#[test]
++fn top_up_reinstate_and_a_truncated_top_up() {
++    crate::harness::recover_bin();
++    let mut standby = Standby::start();
++    let dir = tempfile::tempdir().unwrap();
++    let folder = dir.path().join("backups");
++    std::fs::create_dir_all(&folder).unwrap();
++    let mut desk = Ctl::start_in(dir.path(), "desk");
++    let mut laptop = Ctl::start_in(dir.path(), "laptop");
++    align(&mut standby, &mut [&mut desk, &mut laptop]);
++    let sheet = create(&mut desk, &standby, "desk");
++    drive(&mut standby, &mut [&mut desk], 30_000, Duration::from_secs(60), "genesis", |_, s, _| synced(&s[0], None));
++    let tag = tag_of(&desk.status());
++    desk.call_ok("set_destinations", json!({"destinations": [{"path": folder, "kind": "folder", "label": "Disk"}]}));
++    pair(&mut desk, &mut laptop, "laptop");
++    align(&mut standby, &mut [&mut desk, &mut laptop]);
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(90), "the laptop synced", |_, s, b| {
++        synced(&s[1], None) && b[0] == b[1]
++    });
++    let old = nightly_now(&mut standby, &mut [&mut desk, &mut laptop], &folder, &tag);
++    let b = nightly_key(&old.file_name().unwrap().to_string_lossy()).1;
++
++    // Edits after the file.
++    resettle(&mut standby, &mut [&mut desk, &mut laptop]);
++    desk.submit(add("Desk after the backup"));
++    laptop.submit(add("Laptop after the backup"));
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(90), "the edits", |_, s, bd| {
++        synced(&s[0], None) && synced(&s[1], None) && bd[0] == bd[1] && bd[0].contains("Laptop after the backup") && bd[0].contains("Desk after the backup")
++    });
++    let h = head(&desk.status());
++    assert!(h > b, "the head {h} is above the file's {b}");
++
++    // Top-up (steps 1 to 3): to the relay head, the desk's state hash.
++    let out = dir.path().join("topped-up");
++    let r = tool("top-up", &sheet, &sheet.address, &["--out".into(), s(&out)], &old);
++    assert!(r.ok, "top-up: {}\n{}", r.stdout, r.stderr);
++    let board = desk.board();
++    assert!(r.stdout.contains(&format!("topped up from seq {b} to the relay head {h}")), "{}", r.stdout);
++    assert!(r.stdout.contains(&format!("restored to seq {h} with state hash {}", board.state_hash)), "the desk's state hash: {}\n{}", r.stdout, board.state_hash);
++    assert_eq!(import_check(&out)["ok"], json!(true));
++
++    // The desk revokes the laptop; the desk goes on without it.
++    let laptop_dev = dev_of(&desk.status(), "laptop");
++    let t = desk.call_ok("revoke", json!({"dev": laptop_dev, "replace": false}))["ticket"].as_u64().unwrap();
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(120), "the revocation", |_, s, _| revoked(&s[1]));
++    let w = desk.call("wait_op", json!({"ticket": t, "timeout_ms": 1000}));
++    assert_ne!(w["ok"], json!(false), "{w}");
++    resettle(&mut standby, &mut [&mut desk]);
++    desk.submit(add("Desk while the laptop is out"));
++    drive(&mut standby, &mut [&mut desk], 30_000, Duration::from_secs(60), "the desk's edit", |_, s, b| {
++        synced(&s[0], None) && b[0].contains("Desk while the laptop is out")
++    });
++    assert!(!text(&laptop.board().canonical).contains("Desk while the laptop is out"));
++    // A device that is not revoked is not offered (DEV-BKP-014): nothing sent.
++    let desk_dev = dev_of(&desk.status(), "desk");
++    let r = tool("reinstate", &sheet, &sheet.address, &["--device".into(), desk_dev], &old);
++    assert!(!r.ok && r.stderr.contains("device/recovery_reinstate"), "{}\n{}", r.stdout, r.stderr);
++
++    // The tool reinstates the laptop (steps 6 to 10).
++    let r = tool("reinstate", &sheet, &sheet.address, &["--device".into(), laptop_dev.clone()], &old);
++    assert!(r.ok, "reinstate: {}\n{}", r.stdout, r.stderr);
++    assert!(r.stdout.contains(&format!("device {laptop_dev} reinstated")), "{}", r.stdout);
++
++    // The laptop logs in at its next `Connect` (at most once an hour while
++    // revoked), receives its wraps and reads what it missed.
++    align(&mut standby, &mut [&mut desk, &mut laptop]);
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 600_000, Duration::from_secs(120), "the laptop back", |_, s, b| {
++        !revoked(&s[1]) && synced(&s[1], None) && b[1].contains("Desk while the laptop is out") && b[0] == b[1]
++    });
++    resettle(&mut standby, &mut [&mut desk, &mut laptop]);
++    laptop.submit(add("Laptop back again"));
++    drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(90), "the laptop's edit", |_, s, b| {
++        synced(&s[0], None) && synced(&s[1], None) && b[0].contains("Laptop back again") && b[0] == b[1]
++    });
++    assert_eq!(text(&desk.board().canonical).matches("Laptop back again").count(), 1, "the edit arrives once");
++
++    // A purge, then the old file's top-up: truncated, nothing written (DEV-BKP-013).
++    let ticket = desk.call_ok("purge", json!({}))["ticket"].as_u64().expect("a ticket");
++    let mut done = false;
++    for _ in 0..60 {
++        let w = desk.call("wait_op", json!({"ticket": ticket, "timeout_ms": 200}));
++        assert_ne!(w["ok"], json!(false), "the purge: {w}");
++        if w["done"] == json!(true) {
++            done = true;
++            break;
++        }
++        drive(&mut standby, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(10), "the purge goes on", |_, _, _| true);
++        standby.advance_clock(30_000);
++    }
++    assert!(done, "the purge ended");
++    let out2 = dir.path().join("after-the-purge");
++    let r = tool("top-up", &sheet, &sheet.address, &["--out".into(), s(&out2)], &old);
++    assert!(!r.ok, "{}", r.stdout);
++    assert!(r.stderr.contains("device/recovery_truncated"), "{}", r.stderr);
++    assert!(!r.stderr.contains("device/recovery_chain"));
++    assert!(!out2.exists(), "nothing written");
++    for d in [&mut desk, &mut laptop] {
++        assert_eq!(d.shutdown(), 0);
++    }
++}
++
++/// §15.8 steps 3 to 5: the board restored (topped up) into a folder, a new
++/// board made from it on another relay, then the old board fenced to the
++/// new one; its devices follow the Fence, are no members there, and are
++/// offered re-pair (engine.md §28.7).
++#[test]
++fn fence_the_old_board_after_a_restore() {
++    crate::harness::recover_bin();
++    let mut old_relay = Standby::start();
++    let mut new_relay = Standby::start();
++    let dir = tempfile::tempdir().unwrap();
++    let folder = dir.path().join("backups");
++    std::fs::create_dir_all(&folder).unwrap();
++    let mut desk = Ctl::start_in(dir.path(), "desk");
++    let mut laptop = Ctl::start_in(dir.path(), "laptop");
++    align(&mut old_relay, &mut [&mut desk, &mut laptop]);
++    let sheet = create(&mut desk, &old_relay, "desk");
++    drive(&mut old_relay, &mut [&mut desk], 30_000, Duration::from_secs(60), "genesis", |_, s, _| synced(&s[0], None));
++    let tag = tag_of(&desk.status());
++    desk.call_ok("set_destinations", json!({"destinations": [{"path": folder, "kind": "folder", "label": "Disk"}]}));
++    pair(&mut desk, &mut laptop, "laptop");
++    align(&mut old_relay, &mut [&mut desk, &mut laptop]);
++    desk.submit(add("On the old board"));
++    drive(&mut old_relay, &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(90), "synced", |_, s, b| {
++        synced(&s[1], None) && b[0] == b[1] && b[0].contains("On the old board")
++    });
++    let file = nightly_now(&mut old_relay, &mut [&mut desk, &mut laptop], &folder, &tag);
++
++    // The restore, and the new board made from its folder elsewhere.
++    let out = dir.path().join("restored");
++    let r = tool("top-up", &sheet, &sheet.address, &["--out".into(), s(&out)], &file);
++    assert!(r.ok, "top-up: {}\n{}", r.stdout, r.stderr);
++    let mut fresh = Ctl::start_in(dir.path(), "fresh");
++    let n = old_relay.now_ms() - new_relay.now_ms();
++    if n > 0 {
++        new_relay.advance_clock(n);
++    }
++    align(&mut new_relay, &mut [&mut fresh]);
++    fresh.create(new_relay.url(), new_relay.create_secret(), Source::Folder(out.clone()), "fresh");
++    let new_sheet = fresh.sheet();
++    fresh.confirm_sheet(&new_sheet.sheet);
++    let new_address = fresh.finish_create();
++    drive(&mut new_relay, &mut [&mut fresh], 30_000, Duration::from_secs(60), "the new board", |_, s, b| {
++        synced(&s[0], None) && b[0].contains("On the old board")
++    });
++
++    // Steps 4 and 5: the Fence on the old relay, naming the new board's.
++    let r = tool("fence", &sheet, &sheet.address, &["--new-address".into(), new_address.clone()], &file);
++    assert!(r.ok, "fence: {}\n{}", r.stdout, r.stderr);
++    assert!(r.stdout.contains("the old board is fenced at seq"), "{}", r.stdout);
++    // A second Fence of the same generation is refused by the relay.
++    let again = tool("fence", &sheet, &sheet.address, &["--new-address".into(), new_address.clone()], &file);
++    assert!(!again.ok, "{}", again.stdout);
++
++    // The old board's devices follow it with the move code and are offered re-pair.
++    let code = r.stdout.lines().find_map(|l| l.strip_prefix("move code: ")).expect("the move code").trim().to_string();
++    drive_on(&mut [&mut old_relay, &mut new_relay], &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(60), "the Fence seen", |_, s, _| {
++        s.iter().all(|x| !x["engine"]["moving"].is_null())
++    });
++    for d in [&mut desk, &mut laptop] {
++        d.call_ok("enter_move_code", json!({"text": code}));
++    }
++    let st = drive_on(&mut [&mut old_relay, &mut new_relay], &mut [&mut desk, &mut laptop], 30_000, Duration::from_secs(180), "re-pair offered", |_, s, _| {
++        s.iter().all(|x| stops(x).iter().any(|k| k == "Closed"))
++    });
++    eprintln!("stops after the Fence: {:?} {:?}", stops(&st[0]), stops(&st[1]));
++    for x in &st {
++        assert!(x["engine"]["stops"].as_array().is_some_and(|a| !a.is_empty()), "{x}");
++    }
++    for d in [&mut desk, &mut laptop, &mut fresh] {
++        assert_eq!(d.shutdown(), 0);
++    }
++}
+-- 
+2.43.0
+

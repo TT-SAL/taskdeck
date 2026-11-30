@@ -1,0 +1,4877 @@
+From f401976eb010a994e255d64d6cc066e3a6150585 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 02:13:46 +0000
+Subject: [PATCH 4/4] recovery: backups over a state and a log, the restore,
+ and taskdeck-recover offline
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+taskdeck-backup: the nightly and segment inputs of device.md §15.3 (the
+start base of §15.2, the 200 MiB split at bases), the file names, the meta
+JSON of §15.3.1, retention for folder and offline destinations and
+delete_backups_before (§15.6), and the restore: a verified nightly file and
+segments chained from its head chain (seal.md §21.6 step 11's comparison)
+and replayed with the recovery key's roots and core's apply (Skip,
+ResetTo and rules upgrades included) to a board and a state hash.
+
+taskdeck-recover: check-sheet (the retype check of seal.md §18.2), verify
+and restore commands, the seed from standard input only, kept in Zeroizing
+buffers; the restored board written as a local-only folder; the offline
+halves of the recovery signer's operations (device.md §15.8 steps 4 to 7
+and 9). Tests: restore, forged and drill (the gate's targets), ops, sheet,
+over a made-up board built from the small fixture.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-backup/README.md            |  20 +
+ crates/taskdeck-backup/src/lib.rs           |  69 +-
+ crates/taskdeck-backup/src/lib_tests.rs     | 265 +++++++
+ crates/taskdeck-backup/src/meta.rs          | 180 +++++
+ crates/taskdeck-backup/src/names.rs         | 201 ++++++
+ crates/taskdeck-backup/src/restore.rs       | 752 ++++++++++++++++++++
+ crates/taskdeck-backup/src/retention.rs     | 136 ++++
+ crates/taskdeck-backup/src/write.rs         | 285 ++++++++
+ crates/taskdeck-recover/README.md           |  26 +
+ crates/taskdeck-recover/src/address.rs      |  64 ++
+ crates/taskdeck-recover/src/lib.rs          | 181 +++++
+ crates/taskdeck-recover/src/main.rs         | 188 ++++-
+ crates/taskdeck-recover/src/ops.rs          | 309 ++++++++
+ crates/taskdeck-recover/src/sheet.rs        |  99 +++
+ crates/taskdeck-recover/tests/common/mod.rs | 594 ++++++++++++++++
+ crates/taskdeck-recover/tests/drill.rs      | 271 +++++++
+ crates/taskdeck-recover/tests/forged.rs     | 331 +++++++++
+ crates/taskdeck-recover/tests/ops.rs        | 179 +++++
+ crates/taskdeck-recover/tests/restore.rs    | 381 ++++++++++
+ crates/taskdeck-recover/tests/sheet.rs      | 139 ++++
+ 20 files changed, 4623 insertions(+), 47 deletions(-)
+ create mode 100644 crates/taskdeck-backup/src/lib_tests.rs
+ create mode 100644 crates/taskdeck-backup/src/meta.rs
+ create mode 100644 crates/taskdeck-backup/src/names.rs
+ create mode 100644 crates/taskdeck-backup/src/restore.rs
+ create mode 100644 crates/taskdeck-backup/src/retention.rs
+ create mode 100644 crates/taskdeck-backup/src/write.rs
+ create mode 100644 crates/taskdeck-recover/src/address.rs
+ create mode 100644 crates/taskdeck-recover/src/lib.rs
+ create mode 100644 crates/taskdeck-recover/src/ops.rs
+ create mode 100644 crates/taskdeck-recover/src/sheet.rs
+ create mode 100644 crates/taskdeck-recover/tests/common/mod.rs
+ create mode 100644 crates/taskdeck-recover/tests/drill.rs
+ create mode 100644 crates/taskdeck-recover/tests/forged.rs
+ create mode 100644 crates/taskdeck-recover/tests/ops.rs
+ create mode 100644 crates/taskdeck-recover/tests/restore.rs
+ create mode 100644 crates/taskdeck-recover/tests/sheet.rs
+
+diff --git a/crates/taskdeck-backup/README.md b/crates/taskdeck-backup/README.md
+index d3c9392..b83f9f9 100644
+--- a/crates/taskdeck-backup/README.md
++++ b/crates/taskdeck-backup/README.md
+@@ -10,3 +10,23 @@ The backup format, its writer and its reader.
+   `CI_STAGE`, `CI_OS` and `CI_WIDE` set (the contract is at the top of
+   `scripts/ci/stage.sh`). The stage's own checks go in that `ci.sh`, not in
+   `ci.yml`.
++
++## What it holds (stage `hardening`, task 3)
++
++- `write`: `seal`'s `BackupInput` for a nightly file and for a segment from a device's confirmed
++  state, history records, bases, log frames, roots, read token and `meta` (device.md §15.2, §15.3,
++  DEV-BKP-005); `segment_start` (the start base of §15.2) and `plan_segments` (the 200 MiB split,
++  made at bases so that each segment's membership and chain come from a base).
++- `names`: the file names of §15.3 and their strict parsing; the writer tag of §2.
++- `meta`: the `meta` JSON of §15.3.1, canonical (DEV-BKP-004).
++- `retention`: what a `folder` and an `offline` destination keep and delete (§15.6, DEV-BKP-008),
++  `offline_receives`, and `delete_before` for `delete_backups_before` (DEV-BKP-009), as pure
++  functions over file names and header `written_ms`.
++- `restore`: a verified nightly file and segments chained from its head chain (the comparison
++  `seal.md` §21.6 step 11 leaves to the caller), then replayed as every device applies the log
++  (classification with the files' roots and those the recovery key unwraps, `core`'s apply, Skip,
++  `ResetTo`, rules upgrades), ending in a board, `M_K` and the state hash; `push_frames` continues it
++  with a top-up's frames (§15.8 step 2); `summary` is what the tool shows of each file.
++
++The device's backup thread (scheduling, destinations, the check of a written file) is builder
++B2's, after this.
+diff --git a/crates/taskdeck-backup/src/lib.rs b/crates/taskdeck-backup/src/lib.rs
+index 83829ce..9340f16 100644
+--- a/crates/taskdeck-backup/src/lib.rs
++++ b/crates/taskdeck-backup/src/lib.rs
+@@ -1,32 +1,53 @@
+-//! `taskdeck-backup`: the backup format, its writer and its reader.
++//! `taskdeck-backup`: backups and segments over a device's state and log,
++//! and their restore.
+ //!
+-//! Spec: `docs/sync/spec/seal.md` §21 (the format) and
+-//! `docs/sync/spec/device.md` §15 (scheduling, destinations, re-reading).
+-//! Owner: stage `recovery`, then `device` (SYNC_PLAN.md §4, §6.8). Created as a
+-//! shell by stage `foundation`.
++//! Spec: `docs/sync/spec/seal.md` §21 (the format, written and read by
++//! `taskdeck-seal`) and `docs/sync/spec/device.md` §15 (what is written,
++//! under which names, what is kept). Owner: stage `recovery`, then `device`
++//! (SYNC_PLAN.md §4, §6.8).
+ //!
+-//! No spec names a public item of this crate yet, so the skeletons task
+-//! (stage `foundation`, task 4) leaves it a shell: its public surface is
+-//! written by its owning stage.
++//! - `write`: `seal`'s `BackupInput` for a nightly file and for a segment
++//!   (§15.2, §15.3, DEV-BKP-005), the start base and the 200 MiB split;
++//! - `names`: the file names of §15.3 and their parsing;
++//! - `meta`: the `meta` JSON of §15.3.1 (DEV-BKP-004);
++//! - `retention`: what a destination keeps and deletes (§15.6, DEV-BKP-008,
++//!   DEV-BKP-009);
++//! - `restore`: a verified nightly file and segments chained and replayed to
++//!   a board and a state hash (`seal.md` §21.6, `device.md` §15.8 step 3).
++//!
++//! The crate depends on `core` and `seal` only (device.md §4.1): the device
++//! hands it plain bytes and `seal`'s types.
+ #![forbid(unsafe_code)]
+ 
+-// Declared for the stage that fills this crate: each dependency is named once
+-// so that it is resolved and compiled now, and a wrong feature set fails today
+-// rather than in wave 1.
++pub mod meta;
++pub mod names;
++pub mod restore;
++pub mod retention;
++pub mod write;
++
++// `flate2` and `serde` are declared for this crate (device.md §4.1) and used
++// by none of its modules: `seal` compresses and inflates the payload.
+ use flate2 as _;
+-use serde_json as _;
+-use taskdeck_core as _;
+-use taskdeck_seal as _;
+-const _: () = {
+-    #[allow(dead_code)] // never built: it only proves the derives compile
+-    #[derive(serde::Serialize, serde::Deserialize)]
+-    struct Declared(u64);
+-};
++use serde as _;
+ 
+-#[cfg(test)]
+-mod tests {
+-    #[test]
+-    fn the_shell_builds() {
+-        assert_eq!(env!("CARGO_PKG_NAME"), "taskdeck-backup");
++/// A refusal of this crate's own: `backup/meta` (a `meta` outside §15.3.1),
++/// `backup/segment_frames` (a segment's frames that are not its seqs).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct BackupError {
++    pub code: &'static str,
++}
++
++impl BackupError {
++    pub(crate) fn new(code: &'static str) -> BackupError {
++        BackupError { code }
+     }
+ }
++
++impl std::fmt::Display for BackupError {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str(self.code)
++    }
++}
++
++#[cfg(test)]
++mod lib_tests;
+diff --git a/crates/taskdeck-backup/src/lib_tests.rs b/crates/taskdeck-backup/src/lib_tests.rs
+new file mode 100644
+index 0000000..ff2f501
+--- /dev/null
++++ b/crates/taskdeck-backup/src/lib_tests.rs
+@@ -0,0 +1,265 @@
++//! Unit tests of the names, the `meta`, retention and the segment plan
++//! (device.md §15.2, §15.3, §15.3.1, §15.6).
++
++use taskdeck_seal::DevId;
++
++use crate::meta::{BackupMeta, MetaKind};
++use crate::names::{BackupName, Date, Month, nightly_name, segment_name, writer_tag};
++use crate::retention::{DestinationKind, delete_before, offline_receives, retention};
++
++fn dev() -> DevId {
++    let mut d = [0u8; 16];
++    d[..4].copy_from_slice(&[0x0a, 0xb1, 0xff, 0x02]);
++    DevId(d)
++}
++
++fn d(y: u16, m: u8, day: u8) -> Date {
++    Date::new(y, m, day).expect("a date")
++}
++
++/// §15.3 names: written and parsed back; anything this writer would not
++/// write is no backup name (DEV-BKP-002, DEV-BKP-008).
++#[test]
++fn names_are_written_and_parsed_dev_bkp_002() {
++    assert_eq!(writer_tag(&dev()), "0ab1ff02");
++    let n = nightly_name(d(2026, 3, 9), 4711, &dev());
++    assert_eq!(n, "TaskDeck-20260309-4711-0ab1ff02.tdbk");
++    let s = segment_name(Month::new(2026, 11).expect("month"), 65, 1024, &dev());
++    assert_eq!(s, "TaskDeck-202611-seg-65-1024-0ab1ff02.tdbk");
++    assert_eq!(
++        BackupName::parse(&n),
++        Some(BackupName::Nightly {
++            date: d(2026, 3, 9),
++            seq: 4711,
++            tag: "0ab1ff02".into()
++        })
++    );
++    assert_eq!(
++        BackupName::parse(&s).map(|b| b.file_name()),
++        Some(s.clone())
++    );
++    for bad in [
++        "TaskDeck-20260230-1-0ab1ff02.tdbk",  // no such day
++        "TaskDeck-20260309-01-0ab1ff02.tdbk", // leading zero
++        "TaskDeck-20260309-1-0AB1FF02.tdbk",  // upper-case tag
++        "TaskDeck-20260309-1-0ab1ff0.tdbk",   // short tag
++        "TaskDeck-20260309-1-0ab1ff02.tdbk.tmp",
++        ".TaskDeck-20260309-1-0ab1ff02.tdbk.tmp",
++        "TaskDeck-202611-seg-0-3-0ab1ff02.tdbk", // first seq 0
++        "TaskDeck-202611-seg-9-3-0ab1ff02.tdbk", // first above last
++        "TaskDeck-202613-seg-1-3-0ab1ff02.tdbk", // month 13
++        "TaskDeck-2026-11-04.tdbk",
++        "notes.txt",
++    ] {
++        assert_eq!(BackupName::parse(bad), None, "{bad}");
++    }
++}
++
++fn meta(kind: MetaKind) -> BackupMeta {
++    BackupMeta {
++        app: "taskdeck 1.2.3 (abc)".into(),
++        device_no: 3,
++        home_gen: 1,
++        kind,
++        log_floor: 1,
++        relay_door: [1, 2, 3, 4, 0xab],
++        relay_host: "relay.example.com".into(),
++        writer_name: "Desk".into(),
++        written_ms: 1_767_225_600_000,
++        zone_offset_s: 3600,
++    }
++}
++
++/// DEV-BKP-004: the `meta` is the canonical JSON of §15.3.1 (keys sorted,
++/// no spaces), reads back, and a field outside its constraints is refused.
++#[test]
++fn meta_is_canonical_json_dev_bkp_004() {
++    let m = meta(MetaKind::Nightly);
++    let bytes = m.to_bytes().expect("encodes");
++    assert_eq!(
++        String::from_utf8(bytes.clone()).expect("utf-8"),
++        r#"{"app":"taskdeck 1.2.3 (abc)","device_no":3,"home_gen":1,"kind":"nightly","log_floor":1,"relay_door":"01020304ab","relay_host":"relay.example.com","version":1,"writer_name":"Desk","written_ms":1767225600000,"zone_offset_s":3600}"#
++    );
++    assert_eq!(BackupMeta::from_bytes(&bytes).expect("reads"), m);
++    let seg = meta(MetaKind::Segment);
++    assert!(
++        String::from_utf8(seg.to_bytes().expect("encodes"))
++            .expect("utf-8")
++            .contains(r#""kind":"segment""#)
++    );
++    type Change = Box<dyn Fn(&mut BackupMeta)>;
++    let cases: Vec<Change> = vec![
++        Box::new(|m| m.app = String::new()),
++        Box::new(|m| m.app = "x".repeat(65)),
++        Box::new(|m| m.device_no = 0),
++        Box::new(|m| m.device_no = 8192),
++        Box::new(|m| m.relay_host = "https://relay.example.com".into()),
++        Box::new(|m| m.relay_host = "relay.example.com:443".into()),
++        Box::new(|m| m.writer_name = "a\u{7}b".into()),
++        Box::new(|m| m.written_ms = 1 << 53),
++        Box::new(|m| m.zone_offset_s = 86_400),
++    ];
++    for (i, f) in cases.iter().enumerate() {
++        let mut m = meta(MetaKind::Nightly);
++        f(&mut m);
++        assert_eq!(
++            m.to_bytes().map_err(|e| e.code),
++            Err("backup/meta"),
++            "case {i}"
++        );
++    }
++    for bad in [&b"{}"[..], b"not json", br#"{"app":"x","version":2}"#] {
++        assert!(BackupMeta::from_bytes(bad).is_err());
++    }
++    // A non-canonical encoding of the same fields is refused.
++    let spaced = String::from_utf8(bytes)
++        .expect("utf-8")
++        .replacen(":", ": ", 1);
++    assert!(BackupMeta::from_bytes(spaced.as_bytes()).is_err());
++}
++
++fn nightly(date: Date, seq: u64, tag: &str) -> String {
++    BackupName::Nightly {
++        date,
++        seq,
++        tag: tag.into(),
++    }
++    .file_name()
++}
++
++fn segment(last: u64, tag: &str) -> String {
++    BackupName::Segment {
++        month: Month::new(2026, 1).expect("m"),
++        first_seq: last.saturating_sub(9).max(1),
++        last_seq: last,
++        tag: tag.into(),
++    }
++    .file_name()
++}
++
++/// DEV-BKP-008: a folder keeps the newest 30 nightly files by date then
++/// seq, the earliest nightly of each of the 12 most recent months, and the
++/// newest 13 segments; deletes every other file of this writer; never names
++/// another writer's file or any other file; an offline destination deletes
++/// nothing.
++#[test]
++fn retention_keeps_exactly_the_table_dev_bkp_008() {
++    let me = "0ab1ff02";
++    let mut names = Vec::new();
++    // Two files a day for 400 days from 2025-01-01, seqs rising.
++    let mut seq = 100;
++    let mut date = d(2025, 1, 1);
++    let mut all_nightly = Vec::new();
++    for _ in 0..400 {
++        for _ in 0..2 {
++            seq += 10;
++            let n = nightly(date, seq, me);
++            all_nightly.push((date, seq, n.clone()));
++            names.push(n);
++        }
++        date = next_day(date);
++    }
++    for last in (10..=300).step_by(10) {
++        names.push(segment(last, me));
++    }
++    let others = [
++        "TaskDeck-20250101-5-ffffffff.tdbk".to_string(),
++        "holiday.jpg".to_string(),
++        ".TaskDeck-x.tmp".to_string(),
++    ];
++    names.extend(others.iter().cloned());
++    let r = retention(DestinationKind::Folder, me, &names);
++    for o in &others {
++        assert!(
++            !r.keep.contains(o) && !r.delete.contains(o),
++            "{o} is never named"
++        );
++    }
++    let mut want: Vec<String> = all_nightly
++        .iter()
++        .rev()
++        .take(30)
++        .map(|x| x.2.clone())
++        .collect();
++    let mut months: Vec<Month> = all_nightly.iter().map(|x| x.0.month()).collect();
++    months.dedup();
++    for m in months.iter().rev().take(12) {
++        want.push(
++            all_nightly
++                .iter()
++                .find(|x| x.0.month() == *m)
++                .expect("one")
++                .2
++                .clone(),
++        );
++    }
++    for last in (180..=300).step_by(10) {
++        want.push(segment(last, me));
++    }
++    want.sort();
++    want.dedup();
++    let mut kept = r.keep.clone();
++    kept.sort();
++    assert_eq!(kept, want);
++    assert_eq!(r.keep.len() + r.delete.len(), names.len() - others.len());
++    // An offline destination deletes nothing.
++    let off = retention(DestinationKind::Offline, me, &names);
++    assert!(off.delete.is_empty());
++    assert_eq!(off.keep.len(), names.len() - others.len());
++}
++
++fn next_day(x: Date) -> Date {
++    Date::new(x.year, x.month, x.day + 1)
++        .or_else(|| Date::new(x.year, x.month + 1, 1))
++        .or_else(|| Date::new(x.year + 1, 1, 1))
++        .expect("a next day")
++}
++
++/// §15.6: an offline destination receives every segment and the earliest
++/// nightly file of each month.
++#[test]
++fn offline_receives_the_earliest_nightly_of_a_month_and_every_segment() {
++    let me = "0ab1ff02";
++    let present = vec![nightly(d(2026, 3, 2), 50, me), segment(40, me)];
++    let p = |n: &str| BackupName::parse(n).expect("parses");
++    assert!(
++        !offline_receives(&p(&nightly(d(2026, 3, 9), 70, me)), &present),
++        "a later nightly of the month"
++    );
++    assert!(
++        offline_receives(&p(&nightly(d(2026, 3, 1), 40, me)), &present),
++        "an earlier one"
++    );
++    assert!(
++        offline_receives(&p(&nightly(d(2026, 4, 1), 90, me)), &present),
++        "a new month"
++    );
++    assert!(offline_receives(&p(&segment(60, me)), &present));
++    assert!(
++        !offline_receives(&p(&segment(40, me)), &present),
++        "already there"
++    );
++    let theirs = vec![nightly(d(2026, 4, 1), 80, "ffffffff")];
++    assert!(
++        offline_receives(&p(&nightly(d(2026, 4, 2), 90, me)), &theirs),
++        "another writer's file does not count"
++    );
++}
++
++/// DEV-BKP-009: `delete_backups_before` names this writer's files whose
++/// header `written_ms` is below the instant, whatever their names' dates.
++#[test]
++fn delete_before_uses_the_header_written_ms_dev_bkp_009() {
++    let me = "0ab1ff02";
++    let files = vec![
++        (nightly(d(2030, 1, 1), 5, me), 999), // a future date in the name, an old header
++        (nightly(d(2020, 1, 1), 6, me), 1000), // an old date, a header at the instant
++        (segment(40, me), 10),
++        (nightly(d(2020, 1, 1), 7, "ffffffff"), 1),
++        ("notes.txt".to_string(), 1),
++    ];
++    assert_eq!(
++        delete_before(me, &files, 1000),
++        vec![files[0].0.clone(), files[2].0.clone()]
++    );
++}
+diff --git a/crates/taskdeck-backup/src/meta.rs b/crates/taskdeck-backup/src/meta.rs
+new file mode 100644
+index 0000000..9ac0690
+--- /dev/null
++++ b/crates/taskdeck-backup/src/meta.rs
+@@ -0,0 +1,180 @@
++//! The `meta` JSON of a backup (device.md §15.3.1, DEV-BKP-004): canonical
++//! encoding (`core.md` §4), at most 1,048,576 bytes. A reader shows it and
++//! never uses it for verification: `seal.md` §21.6 verifies from the history
++//! and the signatures alone.
++
++use serde_json::{Map, Value};
++
++use crate::BackupError;
++
++/// `meta` at most 1,048,576 bytes (§15.3.1; `seal.md` §21.5).
++pub const META_MAX: usize = 1_048_576;
++/// `u53`: 0 to 2^53 − 1 (`core.md` §4).
++const U53_MAX: u64 = (1 << 53) - 1;
++
++/// Which file a `meta` describes.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum MetaKind {
++    Nightly,
++    Segment,
++}
++
++/// The fields of §15.3.1.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct BackupMeta {
++    /// The writer's `build_id`, 1 to 64 bytes.
++    pub app: String,
++    /// The writer's `device_no`, 1 to 8191.
++    pub device_no: u16,
++    pub home_gen: u64,
++    pub kind: MetaKind,
++    pub log_floor: u64,
++    pub relay_door: [u8; 5],
++    /// A `seal.md` §5.4 host, `:port` included, 1 to 255 bytes.
++    pub relay_host: String,
++    /// `seal.md` §5.5.
++    pub writer_name: String,
++    pub written_ms: u64,
++    /// −86,399 to 86,399; display only.
++    pub zone_offset_s: i32,
++}
++
++fn bad() -> BackupError {
++    BackupError::new("backup/meta")
++}
++
++/// A device name of `seal.md` §5.5: 1 to 64 bytes of UTF-8 without
++/// U+0000–U+001F and U+007F–U+009F.
++pub(crate) fn device_name_ok(s: &str) -> bool {
++    (1..=64).contains(&s.len())
++        && !s
++            .chars()
++            .any(|c| matches!(c as u32, 0..=0x1f | 0x7f..=0x9f))
++}
++
++fn host_ok(s: &str) -> bool {
++    (1..=255).contains(&s.len()) && taskdeck_seal::relay_origin(s).is_ok()
++}
++
++fn hex5(door: &[u8; 5]) -> String {
++    door.iter().map(|b| format!("{b:02x}")).collect()
++}
++
++fn unhex5(s: &str) -> Option<[u8; 5]> {
++    if s.len() != 10
++        || !s
++            .bytes()
++            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
++    {
++        return None;
++    }
++    let mut out = [0u8; 5];
++    for (i, o) in out.iter_mut().enumerate() {
++        *o = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
++    }
++    Some(out)
++}
++
++impl BackupMeta {
++    /// The canonical JSON of §15.3.1; a field outside its constraints is
++    /// `backup/meta` and nothing is encoded.
++    pub fn to_bytes(&self) -> Result<Vec<u8>, BackupError> {
++        if !(1..=64).contains(&self.app.len())
++            || !(1..=8191).contains(&self.device_no)
++            || self.home_gen > U53_MAX
++            || self.log_floor > U53_MAX
++            || !host_ok(&self.relay_host)
++            || !device_name_ok(&self.writer_name)
++            || self.written_ms > U53_MAX
++            || !(-86_399..=86_399).contains(&self.zone_offset_s)
++        {
++            return Err(bad());
++        }
++        let mut m = Map::new();
++        m.insert("app".into(), Value::from(self.app.clone()));
++        m.insert("device_no".into(), Value::from(self.device_no));
++        m.insert("home_gen".into(), Value::from(self.home_gen));
++        let kind = match self.kind {
++            MetaKind::Nightly => "nightly",
++            MetaKind::Segment => "segment",
++        };
++        m.insert("kind".into(), Value::from(kind));
++        m.insert("log_floor".into(), Value::from(self.log_floor));
++        m.insert("relay_door".into(), Value::from(hex5(&self.relay_door)));
++        m.insert("relay_host".into(), Value::from(self.relay_host.clone()));
++        m.insert("version".into(), Value::from(1));
++        m.insert("writer_name".into(), Value::from(self.writer_name.clone()));
++        m.insert("written_ms".into(), Value::from(self.written_ms));
++        m.insert("zone_offset_s".into(), Value::from(self.zone_offset_s));
++        let bytes = taskdeck_core::canon::encode(&Value::Object(m)).map_err(|_| bad())?;
++        if bytes.len() > META_MAX {
++            return Err(bad());
++        }
++        Ok(bytes)
++    }
++
++    /// Reads a `meta` for display: the canonical parser, then exactly the
++    /// fields of §15.3.1 within their constraints, else `backup/meta`.
++    /// Informational only (DEV-BKP-004).
++    pub fn from_bytes(bytes: &[u8]) -> Result<BackupMeta, BackupError> {
++        if bytes.len() > META_MAX {
++            return Err(bad());
++        }
++        let v = taskdeck_core::canon::parse(bytes, META_MAX).map_err(|_| bad())?;
++        let Value::Object(mut o) = v else {
++            return Err(bad());
++        };
++        if o.len() != 11 {
++            return Err(bad());
++        }
++        let mut s = |k: &str| match o.remove(k) {
++            Some(Value::String(s)) => Ok(s),
++            _ => Err(bad()),
++        };
++        let (app, kind, door, relay_host, writer_name) = (
++            s("app")?,
++            s("kind")?,
++            s("relay_door")?,
++            s("relay_host")?,
++            s("writer_name")?,
++        );
++        let mut n = |k: &str| o.remove(k).and_then(|v| v.as_i64()).ok_or_else(bad);
++        let (device_no, home_gen, log_floor, version, written_ms, zone) = (
++            n("device_no")?,
++            n("home_gen")?,
++            n("log_floor")?,
++            n("version")?,
++            n("written_ms")?,
++            n("zone_offset_s")?,
++        );
++        let kind = match kind.as_str() {
++            "nightly" => MetaKind::Nightly,
++            "segment" => MetaKind::Segment,
++            _ => return Err(bad()),
++        };
++        let u53 = |x: i64| {
++            u64::try_from(x)
++                .ok()
++                .filter(|x| *x <= U53_MAX)
++                .ok_or_else(bad)
++        };
++        if version != 1 {
++            return Err(bad());
++        }
++        let meta = BackupMeta {
++            app,
++            device_no: u16::try_from(device_no).map_err(|_| bad())?,
++            home_gen: u53(home_gen)?,
++            kind,
++            log_floor: u53(log_floor)?,
++            relay_door: unhex5(&door).ok_or_else(bad)?,
++            relay_host,
++            writer_name,
++            written_ms: u53(written_ms)?,
++            zone_offset_s: i32::try_from(zone).map_err(|_| bad())?,
++        };
++        // The same constraints as the writer's.
++        meta.to_bytes()?;
++        Ok(meta)
++    }
++}
+diff --git a/crates/taskdeck-backup/src/names.rs b/crates/taskdeck-backup/src/names.rs
+new file mode 100644
+index 0000000..4bc3084
+--- /dev/null
++++ b/crates/taskdeck-backup/src/names.rs
+@@ -0,0 +1,201 @@
++//! Backup file names (device.md §15.3) and the writer tag (§2).
++//!
++//! - nightly: `TaskDeck-<YYYYMMDD>-<seq>-<tag>.tdbk`, the date being the
++//!   writer's local date and `<seq>` decimal;
++//! - segment: `TaskDeck-<YYYYMM>-seg-<first seq>-<last seq>-<tag>.tdbk`, the
++//!   month being the UTC month of writing;
++//! - `<tag>`: the first 4 bytes of the writer's `dev` in lowercase hex.
++//!
++//! Parsing is strict: a name this module would not write is no backup name
++//! (`None`), so that the device never touches a file of another writer or a
++//! file of the user's that merely looks like one (DEV-BKP-008).
++
++use taskdeck_seal::DevId;
++
++/// The writer tag of a device (device.md §2): the first 4 bytes of `dev` in
++/// lowercase hex, 8 characters.
++pub fn writer_tag(dev: &DevId) -> String {
++    let mut s = String::with_capacity(8);
++    for b in &dev.0[..4] {
++        s.push(char::from(HEX[usize::from(b >> 4)]));
++        s.push(char::from(HEX[usize::from(b & 15)]));
++    }
++    s
++}
++
++const HEX: &[u8; 16] = b"0123456789abcdef";
++const PREFIX: &str = "TaskDeck-";
++const SUFFIX: &str = ".tdbk";
++
++/// A local calendar date (`YYYYMMDD` in a name).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
++pub struct Date {
++    pub year: u16,
++    pub month: u8,
++    pub day: u8,
++}
++
++impl Date {
++    /// A date of the Gregorian calendar, years 1 to 9999.
++    pub fn new(year: u16, month: u8, day: u8) -> Option<Date> {
++        let leap =
++            (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
++        let days = match month {
++            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
++            4 | 6 | 9 | 11 => 30,
++            2 if leap => 29,
++            2 => 28,
++            _ => return None,
++        };
++        ((1..=9999).contains(&year) && (1..=days).contains(&day)).then_some(Date {
++            year,
++            month,
++            day,
++        })
++    }
++
++    pub fn month(&self) -> Month {
++        Month {
++            year: self.year,
++            month: self.month,
++        }
++    }
++}
++
++/// A calendar month (`YYYYMM` in a segment's name; the month of a date).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
++pub struct Month {
++    pub year: u16,
++    pub month: u8,
++}
++
++impl Month {
++    pub fn new(year: u16, month: u8) -> Option<Month> {
++        ((1..=9999).contains(&year) && (1..=12).contains(&month)).then_some(Month { year, month })
++    }
++}
++
++/// A parsed backup file name (device.md §15.3).
++#[derive(Debug, Clone, PartialEq, Eq, Hash)]
++pub enum BackupName {
++    Nightly {
++        date: Date,
++        seq: u64,
++        tag: String,
++    },
++    Segment {
++        month: Month,
++        first_seq: u64,
++        last_seq: u64,
++        tag: String,
++    },
++}
++
++impl BackupName {
++    /// The writer tag in the name.
++    pub fn tag(&self) -> &str {
++        match self {
++            BackupName::Nightly { tag, .. } | BackupName::Segment { tag, .. } => tag,
++        }
++    }
++
++    /// The name as written (§15.3).
++    pub fn file_name(&self) -> String {
++        match self {
++            BackupName::Nightly { date, seq, tag } => {
++                format!(
++                    "{PREFIX}{:04}{:02}{:02}-{seq}-{tag}{SUFFIX}",
++                    date.year, date.month, date.day
++                )
++            }
++            BackupName::Segment {
++                month,
++                first_seq,
++                last_seq,
++                tag,
++            } => {
++                format!(
++                    "{PREFIX}{:04}{:02}-seg-{first_seq}-{last_seq}-{tag}{SUFFIX}",
++                    month.year, month.month
++                )
++            }
++        }
++    }
++
++    /// Parses a name this module writes; anything else is `None`.
++    pub fn parse(name: &str) -> Option<BackupName> {
++        let body = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
++        let parts: Vec<&str> = body.split('-').collect();
++        match parts.as_slice() {
++            [date, seq, tag] if date.len() == 8 => {
++                let date = Date::new(
++                    digits(&date[..4])?,
++                    digits(&date[4..6])?,
++                    digits(&date[6..])?,
++                )?;
++                Some(BackupName::Nightly {
++                    date,
++                    seq: decimal(seq)?,
++                    tag: tag_of(tag)?,
++                })
++            }
++            [month, "seg", first, last, tag] if month.len() == 6 => {
++                let month = Month::new(digits(&month[..4])?, digits(&month[4..])?)?;
++                let (first_seq, last_seq) = (decimal(first)?, decimal(last)?);
++                (first_seq >= 1 && first_seq <= last_seq).then_some(())?;
++                Some(BackupName::Segment {
++                    month,
++                    first_seq,
++                    last_seq,
++                    tag: tag_of(tag)?,
++                })
++            }
++            _ => None,
++        }
++    }
++}
++
++/// The nightly name of §15.3.
++pub fn nightly_name(date: Date, seq: u64, writer: &DevId) -> String {
++    BackupName::Nightly {
++        date,
++        seq,
++        tag: writer_tag(writer),
++    }
++    .file_name()
++}
++
++/// The segment name of §15.3.
++pub fn segment_name(month: Month, first_seq: u64, last_seq: u64, writer: &DevId) -> String {
++    BackupName::Segment {
++        month,
++        first_seq,
++        last_seq,
++        tag: writer_tag(writer),
++    }
++    .file_name()
++}
++
++/// Fixed-width ASCII digits.
++fn digits<T: TryFrom<u64>>(s: &str) -> Option<T> {
++    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
++        return None;
++    }
++    T::try_from(s.parse::<u64>().ok()?).ok()
++}
++
++/// A decimal `u64` as `format!` writes it: no sign, no leading zero.
++fn decimal(s: &str) -> Option<u64> {
++    if s.is_empty()
++        || s.len() > 20
++        || (s.len() > 1 && s.starts_with('0'))
++        || !s.bytes().all(|b| b.is_ascii_digit())
++    {
++        return None;
++    }
++    s.parse().ok()
++}
++
++fn tag_of(s: &str) -> Option<String> {
++    (s.len() == 8 && s.bytes().all(|b| HEX.contains(&b))).then(|| s.to_string())
++}
+diff --git a/crates/taskdeck-backup/src/restore.rs b/crates/taskdeck-backup/src/restore.rs
+new file mode 100644
+index 0000000..a29c010
+--- /dev/null
++++ b/crates/taskdeck-backup/src/restore.rs
+@@ -0,0 +1,752 @@
++//! The reader's side: a restore (seal.md §21.6; device.md §15.8 step 3).
++//!
++//! A verified nightly file (`taskdeck_seal::read_backup` with the sheet's
++//! board id and recovery keys) gives the state at its head `b`. Segments
++//! continue it: each segment's frames are chained from its `chain_before`
++//! and must meet the chain already known (the nightly file's head chain, or
++//! an earlier segment's) at a seq they share, which is the comparison that
++//! `seal.md` §21.6 step 11 leaves to the caller (DEV-BKP-012). The frames
++//! after `b` are then replayed as every device applies them: classification
++//! (`taskdeck_seal::classify`) from `M_b`, with the file's roots and the
++//! roots the recovery key unwraps from later rotations' wraps (seal.md §7),
++//! then `core`'s apply for accepted commands (engine.md §12.4, §13.1,
++//! §14.1, §17.3, §28.1), ending in a board, `M_K` and the state hash
++//! (engine.md §18.3, ENG-HASH-001).
++//!
++//! Nothing in a file is trusted over another for its seq or its date:
++//! every file is verified on its own, a segment is used only where its
++//! chain meets one already known, and `summary` shows the writer,
++//! `written_ms` and the seq of the last control entry of each file
++//! (seal.md §21.6, the paragraph after the projection).
++
++use std::collections::{BTreeMap, BTreeSet};
++
++use sha2::Digest as _;
++use taskdeck_core::apply::{self as capply, SUPPORTED_RULES};
++use taskdeck_core::board::BoardData;
++use taskdeck_core::command::parse_command;
++use taskdeck_core::time::Instant;
++use taskdeck_seal::{
++    BackupContent, BoardId, Chain, Class, CtlItem, DevId, DevicePublic, EpochRoot, Halt, Head,
++    Kind, Membership, ReceiptInput, Recipient, RecoveryKeys, VerifiedBackup, chain_step, classify,
++    frame_header, unwrap_root,
++};
++
++use crate::meta::BackupMeta;
++
++/// Why a restore stopped, and where.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct RestoreError {
++    pub code: &'static str,
++    /// The seq of the entry or file where it stopped, when there is one.
++    pub seq: Option<u64>,
++    /// The code `seal` gave, for `recovery/tamper` and the like.
++    pub detail: Option<&'static str>,
++}
++
++impl RestoreError {
++    fn at(code: &'static str, seq: u64) -> RestoreError {
++        RestoreError {
++            code,
++            seq: Some(seq),
++            detail: None,
++        }
++    }
++    fn with(code: &'static str, seq: u64, detail: &'static str) -> RestoreError {
++        RestoreError {
++            code,
++            seq: Some(seq),
++            detail: Some(detail),
++        }
++    }
++}
++
++impl std::fmt::Display for RestoreError {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str(self.code)?;
++        if let Some(s) = self.seq {
++            write!(f, " at seq {s}")?;
++        }
++        if let Some(d) = self.detail {
++            write!(f, " ({d})")?;
++        }
++        Ok(())
++    }
++}
++
++/// The start file is a segment: a restore starts from a nightly file.
++pub const NOT_NIGHTLY: &str = "recovery/not_nightly";
++/// A segment does not continue the chain of the files before it: its chain
++/// differs at a seq it shares with them, or it shares none (DEV-BKP-012).
++pub const SEGMENT_CHAIN: &str = "recovery/segment_chain";
++/// A frame after the start is impossible on an honest relay (`Tamper`).
++pub const TAMPER: &str = "recovery/tamper";
++/// A Skip or `ResetTo` reaches before the start file: an older nightly file
++/// is needed (engine.md §19.9).
++pub const OLDER_BACKUP: &str = "recovery/older_backup";
++/// An entry activates a rules version this build lacks (seal.md §14.5).
++pub const UNKNOWN_RULES: &str = "recovery/unknown_rules";
++/// A `ResetTo` whose state hash differs from the replay's (engine.md §28.1).
++pub const RESET_MISMATCH: &str = "recovery/reset_mismatch";
++/// The board or `core` failed where no honest log fails it.
++pub const LOCAL_FAULT: &str = "recovery/local_fault";
++/// Frames handed to `push_frames` that do not continue the head.
++pub const NOT_NEXT: &str = "recovery/not_next";
++
++/// What the recovery tool shows of one verified file (seal.md §21.6): the
++/// writer, its name as the verified history records it, `written_ms`, the
++/// header's seq, and the seq of the last control entry, which is all the
++/// file proves its writer saw.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct FileSummary {
++    /// 1 nightly, 2 segment.
++    pub file_type: u8,
++    pub writer: DevicePublic,
++    /// The writer's device name in the verified projection.
++    pub writer_name: Option<String>,
++    /// The writer's own claim, for display only.
++    pub written_ms: i64,
++    /// Nightly: the head seq; segment: the last seq it holds.
++    pub seq: u64,
++    /// A segment's first seq.
++    pub first_seq: Option<u64>,
++    /// The seq of the last control entry of the verified history.
++    pub last_control_seq: u64,
++    /// The `meta` (device.md §15.3.1), informational only (DEV-BKP-004).
++    pub meta: Option<BackupMeta>,
++}
++
++/// The summary of a verified file.
++pub fn summary(v: &VerifiedBackup) -> FileSummary {
++    let writer_name = v
++        .projection
++        .devices()
++        .iter()
++        .find(|d| d.dev == v.writer.dev)
++        .map(|d| d.name.clone());
++    let first_seq = match &v.content {
++        BackupContent::Segment { first_seq, .. } => Some(*first_seq),
++        BackupContent::Nightly { .. } => None,
++    };
++    FileSummary {
++        file_type: v.file_type,
++        writer: v.writer,
++        writer_name,
++        written_ms: v.written_ms,
++        seq: v.seq,
++        first_seq,
++        last_control_seq: v.history.last().map_or(0, |r| r.seq()),
++        meta: BackupMeta::from_bytes(&v.meta).ok(),
++    }
++}
++
++/// An accepted control entry: from a verified history, or replayed.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct ControlEntry {
++    pub seq: u64,
++    pub dev: DevId,
++    pub ctr: u64,
++    pub items: Vec<CtlItem>,
++}
++
++/// A restore before its replay: the start state and the verified frames
++/// after it, chained.
++pub struct Restore {
++    board_id: BoardId,
++    start_head: Head,
++    start_board: Vec<u8>,
++    start_membership: Vec<u8>,
++    start_state_hash: [u8; 32],
++    roots: BTreeMap<u32, EpochRoot>,
++    history: Vec<ControlEntry>,
++    read_token: Option<String>,
++    /// The frames from `start_head.seq + 1`, consecutive.
++    frames: Vec<Vec<u8>>,
++    /// `C_s` from `start_head.seq`: `chains[i]` is `C_{b+i}`.
++    chains: Vec<Chain>,
++    /// Frames at or below `b` that segments hold (Skip targets).
++    below: BTreeMap<u64, Vec<u8>>,
++    /// Segments that hold nothing after `b` and were not used.
++    unused: Vec<FileSummary>,
++}
++
++fn copy_root(r: &EpochRoot) -> EpochRoot {
++    EpochRoot::from_bytes(*r.to_bytes())
++}
++
++/// The control entries of a verified history, with their items.
++fn history_entries(v: &VerifiedBackup) -> Result<Vec<ControlEntry>, RestoreError> {
++    v.history
++        .iter()
++        .map(|r| {
++            let items = r
++                .items()
++                .map_err(|e| RestoreError::with(LOCAL_FAULT, r.seq(), e.code()))?;
++            Ok(ControlEntry {
++                seq: r.seq(),
++                dev: r.dev(),
++                ctr: r.ctr(),
++                items,
++            })
++        })
++        .collect()
++}
++
++impl Restore {
++    /// A nightly file and any segments, each already verified by
++    /// `read_backup` with the sheet's board id and recovery keys. The
++    /// segments are chained from the nightly file's head chain in order of
++    /// their first seq; one whose chain differs at a shared seq, or that
++    /// meets no known chain and holds frames after the nightly file's head,
++    /// stops the restore with `recovery/segment_chain`. Segments that hold
++    /// nothing after the head are listed in `unused`.
++    pub fn new(
++        start: VerifiedBackup,
++        segments: Vec<VerifiedBackup>,
++    ) -> Result<Restore, RestoreError> {
++        let history = history_entries(&start)?;
++        let start_summary_seq = start.seq;
++        let BackupContent::Nightly {
++            membership,
++            board,
++            head,
++            state_hash,
++            ..
++        } = start.content
++        else {
++            return Err(RestoreError::at(NOT_NIGHTLY, start_summary_seq));
++        };
++        let board_id = start.projection.board();
++        let roots: BTreeMap<u32, EpochRoot> = start
++            .roots
++            .iter()
++            .map(|(e, r)| (*e, copy_root(r)))
++            .collect();
++        let b = head.seq;
++        let mut known: BTreeMap<u64, Chain> = BTreeMap::from([(b, head.chain)]);
++        let mut frames: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
++        // The segments' own chains, from their `chain_before`.
++        struct Seg {
++            summary: FileSummary,
++            first: u64,
++            chains: Vec<Chain>,
++            frames: Vec<Vec<u8>>,
++        }
++        let mut pending: Vec<Seg> = Vec::new();
++        for v in segments {
++            let summary = summary(&v);
++            let BackupContent::Segment {
++                first_seq,
++                chain_before,
++                frames: fs,
++                ..
++            } = v.content
++            else {
++                return Err(RestoreError::at(SEGMENT_CHAIN, v.seq));
++            };
++            let mut chains = Vec::with_capacity(fs.len() + 1);
++            chains.push(chain_before);
++            for (i, f) in fs.iter().enumerate() {
++                let prev = chains[i];
++                chains.push(chain_step(&prev, first_seq + i as u64, f));
++            }
++            pending.push(Seg {
++                summary,
++                first: first_seq,
++                chains,
++                frames: fs,
++            });
++        }
++        pending.sort_by_key(|s| (s.first, s.summary.seq));
++        let mut unused = Vec::new();
++        loop {
++            let mut progress = false;
++            let mut rest = Vec::new();
++            for seg in pending {
++                let base = seg.first - 1;
++                let mut met = false;
++                for (i, c) in seg.chains.iter().enumerate() {
++                    if let Some(k) = known.get(&(base + i as u64)) {
++                        if k != c {
++                            return Err(RestoreError::at(SEGMENT_CHAIN, base + i as u64));
++                        }
++                        met = true;
++                    }
++                }
++                if !met {
++                    rest.push(seg);
++                    continue;
++                }
++                progress = true;
++                for (i, c) in seg.chains.iter().enumerate() {
++                    known.insert(base + i as u64, *c);
++                }
++                for (i, f) in seg.frames.into_iter().enumerate() {
++                    frames.entry(seg.first + i as u64).or_insert(f);
++                }
++            }
++            pending = rest;
++            if !progress || pending.is_empty() {
++                break;
++            }
++        }
++        for seg in pending {
++            if seg.summary.seq > b {
++                return Err(RestoreError::at(SEGMENT_CHAIN, seg.first));
++            }
++            unused.push(seg.summary);
++        }
++        let (below, after): (BTreeMap<u64, Vec<u8>>, BTreeMap<u64, Vec<u8>>) =
++            frames.into_iter().partition(|(s, _)| *s <= b);
++        let mut out_frames = Vec::with_capacity(after.len());
++        let mut chains = vec![head.chain];
++        for (s, f) in after {
++            // Connected segments cover a consecutive range from `b`.
++            if s != b + 1 + out_frames.len() as u64 {
++                break;
++            }
++            chains.push(
++                *known
++                    .get(&s)
++                    .ok_or_else(|| RestoreError::at(SEGMENT_CHAIN, s))?,
++            );
++            out_frames.push(f);
++        }
++        Ok(Restore {
++            board_id,
++            start_head: head,
++            start_board: board,
++            start_membership: membership,
++            start_state_hash: state_hash,
++            roots,
++            history,
++            read_token: start.read_token,
++            frames: out_frames,
++            chains,
++            below,
++            unused,
++        })
++    }
++
++    /// The board id the files are of (the sheet's: `read_backup` checked it).
++    pub fn board_id(&self) -> BoardId {
++        self.board_id
++    }
++
++    /// The start file's head `(b, C_b)`.
++    pub fn start_head(&self) -> Head {
++        self.start_head
++    }
++
++    /// The start file's state hash.
++    pub fn start_state_hash(&self) -> [u8; 32] {
++        self.start_state_hash
++    }
++
++    /// The head of the verified frames: `(K, C_K)`.
++    pub fn head(&self) -> Head {
++        let k = self.start_head.seq + self.frames.len() as u64;
++        Head {
++            seq: k,
++            chain: *self.chains.last().unwrap_or(&self.start_head.chain),
++        }
++    }
++
++    /// The start file's backup-read token (device.md §15.8 step 1).
++    pub fn read_token(&self) -> Option<&str> {
++        self.read_token.as_deref()
++    }
++
++    /// Segments that held nothing after the start and were not used.
++    pub fn unused(&self) -> &[FileSummary] {
++        &self.unused
++    }
++
++    /// More frames after the head, in seq order from `head().seq + 1`, each
++    /// chained from the head (device.md §15.8 step 2: a top-up's pages; the
++    /// caller compares the result with the relay's chain values). A frame
++    /// at another seq is `recovery/not_next` and nothing is added.
++    pub fn push_frames(&mut self, frames: Vec<(u64, Vec<u8>)>) -> Result<Head, RestoreError> {
++        let mut head = self.head();
++        let mut chains = Vec::with_capacity(frames.len());
++        for (s, f) in &frames {
++            if *s != head.seq + 1 {
++                return Err(RestoreError::at(NOT_NEXT, *s));
++            }
++            head = Head {
++                seq: *s,
++                chain: chain_step(&head.chain, *s, f),
++            };
++            chains.push(head.chain);
++        }
++        self.chains.extend(chains);
++        self.frames.extend(frames.into_iter().map(|(_, f)| f));
++        Ok(head)
++    }
++
++    /// Replays the frames after the start (module doc) with the sheet's
++    /// recovery keys, which open the later rotations' wraps.
++    pub fn replay(&self, recovery: &RecoveryKeys) -> Result<Restored, RestoreError> {
++        let first = self.classify_all(recovery, &BTreeSet::new())?;
++        // A `ResetTo` compares with `M_t`: classify again, keeping those.
++        let steps = if first.resets.is_empty() {
++            first
++        } else {
++            let keep: BTreeSet<u64> = first.resets.iter().copied().collect();
++            self.classify_all(recovery, &keep)?
++        };
++        let k = self.start_head.seq + self.frames.len() as u64;
++        let board = self.board_at(&steps, k)?;
++        let membership_bytes = steps.membership.to_canonical_bytes();
++        let state_hash = state_hash_of(&board, &membership_bytes);
++        Ok(Restored {
++            board_id: self.board_id,
++            board,
++            membership: steps.membership,
++            membership_bytes,
++            head: self.head(),
++            state_hash,
++            roots: steps.roots,
++            commitments: steps.commitments,
++            control: steps.control,
++            recovery_ctr: steps.recovery_ctr,
++            purge_seq: steps.purge_seq,
++        })
++    }
++
++    fn classify_all(
++        &self,
++        recovery: &RecoveryKeys,
++        keep: &BTreeSet<u64>,
++    ) -> Result<Steps, RestoreError> {
++        let b = self.start_head.seq;
++        let board = self.board_id;
++        let rdev = recovery.public().dev(&board);
++        let mut m = Membership::from_canonical_bytes(&self.start_membership)
++            .map_err(|e| RestoreError::with(LOCAL_FAULT, b, e.code()))?;
++        let mut roots: BTreeMap<u32, EpochRoot> =
++            self.roots.iter().map(|(e, r)| (*e, copy_root(r))).collect();
++        let mut commitments = BTreeMap::new();
++        let mut control = self.history.clone();
++        let mut recovery_ctr = 0u64;
++        let mut purge_seq = 0u64;
++        for c in &control {
++            note_items(&c.items, &mut commitments, &mut purge_seq);
++            if c.dev == rdev {
++                recovery_ctr = recovery_ctr.max(c.ctr);
++            }
++        }
++        let mut kept = BTreeMap::new();
++        if keep.contains(&b) {
++            kept.insert(b, self.start_membership.clone());
++        }
++        let mut actions = Vec::with_capacity(self.frames.len());
++        let mut skips: BTreeMap<u64, u64> = BTreeMap::new();
++        let mut resets = Vec::new();
++        for (i, f) in self.frames.iter().enumerate() {
++            let s = b + 1 + i as u64;
++            let receipt = {
++                let rs = &roots;
++                let root_of = move |e: u32| rs.get(&e);
++                let chains = &self.chains;
++                let chain_at = move |x: u64| {
++                    x.checked_sub(b)
++                        .and_then(|j| chains.get(j as usize))
++                        .copied()
++                };
++                let frames = &self.frames;
++                let below = &self.below;
++                let target = move |t: u64| -> Option<&[u8]> {
++                    if t <= b {
++                        below.get(&t).map(Vec::as_slice)
++                    } else {
++                        frames.get((t - b - 1) as usize).map(Vec::as_slice)
++                    }
++                };
++                let input = ReceiptInput {
++                    seq: s,
++                    frame: f,
++                    prev_chain: self.chains[i],
++                    membership: &m,
++                    roots: &root_of,
++                    chain_at: &chain_at,
++                    retained_from: b,
++                    own: None,
++                    supported_rules: SUPPORTED_RULES,
++                    genesis: None,
++                    skip_targets: &target,
++                };
++                classify(&input).map_err(|e| RestoreError::with(e.code(), s, e.code()))?
++            };
++            if receipt.chain != self.chains[i + 1] {
++                return Err(RestoreError::at(SEGMENT_CHAIN, s));
++            }
++            let header = frame_header(f).ok();
++            if let Some(h) = header
++                && h.dev == rdev
++            {
++                recovery_ctr = recovery_ctr.max(h.ctr);
++            }
++            let mut action = Action::Nothing;
++            match receipt.class {
++                Class::Skip | Class::Refuse => {}
++                Class::Tamper => {
++                    return Err(RestoreError::with(
++                        TAMPER,
++                        s,
++                        receipt.code.unwrap_or("seal/tamper"),
++                    ));
++                }
++                Class::NeedFrames(_) => return Err(RestoreError::at(OLDER_BACKUP, s)),
++                Class::Accept => {
++                    if let Some(Halt::UnknownRules(_)) = receipt.halt {
++                        return Err(RestoreError::at(UNKNOWN_RULES, s));
++                    }
++                    let opened = receipt
++                        .opened
++                        .as_ref()
++                        .ok_or_else(|| RestoreError::at(LOCAL_FAULT, s))?;
++                    match opened.kind {
++                        Kind::Cmd => {
++                            let dev = header.ok_or_else(|| RestoreError::at(LOCAL_FAULT, s))?.dev;
++                            let device_no = m
++                                .device_no(&dev)
++                                .ok_or_else(|| RestoreError::at(LOCAL_FAULT, s))?;
++                            action = Action::Cmd {
++                                payload: opened.payload.clone(),
++                                device_no,
++                                at_ms: opened.at_ms,
++                                based_on: opened.based_on.seq,
++                            };
++                        }
++                        Kind::Ctl => {
++                            let items = opened.items.clone().unwrap_or_default();
++                            note_items(&items, &mut commitments, &mut purge_seq);
++                            for item in &items {
++                                match item {
++                                    CtlItem::EpochRotated(er) => {
++                                        // The wrap to the sheet's recovery identity, if
++                                        // the rotation has one (seal.md §7, SEAL-WRAP-002).
++                                        if let Some(w) = er.wraps.iter().find(|w| w[..16] == rdev.0)
++                                        {
++                                            let r = unwrap_root(
++                                                w,
++                                                &board,
++                                                er.epoch,
++                                                &er.commit,
++                                                &Recipient::Recovery(recovery, board),
++                                            )
++                                            .map_err(|e| {
++                                                RestoreError::with(e.code(), s, e.code())
++                                            })?;
++                                            roots.insert(er.epoch, r);
++                                        }
++                                    }
++                                    CtlItem::Skip(si) => {
++                                        skips.insert(si.seq, s);
++                                    }
++                                    CtlItem::ResetTo(rt) => resets.push(rt.seq),
++                                    _ => {}
++                                }
++                            }
++                            let dev = header.ok_or_else(|| RestoreError::at(LOCAL_FAULT, s))?.dev;
++                            let ctr = header.map_or(0, |h| h.ctr);
++                            let upgrade = (receipt.membership.rules() > m.rules())
++                                .then(|| receipt.membership.rules());
++                            control.push(ControlEntry {
++                                seq: s,
++                                dev,
++                                ctr,
++                                items: items.clone(),
++                            });
++                            action = Action::Ctl { items, upgrade };
++                        }
++                        _ => {}
++                    }
++                }
++            }
++            actions.push(action);
++            m = receipt.membership;
++            if keep.contains(&s) {
++                kept.insert(s, m.to_canonical_bytes());
++            }
++        }
++        Ok(Steps {
++            actions,
++            skips,
++            resets,
++            membership: m,
++            roots,
++            commitments,
++            control,
++            recovery_ctr,
++            purge_seq,
++            kept,
++        })
++    }
++
++    /// The board after the entry at `target` (`b ≤ target ≤ K`), every
++    /// target of a Skip in the final skip set excluded (engine.md §12.4
++    /// step 1, §17.3, ENG-SKIP-002).
++    fn board_at(&self, steps: &Steps, target: u64) -> Result<BoardData, RestoreError> {
++        let b = self.start_head.seq;
++        let mut board = BoardData::from_canonical_bytes(&self.start_board)
++            .map_err(|e| RestoreError::with(LOCAL_FAULT, b, e.code))?;
++        for (i, action) in steps.actions.iter().enumerate() {
++            let s = b + 1 + i as u64;
++            if s > target {
++                break;
++            }
++            match action {
++                Action::Nothing => {}
++                Action::Cmd {
++                    payload,
++                    device_no,
++                    at_ms,
++                    based_on,
++                } => {
++                    if steps.skips.contains_key(&s) {
++                        continue;
++                    }
++                    // A parse failure or an apply refusal leaves the board as it
++                    // was (engine.md §13.1, ENG-CLASS-004, ENG-CLASS-005).
++                    let (Ok(c), Some(at)) = (parse_command(payload), Instant::from_at_ms(*at_ms))
++                    else {
++                        continue;
++                    };
++                    let cx = capply::Ctx {
++                        seq: s,
++                        device_no: *device_no,
++                        at,
++                        based_on: *based_on,
++                    };
++                    let _ = capply::apply(&mut board, &c, &cx);
++                }
++                Action::Ctl { items, upgrade } => {
++                    for item in items {
++                        if let CtlItem::ResetTo(rt) = item {
++                            board = self.reset(steps, &board, s, rt)?;
++                        }
++                    }
++                    if let Some(v) = upgrade {
++                        capply::upgrade_rules(&mut board, *v)
++                            .map_err(|e| RestoreError::with(LOCAL_FAULT, s, e.code))?;
++                    }
++                }
++            }
++        }
++        Ok(board)
++    }
++
++    /// A `ResetTo { t }` at `r` (engine.md §28.1): the state at `t` by
++    /// replay, compared with the entry's state hash unless a Skip accepted
++    /// after `r` changed a seq at or below `t` (then the engine applies it
++    /// during a replay, without the comparison); then `core`'s reset.
++    fn reset(
++        &self,
++        steps: &Steps,
++        current: &BoardData,
++        r: u64,
++        rt: &taskdeck_seal::ResetTo,
++    ) -> Result<BoardData, RestoreError> {
++        let b = self.start_head.seq;
++        let t = rt.seq;
++        if t < b || t >= r {
++            return Err(RestoreError::at(OLDER_BACKUP, r));
++        }
++        let at_t = self.board_at(steps, t)?;
++        let replayed = steps
++            .skips
++            .iter()
++            .any(|(target, skip_seq)| *target <= t && *skip_seq > r);
++        if !replayed {
++            let m_t = steps
++                .kept
++                .get(&t)
++                .ok_or_else(|| RestoreError::at(LOCAL_FAULT, r))?;
++            if rt.hash_version != 1 || state_hash_of(&at_t, m_t) != rt.state_hash {
++                return Err(RestoreError::at(RESET_MISMATCH, r));
++            }
++        }
++        capply::reset(&at_t, current).map_err(|e| RestoreError::with(LOCAL_FAULT, r, e.code))
++    }
++}
++
++/// The state hash of engine.md §18.3, `hash_version` 1 (ENG-HASH-001).
++pub fn state_hash_of(board: &BoardData, membership: &[u8]) -> [u8; 32] {
++    let board_hash: [u8; 32] = sha2::Sha256::digest(board.to_canonical_bytes()).into();
++    taskdeck_seal::state_hash(1, &board_hash, membership)
++}
++
++/// Commitments and the purge floor that control items record.
++fn note_items(items: &[CtlItem], commitments: &mut BTreeMap<u32, [u8; 32]>, purge_seq: &mut u64) {
++    for item in items {
++        match item {
++            CtlItem::Genesis(g) => {
++                commitments.insert(g.epoch, g.commit);
++            }
++            CtlItem::EpochRotated(er) => {
++                commitments.insert(er.epoch, er.commit);
++                if let Some(p) = er.purge_before {
++                    *purge_seq = (*purge_seq).max(p);
++                }
++            }
++            _ => {}
++        }
++    }
++}
++
++enum Action {
++    Nothing,
++    Cmd {
++        payload: Vec<u8>,
++        device_no: u16,
++        at_ms: i64,
++        based_on: u64,
++    },
++    Ctl {
++        items: Vec<CtlItem>,
++        upgrade: Option<u32>,
++    },
++}
++
++struct Steps {
++    actions: Vec<Action>,
++    /// Skip target → the seq of the Skip that names it.
++    skips: BTreeMap<u64, u64>,
++    resets: Vec<u64>,
++    membership: Membership,
++    roots: BTreeMap<u32, EpochRoot>,
++    commitments: BTreeMap<u32, [u8; 32]>,
++    control: Vec<ControlEntry>,
++    recovery_ctr: u64,
++    purge_seq: u64,
++    kept: BTreeMap<u64, Vec<u8>>,
++}
++
++/// The result of a replay: the board, `M_K` and the state hash at the head
++/// `K`, with what the recovery signer's offline operations need (the
++/// roots, the commitments, the control entries, the recovery identity's
++/// counter and the purge floor; `crate::ops`).
++pub struct Restored {
++    pub board_id: BoardId,
++    pub board: BoardData,
++    pub membership: Membership,
++    /// `M_K`, canonical.
++    pub membership_bytes: Vec<u8>,
++    /// `(K, C_K)`.
++    pub head: Head,
++    /// engine.md §18.3 at `K`.
++    pub state_hash: [u8; 32],
++    /// Every root known: the files' and those unwrapped with the recovery key.
++    pub roots: BTreeMap<u32, EpochRoot>,
++    /// `c_e` of every epoch the control entries name.
++    pub commitments: BTreeMap<u32, [u8; 32]>,
++    /// Every accepted control entry known, ascending by seq.
++    pub control: Vec<ControlEntry>,
++    /// The highest counter of a frame by the sheet's recovery identity
++    /// seen in the history or the frames (0 when none).
++    pub recovery_ctr: u64,
++    /// The highest `purge_before` of an accepted rotation (0 when none).
++    pub purge_seq: u64,
++}
+diff --git a/crates/taskdeck-backup/src/retention.rs b/crates/taskdeck-backup/src/retention.rs
+new file mode 100644
+index 0000000..293dc92
+--- /dev/null
++++ b/crates/taskdeck-backup/src/retention.rs
+@@ -0,0 +1,136 @@
++//! Retention (device.md §15.6, DEV-BKP-008) and the deletion after a purge
++//! (DEV-BKP-009), as pure functions over a destination's file names and the
++//! headers' `written_ms`. The caller lists the destination, reads each of its
++//! own files' header (`taskdeck_seal::verify_backup_file`, or bytes 95 to 103
++//! of `seal.md` §21.2), and deletes what these functions name.
++//!
++//! Only names this writer writes (its tag, `names::BackupName::parse`) are
++//! ever named: a file of another writer, or any other file, is never kept
++//! or deleted here because it is never considered (DEV-BKP-008).
++
++use std::collections::BTreeSet;
++
++use crate::names::{BackupName, Month};
++
++/// A destination's kind (device.md §15.6).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum DestinationKind {
++    /// A folder (a synced folder, a second disk): every file, pruned.
++    Folder,
++    /// A USB stick and the like: the earliest nightly of each month and
++    /// every segment; nothing is deleted.
++    Offline,
++}
++
++/// Nightly files kept by date then seq (§15.6).
++pub const KEEP_NIGHTLY: usize = 30;
++/// Months whose earliest nightly file is kept (§15.6, "monthly").
++pub const KEEP_MONTHS: usize = 12;
++/// Segments kept by last seq (§15.6).
++pub const KEEP_SEGMENTS: usize = 13;
++
++/// What retention keeps and deletes of this writer's files in one
++/// destination, each list in the order of the input.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct Retention {
++    pub keep: Vec<String>,
++    pub delete: Vec<String>,
++}
++
++/// The retention of §15.6 over the file names of one destination: of the
++/// names that parse as this writer's (`tag`), a `Folder` keeps the newest
++/// 30 nightly files by date then seq, the earliest nightly file of each of
++/// the 12 most recent months that have one, and the newest 13 segments by
++/// last seq, and deletes every other; an `Offline` destination deletes
++/// nothing. Names of other writers and other files are in neither list.
++pub fn retention(kind: DestinationKind, tag: &str, names: &[String]) -> Retention {
++    let own: Vec<(&String, BackupName)> = names
++        .iter()
++        .filter_map(|n| {
++            BackupName::parse(n)
++                .filter(|b| b.tag() == tag)
++                .map(|b| (n, b))
++        })
++        .collect();
++    if kind == DestinationKind::Offline {
++        return Retention {
++            keep: own.iter().map(|(n, _)| (*n).clone()).collect(),
++            delete: Vec::new(),
++        };
++    }
++    let mut nightly: Vec<(crate::names::Date, u64, &String)> = Vec::new();
++    let mut segments: Vec<(u64, u64, &String)> = Vec::new();
++    for (n, b) in &own {
++        match b {
++            BackupName::Nightly { date, seq, .. } => nightly.push((*date, *seq, n)),
++            BackupName::Segment {
++                first_seq,
++                last_seq,
++                ..
++            } => segments.push((*last_seq, *first_seq, n)),
++        }
++    }
++    let mut kept: BTreeSet<&String> = BTreeSet::new();
++    // The newest 30 nightly files, by date then seq (then name, for a total order).
++    nightly.sort();
++    for (_, _, n) in nightly.iter().rev().take(KEEP_NIGHTLY) {
++        kept.insert(n);
++    }
++    // The earliest nightly file of each of the 12 most recent months that have one.
++    let months: BTreeSet<Month> = nightly.iter().map(|(d, _, _)| d.month()).collect();
++    for m in months.iter().rev().take(KEEP_MONTHS) {
++        if let Some((_, _, n)) = nightly.iter().find(|(d, _, _)| d.month() == *m) {
++            kept.insert(n);
++        }
++    }
++    // The newest 13 segments by last seq.
++    segments.sort();
++    for (_, _, n) in segments.iter().rev().take(KEEP_SEGMENTS) {
++        kept.insert(n);
++    }
++    let mut r = Retention::default();
++    for (n, _) in &own {
++        if kept.contains(n) {
++            r.keep.push((*n).clone());
++        } else {
++            r.delete.push((*n).clone());
++        }
++    }
++    r
++}
++
++/// Whether an `Offline` destination receives a file it does not yet hold
++/// (§15.6: "the earliest nightly file of each month and every segment"):
++/// a segment always; a nightly file when no nightly file of this writer of
++/// the same month with an earlier or equal date and seq is present.
++pub fn offline_receives(new: &BackupName, present: &[String]) -> bool {
++    let present: Vec<BackupName> = present
++        .iter()
++        .filter_map(|n| BackupName::parse(n))
++        .filter(|b| b.tag() == new.tag())
++        .collect();
++    if present.contains(new) {
++        return false;
++    }
++    match new {
++        BackupName::Segment { .. } => true,
++        BackupName::Nightly { date, seq, .. } => !present.iter().any(|b| match b {
++            BackupName::Nightly {
++                date: d, seq: s, ..
++            } => d.month() == date.month() && (d, s) <= (date, seq),
++            BackupName::Segment { .. } => false,
++        }),
++    }
++}
++
++/// `delete_backups_before(before_ms)` (§15.6, DEV-BKP-009): of the given
++/// `(name, written_ms)` pairs, the names of this writer's files whose
++/// header `written_ms` is below `before_ms`, in the order of the input.
++/// The date in a name is never used: only the header's `written_ms`.
++pub fn delete_before(tag: &str, files: &[(String, i64)], before_ms: i64) -> Vec<String> {
++    files
++        .iter()
++        .filter(|(n, w)| *w < before_ms && BackupName::parse(n).is_some_and(|b| b.tag() == tag))
++        .map(|(n, _)| n.clone())
++        .collect()
++}
+diff --git a/crates/taskdeck-backup/src/write.rs b/crates/taskdeck-backup/src/write.rs
+new file mode 100644
+index 0000000..2d5f6ce
+--- /dev/null
++++ b/crates/taskdeck-backup/src/write.rs
+@@ -0,0 +1,285 @@
++//! The writer's side (device.md §15.2, §15.3, DEV-BKP-002, DEV-BKP-005):
++//! `seal`'s `BackupInput` for a nightly file and for a segment, built from a
++//! device's confirmed state, its history records, its bases and log frames,
++//! its roots, its read token and its metadata; the start base of a segment
++//! and the split of a segment at 200 MiB.
++//!
++//! The device's backup thread calls these and then
++//! `taskdeck_seal::write_backup`; scheduling, destinations and the check of
++//! a written file (§15.3.2) are the device's.
++
++use taskdeck_seal::{
++    BackupContent, BackupInput, BoardId, Chain, DevId, DeviceStatus, EpochRoot, Head,
++    HistoryRecord, Membership, RecoveryPublic,
++};
++
++use crate::BackupError;
++use crate::meta::{BackupMeta, MetaKind};
++
++/// A segment is split so that no file is larger than 209,715,200 bytes
++/// (200 MiB, device.md §15.3).
++pub const SEGMENT_SPLIT: u64 = 209_715_200;
++
++/// What every file of one writer at one time carries (device.md §15.3).
++pub struct Common<'a> {
++    pub board: BoardId,
++    /// Every history record of `history.tdk`, ascending by seq; each file
++    /// takes the prefix its kind needs.
++    pub history: &'a [HistoryRecord],
++    /// Every root `identity.tdk` holds; `write_backup` keeps those whose
++    /// commitment the file's membership records (`seal.md` §21.5).
++    pub roots: &'a [(u32, EpochRoot)],
++    /// The backup-read token of §15.4; `None` only for the test backup of a
++    /// board being created (`device.md` §18.1 step 6).
++    pub read_token: Option<&'a str>,
++    /// The `meta` of §15.3.1; its `written_ms` is the header's.
++    pub meta: &'a BackupMeta,
++    /// The recovery public key pinned on this device (§15.5, SEAL-BKP-006).
++    pub pinned_recovery: RecoveryPublic,
++}
++
++/// The confirmed state at `B` (`Engine::confirmed`, `Engine::membership_bytes`).
++pub struct Confirmed<'a> {
++    /// `M_B`, canonical.
++    pub membership: &'a [u8],
++    /// The canonical board bytes at `B`.
++    pub board: &'a [u8],
++    /// `(B, C_B)`.
++    pub head: Head,
++    /// `taskdeck_sync::state_hash` of the board and `M_B`, `hash_version` 1.
++    pub state_hash: [u8; 32],
++}
++
++/// A base of the device's store (engine.md §7.9, §18.2): its seq, its
++/// membership and its `board_chain`.
++pub struct BaseRef<'a> {
++    pub seq: u64,
++    pub membership: &'a [u8],
++    pub chain: Chain,
++}
++
++fn err(code: &'static str) -> BackupError {
++    BackupError::new(code)
++}
++
++fn copy_roots(roots: &[(u32, EpochRoot)]) -> Vec<(u32, EpochRoot)> {
++    roots
++        .iter()
++        .map(|(e, r)| (*e, EpochRoot::from_bytes(*r.to_bytes())))
++        .collect()
++}
++
++/// The records with seq at most `seq`: a prefix of the ascending history.
++pub fn history_through(history: &[HistoryRecord], seq: u64) -> &[HistoryRecord] {
++    &history[..history.partition_point(|r| r.seq() <= seq)]
++}
++
++fn written_ms(meta: &BackupMeta) -> Result<i64, BackupError> {
++    i64::try_from(meta.written_ms).map_err(|_| err("backup/meta"))
++}
++
++/// The input of a nightly file (§15.3): `seq = B`, the history to `B`,
++/// `Nightly { M_B, board, (B, C_B), 1, state_hash }`, every root, the token
++/// and `meta`. A `meta` of another kind, or one that does not encode, is
++/// `backup/meta`.
++pub fn nightly_input<'a>(
++    c: &Common<'a>,
++    state: &Confirmed,
++) -> Result<BackupInput<'a>, BackupError> {
++    if c.meta.kind != MetaKind::Nightly {
++        return Err(err("backup/meta"));
++    }
++    let seq = state.head.seq;
++    Ok(BackupInput {
++        board: c.board,
++        seq,
++        written_ms: written_ms(c.meta)?,
++        history: history_through(c.history, seq),
++        content: BackupContent::Nightly {
++            membership: state.membership.to_vec(),
++            board: state.board.to_vec(),
++            head: state.head,
++            hash_version: 1,
++            state_hash: state.state_hash,
++        },
++        roots: copy_roots(c.roots),
++        read_token: c.read_token.map(str::to_string),
++        meta: c.meta.to_bytes()?,
++        pinned_recovery: c.pinned_recovery,
++    })
++}
++
++/// The input of the segment that starts after `base` and ends at
++/// `last_seq` (§15.3, DEV-BKP-005): its `membership` and `chain_before` are
++/// the base's, its history the records to the base's seq, and `frames` the
++/// consecutive log frames from `base.seq + 1` to `last_seq`. A count of
++/// frames other than that is `backup/segment_frames`.
++pub fn segment_input<'a>(
++    c: &Common<'a>,
++    base: &BaseRef,
++    last_seq: u64,
++    frames: Vec<Vec<u8>>,
++) -> Result<BackupInput<'a>, BackupError> {
++    if c.meta.kind != MetaKind::Segment {
++        return Err(err("backup/meta"));
++    }
++    let first_seq = base
++        .seq
++        .checked_add(1)
++        .ok_or_else(|| err("backup/segment_frames"))?;
++    if last_seq < first_seq || frames.len() as u64 != last_seq - base.seq {
++        return Err(err("backup/segment_frames"));
++    }
++    Ok(BackupInput {
++        board: c.board,
++        seq: last_seq,
++        written_ms: written_ms(c.meta)?,
++        history: history_through(c.history, base.seq),
++        content: BackupContent::Segment {
++            membership: base.membership.to_vec(),
++            first_seq,
++            chain_before: base.chain,
++            frames,
++        },
++        roots: copy_roots(c.roots),
++        read_token: c.read_token.map(str::to_string),
++        meta: c.meta.to_bytes()?,
++        pinned_recovery: c.pinned_recovery,
++    })
++}
++
++/// Whether a membership lists `writer` as a current device.
++pub fn lists_current(membership: &[u8], writer: &DevId) -> bool {
++    Membership::from_canonical_bytes(membership).is_ok_and(|m| {
++        m.devices()
++            .iter()
++            .any(|d| d.dev == *writer && matches!(d.status, DeviceStatus::Current))
++    })
++}
++
++/// Where a segment starts (device.md §15.2).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct SegmentStart {
++    /// The index in the given bases of the start base `x`.
++    pub base: usize,
++    /// The seqs skipped before `x`, inclusive, when the preferred start
++    /// base was missing or did not list the writer as current: the status
++    /// records them as a gap.
++    pub gap: Option<(u64, u64)>,
++}
++
++/// The start base of a segment (§15.2): the base at `last_segment_seq`
++/// (for a writer's first segment, `None`, its oldest base); when that base
++/// is missing or its membership does not list `writer` as current, the
++/// oldest later base whose membership does. `None` when no such base lies
++/// below the newest base (nothing is due). `bases` ascending by seq.
++pub fn segment_start(
++    bases: &[BaseRef],
++    last_segment_seq: Option<u64>,
++    writer: &DevId,
++) -> Option<SegmentStart> {
++    let newest = bases.last()?.seq;
++    let preferred = match last_segment_seq {
++        Some(s) => s,
++        None => bases.first()?.seq,
++    };
++    let at = bases.iter().position(|b| b.seq == preferred);
++    let (index, gap) = match at {
++        Some(i) if lists_current(bases[i].membership, writer) => (i, None),
++        _ => {
++            let i = bases
++                .iter()
++                .position(|b| b.seq > preferred && lists_current(b.membership, writer))?;
++            (i, Some((preferred + 1, bases[i].seq)))
++        }
++    };
++    (bases[index].seq < newest).then_some(SegmentStart { base: index, gap })
++}
++
++/// One segment of a plan: the base it starts after (an index into the given
++/// bases) and its last seq.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct SegmentPlan {
++    pub base: usize,
++    pub first_seq: u64,
++    pub last_seq: u64,
++}
++
++/// An upper bound of a segment file's size (`seal.md` §21.2, §21.5): the
++/// payload's bytes before compression, the stored blocks' 5 bytes per
++/// 65,535, the HPKE tag and the 207 bytes of header and signature.
++pub fn segment_size_bound(c: &Common, base: &BaseRef, frame_bytes: u64, frame_count: u64) -> u64 {
++    let history: u64 = history_through(c.history, base.seq)
++        .iter()
++        .map(|r| r.to_bytes().len() as u64)
++        .sum();
++    let meta = 300 + c.meta.app.len() + c.meta.relay_host.len() + c.meta.writer_name.len();
++    let payload = 13
++        + history
++        + 4
++        + base.membership.len() as u64
++        + 8
++        + 32
++        + 4
++        + frame_bytes
++        + 4 * frame_count
++        + 2
++        + 36 * c.roots.len() as u64
++        + 2
++        + c.read_token.map_or(0, |t| t.len() as u64)
++        + 4
++        + meta as u64;
++    payload + payload / 65_535 * 5 + 64 + 16 + 207
++}
++
++/// The segments from the start base `start` to the newest base (§15.3): one
++/// segment, or, when that file could be larger than `SEGMENT_SPLIT`,
++/// consecutive segments split at bases, each as long as fits. A segment
++/// ends at a base so that the next starts from one, its membership and
++/// chain taken from that base (DEV-BKP-005); a base whose membership does
++/// not list `writer` as current is no split point. When even the nearest
++/// split point does not fit, the segment ends there and the file may be
++/// larger (`write_backup` refuses one over 256 MiB). `frame_len(s)` is the
++/// length of the log frame at `s`.
++pub fn plan_segments(
++    c: &Common,
++    bases: &[BaseRef],
++    start: usize,
++    writer: &DevId,
++    frame_len: &dyn Fn(u64) -> u64,
++) -> Vec<SegmentPlan> {
++    let mut plans = Vec::new();
++    let Some(last) = bases.len().checked_sub(1) else {
++        return plans;
++    };
++    let mut cur = start;
++    while cur < last {
++        let from = bases[cur].seq;
++        let mut best: Option<usize> = None;
++        let (mut bytes, mut count, mut s) = (0u64, 0u64, from);
++        for (j, b) in bases.iter().enumerate().skip(cur + 1) {
++            while s < b.seq {
++                s += 1;
++                bytes += frame_len(s);
++                count += 1;
++            }
++            let splittable = j == last || lists_current(b.membership, writer);
++            if !splittable {
++                continue;
++            }
++            if segment_size_bound(c, &bases[cur], bytes, count) <= SEGMENT_SPLIT || best.is_none() {
++                best = Some(j);
++            } else {
++                break;
++            }
++        }
++        let Some(end) = best else { break };
++        plans.push(SegmentPlan {
++            base: cur,
++            first_seq: from + 1,
++            last_seq: bases[end].seq,
++        });
++        cur = end;
++    }
++    plans
++}
+diff --git a/crates/taskdeck-recover/README.md b/crates/taskdeck-recover/README.md
+index 1dae909..9992331 100644
+--- a/crates/taskdeck-recover/README.md
++++ b/crates/taskdeck-recover/README.md
+@@ -10,3 +10,29 @@ The offline recovery tool, a binary: reads a backup with the recovery sheet, pri
+   `CI_STAGE`, `CI_OS` and `CI_WIDE` set (the contract is at the top of
+   `scripts/ci/stage.sh`). The stage's own checks go in that `ci.sh`, not in
+   `ci.yml`.
++
++## Use (offline)
++
++```text
++taskdeck-recover check-sheet --address <relay address>
++taskdeck-recover verify      --address <relay address> <file>...
++taskdeck-recover restore     --address <relay address> --out <new or empty folder>
++                             --start <nightly file> [<segment file>...]
++```
++
++The relay address is the one on the recovery sheet; the board id comes from it, never from a file.
++The sheet's 56 characters are typed on standard input after a prompt; they are never an argument,
++and nothing printed or written holds them. `check-sheet` is the retype check of `seal.md` §18.2 and
++shows the recovery fingerprint and the board id to compare with the sheet. `verify` shows each
++file's writer, `written_ms` and the seq of its last control entry: no file is trusted over another
++for its seq or date. `restore` writes a local-only data folder in today's files, which a desktop
++opens and turns into a new board with "Create board from this folder".
++
++The library (`src/lib.rs`) holds the same steps, and `ops`: the offline halves of the recovery
++signer's operations (device.md §15.8 steps 4 to 7 and 9): the `Fence` entry, the reinstatement
++offer, the missed roots wrapped to the device, and the reinstating entry. The online steps
++(`recovery_online::RecoveryLink`) are builder B2's.
++
++Tests: `restore`, `forged` and `drill` are the gate's targets (`scripts/gates/recovery.gate`);
++`ops` and `sheet` beside them. `tests/common` builds a made-up board over `seal` and `core` from
++the `small` fixture.
+diff --git a/crates/taskdeck-recover/src/address.rs b/crates/taskdeck-recover/src/address.rs
+new file mode 100644
+index 0000000..b16ea5d
+--- /dev/null
++++ b/crates/taskdeck-recover/src/address.rs
+@@ -0,0 +1,64 @@
++//! The relay address on the recovery sheet (relay.md §5.4, RELAY-ADDR-002):
++//! the host, the board id and the door the tool trusts, never a backup's
++//! own fields (SEAL-BKP-004, V1-13).
++
++use taskdeck_seal::BoardId;
++
++/// `relay/address`: any failing step of relay.md §5.4.
++pub const ADDRESS: &str = "relay/address";
++
++/// A parsed relay address.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Address {
++    /// The host form of `seal.md` §5.4: lowercase, `:443` never written.
++    pub host: String,
++    pub board: BoardId,
++    pub door: [u8; 5],
++}
++
++/// Parses a typed or pasted relay address by the six steps of relay.md
++/// §5.4, in order, rejecting at the first failing step with
++/// `relay/address` (RELAY-ADDR-002).
++pub fn parse(text: &str) -> Result<Address, &'static str> {
++    // 1. Leading and trailing spaces, tabs and line breaks.
++    let t = text.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
++    // 2. `https://` in any letter case; any other scheme is an error.
++    let t = match t.get(..8) {
++        Some(p) if p.eq_ignore_ascii_case("https://") => &t[8..],
++        _ if t.contains("://") => return Err(ADDRESS),
++        _ => t,
++    };
++    // 3. Exactly one `/`.
++    let (host, b) = t.split_once('/').ok_or(ADDRESS)?;
++    if b.contains('/') {
++        return Err(ADDRESS);
++    }
++    // 4. The host, lowercased, `:443` removed, by seal.md §5.4.
++    let mut host = host.to_ascii_lowercase();
++    if let Some(h) = host.strip_suffix(":443") {
++        host = h.to_string();
++    }
++    taskdeck_seal::relay_origin(&host).map_err(|_| ADDRESS)?;
++    // 5, 6. `B`: 34 alphabet characters, zero padding, 21 bytes.
++    let bytes = taskdeck_seal::base32::decode_typed(b, 21).map_err(|_| ADDRESS)?;
++    let board: [u8; 16] = bytes
++        .get(..16)
++        .and_then(|x| x.try_into().ok())
++        .ok_or(ADDRESS)?;
++    let door: [u8; 5] = bytes
++        .get(16..21)
++        .and_then(|x| x.try_into().ok())
++        .ok_or(ADDRESS)?;
++    Ok(Address {
++        host,
++        board: BoardId(board),
++        door,
++    })
++}
++
++/// The canonical text form of relay.md §5.4: `host "/" B`.
++pub fn format(a: &Address) -> String {
++    let mut bytes = a.board.0.to_vec();
++    bytes.extend_from_slice(&a.door);
++    format!("{}/{}", a.host, taskdeck_seal::base32::encode(&bytes))
++}
+diff --git a/crates/taskdeck-recover/src/lib.rs b/crates/taskdeck-recover/src/lib.rs
+new file mode 100644
+index 0000000..c22578c
+--- /dev/null
++++ b/crates/taskdeck-recover/src/lib.rs
+@@ -0,0 +1,181 @@
++//! `taskdeck-recover`: the offline recovery tool's library. Reads a backup
++//! with the recovery sheet, checks a typed sheet, restores a local-only data
++//! folder, and holds the offline halves of the recovery signer's operations
++//! that the online steps send (device.md §15.8 steps 4, 5, 7 and 9).
++//!
++//! Spec: `docs/sync/spec/seal.md` §12, §13.12, §18 and §21, and
++//! `docs/sync/spec/device.md` §15.8. Owner: stage `recovery`, then `device`
++//! (SYNC_PLAN.md §4, §6.8).
++//!
++//! The seed is read from the terminal or standard input (`read_seed`), never
++//! from the command line or a file this tool writes; it lives in
++//! `Zeroizing` buffers and in `seal`'s `RecoverySeed` and `RecoveryKeys`,
++//! which erase themselves; nothing this crate prints or writes holds it.
++#![forbid(unsafe_code)]
++
++pub mod address;
++pub mod ops;
++pub mod sheet;
++
++use std::path::Path;
++
++use taskdeck_backup::restore::{FileSummary, Restore, Restored, summary};
++use taskdeck_core::time::FixedZone;
++use taskdeck_seal::{BoardId, RecoveryKeys, VerifiedBackup, read_backup};
++
++/// A refusal of the tool, with the code of the step that failed.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct ToolError {
++    pub code: &'static str,
++    pub message: String,
++}
++
++impl ToolError {
++    pub fn new(code: &'static str, message: impl Into<String>) -> ToolError {
++        ToolError {
++            code,
++            message: message.into(),
++        }
++    }
++}
++
++impl std::fmt::Display for ToolError {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "{}: {}", self.code, self.message)
++    }
++}
++
++/// The largest file the tool reads: a backup is at most 256 MiB
++/// (`seal.md` §21.2), checked before the file is read into memory.
++pub const FILE_MAX: u64 = 268_435_456;
++
++/// Reads one backup file, refusing one larger than `FILE_MAX` before
++/// allocating (`seal/backup_size`, SEAL-GEN-008).
++pub fn read_file(path: &Path) -> Result<Vec<u8>, ToolError> {
++    let io =
++        |e: std::io::Error| ToolError::new("recovery/read", format!("{}: {e}", path.display()));
++    let len = std::fs::metadata(path).map_err(io)?.len();
++    if len > FILE_MAX {
++        return Err(ToolError::new(
++            "seal/backup_size",
++            format!("{}: {len} bytes", path.display()),
++        ));
++    }
++    std::fs::read(path).map_err(io)
++}
++
++/// Verifies one file with the sheet's board id and recovery keys: every step
++/// of `seal.md` §21.6, in order, the first failure being the error
++/// (SEAL-BKP-003, SEAL-BKP-004).
++pub fn verify(
++    bytes: &[u8],
++    board: &BoardId,
++    recovery: &RecoveryKeys,
++) -> Result<VerifiedBackup, ToolError> {
++    read_backup(bytes, board, recovery).map_err(|e| ToolError::new(e.code(), "the file is refused"))
++}
++
++/// One line per verified file: what the tool shows so that the user, not
++/// the file, decides which to trust (`seal.md` §21.6: the writer,
++/// `written_ms` and the seq of the last control entry).
++pub fn describe(s: &FileSummary) -> String {
++    let kind = if s.file_type == 1 {
++        "nightly"
++    } else {
++        "segment"
++    };
++    let seqs = match s.first_seq {
++        Some(f) => format!("seqs {f} to {}", s.seq),
++        None => format!("head seq {}", s.seq),
++    };
++    format!(
++        "{kind}, {seqs}; writer {} \"{}\" (key {}); written_ms {} (the writer's clock); last control entry at seq {}",
++        hex(&s.writer.dev.0),
++        s.writer_name.as_deref().unwrap_or("?"),
++        s.writer.fingerprint(),
++        s.written_ms,
++        s.last_control_seq
++    )
++}
++
++/// Lowercase hex.
++pub fn hex(bytes: &[u8]) -> String {
++    bytes.iter().map(|b| format!("{b:02x}")).collect()
++}
++
++/// What a restore wrote.
++pub struct RestoreReport {
++    pub start: FileSummary,
++    pub segments: Vec<FileSummary>,
++    pub unused: Vec<FileSummary>,
++    pub restored: Restored,
++}
++
++/// The output folder must be new or empty (device.md §15.8 step 3).
++pub fn check_output(out: &Path) -> Result<(), ToolError> {
++    match std::fs::read_dir(out) {
++        Ok(mut entries) => match entries.next() {
++            None => Ok(()),
++            Some(_) => Err(ToolError::new(
++                "recovery/output_not_empty",
++                format!("{} is not empty", out.display()),
++            )),
++        },
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
++        Err(e) => Err(ToolError::new(
++            "recovery/output",
++            format!("{}: {e}", out.display()),
++        )),
++    }
++}
++
++/// A restore (device.md §15.8 step 3): the nightly file `start` and the
++/// segments, each verified with the sheet, chained and replayed
++/// (`taskdeck_backup::restore`), then written into `out` (new or empty) as
++/// a local-only data folder in today's files (`store::write_legacy_files`),
++/// which a desktop opens and turns into a new board with "Create board from
++/// this folder" (§18.2). The files' times are written in UTC: each carries
++/// its offset, so the instants are the same in any zone.
++pub fn restore_to_folder(
++    out: &Path,
++    start: &[u8],
++    segments: &[Vec<u8>],
++    board: &BoardId,
++    recovery: &RecoveryKeys,
++) -> Result<RestoreReport, ToolError> {
++    check_output(out)?;
++    let start = verify(start, board, recovery)?;
++    if start.file_type != 1 {
++        return Err(ToolError::new(
++            taskdeck_backup::restore::NOT_NIGHTLY,
++            "the start file is a segment",
++        ));
++    }
++    let start_summary = summary(&start);
++    let mut segs = Vec::with_capacity(segments.len());
++    let mut seg_summaries = Vec::with_capacity(segments.len());
++    for bytes in segments {
++        let v = verify(bytes, board, recovery)?;
++        if v.file_type != 2 {
++            return Err(ToolError::new(
++                "recovery/not_segment",
++                "a file after the start is a nightly file",
++            ));
++        }
++        seg_summaries.push(summary(&v));
++        segs.push(v);
++    }
++    let r = Restore::new(start, segs).map_err(|e| ToolError::new(e.code, e.to_string()))?;
++    let unused = r.unused().to_vec();
++    let restored = r
++        .replay(recovery)
++        .map_err(|e| ToolError::new(e.code, e.to_string()))?;
++    taskdeck_device::store::write_legacy_files(out, &restored.board, &FixedZone(0))
++        .map_err(|e| ToolError::new(e.code, format!("writing {}", out.display())))?;
++    Ok(RestoreReport {
++        start: start_summary,
++        segments: seg_summaries,
++        unused,
++        restored,
++    })
++}
+diff --git a/crates/taskdeck-recover/src/main.rs b/crates/taskdeck-recover/src/main.rs
+index 0816d8b..3ef22ce 100644
+--- a/crates/taskdeck-recover/src/main.rs
++++ b/crates/taskdeck-recover/src/main.rs
+@@ -1,32 +1,174 @@
+-//! `taskdeck-recover`: the offline recovery tool. Reads a backup with the
+-//! recovery sheet, prints and re-types the sheet, and runs the recovery
+-//! signer's operations.
++//! `taskdeck-recover`: the offline recovery tool (device.md §15.8; seal.md
++//! §18, §21). Commands:
+ //!
+-//! Spec: `docs/sync/spec/seal.md` §12, §13.12, §18 and §21, and
+-//! `docs/sync/spec/device.md` §15.8. Owner: stage `recovery`, then `device`
+-//! (SYNC_PLAN.md §4, §6.8). Created as a shell by stage `foundation`.
++//! ```text
++//! taskdeck-recover check-sheet --address <relay address>
++//! taskdeck-recover verify      --address <relay address> <file>...
++//! taskdeck-recover restore     --address <relay address> --out <new or empty folder>
++//!                              --start <nightly file> [<segment file>...]
++//! ```
+ //!
+-//! No spec names a public item of this tool yet, so the skeletons task
+-//! (stage `foundation`, task 4) leaves it a shell: its owning stage writes
+-//! the commands.
++//! The relay address is the one printed on the recovery sheet: the board id
++//! and the relay are taken from it, never from a file (SEAL-BKP-004). The
++//! sheet's 56 characters are read from the terminal or standard input after
++//! a prompt on standard error, never from the command line; nothing printed
++//! or written holds them.
+ #![forbid(unsafe_code)]
+ 
+-// Declared for the stage that fills this crate: each dependency is named once
+-// so that it is resolved and compiled now.
+-use taskdeck_backup as _;
+-use taskdeck_core as _;
+-use taskdeck_device as _;
+-use taskdeck_seal as _;
++use std::path::PathBuf;
++use std::process::ExitCode;
+ 
+-fn main() {
+-    eprintln!("taskdeck-recover: not built yet (stage recovery)");
+-    std::process::exit(2);
++use taskdeck_recover::{
++    ToolError, address, describe, hex, read_file, restore_to_folder, sheet, verify,
++};
++
++const USAGE: &str = "usage:
++  taskdeck-recover check-sheet --address <relay address>
++  taskdeck-recover verify      --address <relay address> <file>...
++  taskdeck-recover restore     --address <relay address> --out <new or empty folder> --start <nightly file> [<segment file>...]
++The recovery sheet's 56 characters are read from standard input.";
++
++struct Args {
++    command: String,
++    address: Option<String>,
++    out: Option<PathBuf>,
++    start: Option<PathBuf>,
++    files: Vec<PathBuf>,
++}
++
++fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
++    let command = it.next().ok_or("no command")?;
++    let mut a = Args {
++        command,
++        address: None,
++        out: None,
++        start: None,
++        files: Vec::new(),
++    };
++    while let Some(x) = it.next() {
++        match x.as_str() {
++            "--address" => a.address = Some(it.next().ok_or("--address needs a value")?),
++            "--out" => a.out = Some(PathBuf::from(it.next().ok_or("--out needs a value")?)),
++            "--start" => a.start = Some(PathBuf::from(it.next().ok_or("--start needs a value")?)),
++            s if s.starts_with("--") => return Err(format!("unknown option {s}")),
++            _ => a.files.push(PathBuf::from(x)),
++        }
++    }
++    Ok(a)
++}
++
++fn keys() -> Result<taskdeck_seal::RecoveryKeys, ToolError> {
++    eprintln!("Type the 56 characters of the recovery sheet (spaces allowed), then Enter:");
++    let typed = sheet::read_seed(&mut std::io::stdin().lock())?;
++    sheet::keys_from_sheet(&typed)
++}
++
++fn run(a: Args) -> Result<(), ToolError> {
++    let addr_text = a
++        .address
++        .as_deref()
++        .ok_or_else(|| ToolError::new("recovery/usage", "--address is required"))?;
++    let addr = address::parse(addr_text)
++        .map_err(|c| ToolError::new(c, "the relay address does not parse"))?;
++    match a.command.as_str() {
++        "check-sheet" => {
++            eprintln!("Type the 56 characters of the recovery sheet (spaces allowed), then Enter:");
++            let typed = sheet::read_seed(&mut std::io::stdin().lock())?;
++            let c = sheet::check(&typed, &addr)?;
++            println!("The sheet reads back: its check characters match.");
++            println!("Compare with the printed sheet:");
++            println!("  recovery key fingerprint: {}", c.recovery_fp);
++            println!("  relay: {}", c.host);
++            println!("  board id: {}", c.board_id);
++            Ok(())
++        }
++        "verify" => {
++            if a.files.is_empty() {
++                return Err(ToolError::new("recovery/usage", "no file"));
++            }
++            let k = keys()?;
++            let mut failed = 0;
++            for f in &a.files {
++                let r = read_file(f).and_then(|b| verify(&b, &addr.board, &k));
++                match r {
++                    Ok(v) => println!(
++                        "{}: verified: {}",
++                        f.display(),
++                        describe(&taskdeck_backup::restore::summary(&v))
++                    ),
++                    Err(e) => {
++                        failed += 1;
++                        println!("{}: refused: {}", f.display(), e.code);
++                    }
++                }
++            }
++            if failed > 0 {
++                return Err(ToolError::new(
++                    "recovery/refused",
++                    format!("{failed} file(s) refused"),
++                ));
++            }
++            Ok(())
++        }
++        "restore" => {
++            let out = a
++                .out
++                .ok_or_else(|| ToolError::new("recovery/usage", "--out is required"))?;
++            let start = a
++                .start
++                .ok_or_else(|| ToolError::new("recovery/usage", "--start is required"))?;
++            taskdeck_recover::check_output(&out)?;
++            let start_bytes = read_file(&start)?;
++            let segs = a
++                .files
++                .iter()
++                .map(|f| read_file(f))
++                .collect::<Result<Vec<_>, _>>()?;
++            let k = keys()?;
++            let r = restore_to_folder(&out, &start_bytes, &segs, &addr.board, &k)?;
++            println!("start: {}", describe(&r.start));
++            for s in &r.segments {
++                println!("segment: {}", describe(s));
++            }
++            for s in &r.unused {
++                println!("not needed (nothing after the start): {}", describe(s));
++            }
++            println!(
++                "restored to seq {} with state hash {}",
++                r.restored.head.seq,
++                hex(&r.restored.state_hash)
++            );
++            println!(
++                "{} items and {} archive rows written to {}",
++                r.restored.board.items.len(),
++                r.restored.board.archive.len(),
++                out.display()
++            );
++            println!(
++                "Open this folder in TaskDeck on a desktop and choose \"Create board from this folder\"."
++            );
++            Ok(())
++        }
++        other => Err(ToolError::new(
++            "recovery/usage",
++            format!("unknown command {other}"),
++        )),
++    }
+ }
+ 
+-#[cfg(test)]
+-mod tests {
+-    #[test]
+-    fn the_shell_builds() {
+-        assert_eq!(env!("CARGO_PKG_NAME"), "taskdeck-recover");
++fn main() -> ExitCode {
++    let a = match parse_args(std::env::args().skip(1)) {
++        Ok(a) => a,
++        Err(e) => {
++            eprintln!("taskdeck-recover: {e}\n{USAGE}");
++            return ExitCode::from(2);
++        }
++    };
++    match run(a) {
++        Ok(()) => ExitCode::SUCCESS,
++        Err(e) => {
++            eprintln!("taskdeck-recover: {e}");
++            ExitCode::from(1)
++        }
+     }
+ }
+diff --git a/crates/taskdeck-recover/src/ops.rs b/crates/taskdeck-recover/src/ops.rs
+new file mode 100644
+index 0000000..6e9721a
+--- /dev/null
++++ b/crates/taskdeck-recover/src/ops.rs
+@@ -0,0 +1,309 @@
++//! The offline halves of the recovery signer's operations (device.md §15.8):
++//! the frames and wraps the online steps send, built from a verified,
++//! replayed backup (`taskdeck_backup::restore::Restored`) and the sheet's
++//! recovery keys, every root checked against its commitment before it is
++//! used or wrapped.
++//!
++//! - step 4 and 5: the `Fence` entry naming the new board's relay;
++//! - step 6: whether a device may be offered for reinstatement;
++//! - step 7: the missed roots, wrapped to the device being reinstated;
++//! - step 9: the reinstating entry (`DeviceReinstated`, then the rotation).
++//!
++//! The online steps around them (reading the log, `fence`, `reinstate`,
++//! `append`, `revoke`, the re-seal on `gap`) are the device's
++//! `recovery_online::RecoveryLink` and its caller's.
++
++use taskdeck_backup::restore::{ControlEntry, Restored};
++use taskdeck_seal::{
++    BoardId, CtlItem, DevId, DeviceStatus, Entropy, EpochRoot, EpochRotated, Fence, Head, KeyKind,
++    Kind, Plain, Recipient, RecoveryKeys, Signer, ctl_payload, derive_epoch_key, new_entry_id,
++    seal_frame, unwrap_root, wrap_root,
++};
++
++use crate::ToolError;
++
++/// `device/recovery_reinstate` (device.md §15.8 steps 6 and 7).
++pub const REINSTATE: &str = "device/recovery_reinstate";
++/// The sheet's key is not the board's current recovery key.
++pub const NOT_CURRENT: &str = "recovery/not_current_recovery";
++/// No root for the epoch an entry is sealed under.
++pub const NO_ROOT: &str = "seal/missing_root";
++
++/// A device may hold at most 16 current devices (seal.md §23).
++const DEVICES_MAX: usize = 16;
++/// A reinstatement sends at most 256 wraps (device.md §15.8 step 6).
++const WRAPS_MAX: u32 = 256;
++
++/// Equality of two commitments without an early exit.
++fn eq32(a: &[u8; 32], b: &[u8; 32]) -> bool {
++    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
++}
++
++fn recovery_signer<'a>(r: &Restored, keys: &'a RecoveryKeys) -> Result<Signer<'a>, ToolError> {
++    let p = keys.public();
++    let cur = r.membership.current_recovery();
++    if cur.dev != p.dev(&r.board_id) || cur.sign_pk != p.sign_pk || cur.hpke_pk != p.hpke_pk {
++        return Err(ToolError::new(
++            NOT_CURRENT,
++            "the sheet's key is not the board's current recovery key",
++        ));
++    }
++    Ok(Signer::Recovery(keys, r.board_id))
++}
++
++/// The root of epoch `e` from the restore, checked against `c_e` as the
++/// control entries record it (SEAL-KEY-011, SEAL-KEY-013).
++fn root_of(r: &Restored, e: u32) -> Result<EpochRoot, ToolError> {
++    let root = r
++        .roots
++        .get(&e)
++        .ok_or_else(|| ToolError::new(NO_ROOT, format!("no root of epoch {e}")))?;
++    let c = r
++        .commitments
++        .get(&e)
++        .ok_or_else(|| ToolError::new(NO_ROOT, format!("no commitment of epoch {e}")))?;
++    if !eq32(&root.commitment(&r.board_id, e), c) {
++        return Err(ToolError::new(
++            "seal/commitment",
++            format!("the root of epoch {e} does not match its commitment"),
++        ));
++    }
++    Ok(EpochRoot::from_bytes(*root.to_bytes()))
++}
++
++/// The next counter of the recovery identity (device.md §15.8 steps 4 and
++/// 9): one above the highest it saw, and above the membership's record.
++pub fn next_recovery_ctr(r: &Restored) -> u64 {
++    r.recovery_ctr.max(r.membership.current_recovery().last_ctr) + 1
++}
++
++/// One `ctl` frame by the recovery identity under the current epoch `E`,
++/// with `K_entry,E` (SEAL-KEY-012), based on `based_on`.
++fn seal_ctl(
++    r: &Restored,
++    keys: &RecoveryKeys,
++    items: &[CtlItem],
++    ctr: u64,
++    at_ms: i64,
++    based_on: Head,
++    rng: &mut dyn Entropy,
++) -> Result<Vec<u8>, ToolError> {
++    let signer = recovery_signer(r, keys)?;
++    let e = r.membership.epoch();
++    let root = root_of(r, e)?;
++    let key = derive_epoch_key(&root, &r.board_id, e, KeyKind::Entry);
++    let se = |x: taskdeck_seal::SealError| ToolError::new(x.code(), "sealing the entry");
++    let entry_id = new_entry_id(rng).map_err(se)?;
++    let payload = ctl_payload(items, &signer, &r.board_id, ctr, &entry_id, at_ms).map_err(se)?;
++    let plain = Plain {
++        entry_id,
++        kind: Kind::Ctl,
++        at_ms,
++        based_on,
++        payload,
++    };
++    seal_frame(&signer, &r.board_id, ctr, e, &key, &plain, rng).map_err(se)
++}
++
++/// Steps 4 and 5: the `ctl` entry with one `Fence { host, door, home_gen }`
++/// naming the new board's relay, authored by the recovery identity, under
++/// the current epoch and its root (checked against its commitment), based
++/// on `based_on` (the old board's head as read), with counter `ctr`
++/// (`next_recovery_ctr`, or `last_ctr + 1` from a `409` answer).
++#[allow(clippy::too_many_arguments)]
++pub fn fence_frame(
++    r: &Restored,
++    keys: &RecoveryKeys,
++    host: &str,
++    door: [u8; 5],
++    home_gen: u32,
++    ctr: u64,
++    at_ms: i64,
++    based_on: Head,
++    rng: &mut dyn Entropy,
++) -> Result<Vec<u8>, ToolError> {
++    let item = CtlItem::Fence(Fence {
++        host: host.to_string(),
++        door,
++        home_gen,
++    });
++    seal_ctl(r, keys, &[item], ctr, at_ms, based_on, rng)
++}
++
++/// What step 6 offers.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct ReinstateOffer {
++    pub dev: DevId,
++    /// The `epoch` of the `EpochRotated` item of the revoking entry.
++    pub first_epoch: u32,
++    /// `E = M_h.epoch`.
++    pub epoch: u32,
++}
++
++fn control_at(r: &Restored, seq: u64) -> Option<&ControlEntry> {
++    r.control.iter().find(|c| c.seq == seq)
++}
++
++/// Step 6 (DEV-BKP-014): `dev` may be offered only when `M_h` records it as
++/// revoked by a device (not a recovery identity), its revoking entry is at
++/// or above `M_h`'s purge seq, `M_h` has fewer than 16 current devices, and
++/// `n = E − first_epoch + 1` is at most 256; otherwise
++/// `device/recovery_reinstate`, and nothing is sent.
++pub fn reinstate_offer(r: &Restored, dev: DevId) -> Result<ReinstateOffer, ToolError> {
++    let no = |why: &str| ToolError::new(REINSTATE, why.to_string());
++    let m = &r.membership;
++    let d = m
++        .devices()
++        .iter()
++        .find(|d| d.dev == dev)
++        .ok_or_else(|| no("no such device"))?;
++    if !matches!(d.status, DeviceStatus::Revoked) {
++        return Err(no("the device is not revoked"));
++    }
++    if !m.devices().iter().any(|x| x.dev == d.status_by) {
++        return Err(no("a recovery identity revoked it: it pairs again"));
++    }
++    if d.status_seq < r.purge_seq {
++        return Err(no("its revocation is below the purge"));
++    }
++    if m.devices()
++        .iter()
++        .filter(|x| matches!(x.status, DeviceStatus::Current))
++        .count()
++        >= DEVICES_MAX
++    {
++        return Err(no("the board has 16 current devices"));
++    }
++    let entry = control_at(r, d.status_seq)
++        .ok_or_else(|| no("the revoking entry is not in the verified history"))?;
++    let first_epoch = entry
++        .items
++        .iter()
++        .find_map(|i| match i {
++            CtlItem::EpochRotated(er) => Some(er.epoch),
++            _ => None,
++        })
++        .ok_or_else(|| no("the revoking entry has no rotation"))?;
++    let epoch = m.epoch();
++    if first_epoch > epoch || epoch - first_epoch + 1 > WRAPS_MAX {
++        return Err(no("more than 256 epochs to wrap"));
++    }
++    Ok(ReinstateOffer {
++        dev,
++        first_epoch,
++        epoch,
++    })
++}
++
++/// The root of epoch `e` for step 7: the restore's, or else the wrap to
++/// `dev_R` in the `EpochRotated { e }` item of the verified control entries
++/// unwrapped with the recovery key (seal.md §7, SEAL-WRAP-002), checked
++/// against `c_e`.
++fn missed_root(r: &Restored, keys: &RecoveryKeys, e: u32) -> Result<EpochRoot, ToolError> {
++    if r.roots.contains_key(&e) {
++        return root_of(r, e);
++    }
++    let board: BoardId = r.board_id;
++    let rdev = keys.public().dev(&board);
++    let er: &EpochRotated = r
++        .control
++        .iter()
++        .flat_map(|c| c.items.iter())
++        .find_map(|i| match i {
++            CtlItem::EpochRotated(er) if er.epoch == e => Some(er),
++            _ => None,
++        })
++        .ok_or_else(|| ToolError::new(REINSTATE, format!("no rotation to epoch {e} is known")))?;
++    let w = er.wraps.iter().find(|w| w[..16] == rdev.0).ok_or_else(|| {
++        ToolError::new(
++            REINSTATE,
++            format!("the rotation to epoch {e} is wrapped only to an earlier recovery key"),
++        )
++    })?;
++    let c = r
++        .commitments
++        .get(&e)
++        .ok_or_else(|| ToolError::new(NO_ROOT, format!("no commitment of epoch {e}")))?;
++    unwrap_root(w, &board, e, c, &Recipient::Recovery(keys, board))
++        .map_err(|x| ToolError::new(x.code(), format!("the wrap of epoch {e} does not open")))
++}
++
++/// Step 7 (DEV-BKP-015): for each epoch from `first_epoch` to `E`, in order,
++/// `R_e` checked against `c_e`, wrapped to `dev` with its `hpke_pk` in `M_h`
++/// (SEAL-WRAP-001). The `n` wraps, in epoch order.
++pub fn missed_wraps(
++    r: &Restored,
++    keys: &RecoveryKeys,
++    offer: &ReinstateOffer,
++    rng: &mut dyn Entropy,
++) -> Result<Vec<[u8; 96]>, ToolError> {
++    let d = r
++        .membership
++        .devices()
++        .iter()
++        .find(|d| d.dev == offer.dev)
++        .ok_or_else(|| ToolError::new(REINSTATE, "no such device"))?;
++    let mut wraps = Vec::with_capacity((offer.epoch - offer.first_epoch + 1) as usize);
++    for e in offer.first_epoch..=offer.epoch {
++        let root = missed_root(r, keys, e)?;
++        let c = r
++            .commitments
++            .get(&e)
++            .ok_or_else(|| ToolError::new(NO_ROOT, format!("no commitment of epoch {e}")))?;
++        if !eq32(&root.commitment(&r.board_id, e), c) {
++            return Err(ToolError::new("seal/commitment", format!("epoch {e}")));
++        }
++        let w = wrap_root(&root, &r.board_id, e, c, d.dev, &d.hpke_pk, rng)
++            .map_err(|x| ToolError::new(x.code(), "wrapping a root"))?;
++        wraps.push(w);
++    }
++    Ok(wraps)
++}
++
++/// Step 9: the reinstating entry, sealed under `E` with `K_entry,E` by the
++/// recovery identity, based on the head `h` of the restore: the items
++/// `DeviceReinstated { dev }`, then `EpochRotated { E + 1, c_{E+1}, wraps }`
++/// with a wrap of a new root `R_{E+1}` (SEAL-GEN-005) to every device
++/// current after the reinstatement (`dev` included) and to the current
++/// recovery key, ascending by recipient id. Returns the frame and the new
++/// root, which the caller keeps until the entry is accepted or refused.
++pub fn reinstating_frame(
++    r: &Restored,
++    keys: &RecoveryKeys,
++    offer: &ReinstateOffer,
++    ctr: u64,
++    at_ms: i64,
++    rng: &mut dyn Entropy,
++) -> Result<(Vec<u8>, EpochRoot), ToolError> {
++    let e = r.membership.epoch() + 1;
++    let root = EpochRoot::generate(rng).map_err(|x| ToolError::new(x.code(), "drawing a root"))?;
++    let commit = root.commitment(&r.board_id, e);
++    let mut recipients: Vec<(DevId, [u8; 32])> = r
++        .membership
++        .devices()
++        .iter()
++        .filter(|d| matches!(d.status, DeviceStatus::Current) || d.dev == offer.dev)
++        .map(|d| (d.dev, d.hpke_pk))
++        .collect();
++    let cur = r.membership.current_recovery();
++    recipients.push((cur.dev, cur.hpke_pk));
++    recipients.sort();
++    let mut wraps = Vec::with_capacity(recipients.len());
++    for (id, pk) in &recipients {
++        wraps.push(
++            wrap_root(&root, &r.board_id, e, &commit, *id, pk, rng)
++                .map_err(|x| ToolError::new(x.code(), "wrapping"))?,
++        );
++    }
++    let items = [
++        CtlItem::DeviceReinstated(offer.dev),
++        CtlItem::EpochRotated(EpochRotated {
++            epoch: e,
++            commit,
++            wraps,
++            purge_before: None,
++        }),
++    ];
++    let frame = seal_ctl(r, keys, &items, ctr, at_ms, r.head, rng)?;
++    Ok((frame, root))
++}
+diff --git a/crates/taskdeck-recover/src/sheet.rs b/crates/taskdeck-recover/src/sheet.rs
+new file mode 100644
+index 0000000..4aae5f2
+--- /dev/null
++++ b/crates/taskdeck-recover/src/sheet.rs
+@@ -0,0 +1,99 @@
++//! The recovery sheet: reading the typed seed (`seal.md` §18.2) and the
++//! retype check (§18.2: what the user typed reads back), showing what the
++//! user compares with the printed sheet: the recovery fingerprint (§6.8,
++//! §18.3) and the board id of the relay address.
++//!
++//! The seed never reaches the command line or a file the tool writes: it is
++//! read from the terminal or standard input into a `Zeroizing` buffer that
++//! is never reallocated, decoded by `RecoverySeed::from_sheet` (which erases
++//! itself) and dropped. Standard input's own buffer, inside the standard
++//! library, is beyond this crate's reach.
++
++use std::io::Read;
++
++use taskdeck_seal::{RecoveryKeys, RecoverySeed};
++use zeroize::Zeroizing;
++
++use crate::ToolError;
++use crate::address::Address;
++
++/// The longest line read: the 56 characters of a sheet with its 13 group
++/// spaces, typed with room for stray spaces and hyphens.
++pub const LINE_MAX: usize = 256;
++
++/// Reads one line (up to `\n`, at most `LINE_MAX` bytes) into a buffer
++/// allocated once and erased on drop. A longer line is refused without
++/// keeping it (`seal/sheet_length`).
++pub fn read_seed(input: &mut dyn Read) -> Result<Zeroizing<String>, ToolError> {
++    let mut buf = Zeroizing::new(Vec::<u8>::with_capacity(LINE_MAX));
++    let mut byte = Zeroizing::new([0u8; 1]);
++    loop {
++        match input.read(&mut byte[..]) {
++            Ok(0) => break,
++            Ok(_) => {
++                if byte[0] == b'\n' {
++                    break;
++                }
++                if buf.len() == LINE_MAX {
++                    return Err(ToolError::new(
++                        "seal/sheet_length",
++                        "the typed sheet is too long",
++                    ));
++                }
++                buf.push(byte[0]);
++            }
++            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
++            Err(e) => return Err(ToolError::new("recovery/read", e.to_string())),
++        }
++    }
++    while buf.last() == Some(&b'\r') {
++        buf.pop();
++    }
++    let mut text = Zeroizing::new(String::with_capacity(buf.len()));
++    match std::str::from_utf8(&buf) {
++        Ok(s) => text.push_str(s),
++        Err(_) => {
++            return Err(ToolError::new(
++                "seal/sheet_char",
++                "the typed sheet is not text",
++            ));
++        }
++    }
++    Ok(text)
++}
++
++/// Decodes a typed sheet by the four steps of `seal.md` §18.2, in order,
++/// rejecting at the first failing step with its code (SEAL-SHEET-002), and
++/// derives the recovery keys; the seed itself is erased when this returns.
++pub fn keys_from_sheet(typed: &str) -> Result<RecoveryKeys, ToolError> {
++    let seed = RecoverySeed::from_sheet(typed)
++        .map_err(|e| ToolError::new(e.code(), "the typed sheet does not read back"))?;
++    Ok(seed.keys())
++}
++
++/// What the retype check shows: nothing of the seed, only what the user
++/// compares with the printed sheet.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct SheetCheck {
++    /// The recovery key fingerprint (`seal.md` §6.8) of the typed seed.
++    pub recovery_fp: String,
++    /// The board id of the typed relay address, in hex.
++    pub board_id: String,
++    pub host: String,
++    /// `dev_R` of the typed seed on that board, in hex.
++    pub recovery_dev: String,
++}
++
++/// The retype check of `seal.md` §18.2: the typed sheet reads back (its
++/// check characters match), and the fingerprint and board id are shown for
++/// the user to compare with the printed sheet.
++pub fn check(typed: &str, address: &Address) -> Result<SheetCheck, ToolError> {
++    let keys = keys_from_sheet(typed)?;
++    let p = keys.public();
++    Ok(SheetCheck {
++        recovery_fp: p.fingerprint(),
++        board_id: crate::hex(&address.board.0),
++        host: address.host.clone(),
++        recovery_dev: crate::hex(&p.dev(&address.board).0),
++    })
++}
+diff --git a/crates/taskdeck-recover/tests/common/mod.rs b/crates/taskdeck-recover/tests/common/mod.rs
+new file mode 100644
+index 0000000..a77f43f
+--- /dev/null
++++ b/crates/taskdeck-recover/tests/common/mod.rs
+@@ -0,0 +1,594 @@
++//! A made-up board for the recovery tests, over the public APIs of `seal`
++//! and `core` only: a recovery key and its sheet, a genesis, devices,
++//! commands compiled by `core` and sealed by `seal`, rotations, the log
++//! with its chain, the history records of the accepted control entries, and
++//! the state after every seq. Nothing here comes from a real board: the
++//! start board is a fixture of `fixtures/boards/` (made up), and every key
++//! is drawn from `OsEntropy` for the test and dropped with it.
++//!
++//! The expected state is computed here independently of
++//! `taskdeck_backup::restore`: the builder classifies each frame as the
++//! writing device would (with every root it drew itself), and folds every
++//! accepted command into its board with `core`'s apply, in seq order.
++#![allow(dead_code)]
++
++use std::collections::BTreeMap;
++use std::path::Path;
++
++use taskdeck_backup::meta::{BackupMeta, MetaKind};
++use taskdeck_backup::write::{BaseRef, Common, Confirmed, nightly_input, segment_input};
++use taskdeck_core::apply as capply;
++use taskdeck_core::board::BoardData;
++use taskdeck_core::command::parse_command;
++use taskdeck_core::compile::{CompileCtx, compile};
++use taskdeck_core::ids::IdMinter;
++use taskdeck_core::intent::parse_intent;
++use taskdeck_core::legacy::{LegacyConfig, LegacyFolder, import};
++use taskdeck_core::overlay::Overlay;
++use taskdeck_core::time::{FixedZone, Instant};
++use taskdeck_seal::*;
++
++pub const T0: i64 = 1_767_225_600_000;
++
++/// The repository's `fixtures/` folder.
++pub fn fixtures() -> std::path::PathBuf {
++    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
++}
++
++/// A fixture board of `fixtures/boards/<name>`, imported by `core`
++/// (`core.md` §15) as a creating desktop imports it.
++pub fn fixture_board(name: &str) -> BoardData {
++    let dir = fixtures().join("boards").join(name);
++    let read = |f: &str| std::fs::read(dir.join(f)).ok();
++    let folder = LegacyFolder {
++        read_at_startup: read("read_at_startup.json"),
++        archived: read("archived.jsonl"),
++        notepad: read("notepad_text.json"),
++        subscriptions: read("subscriptions.json"),
++        colorschemes: read("colorschemes.json"),
++        config: LegacyConfig {
++            coordinates: Some([52.52, 13.4]),
++            selected_colorscheme_id: None,
++        },
++    };
++    let (board, report) = import(&folder);
++    board.unwrap_or_else(|| panic!("{name}: {:?}", report.failure))
++}
++
++pub fn copy_root(r: &EpochRoot) -> EpochRoot {
++    EpochRoot::from_bytes(*r.to_bytes())
++}
++
++pub fn dup(r: &HistoryRecord) -> HistoryRecord {
++    HistoryRecord::from_bytes(&r.to_bytes()).expect("a record")
++}
++
++/// The state after one seq.
++pub struct At {
++    pub membership: Vec<u8>,
++    pub board: BoardData,
++}
++
++pub struct Fx {
++    /// The sheet text (`RecoverySeed::to_sheet`): what the user types.
++    pub sheet: String,
++    pub rk: RecoveryKeys,
++    pub salt: [u8; 16],
++    pub board: BoardId,
++    pub door: [u8; 5],
++    pub devs: Vec<DeviceKeys>,
++    pub minters: Vec<IdMinter>,
++    pub roots: BTreeMap<u32, EpochRoot>,
++    pub m: Membership,
++    /// `chains[s]` is `C_s`; `chains[0] = C_0`.
++    pub chains: Vec<Chain>,
++    /// `frames[s − 1]` is the frame at `s`.
++    pub frames: Vec<Vec<u8>>,
++    pub history: Vec<HistoryRecord>,
++    pub state: BoardData,
++    /// `at[s]`: the state after `s` (`at[0]` unused).
++    pub at: Vec<At>,
++    pub now: i64,
++}
++
++impl Fx {
++    /// A board whose genesis state is `start`, created by device 0.
++    pub fn new(start: BoardData) -> Fx {
++        let seed = RecoverySeed::generate(&mut OsEntropy).expect("a seed");
++        let sheet = seed.to_sheet().to_string();
++        let rk = seed.keys();
++        let mut salt = [0u8; 16];
++        OsEntropy.fill(&mut salt).expect("entropy");
++        let board = board_id(&rk.public().sign_pk, &salt);
++        let d0 = DeviceKeys::generate(&mut OsEntropy).expect("keys");
++        let root1 = EpochRoot::generate(&mut OsEntropy).expect("a root");
++        let commit = root1.commitment(&board, 1);
++        let rp = rk.public();
++        let p0 = d0.public();
++        let mut rc = [(p0.dev, p0.hpke_pk), (rp.dev(&board), rp.hpke_pk)];
++        rc.sort();
++        let wraps = rc
++            .iter()
++            .map(|(id, pk)| {
++                wrap_root(&root1, &board, 1, &commit, *id, pk, &mut OsEntropy).expect("wrap")
++            })
++            .collect();
++        let g = Genesis {
++            salt,
++            recovery: rp,
++            device: GenesisDevice {
++                dev: p0.dev,
++                sign_pk: p0.sign_pk,
++                hpke_pk: p0.hpke_pk,
++                name: "Desk".into(),
++            },
++            epoch: 1,
++            commit,
++            wraps,
++            rules: 1,
++            hash_version: 1,
++            state_hash: [0x33; 32],
++            snapshot: None,
++        };
++        let empty = Membership::from_canonical_bytes(&empty_membership()).expect("M_0");
++        let mut fx = Fx {
++            sheet,
++            rk,
++            salt,
++            board,
++            door: [1, 2, 3, 4, 5],
++            devs: vec![d0],
++            minters: vec![IdMinter::new(1)],
++            roots: BTreeMap::from([(1, root1)]),
++            m: empty,
++            chains: vec![chain_zero(&board)],
++            frames: Vec::new(),
++            history: Vec::new(),
++            state: start,
++            at: vec![At {
++                membership: Vec::new(),
++                board: BoardData::empty(),
++            }],
++            now: T0,
++        };
++        let f = fx.ctl_frame(None, vec![CtlItem::Genesis(g)]);
++        let anchor = GenesisAnchor {
++            rsign_pk: rp.sign_pk,
++            salt,
++            root1: copy_root(fx.roots.get(&1).expect("root 1")),
++        };
++        let r = fx.classify(&f, Some(&anchor));
++        assert!(matches!(r.class, Class::Accept), "genesis: {:?}", r.code);
++        fx.commit(f, r, None);
++        fx
++    }
++
++    pub fn seq(&self) -> u64 {
++        self.frames.len() as u64
++    }
++
++    pub fn head(&self) -> Head {
++        Head {
++            seq: self.seq(),
++            chain: *self.chains.last().expect("C_0"),
++        }
++    }
++
++    pub fn rdev(&self) -> DevId {
++        self.rk.public().dev(&self.board)
++    }
++
++    pub fn dev(&self, i: usize) -> DevId {
++        self.devs[i].public().dev
++    }
++
++    /// The relay address of the sheet (relay.md §5.4).
++    pub fn address(&self) -> String {
++        let mut b = self.board.0.to_vec();
++        b.extend_from_slice(&self.door);
++        format!("relay.example.com/{}", base32::encode(&b))
++    }
++
++    fn signer(&self, who: Option<usize>) -> Signer<'_> {
++        match who {
++            Some(i) => Signer::Device(&self.devs[i]),
++            None => Signer::Recovery(&self.rk, self.board),
++        }
++    }
++
++    fn author(&self, who: Option<usize>) -> DevId {
++        who.map_or_else(|| self.rdev(), |i| self.dev(i))
++    }
++
++    pub fn next_ctr(&self, who: Option<usize>) -> u64 {
++        let dev = self.author(who);
++        if let Some(d) = self.m.devices().iter().find(|d| d.dev == dev) {
++            return d.last_ctr + 1;
++        }
++        let r = self.m.current_recovery();
++        if r.dev == dev { r.last_ctr + 1 } else { 1 }
++    }
++
++    fn seal(
++        &self,
++        who: Option<usize>,
++        kind: Kind,
++        payload: Vec<u8>,
++        entry_id: EntryId,
++        ctr: u64,
++    ) -> Vec<u8> {
++        let e = self.m.epoch().max(1);
++        let key = derive_epoch_key(&self.roots[&e], &self.board, e, KeyKind::Entry);
++        let plain = Plain {
++            entry_id,
++            kind,
++            at_ms: self.now,
++            based_on: self.head(),
++            payload,
++        };
++        seal_frame(
++            &self.signer(who),
++            &self.board,
++            ctr,
++            e,
++            &key,
++            &plain,
++            &mut OsEntropy,
++        )
++        .expect("sealed")
++    }
++
++    pub fn ctl_frame(&self, who: Option<usize>, items: Vec<CtlItem>) -> Vec<u8> {
++        let ctr = self.next_ctr(who);
++        let entry_id = new_entry_id(&mut OsEntropy).expect("id");
++        let payload = ctl_payload(
++            &items,
++            &self.signer(who),
++            &self.board,
++            ctr,
++            &entry_id,
++            self.now,
++        )
++        .expect("payload");
++        self.seal(who, Kind::Ctl, payload, entry_id, ctr)
++    }
++
++    /// Classifies the next frame as the writing device would.
++    pub fn classify(&self, frame: &[u8], anchor: Option<&GenesisAnchor>) -> Receipt {
++        let s = self.seq() + 1;
++        let roots = &self.roots;
++        let root_of = move |e: u32| roots.get(&e);
++        let chains = &self.chains;
++        let chain_at = move |b: u64| chains.get(b as usize).copied();
++        let frames = &self.frames;
++        let target = move |t: u64| frames.get((t as usize).wrapping_sub(1)).map(Vec::as_slice);
++        let input = ReceiptInput {
++            seq: s,
++            frame,
++            prev_chain: *self.chains.last().expect("C_0"),
++            membership: &self.m,
++            roots: &root_of,
++            chain_at: &chain_at,
++            retained_from: 1,
++            own: None,
++            supported_rules: &[1],
++            genesis: anchor,
++            skip_targets: &target,
++        };
++        classify(&input).expect("classifies")
++    }
++
++    /// Appends a classified frame; `staged` is the root of a rotation it
++    /// carries. An accepted command is folded into the board.
++    pub fn commit(&mut self, frame: Vec<u8>, r: Receipt, staged: Option<(u32, EpochRoot)>) {
++        let s = self.seq() + 1;
++        if matches!(r.class, Class::Accept)
++            && let Some(o) = &r.opened
++        {
++            match o.kind {
++                Kind::Ctl => self
++                    .history
++                    .push(HistoryRecord::from_accepted(s, &frame, o).expect("a record")),
++                Kind::Cmd => {
++                    let dev = frame_header(&frame).expect("header").dev;
++                    let no = self.m.device_no(&dev).expect("an author");
++                    if let Ok(c) = parse_command(&o.payload) {
++                        let cx = capply::Ctx {
++                            seq: s,
++                            device_no: no,
++                            at: Instant::from_at_ms(o.at_ms).expect("at"),
++                            based_on: o.based_on.seq,
++                        };
++                        let _ = capply::apply(&mut self.state, &c, &cx);
++                    }
++                }
++                _ => {}
++            }
++        }
++        if let Some((e, root)) = staged
++            && r.membership.epoch() == e
++        {
++            self.roots.insert(e, root);
++        }
++        self.chains.push(r.chain);
++        self.frames.push(frame);
++        self.m = r.membership;
++        self.at.push(At {
++            membership: self.m.to_canonical_bytes(),
++            board: self.state.clone(),
++        });
++        self.now += 60_000;
++    }
++
++    pub fn accept(&mut self, frame: Vec<u8>, staged: Option<(u32, EpochRoot)>) {
++        let r = self.classify(&frame, None);
++        assert!(
++            matches!(r.class, Class::Accept) && r.code.is_none(),
++            "not accepted: {:?}",
++            r.code
++        );
++        self.commit(frame, r, staged);
++    }
++
++    /// A command of device `i`, compiled from an intent's JSON against the
++    /// board as it is.
++    pub fn cmd(&mut self, i: usize, intent: &str) {
++        let intent = parse_intent(intent).unwrap_or_else(|e| panic!("{intent}: {e:?}"));
++        let overlay = Overlay::default();
++        let no = self.m.device_no(&self.dev(i)).expect("a device_no");
++        let now = Instant::from_at_ms(self.now).expect("now");
++        let mut minter = self.minters[i];
++        let cx = CompileCtx {
++            view: &self.state,
++            zone: &FixedZone(0),
++            now,
++            device_no: no,
++            overlay: &overlay,
++        };
++        let compiled = compile(&intent, &cx, &mut minter).expect("compiles");
++        self.minters[i] = minter;
++        let c = compiled.command.expect("a command");
++        let ctr = self.next_ctr(Some(i));
++        let entry_id = new_entry_id(&mut OsEntropy).expect("id");
++        let f = self.seal(Some(i), Kind::Cmd, c.to_canonical(), entry_id, ctr);
++        self.accept(f, None);
++    }
++
++    /// A frame of device `i` with an arbitrary payload of `kind`.
++    pub fn raw(&mut self, i: usize, kind: Kind, payload: Vec<u8>) -> Vec<u8> {
++        let ctr = self.next_ctr(Some(i));
++        let entry_id = new_entry_id(&mut OsEntropy).expect("id");
++        self.seal(Some(i), kind, payload, entry_id, ctr)
++    }
++
++    /// Device 0 adds a device.
++    pub fn add_device(&mut self, name: &str) -> usize {
++        let k = DeviceKeys::generate(&mut OsEntropy).expect("keys");
++        let p = k.public();
++        let item = CtlItem::DeviceAdded(DeviceAdded {
++            dev: p.dev,
++            sign_pk: p.sign_pk,
++            hpke_pk: p.hpke_pk,
++            name: name.into(),
++            transcript: [7; 32],
++            bootstrap_seq: self.seq(),
++        });
++        self.devs.push(k);
++        let f = self.ctl_frame(Some(0), vec![item]);
++        self.accept(f, None);
++        let no = self.m.device_no(&p.dev).expect("added");
++        self.minters.push(IdMinter::new(no));
++        self.devs.len() - 1
++    }
++
++    /// The recipients of a rotation after `prefix`.
++    fn recipients_after(&self, prefix: &[CtlItem]) -> Vec<(DevId, [u8; 32])> {
++        let mut out = Vec::new();
++        for d in self.m.devices() {
++            let revoked = prefix
++                .iter()
++                .any(|i| matches!(i, CtlItem::DeviceRevoked(t) if *t == d.dev));
++            let reinstated = prefix
++                .iter()
++                .any(|i| matches!(i, CtlItem::DeviceReinstated(t) if *t == d.dev));
++            if (matches!(d.status, DeviceStatus::Current) && !revoked) || reinstated {
++                out.push((d.dev, d.hpke_pk));
++            }
++        }
++        let r = self.m.current_recovery();
++        out.push((r.dev, r.hpke_pk));
++        out.sort();
++        out
++    }
++
++    /// A rotation item after `prefix`, and its root.
++    pub fn rotation(
++        &self,
++        prefix: &[CtlItem],
++        purge_before: Option<u64>,
++    ) -> (EpochRotated, EpochRoot) {
++        let e = self.m.epoch() + 1;
++        let root = EpochRoot::generate(&mut OsEntropy).expect("a root");
++        let commit = root.commitment(&self.board, e);
++        let wraps = self
++            .recipients_after(prefix)
++            .iter()
++            .map(|(id, pk)| {
++                wrap_root(&root, &self.board, e, &commit, *id, pk, &mut OsEntropy).expect("wrap")
++            })
++            .collect();
++        (
++            EpochRotated {
++                epoch: e,
++                commit,
++                wraps,
++                purge_before,
++            },
++            root,
++        )
++    }
++
++    /// Device `by` rotates the epoch.
++    pub fn rotate(&mut self, by: usize) {
++        let (er, root) = self.rotation(&[], None);
++        let e = er.epoch;
++        let f = self.ctl_frame(Some(by), vec![CtlItem::EpochRotated(er)]);
++        self.accept(f, Some((e, root)));
++    }
++
++    /// Device `by` revokes device `t`, with its rotation.
++    pub fn revoke(&mut self, by: usize, t: usize) {
++        let prefix = vec![CtlItem::DeviceRevoked(self.dev(t))];
++        let (er, root) = self.rotation(&prefix, None);
++        let e = er.epoch;
++        let mut items = prefix;
++        items.push(CtlItem::EpochRotated(er));
++        let f = self.ctl_frame(Some(by), items);
++        self.accept(f, Some((e, root)));
++    }
++
++    /// Device `by` sends a control entry of `items` (no rotation).
++    pub fn ctl(&mut self, by: usize, items: Vec<CtlItem>) {
++        let f = self.ctl_frame(Some(by), items);
++        self.accept(f, None);
++    }
++
++    /// The state hash at `s` (engine.md §18.3), from this builder's fold.
++    pub fn state_hash_at(&self, s: u64) -> [u8; 32] {
++        let a = &self.at[s as usize];
++        let bh: [u8; 32] = sha256(&a.board.to_canonical_bytes());
++        state_hash(1, &bh, &a.membership)
++    }
++
++    pub fn meta(&self, kind: MetaKind) -> BackupMeta {
++        BackupMeta {
++            app: "taskdeck test".into(),
++            device_no: 1,
++            home_gen: 1,
++            kind,
++            log_floor: 1,
++            relay_door: self.door,
++            relay_host: "relay.example.com".into(),
++            writer_name: "Desk".into(),
++            written_ms: u64::try_from(self.now).expect("positive"),
++            zone_offset_s: 0,
++        }
++    }
++
++    pub fn roots_vec(&self) -> Vec<(u32, EpochRoot)> {
++        self.roots.iter().map(|(e, r)| (*e, copy_root(r))).collect()
++    }
++
++    /// A nightly file at `s`, written by device `w` through
++    /// `taskdeck_backup::write::nightly_input` and `seal`'s writer.
++    pub fn nightly(&self, w: usize, s: u64) -> Vec<u8> {
++        let meta = self.meta(MetaKind::Nightly);
++        let roots = self.roots_vec();
++        let c = Common {
++            board: self.board,
++            history: &self.history,
++            roots: &roots,
++            read_token: Some("tok-1"),
++            meta: &meta,
++            pinned_recovery: self.rk.public(),
++        };
++        let a = &self.at[s as usize];
++        let board = a.board.to_canonical_bytes();
++        let state = Confirmed {
++            membership: &a.membership,
++            board: &board,
++            head: Head {
++                seq: s,
++                chain: self.chains[s as usize],
++            },
++            state_hash: self.state_hash_at(s),
++        };
++        let input = nightly_input(&c, &state).expect("input");
++        write_backup(&self.devs[w], input, &mut OsEntropy).expect("written")
++    }
++
++    /// A segment from `x + 1` to `last`, its base at `x`, written by `w`.
++    pub fn segment(&self, w: usize, x: u64, last: u64) -> Vec<u8> {
++        let meta = self.meta(MetaKind::Segment);
++        let roots = self.roots_vec();
++        let c = Common {
++            board: self.board,
++            history: &self.history,
++            roots: &roots,
++            read_token: Some("tok-1"),
++            meta: &meta,
++            pinned_recovery: self.rk.public(),
++        };
++        let base = BaseRef {
++            seq: x,
++            membership: &self.at[x as usize].membership,
++            chain: self.chains[x as usize],
++        };
++        let frames = self.frames[x as usize..last as usize].to_vec();
++        let input = segment_input(&c, &base, last, frames).expect("input");
++        write_backup(&self.devs[w], input, &mut OsEntropy).expect("written")
++    }
++
++    pub fn read(&self, file: &[u8]) -> Result<VerifiedBackup, SealError> {
++        read_backup(file, &self.board, &self.rk)
++    }
++
++    /// The recovery keys as the tool gets them: from the typed sheet.
++    pub fn typed_keys(&self) -> RecoveryKeys {
++        RecoverySeed::from_sheet(&self.sheet)
++            .expect("the sheet reads back")
++            .keys()
++    }
++}
++
++pub fn sha256(bytes: &[u8]) -> [u8; 32] {
++    frame_hash(bytes).0 // `H` of seal.md §4 is SHA-256 (frame_hash = H(frame))
++}
++
++/// The canonical bytes of `M_0` (seal.md §13.2: every field zero or empty).
++pub fn empty_membership() -> Vec<u8> {
++    let mut v = b"TDM1".to_vec();
++    v.extend(1u32.to_be_bytes());
++    v.extend([0u8; 76]);
++    v.push(0);
++    v.extend([0u8; 5 + 8 + 2]);
++    v.extend([0u8; 4 + 2 + 2]);
++    v.extend([0u8; 2]);
++    v.extend([0u8; 4 + 4]);
++    v
++}
++
++/// A board with a history worth restoring: the `small` fixture as genesis,
++/// two more devices, commands of all three, a rotation, a revocation with
++/// its rotation, and more commands; at least 40 seqs.
++pub fn busy() -> Fx {
++    let mut fx = Fx::new(fixture_board("small"));
++    let phone = fx.add_device("Phone");
++    let laptop = fx.add_device("Laptop");
++    for k in 0..8 {
++        fx.cmd(
++            0,
++            &format!(r#"{{"op":"add","name":"desk task {k}","importance":2}}"#),
++        );
++        fx.cmd(phone, &format!(r#"{{"op":"add","name":"phone task {k}"}}"#));
++    }
++    fx.cmd(0, r#"{"op":"set_notes","text":"notes after the genesis"}"#);
++    fx.rotate(phone);
++    for k in 0..6 {
++        fx.cmd(
++            laptop,
++            &format!(r#"{{"op":"add","name":"laptop task {k}"}}"#),
++        );
++    }
++    let id = fx.state.items.last().expect("an item").id;
++    fx.cmd(0, &format!(r#"{{"op":"complete","id":{id}}}"#));
++    fx.revoke(0, laptop);
++    for k in 0..6 {
++        fx.cmd(
++            phone,
++            &format!(r#"{{"op":"add","name":"after the revocation {k}"}}"#),
++        );
++    }
++    fx.cmd(0, r#"{"op":"set_notes","text":"the last notes"}"#);
++    fx
++}
+diff --git a/crates/taskdeck-recover/tests/drill.rs b/crates/taskdeck-recover/tests/drill.rs
+new file mode 100644
+index 0000000..218d6a1
+--- /dev/null
++++ b/crates/taskdeck-recover/tests/drill.rs
+@@ -0,0 +1,271 @@
++//! The restore drill on a made-up board (SYNC_PLAN.md §6.8 gate; CI's
++//! `recovery` job runs it on Linux, Windows and macOS): the `small` fixture
++//! board as genesis, three devices, commands, a rotation and a revocation;
++//! a nightly file and segments written into a destination folder under the
++//! names of device.md §15.3; the `taskdeck-recover` binary checks the typed
++//! sheet, verifies the files and restores a local-only data folder, the
++//! sheet typed on standard input; the device opens the folder
++//! (`import_check`); and the restored state hash is the original's.
++//!
++//! Every key is a throwaway drawn for the test; the folders are temporary
++//! and deleted with it.
++
++mod common;
++
++use std::io::Write as _;
++use std::path::Path;
++use std::process::{Command, Stdio};
++
++use common::busy;
++use taskdeck_backup::names::{Date, Month, nightly_name, segment_name};
++use taskdeck_core::legacy::{LegacyConfig, LegacyFolder, import};
++use taskdeck_recover::hex;
++
++/// Runs the tool with `args`, typing `stdin`; (exit code, stdout, stderr).
++fn tool(args: &[&str], stdin: &str) -> (i32, String, String) {
++    let mut child = Command::new(env!("CARGO_BIN_EXE_taskdeck-recover"))
++        .args(args)
++        .stdin(Stdio::piped())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped())
++        .spawn()
++        .expect("the tool starts");
++    child
++        .stdin
++        .take()
++        .expect("stdin")
++        .write_all(stdin.as_bytes())
++        .expect("typed");
++    let out = child.wait_with_output().expect("the tool ends");
++    (
++        out.status.code().unwrap_or(-1),
++        String::from_utf8_lossy(&out.stdout).into_owned(),
++        String::from_utf8_lossy(&out.stderr).into_owned(),
++    )
++}
++
++/// The seed's characters in any form the output could hold them: the sheet
++/// as printed, without its spaces, and each of its 14 groups.
++fn holds_seed(text: &str, sheet: &str) -> bool {
++    let plain: String = sheet.split_whitespace().collect();
++    text.contains(sheet)
++        || text.contains(&plain)
++        || text.contains(&plain.to_lowercase())
++        || text.contains(&plain[..20])
++}
++
++/// `coordinates = [lat, lon]` of the folder's `userconfig.toml`.
++fn coordinates(dir: &Path) -> Option<[f64; 2]> {
++    let text = std::fs::read_to_string(dir.join("userconfig.toml")).ok()?;
++    let line = text.lines().find(|l| l.starts_with("coordinates"))?;
++    let inner = line.split_once('[')?.1.split_once(']')?.0;
++    let (lat, lon) = inner.split_once(',')?;
++    Some([lat.trim().parse().ok()?, lon.trim().parse().ok()?])
++}
++
++fn read_tree(dir: &Path) -> Vec<u8> {
++    let mut all = Vec::new();
++    for e in std::fs::read_dir(dir).expect("a folder") {
++        let p = e.expect("an entry").path();
++        all.extend(std::fs::read(&p).expect("a file"));
++    }
++    all
++}
++
++/// The drill (DEV-BKP-011's offline counterpart: the board id comes from
++/// the sheet's relay address alone, RELAY-ADDR-002; SEAL-SHEET-002).
++#[test]
++fn restore_drill_on_a_made_up_board() {
++    let fx = busy();
++    let k = fx.seq();
++    let (a, x) = (6, k / 2);
++    let dest = tempfile::tempdir().expect("a destination");
++    let me = fx.dev(0);
++    let day = Date::new(2026, 11, 30).expect("a date");
++    let month = Month::new(2026, 11).expect("a month");
++    let files = [
++        (nightly_name(day, a, &me), fx.nightly(0, a)),
++        (segment_name(month, a + 1, x, &me), fx.segment(0, a, x)),
++        (
++            segment_name(month, x + 1, k, &fx.dev(1)),
++            fx.segment(1, x, k),
++        ),
++        (nightly_name(day, k, &me), fx.nightly(0, k)),
++    ];
++    for (name, bytes) in &files {
++        std::fs::write(dest.path().join(name), bytes).expect("written");
++    }
++    let path = |i: usize| dest.path().join(&files[i].0).to_string_lossy().into_owned();
++    let address = fx.address();
++    let typed = format!("{}\n", fx.sheet);
++
++    // 1. The retype check: the sheet reads back; the fingerprint and the
++    // board id are shown, the seed is not.
++    let (c, out, err) = tool(&["check-sheet", "--address", &address], &typed);
++    assert_eq!(c, 0, "{out}{err}");
++    assert!(out.contains(&fx.rk.public().fingerprint()), "{out}");
++    assert!(out.contains(&hex(&fx.board.0)), "{out}");
++    assert!(!holds_seed(&out, &fx.sheet) && !holds_seed(&err, &fx.sheet));
++    // A typing error is caught by the check characters.
++    let mut wrong: Vec<char> = fx.sheet.chars().collect();
++    wrong[3] = if wrong[3] == '0' { '1' } else { '0' };
++    let wrong: String = wrong.into_iter().collect();
++    let (c, _, err) = tool(
++        &["check-sheet", "--address", &address],
++        &format!("{wrong}\n"),
++    );
++    assert_eq!(c, 1);
++    assert!(err.contains("seal/sheet_check"), "{err}");
++
++    // 2. Verify every file: each verified, with its writer and last control entry.
++    let all: Vec<String> = (0..4).map(path).collect();
++    let mut args = vec!["verify", "--address", &address];
++    args.extend(all.iter().map(String::as_str));
++    let (c, out, err) = tool(&args, &typed);
++    assert_eq!(c, 0, "{out}{err}");
++    assert_eq!(out.matches(": verified: ").count(), 4, "{out}");
++    assert!(out.contains("last control entry at seq"), "{out}");
++    assert!(!holds_seed(&out, &fx.sheet) && !holds_seed(&err, &fx.sheet));
++
++    // 3. Restore from the older nightly file and the segments.
++    let work = tempfile::tempdir().expect("a work folder");
++    let restored = work.path().join("TaskDeck restored");
++    let restored_s = restored.to_string_lossy().into_owned();
++    let (s1, s2) = (path(1), path(2));
++    let (c, out, err) = tool(
++        &[
++            "restore",
++            "--address",
++            &address,
++            "--out",
++            &restored_s,
++            "--start",
++            &path(0),
++            &s2,
++            &s1,
++        ],
++        &typed,
++    );
++    assert_eq!(c, 0, "{out}{err}");
++    let want = fx.state_hash_at(k);
++    assert!(
++        out.contains(&format!(
++            "restored to seq {k} with state hash {}",
++            hex(&want)
++        )),
++        "{out}"
++    );
++    let BackupContent::Nightly {
++        state_hash: newest, ..
++    } = fx.read(&files[3].1).expect("verifies").content
++    else {
++        panic!("nightly")
++    };
++    assert_eq!(newest, want, "the newer nightly file's state hash");
++    assert!(!holds_seed(&out, &fx.sheet) && !holds_seed(&err, &fx.sheet));
++    assert!(
++        !holds_seed(&String::from_utf8_lossy(&read_tree(&restored)), &fx.sheet),
++        "the folder holds no seed"
++    );
++
++    // 4. The device opens the folder: the dry run of "Create board from this
++    // folder" (device.md §18.2), twice the same.
++    let check = taskdeck_device::import_check(&restored).expect("import_check");
++    assert!(check.report.failure.is_none());
++    let again = taskdeck_device::import_check(&restored).expect("import_check");
++    assert_eq!(check.genesis_sha256, again.genesis_sha256);
++    // The board the folder gives is the original's: the same items, rows,
++    // notes, subscriptions and home (DEV-LOCAL-003).
++    let read = |f: &str| std::fs::read(restored.join(f)).ok();
++    let folder = LegacyFolder {
++        read_at_startup: read("read_at_startup.json"),
++        archived: read("archived.jsonl"),
++        notepad: read("notepad_text.json"),
++        subscriptions: read("subscriptions.json"),
++        colorschemes: read("colorschemes.json"),
++        config: LegacyConfig {
++            coordinates: coordinates(&restored),
++            selected_colorscheme_id: None,
++        },
++    };
++    let (board, report) = import(&folder);
++    let board = board.unwrap_or_else(|| panic!("{:?}", report.failure));
++    let names = |b: &taskdeck_core::board::BoardData| {
++        let mut v: Vec<(u64, String)> = b.items.iter().map(|i| (i.id, i.name.clone())).collect();
++        v.sort();
++        v
++    };
++    assert_eq!(names(&board), names(&fx.state));
++    assert_eq!(board.archive.len(), fx.state.archive.len());
++    assert_eq!(board.notes, fx.state.notes);
++    assert_eq!(board.subscriptions, fx.state.subscriptions);
++    assert_eq!(board.home, fx.state.home);
++    assert_eq!(board.notes, "the last notes");
++
++    // 5. The output folder must be new or empty: a second restore into it
++    // is refused and changes nothing.
++    let before = read_tree(&restored);
++    let (c, _, err) = tool(
++        &[
++            "restore",
++            "--address",
++            &address,
++            "--out",
++            &restored_s,
++            "--start",
++            &path(0),
++        ],
++        &typed,
++    );
++    assert_eq!(c, 1);
++    assert!(err.contains("recovery/output_not_empty"), "{err}");
++    assert_eq!(read_tree(&restored), before);
++
++    // 6. The newest nightly file alone restores to the same state hash.
++    let alone = work.path().join("alone");
++    let (c, out, err) = tool(
++        &[
++            "restore",
++            "--address",
++            &address,
++            "--out",
++            &alone.to_string_lossy(),
++            "--start",
++            &path(3),
++        ],
++        &typed,
++    );
++    assert_eq!(c, 0, "{out}{err}");
++    assert!(out.contains(&hex(&want)), "{out}");
++
++    // 7. The address of another board refuses every file.
++    let other = common::Fx::new(common::fixture_board("empty")).address();
++    let (c, out, _) = tool(&["verify", "--address", &other, &path(0)], &typed);
++    assert_eq!(c, 1);
++    assert!(out.contains("refused: seal/backup_board"), "{out}");
++}
++
++use taskdeck_seal::BackupContent;
++
++/// The tool reads the seed from standard input only: an option that would
++/// carry it is unknown, and a line longer than any sheet is refused.
++#[test]
++fn the_seed_never_comes_from_the_command_line() {
++    let fx = busy();
++    let address = fx.address();
++    let (c, _, err) = tool(
++        &["check-sheet", "--address", &address, "--seed", &fx.sheet],
++        "",
++    );
++    assert_eq!(c, 2, "{err}");
++    let long = format!("{}\n", "0".repeat(300));
++    let (c, _, err) = tool(&["check-sheet", "--address", &address], &long);
++    assert_eq!(c, 1);
++    assert!(err.contains("seal/sheet_length"), "{err}");
++    let (c, _, err) = tool(
++        &["check-sheet", "--address", "ftp://relay.example.com/x"],
++        &format!("{}\n", fx.sheet),
++    );
++    assert_eq!(c, 1);
++    assert!(err.contains("relay/address"), "{err}");
++}
+diff --git a/crates/taskdeck-recover/tests/forged.rs b/crates/taskdeck-recover/tests/forged.rs
+new file mode 100644
+index 0000000..3807c31
+--- /dev/null
++++ b/crates/taskdeck-recover/tests/forged.rs
+@@ -0,0 +1,331 @@
++//! Forged, truncated and re-signed backups are refused (SYNC_PLAN.md §6.8
++//! gate), each at the step of seal.md §21.6 that the spec names
++//! (SEAL-BKP-003), through the tool's own `verify` with the keys of the typed
++//! sheet; a backup of another board or for another recovery key is refused
++//! (SEAL-BKP-004); a forged segment stops a restore before anything is
++//! written; a file of a revoked writer is shown for what it proves.
++
++mod common;
++
++use common::{Fx, busy, fixture_board};
++use taskdeck_backup::meta::MetaKind;
++use taskdeck_backup::restore::summary;
++use taskdeck_backup::write::{Common, Confirmed, history_through, nightly_input};
++use taskdeck_seal::{BackupContent, Head, HistoryRecord, OsEntropy, RecoverySeed, write_backup};
++
++fn code(fx: &Fx, file: &[u8]) -> &'static str {
++    match taskdeck_recover::verify(file, &fx.board, &fx.typed_keys()) {
++        Ok(_) => "accepted",
++        Err(e) => e.code,
++    }
++}
++
++/// Truncated and padded files: steps 1 and 2 (SEAL-BKP-003, SEAL-GEN-008).
++#[test]
++fn truncated_files_are_refused_at_steps_1_and_2_seal_bkp_003() {
++    let fx = busy();
++    let file = fx.nightly(0, fx.seq());
++    assert_eq!(code(&fx, &file), "accepted");
++    assert_eq!(code(&fx, &file[..222]), "seal/backup_size");
++    assert_eq!(code(&fx, &[]), "seal/backup_size");
++    assert_eq!(
++        code(&fx, &file[..file.len() - 1]),
++        "seal/backup_header",
++        "ct_len no longer matches"
++    );
++    assert_eq!(code(&fx, &file[..file.len() / 2]), "seal/backup_header");
++    let mut longer = file.clone();
++    longer.push(0);
++    assert_eq!(code(&fx, &longer), "seal/backup_header");
++    let mut magic = file.clone();
++    magic[0] ^= 1;
++    assert_eq!(code(&fx, &magic), "seal/backup_header");
++}
++
++/// A byte changed anywhere the signature covers, or in the signature:
++/// step 5 (SEAL-SIG-006, SEAL-GEN-010: a strict verification), before any
++/// byte of `ct` is opened or parsed (SEAL-GEN-009).
++#[test]
++fn a_changed_byte_fails_the_signature_at_step_5_seal_sig_006() {
++    let fx = busy();
++    let file = fx.nightly(0, fx.seq());
++    for at in [
++        87,
++        95,
++        103,
++        130,
++        143,
++        143 + 100,
++        file.len() - 65,
++        file.len() - 1,
++        file.len() - 33,
++    ] {
++        let mut f = file.clone();
++        f[at] ^= 0x40;
++        assert_eq!(code(&fx, &f), "seal/backup_signature", "byte {at}");
++    }
++    // The writer's key in the header replaced by another member's: the
++    // signature no longer verifies under it.
++    let other = fx.devs[1].public().sign_pk;
++    let mut f = file.clone();
++    f[39..71].copy_from_slice(&other);
++    assert_eq!(code(&fx, &f), "seal/backup_signature");
++}
++
++/// A file of another board (step 3) and one sealed for another recovery key
++/// (step 4) are refused; the board id and the keys come from the sheet,
++/// never from the file (SEAL-BKP-004).
++#[test]
++fn another_board_or_another_recovery_key_is_refused_seal_bkp_004() {
++    let fx = busy();
++    let other = Fx::new(fixture_board("empty"));
++    let theirs = other.nightly(0, 1);
++    assert_eq!(
++        code(&fx, &theirs),
++        "seal/backup_board",
++        "a file of another board"
++    );
++    // Our file, read with the keys of another sheet.
++    let file = fx.nightly(0, fx.seq());
++    let stranger = RecoverySeed::generate(&mut OsEntropy).expect("seed").keys();
++    let r = taskdeck_recover::verify(&file, &fx.board, &stranger).map_err(|e| e.code);
++    assert_eq!(r.err(), Some("seal/backup_recipient"));
++    // The right sheet with the address of another board.
++    let r = taskdeck_recover::verify(&file, &other.board, &fx.typed_keys()).map_err(|e| e.code);
++    assert_eq!(r.err(), Some("seal/backup_board"));
++}
++
++/// Files a member signed over forged contents: a history record whose
++/// signature fails is refused at step 9 (SEAL-BKP-008, SEAL-KIND-004), a
++/// board that does not give the state hash at step 11 (SEAL-BKP-005: the
++/// rest is parsed only after the history and the writer passed).
++#[test]
++fn re_signed_forgeries_are_refused_at_steps_9_and_11_seal_bkp_008() {
++    let fx = busy();
++    let s = fx.seq();
++    let meta = fx.meta(MetaKind::Nightly);
++    let roots = fx.roots_vec();
++    let a = &fx.at[s as usize];
++    let board = a.board.to_canonical_bytes();
++    let head = Head {
++        seq: s,
++        chain: fx.chains[s as usize],
++    };
++    let write = |history: &[HistoryRecord], board: &[u8]| {
++        let c = Common {
++            board: fx.board,
++            history,
++            roots: &roots,
++            read_token: Some("t"),
++            meta: &meta,
++            pinned_recovery: fx.rk.public(),
++        };
++        let st = Confirmed {
++            membership: &a.membership,
++            board,
++            head,
++            state_hash: fx.state_hash_at(s),
++        };
++        write_backup(
++            &fx.devs[0],
++            nightly_input(&c, &st).expect("input"),
++            &mut OsEntropy,
++        )
++        .expect("the writer writes it")
++    };
++    assert_eq!(code(&fx, &write(&fx.history, &board)), "accepted");
++    // A record's inner signature changed.
++    let mut history: Vec<HistoryRecord> = fx.history.iter().map(common::dup).collect();
++    let i = history.len() / 2;
++    let mut bytes = history[i].to_bytes();
++    let n = bytes.len();
++    bytes[n - 1] ^= 1;
++    history[i] = HistoryRecord::from_bytes(&bytes).expect("still one record");
++    assert_eq!(code(&fx, &write(&history, &board)), "seal/backup_history");
++    // The board of an earlier seq under the head's state hash.
++    let earlier = fx.at[(s - 3) as usize].board.to_canonical_bytes();
++    assert_ne!(earlier, board);
++    assert_eq!(
++        code(&fx, &write(&fx.history, &earlier)),
++        "seal/backup_payload"
++    );
++    assert_eq!(history_through(&fx.history, s).len(), fx.history.len());
++}
++
++/// A segment whose frames a member replaced passes `seal`'s checks (its
++/// chain is recomputed from its own `chain_before`), and the restore refuses
++/// it where its chain meets the nightly file's; the output folder is left
++/// unwritten (DEV-BKP-012).
++#[test]
++fn a_forged_segment_stops_the_restore_before_anything_is_written() {
++    let fx = busy();
++    let k = fx.seq();
++    let start = fx.nightly(0, 10);
++    let meta = fx.meta(MetaKind::Segment);
++    let roots = fx.roots_vec();
++    let c = Common {
++        board: fx.board,
++        history: &fx.history,
++        roots: &roots,
++        read_token: Some("t"),
++        meta: &meta,
++        pinned_recovery: fx.rk.public(),
++    };
++    let base = taskdeck_backup::write::BaseRef {
++        seq: 6,
++        membership: &fx.at[6].membership,
++        chain: fx.chains[6],
++    };
++    let mut frames = fx.frames[6..k as usize].to_vec();
++    frames.remove(5);
++    frames.insert(2, fx.frames[11].clone());
++    let input = taskdeck_backup::write::segment_input(&c, &base, k, frames).expect("input");
++    let forged = write_backup(&fx.devs[0], input, &mut OsEntropy).expect("written");
++    assert_eq!(code(&fx, &forged), "accepted", "seal cannot see it");
++    let dir = tempfile::tempdir().expect("tmp");
++    let out = dir.path().join("restored");
++    let r =
++        taskdeck_recover::restore_to_folder(&out, &start, &[forged], &fx.board, &fx.typed_keys());
++    assert_eq!(r.err().map(|e| e.code), Some("recovery/segment_chain"));
++    assert!(!out.exists(), "nothing written");
++}
++
++/// A device revoked at seq `k` can still write a file that verifies, with
++/// its history cut before `k` (seal.md §21.6, after the projection): the
++/// tool shows its writer and the seq of its last control entry, below the
++/// revocation, so the user sees what the file proves, and it restores only
++/// to its own state.
++#[test]
++fn a_revoked_writers_file_shows_what_it_proves() {
++    let fx = busy();
++    let laptop = 2;
++    let revoked = fx
++        .history
++        .iter()
++        .rev()
++        .find(|r| {
++            r.dev() == fx.dev(0)
++                && r.items()
++                    .expect("items")
++                    .iter()
++                    .any(|i| matches!(i, taskdeck_seal::CtlItem::DeviceRevoked(_)))
++        })
++        .expect("the revocation")
++        .seq();
++    let s = revoked - 1;
++    let file = fx.nightly(laptop, s);
++    let v = fx.read(&file).expect("it verifies");
++    let sm = summary(&v);
++    assert_eq!(sm.writer.dev, fx.dev(laptop));
++    assert!(sm.last_control_seq < revoked);
++    let BackupContent::Nightly { state_hash, .. } = v.content else {
++        panic!("nightly")
++    };
++    assert_eq!(state_hash, fx.state_hash_at(s));
++    // After the revocation it cannot write one: seal refuses a writer that
++    // is no current device of the membership it is given.
++    let meta = fx.meta(MetaKind::Nightly);
++    let roots = fx.roots_vec();
++    let c = Common {
++        board: fx.board,
++        history: &fx.history,
++        roots: &roots,
++        read_token: Some("t"),
++        meta: &meta,
++        pinned_recovery: fx.rk.public(),
++    };
++    let k = fx.seq();
++    let board = fx.at[k as usize].board.to_canonical_bytes();
++    let st = Confirmed {
++        membership: &fx.at[k as usize].membership,
++        board: &board,
++        head: Head {
++            seq: k,
++            chain: fx.chains[k as usize],
++        },
++        state_hash: fx.state_hash_at(k),
++    };
++    let r = write_backup(
++        &fx.devs[laptop],
++        nightly_input(&c, &st).expect("input"),
++        &mut OsEntropy,
++    );
++    assert_eq!(r.err().map(|e| e.code()), Some("seal/backup_writer"));
++}
++
++/// A history whose Genesis item names another salt, signed by the board's
++/// own recovery key, does not give the sheet's board id: rejected at step 9
++/// with `seal/backup_history` (SEAL-KEY-017; SEAL-KEY-005: the board id is
++/// `H(ctx("board") ‖ rsign_pk ‖ salt)[0..16]`).
++#[test]
++fn a_genesis_of_another_salt_is_refused_seal_key_017() {
++    let fx = busy();
++    assert_eq!(taskdeck_seal::board_id(&fx.rk.public().sign_pk, &fx.salt), fx.board, "SEAL-KEY-005");
++    let items = fx.history[0].items().expect("items");
++    let taskdeck_seal::CtlItem::Genesis(mut g) = items[0].clone() else { panic!("the genesis") };
++    g.salt[0] ^= 1;
++    let items = vec![taskdeck_seal::CtlItem::Genesis(g)];
++    let entry_id = taskdeck_seal::new_entry_id(&mut OsEntropy).expect("id");
++    let signer = taskdeck_seal::Signer::Recovery(&fx.rk, fx.board);
++    let payload = taskdeck_seal::ctl_payload(&items, &signer, &fx.board, 1, &entry_id, common::T0).expect("payload");
++    let opened = taskdeck_seal::Opened {
++        entry_id,
++        kind: taskdeck_seal::Kind::Ctl,
++        at_ms: common::T0,
++        based_on: Head { seq: 0, chain: fx.chains[0] },
++        payload,
++        items: None,
++        beat: None,
++        snap: None,
++    };
++    let mut history: Vec<HistoryRecord> = fx.history.iter().map(common::dup).collect();
++    history[0] = HistoryRecord::from_accepted(1, &fx.frames[0], &opened).expect("a record");
++    let s = fx.seq();
++    let meta = fx.meta(MetaKind::Nightly);
++    let roots = fx.roots_vec();
++    let c = Common {
++        board: fx.board,
++        history: &history,
++        roots: &roots,
++        read_token: Some("t"),
++        meta: &meta,
++        pinned_recovery: fx.rk.public(),
++    };
++    let board = fx.at[s as usize].board.to_canonical_bytes();
++    let st = Confirmed {
++        membership: &fx.at[s as usize].membership,
++        board: &board,
++        head: Head { seq: s, chain: fx.chains[s as usize] },
++        state_hash: fx.state_hash_at(s),
++    };
++    let file = write_backup(&fx.devs[0], nightly_input(&c, &st).expect("input"), &mut OsEntropy).expect("written");
++    assert_eq!(code(&fx, &file), "seal/backup_history");
++}
++
++/// A writer seals only to the recovery key pinned on it: a pinned key that
++/// is not the membership's current one writes nothing (SEAL-BKP-006).
++#[test]
++fn a_writer_with_another_pinned_key_writes_nothing_seal_bkp_006() {
++    let fx = busy();
++    let s = fx.seq();
++    let other = RecoverySeed::generate(&mut OsEntropy).expect("seed").keys();
++    let meta = fx.meta(MetaKind::Nightly);
++    let roots = fx.roots_vec();
++    let c = Common {
++        board: fx.board,
++        history: &fx.history,
++        roots: &roots,
++        read_token: Some("t"),
++        meta: &meta,
++        pinned_recovery: other.public(),
++    };
++    let board = fx.at[s as usize].board.to_canonical_bytes();
++    let st = Confirmed {
++        membership: &fx.at[s as usize].membership,
++        board: &board,
++        head: Head { seq: s, chain: fx.chains[s as usize] },
++        state_hash: fx.state_hash_at(s),
++    };
++    let r = write_backup(&fx.devs[0], nightly_input(&c, &st).expect("input"), &mut OsEntropy);
++    assert_eq!(r.err().map(|e| e.code()), Some("seal/backup_unpinned"));
++}
+diff --git a/crates/taskdeck-recover/tests/ops.rs b/crates/taskdeck-recover/tests/ops.rs
+new file mode 100644
+index 0000000..d0e7903
+--- /dev/null
++++ b/crates/taskdeck-recover/tests/ops.rs
+@@ -0,0 +1,179 @@
++//! The offline halves of the recovery signer's operations (device.md §15.8
++//! steps 4 to 9), as round trips: each frame the tool seals is classified by
++//! `seal`'s receipt checks from the membership the restore verified, as
++//! every device of the board classifies it, so its signatures, AEAD data and
++//! wraps carry the contexts every receiver rebuilds (SEAL-CTX-001); each wrap
++//! is made by `seal`'s `wrap_root` (SEAL-WRAP-001) and opens with the
++//! recipient's key, with the `info` and `aad` the recipient rebuilds, to the
++//! root its commitment names (SEAL-WRAP-002).
++
++mod common;
++
++use common::{Fx, busy};
++use taskdeck_backup::restore::{Restore, Restored};
++use taskdeck_recover::ops::{self, NOT_CURRENT, REINSTATE};
++use taskdeck_seal::{
++    Class, CtlItem, DeviceStatus, Fence, OsEntropy, Recipient, RecoverySeed, frame_header,
++    unwrap_root,
++};
++
++fn restored(fx: &Fx, start: u64) -> Restored {
++    let v = fx.read(&fx.nightly(0, start)).expect("verifies");
++    let k = fx.seq();
++    let segs = if start < k {
++        vec![fx.read(&fx.segment(0, start, k)).expect("verifies")]
++    } else {
++        vec![]
++    };
++    Restore::new(v, segs)
++        .expect("chains")
++        .replay(&fx.typed_keys())
++        .expect("replays")
++}
++
++/// Steps 4 and 5: the `Fence` entry by the recovery identity, under the
++/// current epoch's root (checked against its commitment, SEAL-KEY-011,
++/// SEAL-KEY-012), is accepted by the board's receipt checks; a sheet that is
++/// not the board's current recovery key seals nothing.
++#[test]
++fn the_fence_entry_is_accepted_by_the_board() {
++    let mut fx = busy();
++    let r = restored(&fx, 5);
++    assert_eq!(r.head, fx.head());
++    let keys = fx.typed_keys();
++    let ctr = ops::next_recovery_ctr(&r);
++    assert_eq!(
++        ctr, 2,
++        "the genesis was the recovery identity's first frame"
++    );
++    let f = ops::fence_frame(
++        &r,
++        &keys,
++        "relay-new.example.com",
++        [9; 5],
++        2,
++        ctr,
++        fx.now,
++        r.head,
++        &mut OsEntropy,
++    )
++    .expect("sealed");
++    let h = frame_header(&f).expect("a frame");
++    assert_eq!((h.dev, h.ctr, h.board), (fx.rdev(), ctr, fx.board));
++    let receipt = fx.classify(&f, None);
++    assert!(matches!(receipt.class, Class::Accept), "{:?}", receipt.code);
++    let items = receipt
++        .opened
++        .as_ref()
++        .and_then(|o| o.items.clone())
++        .expect("items");
++    assert_eq!(
++        items,
++        vec![CtlItem::Fence(Fence {
++            host: "relay-new.example.com".into(),
++            door: [9; 5],
++            home_gen: 2
++        })]
++    );
++    fx.commit(f, receipt, None);
++    // Another sheet.
++    let other = RecoverySeed::generate(&mut OsEntropy).expect("seed").keys();
++    let e = ops::fence_frame(
++        &r,
++        &other,
++        "relay-new.example.com",
++        [9; 5],
++        2,
++        ctr,
++        fx.now,
++        r.head,
++        &mut OsEntropy,
++    );
++    assert_eq!(e.err().map(|e| e.code), Some(NOT_CURRENT));
++}
++
++/// Steps 6, 7 and 9 (DEV-BKP-014, DEV-BKP-015): the revoked laptop is
++/// offered, a current device is not; the missed roots from `first_epoch` to
++/// `E` are wrapped to the laptop's key, each opening to the root of its
++/// commitment, whether the restore holds the root or unwraps it from the
++/// verified history; the reinstating entry is accepted, makes the laptop
++/// current and rotates to `E + 1` with a wrap the laptop opens.
++#[test]
++fn reinstating_a_revoked_device_round_trips_dev_bkp_014_dev_bkp_015() {
++    let mut fx = busy();
++    let laptop = 2;
++    let mut r = restored(&fx, fx.seq());
++    let keys = fx.typed_keys();
++    let dev = fx.dev(laptop);
++    assert_eq!(
++        ops::reinstate_offer(&r, fx.dev(1)).err().map(|e| e.code),
++        Some(REINSTATE),
++        "a current device"
++    );
++    let offer = ops::reinstate_offer(&r, dev).expect("offered");
++    assert_eq!(offer.epoch, fx.m.epoch());
++    assert_eq!(
++        offer.first_epoch,
++        fx.m.epoch(),
++        "revoked by the last rotation"
++    );
++    let check = |wraps: &[[u8; 96]]| {
++        assert_eq!(wraps.len() as u32, offer.epoch - offer.first_epoch + 1);
++        for (i, w) in wraps.iter().enumerate() {
++            let e = offer.first_epoch + i as u32;
++            let c = fx.roots[&e].commitment(&fx.board, e);
++            let root = unwrap_root(w, &fx.board, e, &c, &Recipient::Device(&fx.devs[laptop]))
++                .expect("opens");
++            assert_eq!(*root.to_bytes(), *fx.roots[&e].to_bytes());
++        }
++    };
++    check(&ops::missed_wraps(&r, &keys, &offer, &mut OsEntropy).expect("wraps"));
++    // Without the root in the restore: unwrapped from the history's rotation.
++    r.roots.remove(&offer.epoch);
++    check(&ops::missed_wraps(&r, &keys, &offer, &mut OsEntropy).expect("wraps from the history"));
++    let r = restored(&fx, fx.seq());
++    let ctr = ops::next_recovery_ctr(&r);
++    let (f, root) =
++        ops::reinstating_frame(&r, &keys, &offer, ctr, fx.now, &mut OsEntropy).expect("sealed");
++    let receipt = fx.classify(&f, None);
++    assert!(matches!(receipt.class, Class::Accept), "{:?}", receipt.code);
++    let m = &receipt.membership;
++    assert_eq!(m.epoch(), offer.epoch + 1);
++    let d = m
++        .devices()
++        .iter()
++        .find(|d| d.dev == dev)
++        .expect("the laptop");
++    assert!(matches!(d.status, DeviceStatus::Current));
++    let items = receipt
++        .opened
++        .as_ref()
++        .and_then(|o| o.items.clone())
++        .expect("items");
++    let CtlItem::EpochRotated(er) = &items[1] else {
++        panic!("a rotation")
++    };
++    let w = er
++        .wraps
++        .iter()
++        .find(|w| w[..16] == dev.0)
++        .expect("a wrap to the laptop");
++    let opened = unwrap_root(
++        w,
++        &fx.board,
++        er.epoch,
++        &er.commit,
++        &Recipient::Device(&fx.devs[laptop]),
++    )
++    .expect("opens");
++    assert_eq!(*opened.to_bytes(), *root.to_bytes());
++    fx.commit(f, receipt, Some((offer.epoch + 1, root)));
++    // The laptop writes again, under the new epoch.
++    fx.cmd(laptop, r#"{"op":"add","name":"back again"}"#);
++    // Now current: no longer offered.
++    let r = restored(&fx, fx.seq());
++    assert_eq!(
++        ops::reinstate_offer(&r, dev).err().map(|e| e.code),
++        Some(REINSTATE)
++    );
++}
+diff --git a/crates/taskdeck-recover/tests/restore.rs b/crates/taskdeck-recover/tests/restore.rs
+new file mode 100644
+index 0000000..2cf8a02
+--- /dev/null
++++ b/crates/taskdeck-recover/tests/restore.rs
+@@ -0,0 +1,381 @@
++//! Every backup kind restores to an identical state hash (SYNC_PLAN.md §6.8
++//! gate; seal.md §21.6; device.md §15.2, §15.3, §15.8 step 3): a nightly file
++//! alone, an older nightly file with the segments up to a newer one,
++//! segments that overlap the nightly file, a Skip and a `ResetTo` inside the
++//! segments; the start base and the 200 MiB split of a segment.
++
++mod common;
++
++use common::{Fx, busy};
++use taskdeck_backup::restore::{
++    OLDER_BACKUP, RESET_MISMATCH, Restore, SEGMENT_CHAIN, state_hash_of, summary,
++};
++use taskdeck_backup::write::{BaseRef, Common, SEGMENT_SPLIT, plan_segments, segment_start};
++use taskdeck_core::apply as capply;
++use taskdeck_seal::{BackupContent, CtlItem, Kind, ResetTo, SkipItem, frame_hash};
++
++fn restore(
++    fx: &Fx,
++    start: &[u8],
++    segments: &[Vec<u8>],
++) -> Result<taskdeck_backup::restore::Restored, &'static str> {
++    let keys = fx.typed_keys();
++    let v = fx.read(start).expect("the start verifies");
++    let segs = segments
++        .iter()
++        .map(|s| fx.read(s).expect("a segment verifies"))
++        .collect();
++    Restore::new(v, segs)
++        .map_err(|e| e.code)?
++        .replay(&keys)
++        .map_err(|e| e.code)
++}
++
++/// A nightly file restores to its own state hash and board, at the genesis,
++/// in the middle and at the head (SEAL-BKP-001, SEAL-BKP-002, ENG-HASH-001).
++#[test]
++fn a_nightly_file_restores_to_its_own_state_hash_seal_bkp_001() {
++    let fx = busy();
++    let k = fx.seq();
++    for s in [1, 7, k / 2, k] {
++        let file = fx.nightly(0, s);
++        let v = fx.read(&file).expect("verifies");
++        let BackupContent::Nightly { state_hash, .. } = &v.content else {
++            panic!("a nightly file")
++        };
++        assert_eq!(*state_hash, fx.state_hash_at(s), "the file's hash at {s}");
++        let r = restore(&fx, &file, &[]).expect("restores");
++        assert_eq!(r.head.seq, s);
++        assert_eq!(r.head.chain, fx.chains[s as usize]);
++        assert_eq!(r.state_hash, fx.state_hash_at(s), "seq {s}");
++        assert_eq!(r.board, fx.at[s as usize].board);
++        assert_eq!(r.membership_bytes, fx.at[s as usize].membership);
++        assert_eq!(state_hash_of(&r.board, &r.membership_bytes), r.state_hash);
++    }
++}
++
++/// An older nightly file plus the segments up to a newer one restores to
++/// the newer one's state hash; a segment that starts before the nightly
++/// file's head, and one wholly before it, are used or set aside by their
++/// chains, not their seqs (DEV-BKP-012, seal.md §21.6 step 11).
++#[test]
++fn an_older_nightly_and_segments_restore_to_the_newer_one_dev_bkp_012() {
++    let fx = busy();
++    let k = fx.seq();
++    let (a, x) = (5, k / 2);
++    let old = fx.nightly(0, a);
++    let newer = fx.nightly(1, k);
++    let BackupContent::Nightly {
++        state_hash: want, ..
++    } = fx.read(&newer).expect("verifies").content
++    else {
++        panic!("nightly")
++    };
++    assert_eq!(want, fx.state_hash_at(k));
++    // Two consecutive segments.
++    let segs = vec![fx.segment(0, a, x), fx.segment(1, x, k)];
++    let r = restore(&fx, &old, &segs).expect("restores");
++    assert_eq!((r.head.seq, r.state_hash), (k, want));
++    assert_eq!(r.board, fx.state);
++    // Given in the other order, the same.
++    let rev: Vec<Vec<u8>> = segs.iter().rev().cloned().collect();
++    assert_eq!(restore(&fx, &old, &rev).expect("restores").state_hash, want);
++    // A segment that starts below the nightly file's head, and one wholly
++    // below it (not needed, listed as unused).
++    let segs = [
++        fx.segment(0, 1, 2),
++        fx.segment(1, 3, x),
++        fx.segment(0, x, k),
++    ];
++    let v = fx.read(&old).expect("verifies");
++    let rs = Restore::new(
++        v,
++        segs.iter().map(|s| fx.read(s).expect("verifies")).collect(),
++    )
++    .expect("chains");
++    assert_eq!(rs.unused().len(), 1);
++    assert_eq!(rs.head().seq, k);
++    assert_eq!(
++        rs.replay(&fx.typed_keys()).expect("replays").state_hash,
++        want
++    );
++    // Only the first segment: the state at its end.
++    assert_eq!(
++        restore(&fx, &old, &[fx.segment(0, a, x)])
++            .expect("restores")
++            .state_hash,
++        fx.state_hash_at(x)
++    );
++}
++
++/// A segment whose chain does not meet the files before it, or differs at a
++/// seq it shares with them, stops the restore with `recovery/segment_chain`
++/// (DEV-BKP-012: the chain is recomputed for every entry).
++#[test]
++fn a_segment_that_does_not_continue_the_chain_is_refused_dev_bkp_012() {
++    let fx = busy();
++    let k = fx.seq();
++    let old = fx.nightly(0, 10);
++    // A gap: the segment starts after the nightly file's head.
++    assert_eq!(
++        restore(&fx, &old, &[fx.segment(0, 12, k)]).err(),
++        Some(SEGMENT_CHAIN)
++    );
++    // The same seqs, written from a base at 8 but with the frames of 9 and
++    // 10 swapped: its chain at 10 differs from the nightly file's.
++    let meta = fx.meta(taskdeck_backup::meta::MetaKind::Segment);
++    let roots = fx.roots_vec();
++    let c = Common {
++        board: fx.board,
++        history: &fx.history,
++        roots: &roots,
++        read_token: Some("t"),
++        meta: &meta,
++        pinned_recovery: fx.rk.public(),
++    };
++    let base = BaseRef {
++        seq: 8,
++        membership: &fx.at[8].membership,
++        chain: fx.chains[8],
++    };
++    let mut frames = fx.frames[8..k as usize].to_vec();
++    frames.swap(0, 1);
++    let input = taskdeck_backup::write::segment_input(&c, &base, k, frames).expect("input");
++    let bad = taskdeck_seal::write_backup(&fx.devs[0], input, &mut taskdeck_seal::OsEntropy)
++        .expect("written");
++    assert_eq!(restore(&fx, &old, &[bad]).err(), Some(SEGMENT_CHAIN));
++}
++
++/// A Skip inside the segments: its target is not applied (engine.md §12.4
++/// step 1, §17.3, ENG-SKIP-002); a Skip whose target lies before the start
++/// file needs an older backup.
++#[test]
++fn a_skipped_command_is_not_applied() {
++    let mut fx = busy();
++    let phone = 1;
++    let start = fx.seq();
++    fx.cmd(phone, r#"{"op":"add","name":"the poison pill"}"#);
++    let t = fx.seq();
++    fx.cmd(0, r#"{"op":"add","name":"after the pill"}"#);
++    let item = CtlItem::Skip(SkipItem {
++        seq: t,
++        frame_hash: frame_hash(&fx.frames[t as usize - 1]),
++    });
++    fx.ctl(0, vec![item]);
++    fx.cmd(0, r#"{"op":"add","name":"after the skip"}"#);
++    let k = fx.seq();
++    let r = restore(&fx, &fx.nightly(0, start), &[fx.segment(0, start, k)]).expect("restores");
++    let names: Vec<&str> = r.board.items.iter().map(|i| i.name.as_str()).collect();
++    assert!(!names.contains(&"the poison pill"), "the target is skipped");
++    assert!(names.contains(&"after the pill") && names.contains(&"after the skip"));
++    assert_eq!(
++        r.board.items.len() + 1,
++        fx.state.items.len(),
++        "the builder's fold applied the target"
++    );
++    // From a nightly file after the target, the Skip's target frame is not
++    // held: an older backup is needed.
++    let r = restore(&fx, &fx.nightly(0, t), &[fx.segment(0, t, k)]);
++    assert_eq!(r.err(), Some(OLDER_BACKUP));
++}
++
++/// A `ResetTo` inside the segments: the board becomes `core`'s reset of the
++/// state at the target, after the replay to it gave the entry's state hash
++/// (engine.md §28.1); a `ResetTo` whose hash differs stops the restore.
++#[test]
++fn a_reset_to_inside_the_segments_is_applied() {
++    let mut fx = busy();
++    let start = fx.seq();
++    fx.cmd(0, r#"{"op":"add","name":"kept by the reset"}"#);
++    let t = fx.seq();
++    fx.cmd(0, r#"{"op":"add","name":"undone by the reset"}"#);
++    fx.cmd(1, r#"{"op":"set_notes","text":"undone notes"}"#);
++    let before = fx.state.clone();
++    let item = CtlItem::ResetTo(ResetTo {
++        seq: t,
++        state_hash: fx.state_hash_at(t),
++        hash_version: 1,
++    });
++    fx.ctl(0, vec![item]);
++    let k = fx.seq();
++    let want = capply::reset(&fx.at[t as usize].board, &before).expect("core resets");
++    let r = restore(&fx, &fx.nightly(0, start), &[fx.segment(0, start, k)]).expect("restores");
++    assert_eq!(r.board, want);
++    let names: Vec<&str> = r.board.items.iter().map(|i| i.name.as_str()).collect();
++    assert!(names.contains(&"kept by the reset") && !names.contains(&"undone by the reset"));
++    // A wrong state hash in the entry.
++    let item = CtlItem::ResetTo(ResetTo {
++        seq: t,
++        state_hash: [9; 32],
++        hash_version: 1,
++    });
++    fx.ctl(0, vec![item]);
++    let k = fx.seq();
++    let r = restore(&fx, &fx.nightly(0, start), &[fx.segment(0, start, k)]);
++    assert_eq!(r.err(), Some(RESET_MISMATCH));
++}
++
++/// Frames of other kinds and refused frames change no board: a beat-kind
++/// frame with a payload that is no beat is refused and the state is the
++/// builder's (engine.md §13.1).
++#[test]
++fn refused_frames_leave_the_board_unchanged() {
++    let mut fx = busy();
++    let start = fx.seq();
++    let f = fx.raw(0, Kind::Beat, b"not a beat".to_vec());
++    let r = fx.classify(&f, None);
++    assert!(matches!(r.class, taskdeck_seal::Class::Refuse));
++    fx.commit(f, r, None);
++    fx.cmd(1, r#"{"op":"add","name":"after the refused frame"}"#);
++    let k = fx.seq();
++    let r = restore(&fx, &fx.nightly(0, start), &[fx.segment(1, start, k)]).expect("restores");
++    assert_eq!(r.state_hash, fx.state_hash_at(k));
++}
++
++/// Each file shows its writer, `written_ms` and the seq of its last control
++/// entry (seal.md §21.6), and its `meta` reads back (DEV-BKP-004).
++#[test]
++fn each_file_shows_its_writer_and_last_control_entry_dev_bkp_004() {
++    let fx = busy();
++    let k = fx.seq();
++    let v = fx.read(&fx.nightly(1, k)).expect("verifies");
++    let s = summary(&v);
++    assert_eq!(s.writer.dev, fx.dev(1));
++    assert_eq!(s.writer_name.as_deref(), Some("Phone"));
++    assert_eq!(
++        s.last_control_seq,
++        fx.history.last().expect("a record").seq()
++    );
++    assert_eq!(s.meta.expect("meta").writer_name, "Desk");
++    assert_eq!(s.seq, k);
++}
++
++/// The start base of a segment (device.md §15.2, DEV-BKP-005): the base at
++/// the last segment's seq while its membership lists the writer as current;
++/// else the oldest later base that does, with the skipped seqs as a gap; a
++/// segment of a revoked writer cannot start after its revocation.
++#[test]
++fn segment_start_follows_the_bases_dev_bkp_005() {
++    let fx = busy();
++    let laptop = fx.dev(2);
++    let added = fx
++        .history
++        .iter()
++        .find(|r| {
++            r.items()
++                .expect("items")
++                .iter()
++                .any(|i| matches!(i, CtlItem::DeviceAdded(d) if d.dev == laptop))
++        })
++        .expect("added")
++        .seq();
++    let revoked = fx
++        .history
++        .iter()
++        .rev()
++        .find(|r| {
++            r.items()
++                .expect("items")
++                .iter()
++                .any(|i| matches!(i, CtlItem::DeviceRevoked(_)))
++        })
++        .expect("revoked")
++        .seq();
++    let seqs = [1, added, added + 4, revoked - 1, revoked, fx.seq()];
++    let bases: Vec<BaseRef> = seqs
++        .iter()
++        .map(|s| BaseRef {
++            seq: *s,
++            membership: &fx.at[*s as usize].membership,
++            chain: fx.chains[*s as usize],
++        })
++        .collect();
++    let s = segment_start(&bases, None, &laptop).expect("due");
++    assert_eq!(
++        (bases[s.base].seq, s.gap),
++        (added, Some((2, added))),
++        "its oldest base does not list it"
++    );
++    let s = segment_start(&bases, Some(added + 4), &laptop).expect("due");
++    assert_eq!((bases[s.base].seq, s.gap), (added + 4, None));
++    let s = segment_start(&bases, Some(added + 2), &laptop).expect("due");
++    assert_eq!(
++        (bases[s.base].seq, s.gap),
++        (added + 4, Some((added + 3, added + 4))),
++        "a missing base"
++    );
++    assert_eq!(
++        segment_start(&bases, Some(revoked), &laptop),
++        None,
++        "revoked there"
++    );
++    let s = segment_start(&bases, None, &fx.dev(0)).expect("due");
++    assert_eq!((bases[s.base].seq, s.gap), (1, None));
++}
++
++/// The 200 MiB split (device.md §15.3): consecutive segments, each ending at
++/// a base whose membership lists the writer, as long as fits; one base
++/// interval too large for a file still makes one segment.
++#[test]
++fn segments_split_at_bases_below_200_mib() {
++    let fx = busy();
++    let meta = fx.meta(taskdeck_backup::meta::MetaKind::Segment);
++    let roots = fx.roots_vec();
++    let c = Common {
++        board: fx.board,
++        history: &fx.history,
++        roots: &roots,
++        read_token: Some("t"),
++        meta: &meta,
++        pinned_recovery: fx.rk.public(),
++    };
++    let me = fx.dev(0);
++    let seqs: Vec<u64> = (0..)
++        .map(|i| 1 + 4 * i)
++        .take_while(|s| *s <= fx.seq())
++        .collect();
++    let bases: Vec<BaseRef> = seqs
++        .iter()
++        .map(|s| BaseRef {
++            seq: *s,
++            membership: &fx.at[*s as usize].membership,
++            chain: fx.chains[*s as usize],
++        })
++        .collect();
++    // Small frames: one segment.
++    let small = |_: u64| 1_000u64;
++    let p = plan_segments(&c, &bases, 0, &me, &small);
++    assert_eq!(p.len(), 1);
++    assert_eq!(
++        (p[0].first_seq, p[0].last_seq),
++        (2, *seqs.last().expect("a base"))
++    );
++    // 30 MiB a frame: 120 MiB between bases, so each segment holds one interval.
++    let big = |_: u64| 30 * 1_048_576u64;
++    let p = plan_segments(&c, &bases, 0, &me, &big);
++    assert_eq!(p.len(), bases.len() - 1);
++    for (i, s) in p.iter().enumerate() {
++        assert_eq!(
++            (s.first_seq, s.last_seq),
++            (bases[i].seq + 1, bases[i + 1].seq)
++        );
++    }
++    // 12 MiB a frame: 48 MiB an interval, four intervals a segment.
++    let mid = |_: u64| 12 * 1_048_576u64;
++    let p = plan_segments(&c, &bases, 0, &me, &mid);
++    for s in &p {
++        let bytes: u64 = (s.first_seq..=s.last_seq).map(mid).sum();
++        assert!(bytes <= SEGMENT_SPLIT, "{s:?}");
++    }
++    assert!(
++        p.windows(2).all(|w| w[0].last_seq + 1 == w[1].first_seq),
++        "consecutive"
++    );
++    assert_eq!(p.first().expect("one").last_seq, bases[4].seq);
++    // 300 MiB a frame: one interval per segment, even over the split size.
++    let huge = |_: u64| 300 * 1_048_576u64;
++    assert_eq!(
++        plan_segments(&c, &bases, 0, &me, &huge).len(),
++        bases.len() - 1
++    );
++}
+diff --git a/crates/taskdeck-recover/tests/sheet.rs b/crates/taskdeck-recover/tests/sheet.rs
+new file mode 100644
+index 0000000..b1f58a6
+--- /dev/null
++++ b/crates/taskdeck-recover/tests/sheet.rs
+@@ -0,0 +1,139 @@
++//! The sheet and the relay address as the tool reads them: the typed seed
++//! by the four steps of seal.md §18.2 in order (SEAL-SHEET-002), its text as
++//! §18.1 lays it out (SEAL-SHEET-001), the recovery keys derived from it
++//! (SEAL-KEY-002, SEAL-KEY-003: the keys a sheet gives open the board's
++//! backups), and the relay address by the six steps of relay.md §5.4
++//! (RELAY-ADDR-002).
++
++use taskdeck_recover::address::{self, ADDRESS};
++use taskdeck_recover::sheet::{LINE_MAX, check, keys_from_sheet, read_seed};
++use taskdeck_seal::{BoardId, OsEntropy, RecoverySeed};
++
++fn sheet() -> (String, taskdeck_seal::RecoveryKeys) {
++    let seed = RecoverySeed::generate(&mut OsEntropy).expect("a seed");
++    (seed.to_sheet().to_string(), seed.keys())
++}
++
++/// SEAL-SHEET-001: 14 groups of 4, the last the check; the typed text,
++/// spaced, hyphenated, in lower case or with O, I and L for 0 and 1, gives
++/// the same keys (SEAL-KEY-002, SEAL-KEY-003).
++#[test]
++fn a_typed_sheet_reads_back_seal_sheet_001() {
++    let (text, keys) = sheet();
++    assert_eq!(text.len(), 69);
++    assert_eq!(text.split(' ').count(), 14);
++    let p = keys.public();
++    for typed in [
++        text.clone(),
++        text.replace(' ', ""),
++        text.replace(' ', "-"),
++        text.to_lowercase(),
++        text.replace('0', "O").replace('1', "l"),
++    ] {
++        let k = keys_from_sheet(&typed).expect("reads back");
++        assert_eq!(k.public().sign_pk, p.sign_pk);
++        assert_eq!(k.public().hpke_pk, p.hpke_pk);
++    }
++}
++
++/// SEAL-SHEET-002: the length first, then the alphabet, then the padding,
++/// then the check, each with its code.
++#[test]
++fn a_typed_sheet_is_refused_at_the_first_failing_step_seal_sheet_002() {
++    let (text, _) = sheet();
++    let plain: String = text.split(' ').collect();
++    let code = |t: &str| keys_from_sheet(t).err().map(|e| e.code);
++    assert_eq!(code(&plain[..55]), Some("seal/sheet_length"));
++    assert_eq!(
++        code(&format!("{}U", &plain[..55])),
++        Some("seal/sheet_char"),
++        "U is no Crockford character"
++    );
++    assert_eq!(
++        code(&format!("{}U{}", &plain[..54], "Z")),
++        Some("seal/sheet_char")
++    );
++    // Character 52 holds the 4 padding bits in its low bits... the last of
++    // the 52: a value with a low bit set breaks the padding.
++    let mut chars: Vec<char> = plain.chars().collect();
++    let alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
++    let i = alphabet.find(chars[51]).expect("in the alphabet");
++    chars[51] = alphabet.chars().nth(i ^ 1).expect("a character");
++    let s: String = chars.iter().collect();
++    assert_eq!(code(&s), Some("seal/sheet_padding"));
++    let mut chars: Vec<char> = plain.chars().collect();
++    let i = alphabet.find(chars[3]).expect("in the alphabet");
++    chars[3] = alphabet.chars().nth(i ^ 1).expect("a character");
++    let s: String = chars.iter().collect();
++    assert_eq!(code(&s), Some("seal/sheet_check"));
++}
++
++/// The seed is read from one line of input, `\r\n` or `\n`, at most
++/// `LINE_MAX` bytes; the check shows the fingerprint and the board id and
++/// no character of the seed.
++#[test]
++fn the_seed_is_read_from_one_line_and_never_shown() {
++    let (text, keys) = sheet();
++    let mut input = format!("{text}\r\nrest").into_bytes();
++    let typed = read_seed(&mut input.as_slice()).expect("a line");
++    assert_eq!(typed.as_str(), text);
++    input.clear();
++    let long = "0".repeat(LINE_MAX + 1);
++    assert_eq!(
++        read_seed(&mut long.as_bytes()).err().map(|e| e.code),
++        Some("seal/sheet_length")
++    );
++    assert_eq!(
++        read_seed(&mut &b"\xff\xfe\n"[..]).err().map(|e| e.code),
++        Some("seal/sheet_char")
++    );
++    let a = address::Address {
++        host: "relay.example.com".into(),
++        board: BoardId([7; 16]),
++        door: [1, 2, 3, 4, 5],
++    };
++    let c = check(&text, &a).expect("checks");
++    assert_eq!(c.recovery_fp, keys.public().fingerprint());
++    assert_eq!(c.board_id, "07".repeat(16));
++    let shown = format!("{c:?}");
++    let plain: String = text.split(' ').collect();
++    assert!(
++        !shown.contains(&text) && !shown.contains(&plain[..12]) && !shown.contains(&plain[40..52])
++    );
++}
++
++/// RELAY-ADDR-002: the six steps of relay.md §5.4, in order.
++#[test]
++fn the_relay_address_parses_by_its_six_steps_relay_addr_002() {
++    let a = address::Address {
++        host: "relay.example.com".into(),
++        board: BoardId([0xa5; 16]),
++        door: [1, 2, 3, 4, 5],
++    };
++    let text = address::format(&a);
++    assert_eq!(address::parse(&text), Ok(a.clone()));
++    let b = text.split_once('/').expect("a slash").1.to_string();
++    let grouped: String = b
++        .as_bytes()
++        .chunks(4)
++        .map(|c| std::str::from_utf8(c).expect("ascii"))
++        .collect::<Vec<_>>()
++        .join("-");
++    for ok in [
++        format!("  https://relay.example.com/{b}\n"),
++        format!("HTTPS://Relay.Example.COM:443/{grouped}"),
++        format!("relay.example.com/{}", b.to_lowercase()),
++    ] {
++        assert_eq!(address::parse(&ok), Ok(a.clone()), "{ok}");
++    }
++    for bad in [
++        format!("http://relay.example.com/{b}"),
++        format!("relay.example.com/{b}/x"),
++        format!("relay.example.com{b}"),
++        format!("relay example.com/{b}"),
++        format!("relay.example.com/{}", &b[..33]),
++        format!("relay.example.com/{}U", &b[..33]),
++    ] {
++        assert_eq!(address::parse(&bad), Err(ADDRESS), "{bad}");
++    }
++}
+-- 
+2.43.0
+
