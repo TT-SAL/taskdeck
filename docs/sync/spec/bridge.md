@@ -113,6 +113,7 @@ The core is never closed while the process lives: Android ends the process witho
 | `bridge-io` | the bridge, one per process | every request of §6 except those marked "slow", one at a time, in arrival order | Android UI calls |
 | `bridge-slow` | the bridge, one per process | the "slow" requests: `POST /api/place`, `POST /api/background` | Android UI calls other than asking for the location permission through the activity |
 | `lifecycle` | the core host, one per process | `ensureOpen` from the activity, and the platform calls `set_foreground`, `notify_resume` and `set_zone` (§11.4), one at a time in arrival order | Android UI calls |
+| `screen-io` | the native screens, one per process | the screens' calls (§13.1, §13.2), which block (`pair_start` up to 20,000 ms, `device.md` §17.10), one at a time in arrival order, the Pair screen's `callSecret` included, so that `lifecycle` never waits behind a pairing | Android UI calls |
 | `watcher` | the core host, while the core is open | loops on `Native.waitForChange(since, 60000)`; turns counters into pushed events (§5.4), reminder rescheduling (§15.3) and sync-problem notifications (§15.7) | facade writes |
 | job and receiver workers | `SyncJobService`, the receivers (`goAsync`) | `ensureOpen`, `backgroundSync`, reminder firings, actions | — |
 | Rust threads | `taskdeck-device` (`device.md` §4.2) | the runtime; the sync thread calls the key vault (§11.5); the TLS threads call the platform verifier's Android component | calling any other Java method |
@@ -992,6 +993,7 @@ The administration and platform surface. Only the shell calls it, from native sc
 | Name | Arguments | `value` | Facade (`device.md`) | Auth | Stage |
 |---|---|---|---|---|---|
 | `status` | `{}` | `DeviceStatus` (§11.4.1) | `status()` | — | android |
+| `sync_data`, `notices_data`, `changed_data` | `{}` | §5.4's sync data, its notices data, and `{"version": Published::version()}`, built in Rust for the watcher (without an engine the counts are 0, the flags false and `devices` is `{}`) | `published()` | — | android |
 | `set_foreground` | `{"visible": bool}` | `null` | `set_foreground` | — | android |
 | `notify_resume` | `{}` | `null` | `notify_resume` | — | android |
 | `set_zone` | `{"zone": <§12.7>}` | `null` | `set_zone` | — | android |
@@ -1054,14 +1056,14 @@ The only calls from Rust into Java besides the platform verifier's own (which it
 
 Status bytes: `0` ok; `1` not found (the alias is missing) → `NotFound`; `2` cannot unwrap (`AEADBadTagException`, `KeyPermanentlyInvalidatedException`, `UnrecoverableKeyException`) → `CannotUnwrap`; `3` unavailable (a `KeyStoreException` or `ProviderException` while `UserManager.isUserUnlocked()` is false) → `Unavailable`; `4` failed (anything else, a Java exception left pending, a result of the wrong length) → `Failed`. The key parameters are §12.5's.
 
-**Threading.** `Device::open` calls `load` on its calling thread (`lifecycle`, or a job or receiver worker); `create`, `delete` and any other `load` run on the device's sync thread (`device.md` §12.1). Every trait method first attaches its thread to the JVM with `JavaVM::attach_current_thread_as_daemon` when it is not attached. After each call Rust checks for a pending Java exception, clears it, and maps it to `Failed`.
+**Threading.** `Device::open` calls `load` on its calling thread (`lifecycle`, or a job or receiver worker); `create`, `delete` and any other `load` run on the device's sync thread (`device.md` §12.1). Every trait method first attaches its thread to the JVM with `JavaVM::attach_current_thread` when it is not attached (`jni` 0.22 has no daemon attachment; the attachment lasts until the thread exits, and on Android the JVM is never destroyed, so it is the same in effect). After each call Rust checks for a pending Java exception, clears it, and maps it to `Failed`.
 
 **Secrets.** Rust passes `key` in a new Java `ByteArray` and overwrites it with zeros (`SetByteArrayRegion`) after the call; it copies the result of `unwrap` into `Zeroizing` and overwrites that Java array with zeros. Kotlin overwrites with zeros every `ByteArray` it made that held key bytes (the plaintext given to `Cipher.doFinal`, the result of `doFinal` in `unwrap`) before returning (BRIDGE-GEN-007).
 
 - **BRIDGE-KEY-001** (android) `AndroidKeyStore` MUST implement the three trait methods exactly as the table of §11.5 states, with the alias and associated data given there.
 - **BRIDGE-KEY-002** (android) `AndroidKeyStore` MUST map the key vault's status bytes to `KeyStoreError` as §11.5 states, and MUST map a pending Java exception to `Failed` after clearing it.
 - **BRIDGE-KEY-003** (android-shell) The key vault and `AndroidKeyStore` MUST overwrite with zeros every array that held key bytes, on both sides of the call, before the call returns.
-- **BRIDGE-KEY-005** (android) Every trait method of `AndroidKeyStore` MUST attach its calling thread to the JVM as a daemon thread when it is not attached, before its first JNI call.
+- **BRIDGE-KEY-005** (android) Every trait method of `AndroidKeyStore` MUST attach its calling thread to the JVM when it is not attached, before its first JNI call.
 
 ### 11.6 Panics, exceptions and threading
 
@@ -1139,7 +1141,7 @@ Exactly these, in the manifest (SYNC.md §2.1, with the calendar permissions dro
 |---|---|
 | app, run time | `org.jetbrains.kotlin:kotlin-stdlib`; `androidx.webkit:webkit:1.18.0` and its transitive set (`androidx.core` and the rest, each listed in the verification metadata, V3-16); the platform verifier's Android component (`rustls-platform-verifier-android`, the version `rustls-platform-verifier` 0.7.1 requires), vendored as an AAR under `android/vendor/` with its SHA-256 recorded (SYNC_PLAN.md §3.4) |
 | app, tests | `junit:junit`, `androidx.test:runner`, `androidx.test:rules`, `androidx.test.ext:junit`, `androidx.test.uiautomator:uiautomator`, `androidx.test.espresso:espresso-core`, `androidx.test.espresso:espresso-web` |
-| `taskdeck-android` | `jni` 0.22.4, `serde`, `serde_json`, `base64`, `sha2`, `zeroize`; with `backend-device` (the default feature, §11.1) also `taskdeck-core`, `taskdeck-device`, `chrono` (for `PageFacade::answer_snapshot` and `PageFacade::today`, §21), `rustls-platform-verifier` (for its Android initialiser); all at the workspace's pins |
+| `taskdeck-android` | `jni` 0.22.4, `serde`, `serde_json`, `base64`, `sha2`, `zeroize`; with `backend-device` (the default feature, §11.1) also `taskdeck-core`, `taskdeck-device`, `taskdeck-sync` (the types of `DeviceStatus.engine`, which §11.4.1 serialises field by field), `chrono` (for `PageFacade::answer_snapshot` and `PageFacade::today`, §21), `rustls-platform-verifier` (for its Android initialiser); all at the workspace's pins |
 
 No Firebase, Play services, WorkManager, CameraX, Compose, AppCompat or Material (SYNC.md §2.1). Gradle verifies every artifact, plugins included, against `android/gradle/verification-metadata.xml` (SHA-256), and the wrapper carries `distributionSha256Sum`.
 
