@@ -698,7 +698,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §7 | row 15 loss: A rehearsed re-home | stage: release |
 | §7 | residual 1: A compromised device's damage is limited by banners, snapshot checks, the recovery override and restore-to-seq | ENG-BANNER-001, ENG-SNAP-005, SEAL-MEM-026, ENG-RESET-002 |
 | §7 | residual 6: Until M2, edits apply only while the hub runs and local copies stay plaintext behind disk encryption | plan §2: Milestones |
-| §7 | row 2 dependencies, cargo-vet: cargo-vet coverage of the seal and core crates | stage: backlog |
+| §7 | row 2 dependencies, review record: every pinned version of a crypto-closure crate has a line in supply-chain/reviews.txt, and a cooldown exemption for one needs a source or delta review (cargo-vet is not adopted; the baseline is unreviewed: residual 8) | stage: foundation |
 | §7 | row 7 push: Push ships only if its gate passes (Phase 9) | stage: backlog |
 | §8 | development isolation: No cargo, rust-analyzer, Gradle, Android Studio or npm runs in an OS account that holds TaskDeck keys | plan §2: Development machine |
 | §8 | development isolation: Develop in cloud sessions, a VM or a separate standard account, against a development board | plan §2: Development machine |
@@ -740,7 +740,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §8 | supply chain: reqwest is replaced with ureq 3, dropping tokio and hyper | DEV-GEN-011 |
 | §8 | supply chain: Dependencies are updated monthly, or within a week of a relevant advisory | stage: release |
 | §8 | supply chain: A renewal register tracks the signing keys, the Cloudflare account, the sheets and the drill dates | stage: release |
-| §8 | CI, vet: The vet step of the Linux suite | stage: backlog |
+| §8 | CI, review record: The crypto-closure review record is checked on every push and pull request (there is no vet step) | stage: foundation |
 | §9 | step 1 drain: Drain the phone page and client desktops, then quit TaskDeck and any taskdeck-server | plan §2: Migration source |
 | §9 | step 2 back up: Back up every taskdeck_data folder as a dated zip onto two disks, never to be deleted | stage: release |
 | §9 | step 3 choose: Choose one board, the server's if in use or else the Windows desktop's; folders are never merged by copying | plan §2: Migration source |
