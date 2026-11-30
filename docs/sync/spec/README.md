@@ -170,6 +170,18 @@ The error catalogue, limits and test-vector sections are tables and lists that p
 
 [`CHANGES.md`](CHANGES.md) records every change to a spec after `foundation` merges, and the ambiguities the two-readers test (SYNC_PLAN.md §6.1) left open.
 
+### 8.1 Frozen at the cutover
+
+From stage `hardening` (2026-11-30) these are frozen for the life of the board the owner creates at the cutover: the owner's decision for that stage is that afterwards no change may need a relay re-setup, a re-pair, a new board or a format migration, and that updates are only download, verify, sign, install.
+
+- **`seal.md`, all at version 1 (§5.7):** the frame, envelope and padding (§8 to §10), the signature contexts (§5.2, §16), the key hierarchy and its derivations (§6), the epoch-root wraps (§7), the membership bytes and every control entry (§12, §13), the chain (§15), pairing (§17), the recovery sheet (§18), sealed local files (§19), snapshots and blobs (§20), backups and segments (§21); their vectors under `docs/sync/vectors/`.
+- **`core.md`:** the canonical encoding v1, the state hash and rules version 1. A later rules version goes through `RulesUpgrade` (`engine.md` §25), which old devices refuse to apply until updated and which needs no new board.
+- **`device.md`:** the on-disk layout and record encodings (§6), the backup file names and `meta` (§15.3), the requests of §10.5.
+- **`relay.md`:** the routes, bodies, credentials, errors and budgets (§4 to §14) and the storage schema (§7.1); a column is added only as RELAY-STORE-008 adds `app_bytes`, by a migration that reads every old board; the vectors under `relay/test/vectors/`.
+- **`bridge.md`:** the envelope, the verbs and the page's routes (§5 to §7), which travel with the app and so may change with it.
+
+**After the freeze**, a change to anything above keeps reading everything written under the frozen versions and needs no new board, no re-pair and no relay deployment. A change that cannot meet that (a new relay route, rule or column; a new field in a frame or a file; a rules version old devices cannot apply) is the owner's decision (SYNC_PLAN.md §3.5), recorded in `CHANGES.md` before it is made. Known open items that would need one, as of the freeze: none. The engine's open race E2 (`engine.md`'s open questions; a move's `Fence` sealed before a key change it had not read) can be closed in the engine alone (the mover goes on as for a relay that is gone, the followers follow by address), and the simulator's open seeds (questions Q2 to Q4 of `docs/sync/status/hardening.md`, and its e-5, where the simulator's oracle keeps no base a `ResetTo` needs) concern the invariants' wording or the check, not a format.
+
 ## 9. Glossary
 
 One or two lines per term. "Defined in" names the spec that defines the term normatively; where two are named, each defines the part that falls in its scope (§2), and neither restates the other. There is no hub and no always-on device (SYNC_PLAN.md §2).

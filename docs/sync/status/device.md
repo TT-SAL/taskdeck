@@ -724,6 +724,8 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
 - **s3-2 (the lead):** a nightly day recorded while the clock ran ahead is due again, and
   `backup_stale` fires for a last good nightly more than 25 hours in the future; S3's e2e
   reproduction kept as `tests/e2e/backup_clock.rs`.
+- **H9 (builder F, the lead):** the spec text due from this stage written into `device.md` and
+  `engine.md` (`CHANGES.md`'s rows of 2026-11-30); not written, and why, in `hardening.md`'s report.
 
 ## Open questions for the owner
 

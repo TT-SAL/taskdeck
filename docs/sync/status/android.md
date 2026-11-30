@@ -218,6 +218,8 @@ its own, the owner's rule of 2026-11-29 for that stage:
   Central answered `429 Too Many Requests` (#83 and #84 each lost a round of the stage job to it).
 - **H7 (builder O, 24a8953):** `E2eSteps.lockedSync` wants "Not synced since" again, the job's
   sync time now kept across processes (a-1; decision H6 ends).
+- **H9 (the lead):** the notes' spec text due written into `bridge.md` (`CHANGES.md`'s rows of
+  2026-11-30); j1-5 and lead-3 left to the owner (Q5), p2a-6 needs the page's words.
 
 ## Token ledger
 
