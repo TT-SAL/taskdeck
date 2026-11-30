@@ -3823,10 +3823,9 @@ impl TaskApp {
     /// offers again (r-4): "Joined" with the set-aside folder, or the stop.
     fn joining_ended_note(&self, state: &deck_sync::PairState) -> Option<String> {
         match state {
-            deck_sync::PairState::Done => Some(match deck_sync::set_aside_folder(self.board.data_dir()) {
-                Some(folder) => format!("Joined. This folder's own files were set aside in {folder}."),
-                None => "Joined.".into(),
-            }),
+            // The set-aside folder is named by the Local board row from `status().set_aside` until
+            // the user acknowledges it (builder O, fit f4-14), so the note only says it joined.
+            deck_sync::PairState::Done => Some("Joined.".into()),
             other => deck_sync::ended_pairing_note(other),
         }
     }
