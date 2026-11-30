@@ -1,28 +1,81 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 11:18 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1, H4 to H7,
-H9, H10 and three security fixes merged (#83 to #92), s1-1's fix up; the pull requests going up one at a time; not final.** Lead: the session on branch
+**State (2026-11-30, 11:55 UTC): every pull request of the stage merged (#80 to #93); the report
+below. Not the exit: the follow-up security review the owner asked for found relay-side weaknesses
+that need the owner's decision before the cutover (Q7).** Lead: the session on branch
 `claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
-appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
+appended to.
 
-## The report (draft, kept current while the pull requests land)
+## The report (2026-11-30)
 
-**What works now, merged on `day-planner`:** H0 (#80); H2 (#81): the phone's rehearsal fixes (r-1
-the page's styles, r-2 the own picture, r-3 and r-11 pairing behind a native screen) and the
-locked-phone background sync as emulator steps; H3 (#82): the desktops' rehearsal fixes (r-4 to
-r-8), the `curve25519-dalek` advisory, the phone's background run; H1 (#83): seven engine and
-simulator fixes (seeds failing: 3 of 3,000 at the lead's bases, each the owner's question or E2, and
-one more found by CI, e-5, a fault of the simulator's oracle); H4 (#84): `taskdeck-backup` and
-`taskdeck-recover` offline; H5 (#85): backups from any awake desktop and the desktop's Backups rows;
-H6 (#86): the recovery tool online and the recovery-key change; H7 (#87): the open items that can
-lose or hide data.
+**Can the cutover go ahead? Not yet: first decide Q7.** Everything the stage was asked to build is
+merged, each pull request green on every job. But the follow-up review (two Haiku agents, at the
+owner's word of this morning) found four weaknesses in the relay that a later fix could reach only
+by redeploying the relay, one of them only by moving the board to a new address: AS-1, N-1, AS-2,
+AS-3 (Q7). Fix them first (one pull request: `relay.md` text, vectors, the relay and its tests;
+about 0.5 to 1 M Sonnet tokens), or accept them in writing. Then follow
+`docs/sync/runbooks/cutover.md`. README §8.1's "known open items that would need [a relay change]:
+none" was written before that review; Q7's pull request corrects it.
 
-**Built, checked by its builder and the lead, waiting for its pull request** (in this order): the
-fixes of s2-1 (in CI), s3-1 and s3-2; H9 the spec text and the freeze; H10 the real release, nightly
-and the cutover runbook; s1-1's fix.
+**What works, merged on `day-planner`:**
+- **Task 1, the engine's seeds (H1, #83):** seven engine and simulator fixes, each with a test that
+  fails without it and its seed as a regression file; at 1,000 seeds on each of three bases, 2, 1
+  and 0 fail (from 3, 3, 3).
+- **Task 2, the rehearsal's findings (H2 #81, H3 #82):** r-1 to r-8 and r-11 fixed with CI tests
+  (r-9 and r-10 were done in stage `release`); the locked-phone background sync as emulator steps
+  on API 26 and 36; the frame cap's "auto" at twice the display's refresh; the pairing sheet's
+  Address and Code; the phone's Devices rows.
+- **Task 3, backups and recovery (H4 #84, H5 #85, H6 #86):** `taskdeck-backup` and
+  `taskdeck-recover` (verify, restore, check-sheet; top-up, fence, reinstate online); nightly files
+  and monthly segments from any awake desktop, with retention and alarms; the desktop's Backups and
+  recovery-key rows; the recovery-key change; a revoked device's login; the restore drill in CI.
+- **Task 4, the open items that can lose or hide data (H7, #87):** a re-pair's resubmit durable,
+  exactly once; the set-aside folder shown until acknowledged; local-only edits held during a create
+  from this folder; a create's source durable for its resume; "The old relay is gone";
+  `userconfig.toml` read as TOML; the last sync's time kept; `background_sync` synced only on a sync
+  made during the run.
+- **Task 5, the security pass:** S1, S2, S3 found four medium findings and no high, each fixed in its
+  own pull request with its reproduction as the regression test: s2-1 (#88, the recovery seed in the
+  UI's undo memory and clipboard), s3-1 (#89, a relay change: one device filling the free plan's
+  storage), s3-2 (#90, a clock that ran ahead stopping backups), s1-1 (#93, the owner's tag check ran
+  code from the tag it checked).
+- **Task 6, the freeze (H9, #91):** this stage's spec text and nearly all the earlier stages' (builder
+  F's first part, then the lead); the flagged readings L7, L8, DEV-GEN-003 and m3-2 settled; README
+  §8.1 "Frozen at the cutover".
+- **Task 7, the real release (H10, #92):** `release.yml` builds the non-rehearsal apps for a `v*` tag
+  signed by the owner's key (it fails closed until the key is committed), with provenance
+  attestations and its dry run kept on pull requests (green on #92); `nightly.yml`; the cutover
+  runbook, whose container steps the lead ran literally ("The cutover runbook's container steps":
+  they found two commands that would have stopped the owner, fixed).
 
-**What does not work, or was not done:** see "Not done" at the end of this report (written when the
-pull requests have landed).
+**What does not work, or was not done:**
+- **Q7's relay weaknesses** (above), and the follow-up review's other items: the owner holds the
+  verified list (39 items: 2 high, 12 medium, the rest low); it is kept out of this public repository
+  until the relay's are fixed.
+- **Seeds still failing:** Q2 (its fix prepared), Q3, Q4, the E2 race (e-2), e-5 (the simulator's
+  oracle) and e-6 (new, not diagnosed). The 1,000-seed step is not in CI, and **`nightly.yml` will
+  report failing seeds every night** until they are settled. Decision H12 merged pull requests that
+  met only these.
+- **Task 4's items 7 and 8** (reset trust on one relay end to end; the compaction duty's e2e test
+  with one clock): not done (H9). The harness's standby clock still runs in real time, which made
+  the backup tests time-dependent (b2-6; the lead's fixes eaa5185 and 02c4d8a).
+- **Spec text not written:** t1-4, j1-5 and lead-3 would narrow a MUST (Q5); t1-5 asks a reading
+  (Q6); f5-6 is a defect (the file layer has no `remove_dir`); p1-1 and p2a-6 need the page's words
+  changed with them; b1-4's vector file.
+- **Not run in a container:** `apk-sign.sh` with a throwaway key (no APK builds here; the release dry
+  run runs its self-test) and `gh attestation verify` (needs an attested release: the owner's step
+  14).
+- **Low findings:** below, left as they are.
+
+**What it cost:** 5.00 M agent tokens, the whole budget (W1 to W10, by `device.md`'s method L5). After
+the owner's word this morning, beyond it: the landing agent (Sonnet) 0.08 M, the follow-up review
+(Haiku) 0.92 M. The lead's own session, which L5 does not book: about 2.2 M (input, cache writes and
+output) and about 437 M cache reads, much of it on CI rounds that were red for reasons outside the
+pull requests (Maven Central's 429, time-dependent e2e tests, the simulator's seeds).
+
+**The owner's questions** (under "Open questions for the owner"): Q1 the recovery tool's hidden input
+(`rpassword`); Q2, Q3, Q4 the simulator's invariants; Q5 three MUSTs the code does not keep as
+written; Q6 the over-budget `Hello`; **Q7 the relay's weaknesses, before the cutover**.
 
 ## Where the stage is at 4 M (2026-11-30, about 03:50 UTC)
 
@@ -194,6 +247,13 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   push to the branch starts two runs of `ci.yml` (the `push` and the `pull_request` event), each of
   about 25 jobs, and the second waits in the queue for the first. Only the pull request's run gates
   the merge (#83 merged with its push run red), so the lead cancels the push run (first on #84).
+- **H14. The landing handed to a Sonnet agent (the owner's word, about 10:00 UTC).** The owner chose to
+  go on landing (option a), asked the lead to mind its own tokens (each wakeup re-reads its long
+  context) and to prefer Sonnet for subagents: the lead wrote `land.sh` and `wait-ci.sh` and a
+  Sonnet agent ran #88 to #93 by fixed rules (re-run a 429 or a runner's cancel; merge a run red only
+  from a seed in code it does not touch; stop on anything else).
+- **H15. The follow-up security review (the owner's word).** Two Haiku agents at `max`: a list of
+  attack surfaces, then its verification and more (Q7).
 - **H7. Status commits wait while a pull request is in CI.** A push to the branch restarts the pull
   request's CI (an emulator round is close to an hour), so while one runs the lead commits status on
   the local branch `hard-status` (worktree `/home/user/taskdeck-status`) and merges it into the branch
@@ -255,6 +315,28 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   `Hello` through every 900,000 ms after the 5,000 requests of a day; the device does so, but the
   engine's own pause wins in practice. Options: (1) keep it, for the runtime's own status refresh;
   (2) drop it. **Recommended: 1** (as built, nothing to change).
+
+- **Q7 (the follow-up security review, 2026-11-30 morning): the relay's weaknesses, before the
+  deploy.** At the owner's word, two Haiku agents (max effort) read the whole system: the first
+  listed 33 attack surfaces, the second confirmed all 33 (11 corrected), refuted 16 of its own
+  candidates and added 6; the lead checked the three highest against `relay/relay-core.js`. The
+  owner holds the list. Those whose fix after the cutover would need a relay redeploy:
+  1. AS-1 (high): `recovery_register` takes any member device's signature and checks only that a log
+     row with the named hash exists, so one member installs its own key as the relay's recovery
+     identity (and the role-2 operations through the door). Fix: only the current recovery identity
+     signs it.
+  2. N-1: `register`'s repeat path gives the caller a fresh token for another active device and
+     raises its generation; repeated, a member locks that device out (`relay/gen_exhausted`). Fix:
+     the repeat only for the signer's own device.
+  3. AS-2 (high): one table of 64 login nonces per board, which anyone with the door fills (a
+     revoked device keeps the door); logins fail while it lasts, and the door changes only with a
+     re-home. Fix: per-device and per-purpose nonce quotas.
+  4. AS-3: the 16 MiB a day of s3-1 is per device, and a member can register 16; the free plan's
+     5 GB fills in about 20 days. Fix: a byte budget per board or per member.
+  And readings: AS-4 (lifetime caps count revoked rows), AS-10 to AS-13 (one member alone can purge,
+  fence, compact with a second device, or move the log clock): whether the relay trusts one member,
+  as decision O1 has it. Options: (1) fix 1 to 4 before the cutover in one pull request and decide
+  the readings; (2) accept them as known limits. **Recommended: 1.**
 
 ## Spec text due (for H9)
 
@@ -342,6 +424,9 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 | W7 (wf_645c2a7b-b38): O alone, `opus` at `high` (cache writes 0.58 M), stopped by the guard at 0.71 M | 1 | — | 0.71 M | 0.71 M | 4.84 M |
 | W10 (wf_42ca3bc0-b0c): F alone, `sonnet` at `high` (cache writes 0.14 M), stopped by the lead at the budget | 1 | — | 0.16 M | 0.16 M | **5.00 M** |
 
+| W11: the landing agent (`sonnet`), after the owner's word (H14) | 1 | — | 0.08 M | 0.08 M | (beyond the budget) |
+| W12 (wf_037b1360-61b): the follow-up review, two Haiku at `max`, at the owner's word (Q7) | 2 | — | 0.92 M | 0.92 M | (beyond the budget) |
+
 **The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
 lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
 text where it is short, and the report.
@@ -365,6 +450,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#93 | s1-1's fix, "release: a release is checked with git alone": the lead's, with its regression test. Round 1: green on every job (landed by the Sonnet agent, H14) | ff20b7b |
 | TT-SAL/taskdeck#92 | H10, "release: the real release, nightly and the cutover runbook": builder R's, and the lead's fix of the runbook's recovery-tool steps. Round 1: the android stage on macOS cancelled by its runner before any step (re-run: green); the release dry run green. | bd8456d |
 | TT-SAL/taskdeck#91 | H9, "spec: the consolidation and the freeze": builder F's first part, the flagged readings settled, README §8.1's freeze, and the lead's spec text (H1's, H5's, release m1-1, the device, android and desktop notes). Round 1: green on every job. | 51f6182 |
 | TT-SAL/taskdeck#90 | s3-2's fix, "device: a nightly day recorded while the clock ran ahead is due again": the lead's, with S3's e2e reproduction. Round 1: green on every job. | f8605d8 |
