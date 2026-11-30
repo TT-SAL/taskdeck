@@ -138,6 +138,32 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   that is not in `Cargo.lock` (for example `rpassword`) or `unsafe` in a crate that forbids it, so it
   is the owner's (plan §3.5). **Recommended:** allow `rpassword` (one small crate, used by the tool
   only). Until then the recovery runbook says to clear the terminal and close it after a recovery.
+- **Q2 (task 1, seed 15121885314429973714; asked on 2026-11-29 as `device.md` Q2, closed then as
+  "later"): invariant 3 and a retired device's resubmitted edit.** With the simulated user fixed as
+  the owner chose (L14, now 203003b and b146041), a sleeping device's held edit is exported and
+  resubmitted by its replacing device under a new entry id, and the reference log holds it once; the
+  check tracks the old id, and its "retired while cut off" outcome wants at least one relay
+  acknowledgement (`check.rs`, `retired_cut_off`). Options: (1) invariant 3 gains the outcome "its
+  device was retired after a `ReplaceReady` that named it, its unsent command was exported and
+  resubmitted by the replacing device, and the reference log holds that command once"; (2) keep the
+  text and the seed as a known failure. **Recommended: 1.** It is built and tested, not merged: the
+  patch `docs/sync/status/hardening/q2-option1.patch` (builder E's 9898a78, on top of H1; `git am` it
+  and it clears this seed).
+- **Q3 (task 1, seed 15121885314429973668): an accepted purge, then a rollback to before it.** An
+  accepted purge set every device's log floor at 88; the relay then rolled back to 74, a state from
+  before the purge, and made up a frame at 75. Every device raised `RelayBehind`, but the frames of 75
+  to 87 were deleted by the purge on every device, by design, so invariant 2's "a device that holds
+  its frame raised an alarm" cannot hold; the entries survive in every device's board. Options: (1)
+  invariant 2's "never lost silently" also accepts a frame that an accepted purge deleted from every
+  device that held it, when a device raised an evidence alarm after the fault; (2) the simulator never
+  rolls back to before an accepted purge (a relay restored from an old backup can); (3) an engine
+  change so that this state offers a re-home (finding e-3). **Recommended: 1.** Not prepared.
+- **Q4 (task 1, seed 9082504638601879953): an alarm raised before the rollback.** A device raised
+  `RelayBehind` for its acknowledged entry at 178 (withheld) before the rollback dropped 178, and the
+  alarm was still unresolved through the rollback; the check wants the alarm raised after the fault,
+  which §31.7's text does not say. Options: (1) also accept an evidence alarm raised before the fault
+  and still unresolved at it, by a device that held the frame; (2) keep the strict reading.
+  **Recommended: 1.** Not changed (an invariant's reading is the owner's).
 
 ## Spec text due (for H9)
 
@@ -162,6 +188,15 @@ Filled from the builders' reports, beside what the earlier stages left (`device/
   wrapped; a Code with the address's shape (34 base32 characters) is answered with "That is the
   second half of the address"".
 
+- **From H1 (builder E):** `engine.md` §11.2 step 3 and ENG-SESS-002: a welcome whose `last_seq` is
+  above `head.seq` is evidence `relay_behind`; §21.3 step 5 and ENG-EVID-005 then want `last_seq` ≤
+  head before the stop ends (§11.1's table assumes `q ≤ head.seq`). §10.2 step 3, ENG-SEND-001 and
+  ENG-SEND-004: resends go in counter order, which equals `order` except for a Skip sealed under a
+  crash halt (ENG-HALT-006) ahead of earlier unsealed records; ENG-SEND-004 names that exception.
+  §28.3 stage 3: the seed's base at or below `first_seq − 1` is one above which the device holds every
+  frame (log floor at most base + 1), and `C_S` is read from the chain index or from a base at `S`
+  (§7.10), as `chain_before` already is. `api-simulator.md`: the simulated user's resubmissions are a
+  queue carried across re-pairs, and a sleeping identity's process is started for the export.
 - **From H4 (builder B1):** `device.md` §15.3: a segment over 200 MiB is split at bases, so that each
   part's membership and chain come from a base (DEV-BKP-005); one base interval over 200 MiB stays one
   segment (`seal.md` §23's 256 MiB still bounds it). §15.8 step 3: a Skip or `ResetTo` reaching before
@@ -180,7 +215,8 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
-| W2 (wf_e76abb60-0a9): B1 alone, `opus` at `high`, beside W1's E (cache writes 0.32 M) | 1 | 0.38 M | 0.47 M | 0.47 M | 0.47 M (W1 booked when it ends) |
+| W1 (wf_b2d9d864-7f4): E 0.89 M (`high`) ∥ A 0.31 M (`medium`), then D 0.24 M (`medium`) (cache writes 1.15 M) | 3 | 0.88 M | 1.43 M | 1.43 M | 1.43 M |
+| W2 (wf_e76abb60-0a9): B1 alone, `opus` at `high`, beside W1's E (cache writes 0.32 M) | 1 | 0.38 M | 0.47 M | 0.47 M | 1.90 M |
 
 ## Workflows
 
@@ -188,7 +224,7 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 |---|---|---|---|
 | wf_208b790b-91a | W3: B2 (brief `b2-backups.md`, worktree `taskdeck-b2` on B1's commits) | running | |
 | wf_e76abb60-0a9 | W2: B1 (brief `b1-recovery.md`, worktree `taskdeck-b1`) | done (27 min, 127 tool uses) | 0bd6717 (device: `store::write_legacy_files` writes a restored board as a local-only folder), 4d12729 (spec: its line in `device.md` §25 and `CHANGES.md`), e960385 (recovery: `Cargo.lock`, `sha2` for the backup crate, `zeroize` and `tempfile` for the tool: all already locked), f401976 (recovery: `taskdeck-backup`'s `write`, `names`, `meta`, `retention`, `restore`; `taskdeck-recover`'s `address`, `sheet`, `verify`, `restore_to_folder`, `ops` and the commands `check-sheet`, `verify`, `restore`; tests `restore` 9, `forged` 8, `drill` 2, `ops` 2, `sheet` 4). Its checks: the two crates' 30 tests, `stage.sh recovery` passed, clippy clean, the device crate's 122 and 132 tests; `spec-coverage recovery` 30 of 36 (the 6 left are the online steps and the device's). Findings b1-1 to b1-5; Q1 |
-| wf_b2d9d864-7f4 | W1: E ∥ A, then D | A, D done; E running | A: 5d683d4, e4c1f16 (H2, merged #81). D: 362c820, 1b67bfc, 6a62814 (H3) |
+| wf_b2d9d864-7f4 | W1: E ∥ A, then D | done (100 min, 426 tool uses) | A: 5d683d4, e4c1f16 (H2, merged #81). D: 362c820, 1b67bfc, 6a62814 (H3). **E (H1):** 203003b and b146041 (the simulated user: a sleeping identity's process started for its export, L14; the exports not yet resubmitted carried across a re-pair), 804bcb4 (an acknowledgement is put in the next `Persist` whatever it holds, §10.4), 0a9351d (a welcome whose `last_seq` is above its head is `RelayBehind`, §11.2 step 3), 853c872 (resends in counter order, a Skip sealed under a halt first, §10.2, ENG-HALT-006: without it a device appended every 10 ms and met `gap` to the end), fedacdc and 45d25d6 (a move's seed from a base whose frames above it the device holds; `C_S` from the base, §28.3 stage 3); each with a test that fails without it and regression files 15121885314429973672, 2026113481, 2026113558, 14940337513401812398, 2026113319, 179, 15121885314429973459. The older seeds of e-1 and `engine.md` (5629730191618204898, 11128315989682063640, 3996381313176633862, 17731659848299532453, 2626537340951043349, 3996381313176634032, 3996381313176634077, 2626537340951043333) and 512 pass now. **1,000 seeds at each of the lead's three bases: 2, 1 and 0 fail** (before: 3, 3, 3): 15121885314429973714 (Q2, its fix ready), 15121885314429973668 (Q3), 522 (E2, below). Q4 is an older seed. Unit tests 261, regressions, conformance, clippy, wasm pass. The 1,000-seed CI step not added (they do not all pass) |
 
 ## Pull requests
 
@@ -226,6 +262,19 @@ Left as they are (plan §7), unless the line says otherwise.
   changes the mode in place).
 - **a-6.** Cancel hidden after the join is persisted is reported by the E2E step, not asserted (the
   window can be shorter than one poll).
+- **e-1 (H1).** The 1,000-seed step is not in `crates/taskdeck-sync/ci.sh`: three seeds of 3,000 still
+  fail (Q2, Q3, E2).
+- **e-2 (H1; the E2 family, left open by the owner on 2026-11-28).** Seed 522: device 1 fenced the old
+  relay at 55 before it had read 54, a frame the relay made up that a lost push hid from it; classified
+  afterwards, it took the seed's `first_seq` above `S`, and the move ended `engine/move_tail`; every
+  device stays on a fenced relay with no move. ENG-MOVE-010 checks only frames classified before stage
+  2. The root is E2's (the relay's `fence` has no head condition); an engine-side fix (the mover goes
+  on as for a relay that is gone, the followers follow by address) needs no relay change, so it can
+  come in an app update after the cutover.
+- **e-3.** A `RelayBehind` stop offers `RestoreTail` when the relay's head is below every device's
+  log floor, where no restore tail is possible (`status.rs` `stop_action`); a re-home is the way out.
+- **e-4 (not reproduced).** `send.rs` `on_conflict` clears one record's frame and leaves later sealed
+  records: the counter-order resend now covers it, untested for this case.
 - **b1-1 (H4).** A restore cannot cross a recovery-key change: the old sheet cannot unwrap later
   rotations (`seal/missing_root`) and the new sheet cannot open files sealed before it
   (`seal/backup_recipient`); the user restores from a nightly file written after the change. By
