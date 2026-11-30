@@ -37,6 +37,9 @@ pub(crate) enum Code {
     /// The body is structurally not a calendar (`ics::parse`'s `Err`;
     /// fit.md x1-2).
     Parse,
+    /// The parse ran past its deadline (`PARSE_TIME`) or the device was
+    /// quitting; the feed keeps its earlier events (H17, review finding L5).
+    ParseTime,
     Panic,
 }
 
@@ -54,6 +57,7 @@ impl Code {
             Code::Status(_) => "device/ics_status",
             Code::TooLarge => "device/ics_too_large",
             Code::Parse => "device/ics_parse",
+            Code::ParseTime => "device/ics_parse_time",
             Code::Panic => "device/ics_panic",
         }
     }
@@ -72,6 +76,7 @@ impl Code {
             Code::Status(n) => format!("the calendar answered {n}"),
             Code::TooLarge => "that calendar is too large to read".into(),
             Code::Parse => "that calendar's file is not a calendar".into(),
+            Code::ParseTime => "that calendar took too long to read; its earlier events are kept".into(),
             Code::Panic => "this calendar could not be read and was set aside".into(),
         }
     }
@@ -271,6 +276,7 @@ mod tests {
             (Code::Status(503), "device/ics_status", "the calendar answered 503"),
             (Code::TooLarge, "device/ics_too_large", "that calendar is too large to read"),
             (Code::Parse, "device/ics_parse", "that calendar's file is not a calendar"),
+            (Code::ParseTime, "device/ics_parse_time", "that calendar took too long to read; its earlier events are kept"),
             (Code::Panic, "device/ics_panic", "this calendar could not be read and was set aside"),
         ];
         for (c, code, why) in all {
