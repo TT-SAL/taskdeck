@@ -339,6 +339,16 @@ impl World<'_> {
             return;
         }
         self.idents[o].repair_started = true;
+        if self.idents[o].proc.is_none() {
+            // `device.md` §18.4, engine.md §24.5 step 1: the re-pair exports
+            // first, so a sleeping identity's process is started for it (its
+            // machine awake for that call), as the app does (device.md L14).
+            let m = self.idents[o].machine;
+            let awake = self.machines[m].awake;
+            self.machines[m].awake = true;
+            self.start_proc(o);
+            self.machines[m].awake = awake;
+        }
         if self.idents[o].proc.is_some() {
             self.deliver(o, Event::User(UserAction::ExportUnsent));
         }
