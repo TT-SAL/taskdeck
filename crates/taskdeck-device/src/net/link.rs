@@ -235,6 +235,19 @@ impl Backoff {
         }
     }
 
+    /// Whether session `conn` has had its welcome.
+    pub(crate) fn welcomed(&self, conn: u64) -> bool {
+        matches!(self.session, Some((c, Some(_))) if c == conn)
+    }
+
+    /// Session `conn` ended by the device itself (a background run's fresh
+    /// session, §10.9): neither a failure nor a healthy session.
+    pub(crate) fn forget(&mut self, conn: u64) {
+        if self.session.is_some_and(|(c, _)| c == conn) {
+            self.session = None;
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn failures(&self) -> u32 {
         self.failures
@@ -353,6 +366,12 @@ impl Link {
     pub(crate) fn end(&self, conn: u64, mono_ms: u64) {
         self.dead.store(conn, Ordering::SeqCst);
         self.backoff().ended(conn, mono_ms);
+    }
+
+    /// Session `conn` ended by the device itself, not judged (§10.9).
+    pub(crate) fn retire(&self, conn: u64) {
+        self.dead.store(conn, Ordering::SeqCst);
+        self.backoff().forget(conn);
     }
 
     pub(crate) fn is_dead(&self, conn: u64) -> bool {
@@ -512,6 +531,20 @@ mod tests {
         assert_eq!(b.failures(), 1);
         b.reset();
         assert_eq!(b.connect(8, 0), None, "no wait after a reset");
+    }
+
+    /// §10.9: a session the device ends itself for a background run is
+    /// neither a failure nor a healthy session.
+    #[test]
+    fn backoff_forgets_a_retired_session() {
+        let mut b = Backoff::default();
+        assert_eq!(b.connect(1, 0), None);
+        assert!(!b.welcomed(1), "no welcome yet");
+        b.welcome(1, 10);
+        assert!(b.welcomed(1) && !b.welcomed(2));
+        b.forget(1);
+        assert_eq!(b.failures(), 0, "not a failure");
+        assert_eq!(b.connect(2, 20), None, "no wait after it");
     }
 
     /// §11.1 item 8: the seeded jitter repeats.

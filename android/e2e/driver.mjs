@@ -306,25 +306,32 @@ function instrument(argv, what) {
  * window; resolves once it has ended, so that the next `am instrument` (which restarts the app's
  * process) does not cut it short.
  */
-async function runPeriodicJob() {
+async function runPeriodicJob(deskHead) {
   // The job writes its outcome to files/e2e-job.txt when its run ends (debug builds only,
   // SyncJobService.debugTrace): wait for that file, not for `dumpsys jobscheduler`, so that the
-  // next `am instrument` (which restarts the app's process) never cuts a run short.
-  adb(['shell', 'run-as', APP, 'rm', '-f', 'files/e2e-job.txt'], { allowFail: true });
-  const out = adb(['shell', 'cmd', 'jobscheduler', 'run', '-f', APP, '1']);
-  if (!/Running job/i.test(out)) throw new Error(`cmd jobscheduler run: ${out.slice(0, 200)}`);
-  for (let i = 0; i < 400; i++) {
-    const trace = adb(['shell', 'run-as', APP, 'cat', 'files/e2e-job.txt'], { allowFail: true });
-    if (/^(background_sync|open):/m.test(trace)) {
-      log(`  the job ended: ${trace.trim().slice(0, 200)}`);
-      // What the scheduler recorded of the run, for the log.
-      const dump = adb(['shell', 'dumpsys', 'jobscheduler', APP], { allowFail: true });
-      for (const l of dump.split('\n').filter((x) => /SyncJobService|stop|reason/i.test(x)).slice(0, 6)) log(`  jobscheduler: ${l.trim().slice(0, 160)}`);
-      return;
+  // next `am instrument` (which restarts the app's process) never cuts a run short. A run the
+  // system started by itself before the desk's rename reached the relay (entering the maintenance
+  // window runs pending jobs) can end after the force and answer the head of its start: such a run
+  // is forced again, at most three times; every answer is kept for the log, and a phone that never
+  // reaches the desk's head fails the next step.
+  const answers = [];
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    adb(['shell', 'run-as', APP, 'rm', '-f', 'files/e2e-job.txt'], { allowFail: true });
+    const out = adb(['shell', 'cmd', 'jobscheduler', 'run', '-f', APP, '1']);
+    if (!/Running job/i.test(out)) throw new Error(`cmd jobscheduler run: ${out.slice(0, 200)}`);
+    let trace = '';
+    for (let i = 0; i < 400 && !/^(background_sync|open):/m.test(trace); i++) {
+      await sleep(1000);
+      trace = adb(['shell', 'run-as', APP, 'cat', 'files/e2e-job.txt'], { allowFail: true });
     }
-    await sleep(1000);
+    if (!/^(background_sync|open):/m.test(trace)) throw new Error('the forced job wrote no outcome in 400 s');
+    answers.push(trace.trim().slice(0, 200));
+    log(`  the job ended (attempt ${attempt}, the desk at ${deskHead}): ${answers[answers.length - 1]}`);
+    const head = Number((/"head":(\d+)/.exec(trace) || [])[1] || 0);
+    if (head >= deskHead) return;
+    await sleep(2000);
   }
-  throw new Error('the forced job wrote no outcome in 400 s');
+  log(`  the job never reached the desk's head ${deskHead}: ${answers.join(' | ')}`);
 }
 
 /**
@@ -445,6 +452,7 @@ async function main() {
     adb(['shell', 'input', 'keyevent', 'KEYCODE_SLEEP']);
     adb(['shell', 'dumpsys', 'deviceidle', 'force-idle']);
     const renamed = `${fromDesk}-locked`;
+    let deskHead = 0;
     await step('the desk renames a task while the phone sleeps', TIMEOUTS.deskRename, async () => {
       const board = JSON.parse(await desk.board());
       const item = (board.items || []).find((i) => i.name === fromDesk);
@@ -454,7 +462,8 @@ async function main() {
       // A rename waits under the naming hold (engine.md §9.3), which `queued` does not count: end the
       // hold, then wait until the relay holds the rename (the head past where it was).
       await desk.ok('release_hold', {});
-      await until(() => desk.status(), (st) => synced(st) && (engine(st).head?.seq ?? 0) > before);
+      const st = await until(() => desk.status(), (x) => synced(x) && (engine(x).head?.seq ?? 0) > before);
+      deskHead = engine(st).head.seq;
     });
     // In forced idle the system firewalls the app's network outside a maintenance window, and it
     // runs jobs in those windows: step the idle state machine into one first (finding a-7).
@@ -463,7 +472,7 @@ async function main() {
       log(`  deviceidle: ${o.trim().split('\n').pop()}`);
       if (/IDLE_MAINTENANCE/.test(o)) break;
     }
-    await step("the app's periodic job run by force", TIMEOUTS.job, runPeriodicJob);
+    await step("the app's periodic job run by force", TIMEOUTS.job, () => runPeriodicJob(deskHead));
     // Unlocked, the network cut, then the app opened (by the phone's step).
     adb(['shell', 'dumpsys', 'deviceidle', 'unforce']);
     adb(['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP']);
