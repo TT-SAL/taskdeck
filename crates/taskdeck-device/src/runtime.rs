@@ -1212,11 +1212,34 @@ impl Runtime {
         self.dirty.status = true;
     }
 
+    /// The time of the last sync outlives the process (android finding a-1):
+    /// the engine keeps `last_synced_ms` in its session only, so the device
+    /// keeps it in `device.tdk` (written when it moved by a minute or more,
+    /// so that a 30,000 ms poll does not write each time) and serves the
+    /// stored one in `status()` until the engine has a newer one.
+    fn keep_last_synced(&mut self, status: &mut Option<taskdeck_sync::Status>) {
+        const STEP_MS: i64 = 60_000;
+        let (Some(s), Some(st)) = (self.synced.as_mut(), status.as_mut()) else { return };
+        let stored = s.store.settings().last_synced_ms.and_then(|t| i64::try_from(t).ok());
+        match (st.last_synced_ms, stored) {
+            (Some(t), stored) if stored.is_none_or(|k| t >= k.saturating_add(STEP_MS)) => {
+                if let Ok(v) = u64::try_from(t) {
+                    let mut settings = s.store.settings().clone();
+                    settings.last_synced_ms = Some(v);
+                    let _ = s.store.write_settings(settings);
+                }
+            }
+            (None, Some(k)) => st.last_synced_ms = Some(k),
+            _ => {}
+        }
+    }
+
     /// Publishes a new view when the turn changed what it shows, and raises
     /// the counters (DEV-THREAD-007, DEV-NOTIFY-001). Returns whether it
     /// published.
     pub(crate) fn publish(&mut self) -> bool {
-        let status = self.synced.as_ref().map(|s| s.engine.status());
+        let mut status = self.synced.as_ref().map(|s| s.engine.status());
+        self.keep_last_synced(&mut status);
         if let Some(s) = self.synced.as_ref()
             && s.engine.view_version() != self.last_vv {
                 self.dirty.view = true;
