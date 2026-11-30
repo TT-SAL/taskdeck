@@ -94,6 +94,9 @@ pub struct DeviceSettings {
     pub set_aside: Option<String>,
     /// `last_synced_ms` (§17.4): the wall clock of the newest confirmed sync.
     pub last_synced_ms: Option<u64>,
+    /// `create_source` (§18.1 step 7): what step 10 does, for a pending
+    /// create's `resume_create`; removed at the activation.
+    pub create_source: Option<CreateSourceKind>,
     /// Every other field of the table, by name, as written.
     pub other: BTreeMap<String, Value>,
 }
@@ -105,6 +108,32 @@ pub struct DeviceSettings {
 pub struct Resubmit {
     pub from: String,
     pub order: Option<u64>,
+}
+
+/// `device.tdk`'s `create_source` (device.md §16, §18.1 step 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateSourceKind {
+    Empty,
+    ThisFolder,
+    Folder,
+    CurrentBoard,
+}
+
+impl CreateSourceKind {
+    fn text(self) -> &'static str {
+        match self {
+            CreateSourceKind::Empty => "empty",
+            CreateSourceKind::ThisFolder => "this_folder",
+            CreateSourceKind::Folder => "folder",
+            CreateSourceKind::CurrentBoard => "current_board",
+        }
+    }
+
+    fn parse(t: &str) -> Option<CreateSourceKind> {
+        [CreateSourceKind::Empty, CreateSourceKind::ThisFolder, CreateSourceKind::Folder, CreateSourceKind::CurrentBoard]
+            .into_iter()
+            .find(|k| k.text() == t)
+    }
 }
 
 /// A folder name written by the device itself: 1 to 96 bytes of `[a-z0-9-]`.
@@ -126,6 +155,7 @@ impl DeviceSettings {
             resubmit: None,
             set_aside: None,
             last_synced_ms: None,
+            create_source: None,
             other: BTreeMap::new(),
         }
     }
@@ -224,6 +254,9 @@ impl DeviceSettings {
                 return Err(err(RECORD_RANGE));
             }
             m.insert("last_synced_ms".into(), Value::Number(Number::from(t)));
+        }
+        if let Some(k) = self.create_source {
+            m.insert("create_source".into(), Value::String(k.text().into()));
         }
         if !self.tokens.is_empty() {
             if self.tokens.len() > TOKENS_MAX || self.tokens.windows(2).any(|w| w[0].host >= w[1].host) {
@@ -376,6 +409,9 @@ impl DeviceSettings {
                 }
                 "set_aside" => {
                     s.set_aside = Some(v.as_str().filter(|a| dir_name_ok(a)).ok_or_else(fmt)?.to_string());
+                }
+                "create_source" => {
+                    s.create_source = Some(v.as_str().and_then(CreateSourceKind::parse).ok_or_else(fmt)?);
                 }
                 "last_synced_ms" => {
                     s.last_synced_ms = Some(v.as_u64().filter(|n| *n <= MAX_INT).ok_or_else(fmt)?);

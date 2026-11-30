@@ -52,7 +52,7 @@ pub use folder::{
 };
 pub use identity_dir::{IdentityStore, NewIdentity, Opened, UNSENT_TDK, Unsent, base_name, segment_name};
 pub(crate) use identity_dir::StoreReader;
-pub use settings::{DeviceSettings, ReadToken, RelayToken, Resubmit};
+pub use settings::{CreateSourceKind, DeviceSettings, ReadToken, RelayToken, Resubmit};
 
 /// `sync/active.tds`, `sync/pending.tds` and an identity's `store.tds`
 /// (device.md §6.1, §6.2).

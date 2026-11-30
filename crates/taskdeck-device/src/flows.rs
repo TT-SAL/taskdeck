@@ -185,10 +185,8 @@ impl Runtime {
             _ => err("device/keystore_failed"),
         })?;
         let opened = IdentityStore::open(self.files.clone(), &dir, board, dev, &l_d, self.build_id(), self.wall_ms())?;
-        let (host, door, frame_1, genesis_board) = match &opened.loaded.bootstrap {
-            Some(Bootstrap::Genesis { frame_1, relay, board }) => {
-                (relay.host.clone(), relay.door, frame_1.clone(), board.clone())
-            }
+        let (host, door, frame_1) = match &opened.loaded.bootstrap {
+            Some(Bootstrap::Genesis { frame_1, relay, .. }) => (relay.host.clone(), relay.door, frame_1.clone()),
             _ => return Err(err("device/create_failed")),
         };
         let sealer = opened.sealer()?;
@@ -206,10 +204,16 @@ impl Runtime {
             }
             _ => return Err(err("device/create_failed")),
         };
-        // The source is not recorded (fit f6-4): this folder was it when its
-        // plain files still import to the genesis board.
-        let set_aside = genesis.is_some()
-            && crate::create::import_bytes(&*self.files, &self.data_dir).is_ok_and(|b| b == genesis_board);
+        // fit f6-4: step 7 recorded the source. A create from this folder
+        // sets the plain files aside at its end, as `finish` would have; a
+        // reset trust (`CurrentBoard`) resumes only from synced mode, which
+        // `resume_create` does not run in.
+        let set_aside = match opened.store.settings().create_source {
+            Some(store::CreateSourceKind::ThisFolder) => true,
+            Some(store::CreateSourceKind::CurrentBoard) => return Err(err("device/wrong_mode")),
+            Some(_) => false,
+            None => return Err(err("device/create_failed")),
+        };
         let (rsign_pk, salt) = sealer.anchor_public().ok_or_else(|| err("device/create_failed"))?;
         let keys = sealer.device_keys().ok_or_else(|| err("device/create_failed"))?;
         let pk = keys.public();

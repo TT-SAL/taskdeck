@@ -544,6 +544,14 @@ impl Flow {
         let mut settings = DeviceSettings::new(&self.name);
         settings.history_complete = true;
         settings.minter = Some(IdMinter::new(1));
+        // fit f6-4: the source is durable with the pending identity, so that
+        // `resume_create` ends the create as this flow would have.
+        settings.create_source = Some(match self.source {
+            Kind::Empty => store::CreateSourceKind::Empty,
+            Kind::ThisFolder => store::CreateSourceKind::ThisFolder,
+            Kind::Folder => store::CreateSourceKind::Folder,
+            Kind::CurrentBoard => store::CreateSourceKind::CurrentBoard,
+        });
         settings.other.insert(
             "backup".into(),
             serde_json::json!({
@@ -577,6 +585,7 @@ impl Flow {
         if self.source == Kind::CurrentBoard {
             close_old_board(&inner, &self.host, self.door)?;
         }
+        crate::crash_point("create_uploaded");
         // 10.
         let set_aside = self.source == Kind::ThisFolder;
         ask(&inner.tx, |reply| Call::CreateActivate { token, set_aside, reply })??;
@@ -684,6 +693,7 @@ pub(crate) fn activate(rt: &mut Runtime, token: RelayToken, set_aside: bool) -> 
     let now = rt.wall_ms();
     let mut settings = store.settings().clone();
     settings.put_token(token);
+    settings.create_source = None;
     // The folder's name is durable with the identity, so that the user is
     // told it until they acknowledge it (§18.2, `ack_set_aside`).
     if set_aside {
