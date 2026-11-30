@@ -414,3 +414,7 @@ it; every other check stands before the operation's first write.
   beyond); `seed-tail` stays uncounted, with its reason in §14.1. The restore row writes one row more.
 - **2026-11-30, by stage `hardening` (builder E1, H17): `relay/test/deploy.test.mjs`.** A new test file: the
   fake-wrangler test of `relay/deploy.sh`'s fail-closed secret list, run on the core target only.
+- **2026-11-30, by stage `hardening` (builder H18, N3): `relay/deploy.sh` and `relay/test/deploy.test.mjs`.**
+  `list_secrets` takes wrangler's stdout only when node parses all of it as an array of objects with a
+  string `name` (a bracketed warning line no longer passes); `has_secret` matches names, not any string
+  of the answer. The fake-wrangler test gained the cases `warn`, `noname`, `notarray`, `trailing` and `decoy`.

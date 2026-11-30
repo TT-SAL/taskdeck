@@ -21,6 +21,11 @@ case "$1 $2" in
     case "$FAKE_LIST" in
       fail) echo "fetch failed: network is unreachable" >&2; exit 1 ;;
       html) echo "<html>502 Bad Gateway</html>"; exit 0 ;;
+      warn) echo "[WARNING] something [x]"; exit 0 ;;
+      noname) echo '[{"id": "TOKEN_KEY"}]'; exit 0 ;;
+      notarray) echo '{"name": "TOKEN_KEY"}'; exit 0 ;;
+      trailing) printf '[{"name": "TOKEN_KEY"}]\\n[WARNING] update available [x]\\n'; exit 0 ;;
+      decoy) echo '[{"name": "OTHER", "type": "TOKEN_KEY"}]'; exit 0 ;;
       none) echo "[]"; exit 0 ;;
       token) printf '[\\n  {\\n    "name": "TOKEN_KEY",\\n    "type": "secret_text"\\n  }\\n]\\n'; exit 0 ;;
       both) printf '[\\n  {\\n    "name": "TOKEN_KEY",\\n    "type": "secret_text"\\n  },\\n  {\\n    "name": "CREATE_SECRET",\\n    "type": "secret_text"\\n  }\\n]\\n'; exit 0 ;;
@@ -46,7 +51,7 @@ function run(list, ...args) {
 const redeploy = (list) => run(list, '--origin', 'https://relay.example.test');
 
 only('a redeploy whose secret list cannot be read stops and writes no secret', () => {
-  for (const list of ['fail', 'html']) {
+  for (const list of ['fail', 'html', 'warn', 'noname', 'notarray', 'trailing']) {
     const r = redeploy(list);
     assert.notEqual(r.status, 0, list);
     assert.deepEqual(r.puts, [], `${list}: no TOKEN_KEY and no create secret was written`);
@@ -61,6 +66,8 @@ only('a redeploy that reads the list keeps TOKEN_KEY, or writes it once when it 
   assert.equal(r.status, 0);
   assert.deepEqual(r.puts, []);
   assert.match(r.out, /TOKEN_KEY is already set/);
+  r = redeploy('decoy');
+  assert.deepEqual(r.puts.map((c) => c.split(' ')[2]), ['TOKEN_KEY', 'CREATE_SECRET'], 'a secret is found by its name, not by any string of the answer');
   r = redeploy('none');
   assert.equal(r.status, 0);
   assert.deepEqual(r.puts.map((c) => c.split(' ')[2]), ['TOKEN_KEY', 'CREATE_SECRET']);
@@ -68,7 +75,7 @@ only('a redeploy that reads the list keeps TOKEN_KEY, or writes it once when it 
 
 only('--open and --close act only on a list they could read', () => {
   for (const mode of ['--open', '--close']) {
-    for (const list of ['fail', 'html']) {
+    for (const list of ['fail', 'html', 'warn', 'noname', 'notarray', 'trailing']) {
       const r = run(list, mode);
       assert.notEqual(r.status, 0, `${mode} ${list}`);
       assert.deepEqual([r.puts, r.deletes], [[], []], `${mode} ${list}: nothing was written or deleted`);

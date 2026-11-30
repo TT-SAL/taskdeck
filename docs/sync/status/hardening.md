@@ -926,6 +926,15 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   refused with a wrong value, a token signed with the relay's value). Runbook: `lost-device.md` section
   E (no top-up step existed in the runbooks; the paragraph is new there).
 
+- **N3 (relay, closes the H17-E1 reviewer's note on `deploy.sh`).** `list_secrets` now reads wrangler's
+  stdout as a whole with node: it must parse as an array of objects that each have a string `name`,
+  else the script fails closed as before (no secret changed, exit 1, wrangler's last lines printed;
+  stderr is kept apart and shown only in that failure). `has_secret` matches a whole name, so a field
+  that merely holds the string `TOKEN_KEY` no longer counts. Tests (`relay/test/deploy.test.mjs`, which
+  fail on the old script): a fake wrangler that exits 0 and prints `[WARNING] something [x]`, an
+  object without `name`, a non-array, a list followed by a warning line, each failing closed for
+  deploy, `--open` and `--close`; and a decoy whose `type` is `TOKEN_KEY`.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
