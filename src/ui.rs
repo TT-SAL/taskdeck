@@ -1439,6 +1439,12 @@ struct SyncUi {
     from_folder: bool,
     /// "Export legacy": the folder typed (`device.md` §18.7).
     export_target: String,
+    /// Backups (`device.md` §15.6, §17.11): the folder typed to add, its
+    /// label, whether it is a removable drive, and the fingerprint typed.
+    backup_path: String,
+    backup_label: String,
+    backup_removable: bool,
+    backup_fp: String,
 }
 
 /// An "auth" call of Settings → SYNC waiting for device authentication.
@@ -3499,6 +3505,28 @@ impl TaskApp {
                     }
                 }
                 deck_sync::Done::OpEnded { op, result: Err(e) } => self.sync_ui.message = Some(sync_error(op.failed_line(), &e)),
+                deck_sync::Done::Backup { act, result: Ok(line) } => {
+                    if act == deck_sync::BackupAct::Destinations {
+                        self.sync_ui.backup_path.clear();
+                        self.sync_ui.backup_label.clear();
+                    }
+                    if act == deck_sync::BackupAct::Pin {
+                        self.sync_ui.backup_fp.clear();
+                    }
+                    self.sync_ui.message = Some(line);
+                }
+                deck_sync::Done::Backup { act, result: Err(e) } => {
+                    let line = match e.code {
+                        "device/destination_invalid" => {
+                            "Not added: type the full path of an existing folder you can write to, outside TaskDeck's data folder (at most 4)".to_string()
+                        }
+                        "device/fingerprint_mismatch" => {
+                            "That is not this board's recovery key fingerprint: compare it with the printed recovery sheet again".to_string()
+                        }
+                        _ => sync_error(act.failed_line(), &e),
+                    };
+                    self.sync_ui.message = Some(line);
+                }
             }
         }
         // A finished or stopped pairing closes the code sheet.
@@ -3872,6 +3900,7 @@ impl TaskApp {
         } else {
             self.sync_pairing_rows(ui, device, &status.pairing, true);
         }
+        self.sync_backups(ui, device, &status.backup, now);
         self.sync_part_two(ui, device, engine);
     }
 
@@ -4069,6 +4098,98 @@ impl TaskApp {
         // Not offered by the facade yet (device tasks 7 and 11).
         for (label, line) in deck_sync::NOT_YET {
             settings_row(ui, label, |ui| settings_note(ui, *line));
+        }
+    }
+
+    /// The Backups rows (`device.md` §15, §17.11): the overall line, the
+    /// alarms, the recovery fingerprint to confirm when needed, the purge's
+    /// prompt, each destination with its status and "Remove", a folder to
+    /// add (typed: the app has no folder dialog), and "Back up now".
+    fn sync_backups(&mut self, ui: &mut Ui, device: &taskdeck_device::Device, b: &taskdeck_device::BackupStatus, now: i64) {
+        if b.off_reason == Some("device/backup_not_desktop") {
+            return;
+        }
+        let idle = self.sync_ui.busy.is_none();
+        settings_row(ui, "Backups", |ui| settings_note(ui, deck_sync::backup_line(b)));
+        for line in deck_sync::backup_alarm_lines(b) {
+            settings_row(ui, "", |ui| settings_note(ui, line));
+        }
+        if let Some(fp) = &b.pin_needed {
+            // DEV-BKP-007: confirmed on this device's own screen only.
+            settings_row(ui, "Recovery key", |ui| {
+                settings_note(ui, format!("Compare with the fingerprint on the printed recovery sheet: {fp}"));
+            });
+            settings_row(ui, "", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.sync_ui.backup_fp)
+                        .hint_text("type it from the sheet")
+                        .desired_width(SETTINGS_CONTROL_WIDTH),
+                );
+                if ui.add_enabled(idle && !self.sync_ui.backup_fp.trim().is_empty(), Button::new("Confirm")).clicked() {
+                    self.sync_flows.pin_recovery_fingerprint(device, &self.sync_ui.backup_fp);
+                    self.sync_ui.busy = Some("Confirming the recovery key…");
+                }
+                if ui.add_enabled(idle, Button::new("It matches the sheet")).clicked() {
+                    self.sync_flows.pin_recovery_fingerprint(device, fp);
+                    self.sync_ui.busy = Some("Confirming the recovery key…");
+                }
+            });
+        }
+        if let Some(before) = b.purge_before_ms {
+            settings_row(ui, "", |ui| {
+                settings_note(ui, deck_sync::purge_backups_line(before));
+                if ui.add_enabled(idle, Button::new("Delete old backups")).clicked() {
+                    self.sync_flows.delete_backups_before(device, before);
+                    self.sync_ui.busy = Some("Deleting old backups…");
+                }
+            });
+        }
+        let list = device.backup_destinations();
+        let mut remove = None;
+        for (i, d) in list.iter().enumerate() {
+            let st = b.destinations.iter().find(|s| s.path == d.path);
+            settings_row(ui, if i == 0 { "Backup folders" } else { "" }, |ui| {
+                settings_note(ui, deck_sync::destination_line(d, st, now));
+                if ui.add_enabled(idle, Button::new("Remove")).clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            let mut rest = list.clone();
+            rest.remove(i);
+            self.sync_flows.set_backup_destinations(device, rest);
+            self.sync_ui.busy = Some("Saving the backup folders…");
+        }
+        if list.len() < 4 {
+            settings_row(ui, "Add a folder", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.sync_ui.backup_path)
+                        .hint_text("full path: OneDrive, iCloud Drive, a second disk")
+                        .desired_width(SETTINGS_CONTROL_WIDTH * 1.2),
+                );
+                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.backup_label).hint_text("name").desired_width(SETTINGS_CONTROL_WIDTH * 0.5));
+                ui.checkbox(&mut self.sync_ui.backup_removable, "removable drive");
+                let ready = idle && !self.sync_ui.backup_path.trim().is_empty();
+                if ui.add_enabled(ready, Button::new("Add")).clicked()
+                    && let Some(d) = deck_sync::new_destination(&self.sync_ui.backup_path, &self.sync_ui.backup_label, self.sync_ui.backup_removable)
+                {
+                    let mut all = list.clone();
+                    all.push(d);
+                    self.sync_flows.set_backup_destinations(device, all);
+                    self.sync_ui.busy = Some("Saving the backup folders…");
+                }
+            });
+        }
+        if !list.is_empty() {
+            settings_row(ui, "", |ui| {
+                if ui.add_enabled(idle, Button::new("Back up now")).clicked() {
+                    match deck_sync::backup_now(device) {
+                        Ok(()) => self.sync_ui.message = Some("Backing up: the folders' status shows when it is written.".into()),
+                        Err(e) => self.sync_ui.message = Some(sync_error("No backup was started", &e)),
+                    }
+                }
+            });
         }
     }
 
