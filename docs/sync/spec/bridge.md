@@ -838,7 +838,7 @@ The page creates exactly one policy, `taskdeck` (S-16), the only name `trusted-t
 
 1. `s` is not a string, or longer than 262,144 UTF-16 code units: return `''`.
 2. Every `<` in `s` begins a tag of the form `<` or `</` followed by one of `b`, `i`, `svg`, `text`, `circle`, `line`, `polyline`, `rect` and then a space, `/` or `>`: else return `''`. These are the only elements the page's three `html` callers write (the weather readout, the chart, the legend; phone.html:3604, 3755, 3759-3761); their text is escaped with `xml()`.
-3. `s` matches none of `/javascript:/i`, `/url\s*\(/i`, `/\bhref\b/i`, `/\bsrc\s*=/i`, `/xlink/i`, `/@import/i`, `/\son[a-z]+\s*=/i`: else return `''`.
+3. `s` matches none of `/javascript:/i`, `/url\s*\(/i`, `/\bhref\b/i`, `/\bsrc\s*=/i`, `/xlink/i`, `/@import/i`, `/[\s\/"'`]on[a-z]+\s*=/i` (an event-handler attribute after whitespace, a slash or a quote: `<svg/onload=…>`): else return `''`.
 4. Return `s`.
 
 A rejected string leaves its element empty; nothing else fails.
