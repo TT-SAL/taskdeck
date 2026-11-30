@@ -18,7 +18,8 @@ import org.junit.runners.MethodSorters
  * `changed` event and the page's reload, BRIDGE-EVT-002) and in `GET /api/state` through
  * `Native.request`. [b_theEditIsOnThePageAfterDeath] finds it through the page again; `android/ci.sh
  * instrumented` runs it a second time alone after `am force-stop` (`-e afterDeath true`), where a
- * fresh process opens the core from the activity (`device.md` §7.6).
+ * fresh process opens the core from the activity (`device.md` §7.6). [c_thePageKeepsItsStylesUnderTheGuard]
+ * is r-1's appearance check.
  */
 @RunWith(AndroidJUnit4::class)
 @RecentWebView
@@ -62,6 +63,56 @@ class PageFlowTest {
             page.openTray()
             page.waitFor("$name on the page", "document.body.innerText.includes(${PageDriver.q(name)})")
             assertTrue(name in Bridge.itemNames())
+        }
+    }
+
+    /**
+     * r-1 (BRIDGE-DOC-001, §9.6 step 3): the page keeps its `<head>` and its one `<style>` under
+     * PAGE_GUARD, and is drawn with them (the body's ground is `--bg`, #0f1113), while the guard
+     * still does its work: no `meta[http-equiv]` is left, a node added at run time loses the one it
+     * holds and is itself kept, and a banned element cannot be made.
+     */
+    @Test
+    fun c_thePageKeepsItsStylesUnderTheGuard() {
+        val (scenario, page) = PageDriver.launch()
+        scenario.use {
+            page.waitFor("the board, the panel hidden", "document.getElementById('gate').hidden === true")
+            assertEquals("true", page.js("document.head !== null && document.head.parentNode === document.documentElement"))
+            assertEquals("1", page.js("document.styleSheets.length"))
+            assertEquals("1", page.js("document.head.querySelectorAll('style').length"))
+            assertEquals("\"rgb(15, 17, 19)\"", page.js("getComputedStyle(document.body).backgroundColor"))
+            // The sheet's rules apply: #field is fixed behind everything.
+            assertEquals("\"fixed\"", page.js("getComputedStyle(document.getElementById('field')).position"))
+            assertEquals("0", page.js("document.querySelectorAll('meta[http-equiv]').length"))
+            // A node added at run time that holds a meta with http-equiv: the meta goes, the node stays.
+            val added = page.js(
+                """(() => {
+                    const box = document.createElement('div');
+                    box.id = 'td-guard-probe';
+                    const inner = document.createElement('span');
+                    const meta = document.createElement('meta');
+                    meta.setAttribute('http-equiv', 'refresh');
+                    meta.setAttribute('content', '0;url=about:blank');
+                    inner.append(meta);
+                    box.append(inner);
+                    document.body.append(box);
+                    return 'added';
+                })()""",
+            )
+            assertEquals("\"added\"", added)
+            page.waitFor(
+                "the probe's meta removed, the probe kept",
+                "document.getElementById('td-guard-probe') !== null && document.querySelectorAll('meta[http-equiv]').length === 0",
+            )
+            for (name in listOf("iframe", "object", "embed", "link", "base")) {
+                assertEquals(
+                    name,
+                    "\"refused\"",
+                    page.js("(() => { try { document.createElement('$name'); return 'made'; } catch (e) { return 'refused'; } })()"),
+                )
+            }
+            assertEquals(AssetRules.PAGE_URL, page.js("location.href")?.trim('"'))
+            page.js("document.getElementById('td-guard-probe').remove()")
         }
     }
 }

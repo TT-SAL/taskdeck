@@ -75,6 +75,8 @@ object CoreHost {
                 }
                 // bridge.md §15.3, §15.5: the reminder queue and the chain after each open.
                 Reminders.afterOpen(app)
+                // §14.1: an activity started before the core opened puts the device in the foreground now.
+                Foreground.afterOpen()
                 return CoreState.Open
             }
             val code = result.optString("code", "bridge/panic")
