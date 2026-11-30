@@ -621,6 +621,19 @@ pub fn set_aside_line(status: &taskdeck_device::DeviceStatus, data_dir: &std::pa
     ))
 }
 
+/// A move waits in its stage 2 for the relay it leaves, which does not
+/// answer (`engine.md` §28.3, ENG-MOVE-011): only the user can say it is
+/// gone for good (notes.md b3-4).
+pub fn move_waits_for_old_relay(ops: &[taskdeck_device::OpView], engine: &taskdeck_sync::Status) -> bool {
+    let answers = matches!(engine.session, taskdeck_sync::SessionState::Live | taskdeck_sync::SessionState::Reconciling);
+    !answers && ops.iter().any(|o| o.kind == "move" && o.stage <= 2)
+}
+
+/// "The old relay is gone" (`device.md` §17.8): the waiting move goes on.
+pub fn old_relay_gone(device: &Device) -> Result<(), DeviceError> {
+    device.old_relay_gone()
+}
+
 /// The user has seen where the local board was kept (`device.md` §18.2).
 pub fn ack_set_aside(device: &Device) -> Result<(), DeviceError> {
     device.ack_set_aside()

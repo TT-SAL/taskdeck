@@ -3820,6 +3820,20 @@ impl TaskApp {
             return;
         };
         settings_row(ui, "Now", |ui| settings_note(ui, deck_sync::sync_line(engine, now)));
+        if deck_sync::move_waits_for_old_relay(&device.ops(), engine) {
+            settings_row(ui, "Moving", |ui| {
+                settings_note(
+                    ui,
+                    "The move waits for the relay the board leaves, which does not answer. If that relay is gone for good, \
+                     say so: the move goes on without it (what reached it after this computer's last sync is not carried).",
+                );
+                if settings_button(ui, "The old relay is gone").clicked()
+                    && let Err(e) = deck_sync::old_relay_gone(device)
+                {
+                    self.sync_ui.message = Some(sync_error("Not passed on", &e));
+                }
+            });
+        }
         if let Some(line) = deck_sync::set_aside_line(status, self.board.data_dir()) {
             settings_row(ui, "Local board", |ui| {
                 settings_note(ui, line);
