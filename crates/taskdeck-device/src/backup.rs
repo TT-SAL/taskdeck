@@ -888,48 +888,6 @@ impl Runtime {
         })
     }
 
-    /// The test backup of a recovery-key change (§18.5, as §18.1 step 6,
-    /// V1-17): a nightly file of the confirmed state, sealed in memory to
-    /// `pinned` with no read token, never written anywhere.
-    pub(crate) fn backup_test_file(&self, pinned: RecoveryPublic) -> Result<Vec<u8>, DeviceError> {
-        let s = self.synced.as_ref().ok_or_else(|| err("engine/not_eligible"))?;
-        let keys = s.engine.sealer().device_keys().ok_or_else(|| err("device/sheet_test_failed"))?;
-        let history: Option<Vec<HistoryRecord>> =
-            s.engine.sealer().history().iter().map(|(_, b)| HistoryRecord::from_bytes(b).ok()).collect();
-        let history = history.ok_or_else(|| err("device/sheet_test_failed"))?;
-        let roots = s.engine.sealer().held_roots();
-        let (c, head) = s.engine.confirmed();
-        let sm = crate::adapt::CoreMachine::new();
-        use taskdeck_sync::StateMachine as _;
-        let membership = s.engine.membership_bytes();
-        let board = sm.canonical_bytes(c);
-        let state_hash = taskdeck_sync::state_hash(1, &sm.board_hash(c), &membership);
-        let now = self.clock.wall_ms();
-        let meta = BackupMeta {
-            app: self.build_id().to_string(),
-            device_no: s.engine.device_no().unwrap_or(1),
-            home_gen: u64::from(crate::adapt::home_gen_of(&membership).unwrap_or(1)),
-            kind: MetaKind::Nightly,
-            log_floor: s.store.settings().log_floor,
-            relay_door: s.relay.as_ref().map_or([0; 5], |t| t.door),
-            relay_host: s.relay.as_ref().map_or_else(String::new, |t| t.host.clone()),
-            writer_name: s.store.settings().device_name.clone(),
-            written_ms: u64::try_from(now).unwrap_or(0),
-            zone_offset_s: 0,
-        };
-        let common = Common {
-            board: BoardId(s.board),
-            history: &history,
-            roots: &roots,
-            read_token: None,
-            meta: &meta,
-            pinned_recovery: pinned,
-        };
-        let state = Confirmed { membership: &membership, board: &board, head: Head { seq: head.seq, chain: Chain(head.chain) }, state_hash };
-        let input = bw::nightly_input(&common, &state).map_err(|_| err("device/sheet_test_failed"))?;
-        taskdeck_seal::write_backup(&keys, input, &mut OsEntropy).map_err(|_| err("device/sheet_test_failed"))
-    }
-
     fn backup_record(&self) -> Record {
         self.synced.as_ref().map(|s| Record::read(s.store.settings())).unwrap_or_default()
     }

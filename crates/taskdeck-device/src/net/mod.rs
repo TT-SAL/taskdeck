@@ -406,8 +406,6 @@ impl Worker {
         match &out {
             Outcome::Refused(r) if r.code == TOKEN_STALE => {
                 let door = None;
-                // The wraps of a reinstatement go only with a `Connect`'s
-                // login (§10.3); the next `Connect` while revoked logs in again.
                 self.login(host, door)?;
                 let t = self.tokens.get(host).map(|t| t.token.clone()).unwrap_or_default();
                 Ok(self.exchange(&build(Auth::Token(t))))
@@ -421,8 +419,8 @@ impl Worker {
     /// target, `login`; a first `no_nonce` or `bad_gen` restarts it once
     /// (DEV-LOGIN-003). The new token is durable before this returns
     /// (DEV-LOGIN-001). The answer's `wraps` (a reinstatement's missed
-    /// roots, relay.md §10.3) are returned, parsed strictly; the caller of a
-    /// `Connect` hands them to the engine as `MissedRoots` (§10.5).
+    /// roots, relay.md §10.3), parsed strictly, go to the engine as
+    /// `MissedRoots` right after the login (§10.3, §10.5), and are returned.
     fn login(&mut self, host: &str, door: Option<[u8; 5]>) -> Result<Option<MissedWraps>, Outcome> {
         let Some(cfg) = self.cfg.as_ref() else { return Err(Outcome::Bad) };
         let (board, dev) = (cfg.board, cfg.dev);
@@ -498,7 +496,13 @@ impl Worker {
                         return Err(Outcome::Bad);
                     }
                     let t = RelayToken { host: host.to_string(), generation: gen2, push: Some(push), token };
-                    return self.store_token(t).map(|()| wraps);
+                    self.store_token(t)?;
+                    // §10.3: the missed roots go to the engine right after
+                    // the login that carried them, before any other input.
+                    if let Some((first_epoch, wraps)) = wraps.clone() {
+                        self.send(self.conn, Event::MissedRoots { first_epoch, wraps });
+                    }
+                    return Ok(wraps);
                 }
                 Outcome::Refused(r) if attempt == 0 && matches!(r.code.as_str(), "relay/no_nonce" | "relay/bad_gen") => {
                     continue;
@@ -660,10 +664,8 @@ impl Worker {
         // §10.3 cases 1 and 4: no token for the host, or the engine is
         // stopped `Revoked` (so that a reinstatement's wraps arrive).
         if !self.tokens.contains_key(&host) || self.revoked {
-            match self.login(&host, Some(relay.door)) {
-                Ok(Some((first_epoch, wraps))) => self.send(conn, Event::MissedRoots { first_epoch, wraps }),
-                Ok(None) => {}
-                Err(o) => return self.end_connect(conn, o),
+            if let Err(o) = self.login(&host, Some(relay.door)) {
+                return self.end_connect(conn, o);
             }
         }
         let needs_caps = self.tokens.get(&host).is_some_and(|t| t.push.is_none());

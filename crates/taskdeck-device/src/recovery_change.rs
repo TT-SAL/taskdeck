@@ -49,9 +49,6 @@ pub(crate) enum RecoveryCall {
     /// current recovery record and the current devices; `engine/op_busy`
     /// while an operation runs.
     Context { reply: Sender<Result<Box<Context>, DeviceError>> },
-    /// A nightly file of the confirmed state sealed in memory to `pinned`,
-    /// with no read token (the test backup of §18.1 step 6).
-    TestBackup { pinned: RecoveryPublic, reply: Sender<Result<Vec<u8>, DeviceError>> },
     /// Whether this device has classified the entry at `seq` yet, and if so
     /// whether it installed `new_dev` as the current recovery identity.
     Classified { seq: u64, new_dev: [u8; 16], reply: Sender<Result<Option<bool>, DeviceError>> },
@@ -61,9 +58,6 @@ impl RecoveryCall {
     pub(crate) fn refuse(self, e: DeviceError) {
         match self {
             RecoveryCall::Context { reply } => {
-                let _ = reply.send(Err(e));
-            }
-            RecoveryCall::TestBackup { reply, .. } => {
                 let _ = reply.send(Err(e));
             }
             RecoveryCall::Classified { reply, .. } => {
@@ -88,9 +82,6 @@ impl Runtime {
         match c {
             RecoveryCall::Context { reply } => {
                 let _ = reply.send(self.recovery_context().map(Box::new));
-            }
-            RecoveryCall::TestBackup { pinned, reply } => {
-                let _ = reply.send(self.backup_test_file(pinned));
             }
             RecoveryCall::Classified { seq, new_dev, reply } => {
                 let r = self.synced.as_ref().ok_or_else(|| err("engine/not_eligible")).and_then(|s| {
@@ -209,8 +200,11 @@ impl Flow {
     }
 
     /// §18.5, as §18.1 step 6: the retyped new sheet decodes to the held
-    /// seed (constant time), then a test backup sealed to the new key opens
-    /// with the retyped seed's keys.
+    /// seed (constant time), then the test: a fresh root wrapped to the new
+    /// key, as the entry's rotation wraps it, opens with the retyped seed's
+    /// keys and gives that root back. (A backup file sealed to the new key
+    /// cannot be read before the entry installs it: `read_backup` requires
+    /// the key the history makes current, seal.md §21.6 step 10.)
     pub(crate) fn confirm_sheet(&mut self, typed: &str) -> Result<(), DeviceError> {
         let retyped = RecoverySeed::from_sheet(typed).map_err(se)?;
         let a = self.seed.to_sheet();
@@ -218,12 +212,22 @@ impl Flow {
         if !bool::from(a.as_bytes().ct_eq(b.as_bytes())) {
             return Err(err("device/sheet_mismatch"));
         }
-        let pinned = self.seed.keys().public();
-        let file = ask(&self.inner.tx, |reply| Call::Recovery(RecoveryCall::TestBackup { pinned, reply }))?
-            .map_err(|_| err("device/sheet_test_failed"))?;
-        taskdeck_seal::read_backup(&file, &BoardId(self.ctx.board), &retyped.keys())
-            .map_err(|_| err("device/sheet_test_failed"))?;
+        self.wrap_test(&retyped.keys()).map_err(|_| err("device/sheet_test_failed"))?;
         self.confirmed = true;
+        Ok(())
+    }
+
+    fn wrap_test(&self, retyped: &RecoveryKeys) -> Result<(), DeviceError> {
+        let board = BoardId(self.ctx.board);
+        let e = self.ctx.epoch + 1;
+        let new = self.seed.keys().public();
+        let root = EpochRoot::generate(&mut OsEntropy).map_err(se)?;
+        let commit = root.commitment(&board, e);
+        let w = wrap_root(&root, &board, e, &commit, new.dev(&board), &new.hpke_pk, &mut OsEntropy).map_err(se)?;
+        let back = taskdeck_seal::unwrap_root(&w, &board, e, &commit, &taskdeck_seal::Recipient::Recovery(retyped, board)).map_err(se)?;
+        if !bool::from(back.to_bytes()[..].ct_eq(&root.to_bytes()[..])) {
+            return Err(err("device/sheet_test_failed"));
+        }
         Ok(())
     }
 
