@@ -84,6 +84,7 @@ mod picture;
 mod platform;
 pub mod recovery_online;
 mod recovery_change;
+mod release_key;
 mod runtime;
 pub mod store;
 mod strict_json;
@@ -1549,7 +1550,7 @@ impl CreateFlow {
                 seed_groups: zeroize::Zeroizing::new(String::new()),
                 relay_address: String::new(),
                 recovery_fp: String::new(),
-                release_fp: String::new(),
+                release_fp: release_key::fingerprint(),
                 date: chrono::NaiveDate::default(),
             },
         }

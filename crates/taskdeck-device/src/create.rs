@@ -448,8 +448,7 @@ impl Flow {
             seed_groups: self.seed.to_sheet(),
             relay_address: wire::address_text(&self.host, &self.board, &self.door),
             recovery_fp: taskdeck_seal::key_fingerprint(&self.recovery.sign_pk, &self.recovery.hpke_pk),
-            // The release-signing key is stage `release`'s; none exists yet.
-            release_fp: String::new(),
+            release_fp: crate::release_key::fingerprint(),
             date,
         }
     }
