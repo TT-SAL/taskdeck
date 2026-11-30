@@ -261,13 +261,27 @@ export const adminF = [
     admin('register', 'alice', T('alice'), REG('bob', F('alice', 1)), { status: 200, x_td_relay: 'object', json: { seq: 2, chain: { $chain: 2 }, token: { $token: { key: 'bob' } } }, rows_written: 5,
       storage: { log: [1, 2], devices: { bob: { sign_pk: { $key: 'bob' }, role: 1, state: 1, gen: 1, last_ctr: 0, last_seq: 0, wraps: null }, alice: { last_ctr: 1, last_seq: 2, app_count: 1 } } } }, { extra: F('alice', 1) }),
     step(req('hello', T('bob')), { status: 200 }),
-    admin('register', 'alice', T('alice'), REG('bob', F('alice', 1)), { status: 200, json: { seq: 2, chain: { $chain: 2 }, token: { $token: { key: 'bob', gen: 2 } } }, rows_written: 2, storage: { log: [1, 2] } }, { extra: F('alice', 1) }),
-    step(req('hello', T('bob', 1)), err(401, 'relay/token_stale')),
+    admin('register', 'alice', T('alice'), REG('bob', F('alice', 1)), { status: 200, json: { seq: 2, chain: { $chain: 2 }, token: { $token: { key: 'bob' } } }, rows_written: 1, storage: { log: [1, 2], devices: { bob: { gen: 1 } } } }, { extra: F('alice', 1) }),
+    step(req('hello', T('bob', 1)), { status: 200 }),
     append(T('alice'), [F('alice', 2)], [N(3)]),
     admin('register', 'alice', T('alice'), REG('carol', F('alice', 2)), { status: 200, json: { seq: 3, chain: { $chain: 3 }, token: { $token: { key: 'carol' } } }, rows_written: 2 }, { extra: { $u64: 3 } }),
-    admin('register', 'alice', T('alice'), REG('carol', F('alice', 2)), { status: 200, json: { seq: 3, chain: { $chain: 3 }, token: { $token: { key: 'carol', gen: 2 } } }, rows_written: 2 }, { extra: { $u64: 3 } }),
-    append(T('carol', 2), [F('carol', 1)], [N(4)]),
+    admin('register', 'alice', T('alice'), REG('carol', F('alice', 2)), { status: 200, json: { seq: 3, chain: { $chain: 3 }, token: { $token: { key: 'carol' } } }, rows_written: 1 }, { extra: { $u64: 3 } }),
+    append(T('carol'), [F('carol', 1)], [N(4)]),
   ], { state: [] }),
+  ad('a register repeat holds only for a device that has not logged in and is at most 600,000 ms old', ['RELAY-REG-005', 'RELAY-REG-003', 'RELAY-ROWS-001'], [
+    // a device that has logged in is never given a token again
+    login('bob', 2),
+    admin('register', 'alice', T('alice'), REG('bob', F('alice', 1)), { ...used(409, 'relay/target'), storage: { devices: { bob: { gen: 2 } } } }, { extra: F('alice', 1) }),
+    admin('register', 'alice', T('alice'), REG('bob', F('alice', 1)), used(409, 'relay/target'), { extra: { $u64: 2 } }),
+    append(T('alice'), [F('alice', 2)], [N(3)]),
+    admin('register', 'alice', T('alice'), REG('carol', F('alice', 2)), { status: 200 }, { extra: { $u64: 3 } }),
+    // the retry gets the token the lost answer carried, and no member can raise the generation
+    admin('register', 'alice', T('alice'), REG('carol', F('alice', 2)), { status: 200, json: { seq: 3, chain: { $chain: 3 }, token: { $token: { key: 'carol' } } }, rows_written: 1, storage: { devices: { carol: { gen: 1 } } } }, { extra: { $u64: 3 } }),
+    at(NOW + 600000, admin('register', 'alice', T('alice'), REG('carol', F('alice', 2)), { status: 200, rows_written: 1 }, { extra: { $u64: 3 } })),
+    at(NOW + 600001, admin('register', 'alice', T('alice'), REG('carol', F('alice', 2)), { ...used(409, 'relay/target'), storage: { devices: { carol: { gen: 1 } } } }, { extra: { $u64: 3 } })),
+    admin('register', 'bob', T('bob', 2), REG('carol', F('alice', 2)), used(409, 'relay/target'), { extra: { $u64: 3 } }),
+    step(req('hello', T('carol')), { status: 200 }),
+  ], { targets: LOCAL }),
   ad('what register refuses', ['RELAY-REG-002', 'RELAY-REG-003', 'RELAY-ADMIN-005', 'RELAY-ENC-006'], [
     ...[
       [{ args: REG('carol', F('alice', 3)), extra: F('alice', 2) }, 400, 'relay/frame_mismatch'],

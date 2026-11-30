@@ -2745,7 +2745,7 @@
      },
      "expect": {
       "status": 200,
-      "rows_written": 2,
+      "rows_written": 1,
       "rows_read_max": 19
      }
     },

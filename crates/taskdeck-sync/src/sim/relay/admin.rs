@@ -242,6 +242,11 @@ impl ModelRelay {
     ) -> Result<Done, Fail> {
         let same = self.devices.get(dev).cloned();
         let repeat = same.as_ref().is_some_and(|d| d.role == 1 && d.state == 1 && d.sign_pk == *pk);
+        // RELAY-REG-005: a repeat holds only for a device that has not logged in and was added
+        // within the lifetime of a pairing ticket.
+        if repeat && same.as_ref().is_some_and(|d| d.generation != 1 || now > d.added_at + 600_000) {
+            return fail("relay/target");
+        }
         if !repeat {
             if same.is_some() || self.devices.values().any(|d| d.sign_pk == *pk) {
                 return fail("relay/duplicate_key");
@@ -292,14 +297,8 @@ impl ModelRelay {
             }
         }
         if repeat {
-            let d = same.expect("a repeat has its row");
-            if d.generation == MAX_GEN {
-                return fail("relay/gen_exhausted");
-            }
-            if let Some(r) = self.devices.get_mut(dev) {
-                r.generation = d.generation + 1;
-            }
-            return Ok(Done { ok: AdminOk { token: true, ..at(at_seq, at_chain) }, token_gen: Some(d.generation + 1), out: Vec::new() });
+            // The token the lost answer carried: the generation does not change.
+            return Ok(Done { ok: AdminOk { token: true, ..at(at_seq, at_chain) }, token_gen: Some(1), out: Vec::new() });
         }
         let mut stored = Vec::new();
         if let Some(f) = carry {

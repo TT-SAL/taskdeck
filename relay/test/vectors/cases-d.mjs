@@ -89,7 +89,7 @@ export const rows = [
   ]),
   rw('register: frame mode, its repeat, seq mode', [
     adm('register', 'alice', T('alice'), { dev: 'carol', sign_pk: 'carol', frame_hash: H(F('alice', 2)) }, 5, READS.register(D3, true), { extra: F('alice', 2) }),
-    adm('register', 'alice', T('alice'), { dev: 'carol', sign_pk: 'carol', frame_hash: H(F('alice', 2)) }, 2, READS.registerRepeat(D3 + 1), { extra: F('alice', 2) }),
+    adm('register', 'alice', T('alice'), { dev: 'carol', sign_pk: 'carol', frame_hash: H(F('alice', 2)) }, 1, READS.registerRepeat(D3 + 1), { extra: F('alice', 2) }),
     adm('register', 'alice', T('alice'), { dev: 'dave', sign_pk: 'dave', frame_hash: H(F('alice', 2)) }, 2, READS.register(D3 + 1, false), { extra: { $u64: 3 } }),
     adm('register', 'alice', T('alice'), { dev: 'x01', sign_pk: 'x01', frame_hash: H(F('alice', 9)) }, 1, READS.adminRefused(D3 + 2), { extra: { $u64: 3 } }, err(400, 'relay/frame_mismatch')),
   ]),

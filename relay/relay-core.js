@@ -1740,6 +1740,9 @@ const ADMIN = {
     const devs = c.all(SQL.devAll);
     const same = devs.find((d) => ctEqual(d.dev, dev));
     const repeat = !!same && same.role === 1 && same.state === 1 && ctEqual(same.sign_pk, pk);
+    // RELAY-REG-005: a repeat is the retry of a registration whose answer was lost, so it holds only
+    // for a device that has not logged in and was added within the lifetime of a pairing ticket.
+    if (repeat && (same.gen !== 1 || now > c.one(SQL.devGet, dev).added_at + LIMITS.ticketLifetimeMs)) fail('relay/target');
     if (!repeat) {
       if (same || devs.some((d) => ctEqual(d.sign_pk, pk))) fail('relay/duplicate_key');
       const r1 = devs.filter((d) => d.role === 1);
@@ -1764,11 +1767,7 @@ const ADMIN = {
       if (!row || row.seq < board.purge_floor || !ctEqual(row.hash, hash)) fail(repeat ? 'relay/duplicate_key' : 'relay/frame_mismatch');
       ({ seq, chain } = row);
     }
-    if (repeat) {
-      if (same.gen >= MAXGEN) fail('relay/gen_exhausted');
-      c.run(SQL.devGen, same.gen + 1, dev);
-      return { json: { seq, chain: hex(chain), token: c.token(1, dev, same.gen + 1) } };
-    }
+    if (repeat) return { json: { seq, chain: hex(chain), token: c.token(1, dev, 1) } }; // the token the lost answer carried
     let stored = [];
     if (carry) {
       const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true);

@@ -1136,12 +1136,13 @@ Effects, in one transaction: (frame mode) the append of §9.4 T5; then insert th
 
 Response (200): `{"seq": integer, "chain": hex32, "token": string}`: the `DeviceAdded`'s seq and chain (frame mode) or the named entry's (seq mode), and N's token with `gen = 1`.
 
-**Repeat.** When step 1 finds a role-1 row for `dev_N` with `state = 1` and the same `sign_pk_N`, and (frame mode) the frame's outcome is `dup` or (seq mode) step 4 passes: answer 200 with the stored seq and chain and a new token, `gen` = stored + 1 (one row written). A lost response is then retried with a fresh nonce.
+**Repeat.** When step 1 finds a role-1 row for `dev_N` with `state = 1` and the same `sign_pk_N`, the request is the retry of a registration whose answer was lost, and holds only for a device that has not logged in and was added at most 600,000 ms (a ticket's lifetime) ago: when the row's `gen` is not 1, or `now` is more than 600,000 ms after its `added_at`, answer `409 relay/target` (nothing is written but the nonce deletion of A4). Otherwise, when (frame mode) the frame's outcome is `dup` or (seq mode) step 4 passes, answer 200 with the stored seq and chain and the token with `gen` = 1 again, the one the lost response carried (nothing is written but that deletion). A lost response is then retried with a fresh nonce; no member can take a token for a device that is in use, or raise its generation.
 
 - **RELAY-REG-001** (relay) `register` MUST append the carried `DeviceAdded` frame and insert the new device's row in one transaction, or do neither.
 - **RELAY-REG-002** (relay) `register` MUST refuse with `400 relay/frame_mismatch` a carried or named frame whose hash differs from `frame_hash`, and MUST NOT register a key without such a frame.
 - **RELAY-REG-003** (relay) `register` MUST refuse a `dev` or `sign_pk` already present in any row with `409 relay/duplicate_key`, except the repeat of §12.3.
 - **RELAY-REG-004** (relay) `register` MUST refuse with `409 relay/device_cap` when 16 role-1 rows are current or 256 role-1 rows exist.
+- **RELAY-REG-005** (relay) `register` MUST answer a repeat (same `dev`, same `sign_pk`, a current role-1 row) with the device's token of generation 1 and no change to the row only while that row's `gen` is 1 and `now` is at most 600,000 ms after its `added_at`, and otherwise with `409 relay/target`; a repeat MUST NOT change any row's `gen`.
 
 ### 12.4 `revoke`
 
@@ -1464,7 +1465,7 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | `slot-get` | 0 (1 if it deletes an expired ticket) | 3 (4 if it deletes an expired ticket) |
 | `register` (frame mode) | 5 (nonce, log row and index, signer row, new device) | `A` + `D` + 6 |
 | `register` (seq mode) | 2 | `A` + `D` + 3 |
-| `register` repeat | 2 | `A` + `D` + 5 |
+| `register` repeat | 1 (the nonce) | `A` + `D` + 5 |
 | `revoke`, `reinstate` | 2 + `r` | `A` + `D` + 1 + `RT` |
 | `fence` | 2 (nonce, board); 5 with a stored frame | `A` + 1; `A` + 6 with a frame |
 | `seed` | 2 + `e` (nonce, board, devices); plus every row deleted on a re-seed | 4 + 2`n` + `e`; plus every row deleted on a re-seed |
@@ -1622,7 +1623,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | `relay/duplicate_key` | the id or key is already registered (409) | §12.3, §12.12 | the device generates new keys and pairs again |
 | `relay/device_cap` | too many devices or recovery identities (409) | §12.3, §12.5, §12.12 | revoke a device first |
 | `relay/frame_mismatch` | the carried or named frame's hash differs from the signed one (400) | §12.3, §12.9, §12.12 | a client bug |
-| `relay/target` | the target or seq range is not allowed in the relay's state (409) | §12.4, §12.5, §12.7, §12.8, §12.10, §12.11 | re-read state; usually already done |
+| `relay/target` | the target or seq range is not allowed in the relay's state (409) | §12.3, §12.4, §12.5, §12.7, §12.8, §12.10, §12.11 | re-read state; usually already done |
 | `relay/last_device` | the revocation would leave no current device (409) | §12.4 | refuse in the UI (ruling S14) |
 | `relay/home_gen` | the fence's home generation is not above the stored one (409) | §12.6 | a client bug |
 | `relay/not_next` | the tail does not start at the relay head + 1 (409, with `head`) | §12.7, §12.9 | compare `head` with its own chain: equal means an earlier request landed, so resume after it; a fork means a re-home |
