@@ -771,7 +771,88 @@ protocol alarm (see above), a point for stage `engine`.
 
 #### The content paths and the phone (builder E2, branch `h17-device`)
 
-Not yet filled: builder E2 writes here.
+Each change is one commit on `h17-device`; the finding ids are the review's (decision H17).
+
+- **H3 and L6, the phone's TLS (`android:`).** The vendored `rustls-platform-verifier` AAR is gone
+  (`android/vendor/maven`, its Gradle repository, dependency, catalogue entry, ProGuard rule and
+  verification-metadata entries, the `initPlatform` JNI entry and its Kotlin call). The shell passes
+  `"bundled"` at every API level; `TrustRoots::Platform` resolves to `Bundled` in the Android build of
+  `taskdeck-device` (`net::tls::resolve`), and `rustls-platform-verifier` and ureq's `platform-verifier`
+  feature are non-Android dependencies, so the Android build graph holds neither (`cargo tree --target
+  aarch64-linux-android -p taskdeck-android` shows none). `Cargo.lock` changes by one line (the
+  dependency of `taskdeck-android`). The reason and the L6 residual (Android checks no revocation; the
+  bundled roots arrive with app updates; pinning the relay's certificate is the stronger fix and is not
+  done) are in `bridge.md` §12.6, `android/vendor/README.md` and `SYNC.md` §7 residual 7. Test:
+  `scripts/tests/test-android-no-platform-verifier.sh` (fails on the old tree: six of six),
+  `net::tls::tests::platform_is_the_platform_verifier_only_where_it_exists`, `OpenConfigTest`,
+  `NativeSurfaceTest`. Run here: `bash android/ci.sh unit` (Gradle with dependency verification and the
+  Kotlin tests, the crate's tests with `test-trust`, the page's Node tests) passed, and `bash android/ci.sh
+  link` linked `libtaskdeck.so` for the three ABIs with 16 KB pages.
+- **M5, the overlay cap (`core:`, `device:`).** `Overlay::sealed` shares the 5,000-event cap equally
+  between the calendars (what a small one does not use goes to the larger ones, the same on every
+  device); a calendar that lost events shows the count it holds and a problem line starting
+  `Not all events are shown:`; `Overlay::is_cut` tells the planner, and Reflow refuses on a cut overlay
+  with `core/overlay_cut` instead of planning over meetings it cannot see (desktop and phone both go
+  through `compile`). The status count is what is shown, not what the feed held. Tests:
+  `overlay::tests` (a big feed first, two big feeds, a failed feed, sealing twice),
+  `tests/compile.rs::reflow_refuses_on_an_overlay_the_cap_cut`,
+  `fetchers::tests::a_big_feed_does_not_push_the_later_calendars_out_and_says_what_it_lost` (the round
+  with a 7,000-event feed ahead of two small ones; fails on the old code, which kept 5,000 of the first).
+- **L5, the parse (`core:`, `device:`).** `ics::parse_until` asks a stop callback every 64 steps and
+  events (the core still reads no clock); the device's callback is a 10 s deadline and the quit flag. A
+  feed that runs out keeps its previous events and its status says `device/ics_parse_time`; a stop by
+  the quit flag records nothing. In the walk: a rule that ends before the window has no day in it at
+  once, a rule without COUNT starts one period before the window, and a period is charged by the dates
+  its lists name (373 for a yearly rule of 12 months and 31 days). The step-budget tests now give their
+  year-1 rules a COUNT (a COUNT is counted from DTSTART, so those cannot be skipped); what they assert is
+  unchanged. Tests: `ics::tests` (ten thousand yearly and monthly rules with an UNTIL long ago, counted
+  by stop-callback asks since the core may not read a clock; the skip-ahead against the walk from the
+  start for 14 rules and 5 starts; the stop callback), `fetch::ics::tests::ten_thousand_hostile_rules_parse_within_the_deadline`
+  (the report's file with a timer, in the device crate) and `a_parse_past_its_deadline_or_the_quit_flag_is_parse_time`,
+  `fetchers::tests::a_parse_that_ran_out_of_time_keeps_the_earlier_events_and_says_so`. The old parser ran
+  the ten-thousand-rule file for more than three minutes in a debug build without ending.
+- **Unverified low 25, the address guard (`device:`).** The SIIT form `::ffff:0:a.b.c.d` is now read as
+  the IPv4 address it carries; NAT64, 6to4 and Teredo already lie wholly in refused ranges. Test:
+  `fetch::guard::tests::every_form_that_embeds_ipv4_is_checked_as_ipv4`.
+- **Unverified lows 26 and 30, the page's HTML policy (`android:`).** `ttHtml` refuses an `on*`
+  attribute after whitespace, a slash or a quote (`<svg/onload=…>`, `<b class="x"onclick=…>`); the
+  script's hash in the page's CSP meta follows (Gradle recomputes it). Test: seven new vectors in
+  `tt-policy.json`, run by `android/page/test/page-functions.test.mjs`.
+- **Unverified low 28, the name lookup (`device:`).** Feed and weather hosts are resolved on a helper
+  thread that is waited for until the fetch's deadline (`device/ics_timeout` past it; at most eight
+  lookups out at once). Test: `fetch::guard::tests::a_lookup_that_never_answers_stops_at_the_deadline`
+  (a resolver that sleeps; it returns in the deadline). A lookup the operating system never ends keeps
+  its thread until it does; the cap bounds them.
+- **L3, the recovery tool's mint (`device:`).** `RecoveryLink::read_token` takes an epoch cap: the start
+  file's membership epoch for the top-up (`Restore::membership_epoch`), the replayed membership's for the
+  token after a reinstatement. A `relay/stale_epoch` that names a higher `read_epoch` ends the step with
+  `device/recovery_token` before anything is signed. Test:
+  `recovery_online::tests::a_read_epoch_above_the_restores_is_never_signed` (the relay answering
+  4294967295: one mint, at epoch 1), and the caps the steps pass in `taskdeck-recover` `tests/online.rs`.
+  **A cost the owner should know:** an old backup of a board whose epoch has moved on since (a
+  revocation or reinstatement after the backup, then a mint or purge at the new epoch) can no longer be
+  topped up; the tool says `device/recovery_token` and the user restores the backup as it is or takes a
+  newer one. The end-to-end recovery test showed it (after a reinstatement and a purge the old file's
+  top-up used to meet the truncated page); it now expects `device/recovery_token`.
+- **L9, pairing slot B (`desktop:`, `spec:`).** The desktop's default device name is `Desktop` (it read
+  `COMPUTERNAME`, `HOSTNAME` and `/etc/hostname`); the phone starts with `Build.MODEL` and no longer
+  reads `Settings.Global` `device_name`, the name its user gave it. The exposure (the name, the rules
+  and the HPKE public key of a joining device are visible to the relay during pairing) is stated in
+  `seal.md` §17.3 and `SYNC.md` §7 residual 8; the pairing format is unchanged. Tests:
+  `deck::tests::the_default_device_name_is_not_the_computers`,
+  `OpenConfigTest.aPhoneStartsWithItsModelNameAndNothingTheUserTyped`. The pairing screens' look is
+  not driven by a test.
+- **Specs (`spec:`).** `bridge.md` §9.5, §11.2, §11.3, §12.4, §12.6; `core.md` §13.4, §14.6 and the API
+  (new `CORE-OVL-001`, `CORE-OVL-002`, `core/overlay_cut`); `device.md` §10.1, §13.1.2, §13.1.4, §15.8,
+  §21, §25 (new code `device/ics_parse_time`); `seal.md` §17.3; one row each in `CHANGES.md`.
+
+Not done, and why: nothing in this part waits on the owner except the question below. Not driven by a
+test: a real Android handshake (no device).
+
+Question for the owner: should the recovery tool's epoch cap stay at the restore's own membership epoch
+(strict, as asked), or allow some slack (say 16 epochs above it) so that a backup a few rotations old
+can still be topped up? With slack, a relay could still make the tool sign a raise of that size.
+
 
 ## Token ledger
 

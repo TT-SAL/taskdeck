@@ -1,4 +1,4 @@
-//! The nine entry points and `JNI_OnLoad` (bridge.md §11.2, §21); the only
+//! The eight entry points and `JNI_OnLoad` (bridge.md §11.2, §21); the only
 //! module where the crate allows `unsafe` (BRIDGE-GEN-001), every block and
 //! attribute with its `// SAFETY:` comment.
 //!
@@ -153,42 +153,6 @@ fn answer(env: *mut JNIEnv, on_panic: &str, body: impl FnOnce(Jni) -> String) ->
     let text = entries::guard(on_panic, || body(j));
     j.clear_exception();
     j.new_string(&text)
-}
-
-/// `initPlatform(context: Context): String` (bridge.md §11.2): initialises the
-/// platform verifier's Android component with the `JNIEnv` and the context.
-// SAFETY: exported under the JNI name of `Native.initPlatform`; the JVM calls
-// it with the signature below, and no other item exports this name.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_app_taskdeck_phone_Native_initPlatform(
-    env: *mut JNIEnv,
-    _class: jclass,
-    context: jobject,
-) -> jstring {
-    answer(env, entries::PANIC_OTHER, |j| init_platform(j, context))
-}
-
-#[cfg(target_os = "android")]
-fn init_platform(j: Jni, context: jobject) -> String {
-    if context.is_null() {
-        return r#"{"ok":false,"code":"bridge/bad_args"}"#.into();
-    }
-    // SAFETY: `j.0` is this native method's own attached `JNIEnv*`; the guard
-    // stays on this stack frame and does not own (detach) the attachment.
-    let mut guard = unsafe { jni::AttachGuard::from_unowned(j.0) };
-    let env = guard.borrow_env_mut();
-    // SAFETY: `context` is a live local reference to the application Context,
-    // this native method's argument.
-    let context = unsafe { jni::objects::JObject::from_raw(env, context) };
-    let ok = rustls_platform_verifier::android::init_with_env(env, context).is_ok();
-    j.clear_exception();
-    if ok { r#"{"ok":true}"#.into() } else { r#"{"ok":false,"code":"bridge/platform_init"}"#.into() }
-}
-
-/// Off Android (the host's tests) there is no platform verifier to set up.
-#[cfg(not(target_os = "android"))]
-fn init_platform(_j: Jni, _context: jobject) -> String {
-    r#"{"ok":true}"#.into()
 }
 
 /// `open(config: String): String` (bridge.md §11.2, §11.3).

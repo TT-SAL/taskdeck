@@ -418,6 +418,41 @@
    "expected": ""
   },
   {
+   "name": "s3-on-after-slash",
+   "input": "<svg/onload=1></svg>",
+   "expected": ""
+  },
+  {
+   "name": "s3-on-after-slash-space-eq",
+   "input": "<b/onclick = 1>y</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-on-after-slash-then-newline",
+   "input": "<svg/\nonload=1></svg>",
+   "expected": ""
+  },
+  {
+   "name": "s3-on-after-double-quote",
+   "input": "<b class=\"x\"onclick=1>y</b>",
+   "expected": ""
+  },
+  {
+   "name": "s3-on-after-single-quote",
+   "input": "<i class='x'onfocus=1>y</i>",
+   "expected": ""
+  },
+  {
+   "name": "s3-on-after-slash-upper",
+   "input": "<svg/ONLOAD=1></svg>",
+   "expected": ""
+  },
+  {
+   "name": "s3-on-after-hyphen-is-not-a-handler",
+   "input": "<b data-onx=1>y</b>",
+   "expected": "<b data-onx=1>y</b>"
+  },
+  {
    "name": "s3-xhref-has-no-word-boundary",
    "input": "<b>xhref</b>",
    "expected": "<b>xhref</b>"

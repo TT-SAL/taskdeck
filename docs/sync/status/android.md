@@ -279,3 +279,5 @@ TT-SAL/taskdeck#65 (`actions/upload-artifact`).
 - **2026-11-30, by stage `hardening` (builder P, H17, low 34): `.github/workflows/ci.yml`.** The android job's
   two uploads, `taskdeck-release-unsigned` and `taskdeck-rehearsal`, are skipped for a pull request from a
   fork. Test: `scripts/tests/test-workflow-fork-uploads.sh`.
+
+- **H17 (builder E2, 2026-11-30), changes from the second outsider review in this stage's paths:** the vendored platform-verifier AAR, its Gradle repository, dependency and verification entries and the `initPlatform` entry are removed, and the shell passes `bundled` at every API level (finding H3; `bridge.md` §12.6, `android/vendor/README.md`); `ttHtml` refuses an `on*` attribute after a slash or a quote (unverified lows 26 and 30); the phone's default device name is `Build.MODEL` only (L9). Tests: `scripts/tests/test-android-no-platform-verifier.sh`, `OpenConfigTest`, `NativeSurfaceTest`, the vectors `tt-policy.json`. Details: `hardening.md`, H17-E, builder E2.

@@ -263,3 +263,5 @@ None. The owner was told at 3 million (2026-11-28, after M4) where the stage was
   outside the repository>`
 - Tokens of a finished workflow: `python3 docs/sync/status/foundation/tools/tokens.py
   <transcript dir>/journal.jsonl`
+
+- **H17 (builder E2, 2026-11-30), change from the second outsider review in this stage's paths:** `deck::default_device_name()` is `Desktop`, not the computer's name (L9: slot B shows the joining device's name to the relay). Test: `deck::tests::the_default_device_name_is_not_the_computers`. Details: `hardening.md`, H17-E, builder E2.

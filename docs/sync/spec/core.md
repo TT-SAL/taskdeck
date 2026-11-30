@@ -942,7 +942,7 @@ Each row's steps run in order; the first failure is the result. "Missing" means 
 | `set_severity` | `level ≥ 5`: `core/severity`; missing; event or routine: `core/severity_kind` | `set_severity{id, level}` | — |
 | `set_horizon` | `level ≥ 4`: `core/horizon`; missing; event or routine: `core/horizon_kind` | `set_horizon{id, level}` | — |
 | `set_repeat` | `day` (G4); missing; not a routine: `core/repeat_kind`; `days' = days AND 127`; `anchor = day` when `days' = 0`, else `item.recurrence.anchor` | `set_repeat{id, days: days', anchor}` | — |
-| `reflow` | `day` (G4); `from` given: `f = clamp(from, 0, 1440)`; else `f = now_marker(day, now)`, and when none: no command, `moved = 0`; then the algorithm below | `move_blocks{moves}`, or no command when `moves` is empty | `moved` |
+| `reflow` | `day` (G4); the overlay cut by the cap (`overlay.is_cut()`): `core/overlay_cut`; `from` given: `f = clamp(from, 0, 1440)`; else `f = now_marker(day, now)`, and when none: no command, `moved = 0`; then the algorithm below | `move_blocks{moves}`, or no command when `moves` is empty | `moved` |
 | `set_notes` | `t = detab(text)` (G10); `t` over 20,000 scalars: `core/notes_long`; a `base` that is given and is not `view.notes_rev`: `core/notes_stale`; `view.notes_rev` at 2^53 − 1: `core/cap_board` | `set_notes{text: t, base: view.notes_rev}` | — |
 | `restore` | `archived_at` (G5); no row of `view` has the key `(id, archived_at)`: `core/archive_gone`; cap of 10,000 live items: `core/cap_items`; the live blocks plus the row's over 50,000: `core/cap_blocks`; a sid of the row held by a live block: `core/id_taken`; mint `fallback` | `restore{id, archived_at, fallback}` | `id`: the row's `id` when it is not 0 and not live in `view`, else `fallback` |
 | `forget_archived` | `archived_at` (G5); no row of `view` has the key: `core/archive_gone` | `forget_archived{id, archived_at}` | — |
@@ -1129,7 +1129,13 @@ Three things in the copied code are not as today. `weather::build_report` leaves
 - arithmetic on durations, ends and spans is checked: an occurrence whose end cannot be computed is dropped and noted, and `OverlayEvent::minutes` saturates;
 - `Parsed.problems` holds one line per kind of problem with a count, at most 64 lines, and neither it nor an error of `parse` quotes text of the file (CORE-GEN-010);
 - occurrences that tie on (day, start, end, name) are ordered by their remaining fields, so one calendar listed in two orders parses equal;
-- all the rules that one call of `parse` follows, those of events and of `VTIMEZONE` observances together, take at most `200 × max_rule_steps` steps (20,000,000 with today's limits; 5,000 daily events that began ten years ago need 18 million); a rule that this budget cuts short is treated as one that reached `max_rule_steps`.
+- all the rules that one call of `parse` follows, those of events and of `VTIMEZONE` observances together, take at most `200 × max_rule_steps` steps (20,000,000 with today's limits; 5,000 daily events that began ten years ago need 18 million); a rule that this budget cuts short is treated as one that reached `max_rule_steps`. A period costs one step and one for each date its `BY…` lists name (a yearly rule with twelve months and thirty-one days costs 373), a rule that ends before the window has no day in it at once, and a rule without `COUNT` starts its walk one period before the window (a `COUNT` is counted from `DTSTART`, so such a rule is walked from it);
+- `parse_until` is `parse` that asks a caller's `stop` callback every 64 steps and events and gives up with `Err(PARSE_STOPPED)` as soon as it answers true: the parser still reads no clock, the caller's deadline or quit flag is behind `stop` (H17, review finding L5).
+
+**The overlay's cap** (H17, review finding M5). `Overlay::sealed` holds at most `EVENTS_MAX` = 5,000 events, all calendars together. Over it, each calendar is given an equal share of the cap; what a calendar that holds less does not use goes to the larger ones, the smallest first, so the result does not depend on the order the calendars arrive in; within a calendar the earliest events (by the sort key) stay. A calendar that lost events has, in its status, `FetchOutcome::Ok { events }` set to the count it still holds, and a problem line that starts with `CUT_NOTE` and gives how many were left out (a `Failed` status gets the same note at the end of its `why`, inside the 200-character bound). `Overlay::is_cut` says whether any status carries the note.
+
+- **CORE-OVL-001** (core) `Overlay::sealed` MUST NOT leave out the events of a calendar that holds no more than an equal share of `EVENTS_MAX` because another calendar holds more, and MUST give every calendar it left events out of a status that says so.
+- **CORE-OVL-002** (core) `compile` of `reflow` MUST refuse with `core/overlay_cut` when `overlay.is_cut()`, and emit no command.
 
 - **CORE-READ-001** (core) Every read query of §14.2 MUST take the caller's zone as a parameter wherever it needs a local day or local minutes, and MUST give the result today's function gives for the same board when the zone equals that function's process zone, except for the changes §14.2 and §14.3 list.
 - **CORE-READ-002** (core) A read query MUST NOT change `BoardData`.
@@ -1287,6 +1293,7 @@ It holds counts, ids and kinds only, never a name, the notes, a URL or any other
 | `core/url_host` | "That address has no host in it." (400) | `checked_url` | show it |
 | `core/url_duplicate` | "That calendar is already subscribed to." (400) | `add_subscription` | show it |
 | `core/calendar_gone` | "That calendar is no longer subscribed to." (410) | subscription intents | show it; refresh |
+| `core/overlay_cut` | "Some calendar events are left out because the calendars hold too many, so Reflow cannot see all your meetings. Trim a calendar first." (409; new, H17) | `reflow` | show it |
 | `core/cap_items` | "That is as many items as a board can hold." (400; new) | creating intents, `restore` | show it |
 | `core/cap_blocks` | "That is as many blocks as a board can hold." (400; new) | `create` (task), `add_block` | show it |
 | `core/cap_archive` | "The archive is full." (400; new) | `complete`, `delete` | show it |
@@ -1753,12 +1760,17 @@ pub mod ics {
     impl Default for Limits {}
     pub fn parse(text: &str, from: chrono::NaiveDate, until: chrono::NaiveDate, limits: Limits,
                  zone: &(impl Zone + ?Sized)) -> Result<Parsed, String>;
+    pub const PARSE_STOPPED: &str;   // the Err of parse_until when stop said so
+    pub fn parse_until(text: &str, from: chrono::NaiveDate, until: chrono::NaiveDate, limits: Limits,
+                       zone: &(impl Zone + ?Sized), stop: &dyn Fn() -> bool) -> Result<Parsed, String>;
 }
 pub mod overlay {
     pub struct Covered { /* today's fields */ }
     impl Covered { pub fn holds(&self, day: chrono::NaiveDate) -> bool; }
     pub struct OverlayEvent { /* today's fields */ }
     pub const LONG_EVENT_MINUTES: i32 = 12 * 60;
+    pub const EVENTS_MAX: usize = 5_000;
+    pub const CUT_NOTE: &str;        // the start of the problem line of a calendar the cap cut
     impl OverlayEvent { pub fn minutes(&self) -> i32; pub fn is_background(&self) -> bool; pub fn is_busy(&self) -> bool; }
     pub enum FetchOutcome { /* today's variants */ }
     pub fn placeholder_name(id: u64) -> String;
@@ -1769,6 +1781,7 @@ pub mod overlay {
     pub struct Overlay { /* today's fields */ }
     impl Overlay { pub fn covering(self, covers: Option<Covered>) -> Overlay;
                    pub fn sealed(events: Vec<OverlayEvent>, status: Vec<FetchStatus>) -> Overlay;
+                   pub fn is_cut(&self) -> bool;   // the cap left events out (§14.6)
                    pub fn digest(&self) -> u64;
                    pub fn anchors_on(&self, day: chrono::NaiveDate) -> Vec<(i32, i32)>;
                    pub fn events_on(&self, day: chrono::NaiveDate) -> impl Iterator<Item = &OverlayEvent>;

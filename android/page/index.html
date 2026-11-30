@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-aapsPh38G6ZIb3sHTYz+Uo+ThlXas98xLuAIpgIIDD0='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6KN4KShnAkAydi7FGLK2z5v5EPb5nelYsQ6//T5wRSY='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1078,7 +1078,7 @@
       if (!tag.test(s.slice(at + 1))) return '';
     }
     if (/javascript:/i.test(s) || /url\s*\(/i.test(s) || /\bhref\b/i.test(s) || /\bsrc\s*=/i.test(s)
-        || /xlink/i.test(s) || /@import/i.test(s) || /\son[a-z]+\s*=/i.test(s)) return '';
+        || /xlink/i.test(s) || /@import/i.test(s) || /[\s\/"'`]on[a-z]+\s*=/i.test(s)) return '';
     return s;
   }
   /* td:ttHtml:end */

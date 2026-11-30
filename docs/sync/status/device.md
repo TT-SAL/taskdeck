@@ -785,3 +785,5 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   outside the repository>`
 - Tokens of a finished workflow: `python3 docs/sync/status/foundation/tools/tokens.py
   <transcript dir>/journal.jsonl`
+
+- **H17 (builder E2, 2026-11-30), changes from the second outsider review in this stage's paths:** the Android build verifies with the bundled roots and links no platform verifier (H3); the feed parse runs under a 10 s deadline and the quit flag (`device/ics_parse_time`, L5), the name lookup under the fetch's deadline (low 28), the address guard reads the SIIT form (low 25), the calendars round is split for its tests (M5); `RecoveryLink::read_token` takes an epoch cap (L3), and the recovery e2e expects `device/recovery_token` for an old backup of a board whose epoch moved on. Details: `hardening.md`, H17-E, builder E2.

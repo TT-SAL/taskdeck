@@ -22,11 +22,18 @@ class OpenConfigTest {
     }
 
     @Test
-    fun trustFollowsTheApiLevel() {
+    fun trustIsBundledAtEveryApiLevel() {
         assertEquals("bundled", OpenConfig.trust(26))
         assertEquals("bundled", OpenConfig.trust(33))
-        assertEquals("platform", OpenConfig.trust(34))
-        assertEquals("platform", OpenConfig.trust(36))
+        assertEquals("bundled", OpenConfig.trust(34))
+        assertEquals("bundled", OpenConfig.trust(36))
+    }
+
+    @Test
+    fun aPhoneStartsWithItsModelNameAndNothingTheUserTyped() {
+        assertEquals("Pixel 8", OpenConfig.defaultName("Pixel 8"))
+        assertEquals("Android phone", OpenConfig.defaultName(null))
+        assertEquals("Android phone", OpenConfig.defaultName(""))
     }
 
     @Test

@@ -110,15 +110,11 @@ fn platform() -> taskdeck_device::Platform {
     }
 }
 
-/// This machine's name as a device name (`seal.md` §5.5: 1 to 64 bytes of
-/// UTF-8 without control characters), or a plain one.
+/// The name a desktop starts with: a plain one, not the machine's own. Pairing
+/// sends the joining device's name to the relay unencrypted (`seal.md` §17.3),
+/// and a computer's name is often a person's (H17, review finding L9).
 pub fn default_device_name() -> String {
-    let raw = std::env::var("COMPUTERNAME")
-        .ok()
-        .or_else(|| std::env::var("HOSTNAME").ok())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .unwrap_or_default();
-    device_name_from(&raw)
+    device_name_from("Desktop")
 }
 
 /// `raw` made a valid device name: control characters dropped, trimmed, cut
@@ -847,6 +843,14 @@ mod tests {
         let name = device_name_from(&long);
         assert!(name.len() <= 64 && !name.is_empty());
         assert!(build_id().len() <= 64);
+    }
+
+    /// H17 (review finding L9): the desktop's default device name is a plain word, not the
+    /// computer's name, which is read nowhere.
+    #[test]
+    fn the_default_device_name_is_not_the_computers() {
+        assert_eq!(default_device_name(), "Desktop");
+        assert_eq!(options(std::path::Path::new("x")).default_device_name, "Desktop");
     }
 
     /// A release build hands the facade the platform's key store where there
