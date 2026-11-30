@@ -44,33 +44,33 @@ trap 'rm -f "$SIGNERS_TMP"' EXIT
 
 FP_RE='^SHA256:[A-Za-z0-9+/]{43}$'
 
-# fingerprint <file>: the one key's fingerprint, on standard output.
+# fingerprint <file> [<name in messages>]: the one key's fingerprint, on standard output.
 fingerprint() {
-    local file="$1" entries line principal opts type blob tmp out fp
-    [[ -f "$file" ]] || stop "$file does not exist"
+    local file="$1" shown="${2:-$1}" entries line principal opts type blob tmp out fp
+    [[ -f "$file" ]] || stop "$shown does not exist"
     # Comment and blank lines aside, exactly one entry.
     entries="$(grep -Ev '^[[:space:]]*(#|$)' "$file" || true)"
-    [[ -n "$entries" ]] || stop "$file holds no release key yet: the owner commits the public key first (docs/sync/runbooks/cutover.md, part B)"
-    [[ "$(wc -l <<<"$entries")" -eq 1 ]] || stop "$file holds more than one key; it must hold exactly one"
+    [[ -n "$entries" ]] || stop "$shown holds no release key yet: the owner commits the public key first (docs/sync/runbooks/cutover.md, part B)"
+    [[ "$(wc -l <<<"$entries")" -eq 1 ]] || stop "$shown holds more than one key; it must hold exactly one"
     line="$entries"
     # <principal> namespaces="git" <type> <base64> [comment]
     read -r principal opts type blob _ <<<"$line"
-    [[ "$principal" =~ ^[A-Za-z0-9._@-]{1,64}$ ]] || stop "$file: the principal '$principal' is not a plain name"
-    [[ "$opts" == 'namespaces="git"' ]] || stop "$file: the key must be limited to namespaces=\"git\" (found '$opts')"
+    [[ "$principal" =~ ^[A-Za-z0-9._@-]{1,64}$ ]] || stop "$shown: the principal '$principal' is not a plain name"
+    [[ "$opts" == 'namespaces="git"' ]] || stop "$shown: the key must be limited to namespaces=\"git\" (found '$opts')"
     case "$type" in
         ssh-ed25519 | sk-ssh-ed25519@openssh.com) ;;
-        *) stop "$file: the key type '$type' is not ed25519" ;;
+        *) stop "$shown: the key type '$type' is not ed25519" ;;
     esac
-    [[ "$blob" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || stop "$file: the key is not base64"
+    [[ "$blob" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || stop "$shown: the key is not base64"
     tmp="$(mktemp)"
     printf '%s %s\n' "$type" "$blob" >"$tmp"
     if ! out="$(ssh-keygen -l -E sha256 -f "$tmp" 2>&1)"; then
         rm -f "$tmp"
-        stop "$file: ssh-keygen cannot read the key: $out"
+        stop "$shown: ssh-keygen cannot read the key: $out"
     fi
     rm -f "$tmp"
     fp="$(awk '{print $2}' <<<"$out")"
-    [[ "$fp" =~ $FP_RE ]] || stop "$file: unexpected fingerprint '$fp'"
+    [[ "$fp" =~ $FP_RE ]] || stop "$shown: unexpected fingerprint '$fp'"
     printf '%s\n' "$fp"
 }
 
@@ -83,7 +83,7 @@ verify_tag() {
     SIGNERS_TMP="$signers"
     git show "$branch:$SIGNERS_PATH" >"$signers" 2>/dev/null \
         || stop "$branch has no $SIGNERS_PATH: the owner commits the release key's public key first (docs/sync/runbooks/cutover.md, part B)"
-    fp="$(fingerprint "$signers")"
+    fp="$(fingerprint "$signers" "$SIGNERS_PATH on $branch")"
     kind="$(git cat-file -t "refs/tags/$tag" 2>/dev/null || true)"
     [[ "$kind" == tag ]] || stop "refs/tags/$tag is not an annotated tag (git cat-file -t: '${kind:-none}'); sign it with git tag -s"
     # The signature must be an SSH one by the committed key: git picks the
