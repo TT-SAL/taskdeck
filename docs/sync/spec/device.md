@@ -781,6 +781,8 @@ Every exchange is classified by the table of `relay.md` §14.5 first, then by it
 | socket close 4004 or 1009 | `Disconnected { unreachable: false }` | |
 | any other socket close or socket error | `Disconnected { unreachable: true }` | |
 
+**A move's requests to its new relay** (`Door`, `Seed` and `SeedTail`, `engine.md` §28.3 stages 1, 3 and 4) go out while the session is on the old relay, so their outcome is never a `Disconnected`: anything other than an answer is an `AdminResult` refusal (`device/relay_unreachable`, `device/bad_answer`, `device/insecure_url`, or the new relay's own refusal), and the session on the old relay goes on. A `Door` or `Seed` for a host whose create secret this device does not hold is refused with `device/create_secret`. The `seed` answer's token is made durable for the new host (generation 1) before the `AdminOk` (DEV-LOGIN-001), and `seed-tail` and the session there use it.
+
 A close, message or error of a socket other than the transport's current one is discarded and produces no event.
 
 A refused login, `caps` or socket upgrade reaches the engine as `RelayRefused { req: None, refusal }`, then `Disconnected { unreachable: false, paused_until_ms: None }`, while the session is `Connecting`; the `Disconnected` takes the session to `Offline`, and the guards on `Offline` decide the next `Connect`. (`engine.md` §11.1, §11.9.)
