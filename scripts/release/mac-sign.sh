@@ -115,7 +115,8 @@ unlock() {
     if [ "$TEST" = 1 ]; then
         security unlock-keychain -p "$TASKDECK_SIGN_KEYCHAIN_PASSWORD" "$KC"
     else
-        say "unlocking the signing keychain (security asks for its password)"
+        say "1 of 2: security asks, here, for the signing keychain's password, to unlock it"
+        say "2 of 2: then a window asks for it once more, to let codesign use the key: click Allow (never Always Allow)"
         security unlock-keychain "$KC"
     fi
 }
@@ -212,13 +213,17 @@ EOF
     if [ "$TEST" = 1 ]; then
         security create-keychain -p "$TASKDECK_SIGN_KEYCHAIN_PASSWORD" "$KC"
     else
-        say "security asks for the new signing keychain's password, twice: a long one, kept in your password manager"
-        say "(not your login password: this keychain is only for signing TaskDeck)"
+        say "1 of 2: security asks, here, for the new signing keychain's password, twice: a long one,"
+        say "kept in your password manager (not your login password: this keychain is only for signing TaskDeck)"
         security create-keychain "$KC"
     fi
     [ -f "$KC" ] || die "security create-keychain made no $KC"
     security set-keychain-settings -l -u -t 300 "$KC"
-    unlock
+    # A keychain just made is unlocked: the owner's mode asks for its password no
+    # third time here (the rehearsal of 2026-11-29: "asked for keychain password
+    # multiple times"). The test mode unlocks it as before.
+    search_list_add
+    if [ "$TEST" = 1 ]; then unlock; fi
     # No -T and no -A: no application is pre-authorised, so macOS asks before
     # each signature (click Allow, never Always Allow). -x: the key cannot be
     # exported. The test mode alone pre-authorises codesign: a CI runner shows
@@ -243,7 +248,7 @@ EOF
     # A trial signature on a copy of /usr/bin/true: whether codesign takes a
     # self-signed identity that has no trust setting.
     cp /usr/bin/true "$work/trial"
-    [ "$TEST" = 1 ] || say "macOS now asks, in a window, to let codesign use the key: type the signing keychain's password and click Allow (never Always Allow)"
+    [ "$TEST" = 1 ] || say "2 of 2: a window asks to let codesign use the key: type the signing keychain's password again and click Allow (never Always Allow)"
     if limited codesign --force --timestamp=none --sign "$hash" --keychain "$KC" "$work/trial" >"$work/trial.log" 2>&1; then
         say "codesign takes the identity without a trust setting"
     else

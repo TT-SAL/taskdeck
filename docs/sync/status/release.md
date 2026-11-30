@@ -1,11 +1,11 @@
 # Stage `release`: status
 
-**State (2026-11-29): every item of the owner's list built and merged: M0 to M3 (TT-SAL/taskdeck#74,
-#75, #76, #77; `day-planner` at 7fec061); not final** (the
-nightly jobs, the signed-tag workflow and the other runbooks are the owner's "not now"). Lead: the
-session on branch `claude/determined-carson-uh60hc`. The owner's decisions of 2026-11-29 (below)
-set the stage's goal: the owner's rehearsal (plan §1.4) on their own machines, with a made-up board
-only. Budget: **0.87 M of 1.5 M** agent tokens (ledger below). This file is the stage's memory: rewritten as things change,
+**State (2026-11-30): every item of the owner's list built and merged (TT-SAL/taskdeck#74 to #78);
+the owner ran the rehearsal on 2026-11-29 and handed back the report; its findings traced to
+their causes (below, "The rehearsal of 2026-11-29") and handed to the hardening stage; not final**
+(the nightly jobs, the signed-tag workflow and the other runbooks are the owner's "not now"). Lead:
+the session on branch `claude/determined-carson-uh60hc`. Budget: **1.20 M of 1.5 M** agent tokens
+(ledger below; the owner told at 1 M). This file is the stage's memory: rewritten as things change,
 not appended to. A fresh session resumes from it alone.
 
 ## The report of 2026-11-29
@@ -28,8 +28,8 @@ not appended to. A fresh session resumes from it alone.
   each platform, deploying a relay, a lost or stolen device; README's "Getting started with sync";
   SERVER.md and MOBILE.md marked as history.
 
-**What the owner does next:** the rehearsal, `docs/sync/runbooks/rehearsal.md`, then hand back
-`rehearsal-report.md`.
+**What the owner does next:** done on 2026-11-29 (the rehearsal and its report). Next: the
+hardening stage, starting from "The rehearsal of 2026-11-29" below.
 
 **Open, for the hardening stage** (and told to the owner):
 - **The engine's simulator seeds (e-1):** they fail about half the runs of any pull request that
@@ -43,6 +43,59 @@ not appended to. A fresh session resumes from it alone.
 - Not built (the owner's "not now"): the signed-tag release workflow and attestations, `nightly.yml`,
   the measurement script, the cutover and other runbooks, `check-runbooks.sh`, the documentation
   rewrite.
+
+## The rehearsal of 2026-11-29 (the owner's report, and the causes)
+
+**How it went.** The owner ran `rehearsal.md` on 2026-11-29, on the builds of 5fae1c7: a Mac on
+macOS 15.0 (Apple silicon), a PC on Windows 11 Pro 25H2, a phone on Android 10 (API 29) with
+WebView 157. Every step ran except 40 (the phone's own picture: did not work), 41 (so not
+applicable) and 42 to 44 (background sync with the phone locked: not run, no time for the 40
+minutes). Edits between the desktops showed in well under a second; the phone's reached both at
+once; the public calendar feed and the weather reached all three at once; offline edits, revoking
+the PC and pairing it again worked; the test relay and every device's test data were deleted. No
+printer: the test sheet was saved as a PDF (allowed for the test sheet only; the runbook now says
+so and says to delete it).
+
+**The findings and their causes** (W4, two read-only investigators; full evidence, file and line,
+in the working paper `docs/sync/status/release/rehearsal-2026-11-29.md`):
+
+| Id | What the owner saw | Cause | Fix | Where | Status |
+|---|---|---|---|---|---|
+| r-1 | the phone app "looks completely borked", an unstyled page that works | **confirmed** (reproduced in headless Chromium with the release CSP): `PAGE_GUARD` step 3 (`android/page/guard.js`) removes every added node that *contains* a `meta[http-equiv]`, and the page's own `<head>` holds the CSP meta `bridge.md` §9.4 requires: the whole head goes, the stylesheet with it. The CSP itself lets the styles through | remove only the offending elements, never their container (one line); an appearance check in the emulator tests | `android`; `bridge.md` §9.6 (BRIDGE-DOC-001) text due | hardening, **first** |
+| r-2 | the phone's own picture "doesn't work" | follows from r-1: the picture and the crop frame are drawn only by that CSS; the API 29 path (`ACTION_GET_CONTENT`) looks right | r-1, then check again on the phone; a test feeding the picker a content URI | `android` | hardening, with r-1 |
+| r-3 | the Pair screen stuck on "Joining the board…", Cancel did nothing, a restart fixed it | likely: the Pair screen is an activity of its own; opening it stops `MainActivity`, whose `onStop` sets the app to the background, so the engine may not connect and the join never reaches Done (`device.md` §18.3); Cancel has nothing left to cancel after the join is persisted | "foreground" while any TaskDeck activity is started (a started-activity counter); on Done show "Paired." and close; no Cancel once persisted | `android`; BRIDGE-BG-003 text due | hardening |
+| r-4 | every pairing needs a restart: to pair the next device, and to retry after a failure | **confirmed**: the facade keeps an ended pairing `Done` or `Aborted` until the next `pair_start` or `join` (`device.md` §18.3), and the SYNC section offers "Pair a device" and Join only when it is `Idle` | in `src/ui.rs` only: treat `Done` and `Aborted` like `Idle`; Cancel only for a live pairing | `desktop` | hardening |
+| r-5 | took part of the address for the code | **likely**: the sheet shows the address and the code unlabelled, in the same large font; both are hyphenated groups of four ending in a group of two; the address wraps | label them "Address" and "Code" as the Join form does; never wrap the address (the owner asked for clearer marks) | `desktop` (`ui.rs`'s sheet) | hardening; the runbook explains it now |
+| r-6 | the PC took about 20 s to go online after the network returned | **confirmed**: the desktop never calls `notify_resume()`, which `device.md` §17.9 asks of a desktop on a network change and on waking, so the reconnect waits out the full-jitter backoff | call it from the OS's network-change and wake events (Windows `NetworkInformation.NetworkStatusChanged`, a `windows` crate feature; macOS Network.framework or SCNetworkReachability, and the wake notification) | `desktop`, a shared-file change | hardening |
+| r-7 | the Mac's CPU busy; the owner: "it should by default find the refresh rate of the monitor and set itself at twice that" | **confirmed**, the documented design: the frame cap defaults to uncapped, the surface is not paced by the display (`AutoNoVsync`), and the loop sleeps only when unfocused with the cursor outside for 10 s | **the owner's decision now** (it changes DOCUMENTATION.md §14.1 and §11's default): a default "auto" cap of twice the monitor's refresh rate (winit's `refresh_rate_millihertz`), clamped 15 to 360 | `desktop` | hardening |
+| r-8 | renaming a task on Windows shows no text box (it does on the Mac) | **not found**: one code path on every platform, nothing Windows-only around it | questions to the owner (below); a debug build logging the field's focus would settle it | `desktop` | needs the owner's answers |
+| r-9 | the Mac's install "asked for keychain password multiple times" | **confirmed**: `identity` asked three times at the terminal (twice at create, once more to unlock a keychain already unlocked) and once in the window | **done here**: the redundant unlock dropped in the owner's mode; every prompt numbered; the runbook says how many | `release` | done |
+| r-10 | Health had no "Exact alarms:" row | by design: that row exists from Android 12 (API 31); below it exact alarms need no permission | **done here**: the runbook says so | `release` | done |
+| r-11 | (found by D1) adding a device from a phone (API 30 and later) would stop the same way as r-3 | the same cause as r-3 | the same counter | `android` | hardening, with r-3 |
+
+**The owner's words, for the hardening stage:** pairing must work without restarts (r-4); the pairing
+code clearly marked (r-5); "the app is really crusty and needs to be polished"; the frame cap of r-7.
+
+**The owner's ideas, not to be built yet** (the owner: "this should not be built yet obviously I just
+wanted it written down somewhere"):
+- several notes at once, for lists such as groceries;
+- a password vault in the synced board: the passwords file encrypted, on top of the board's own
+  encryption, with nothing in plain text anywhere. The lead's note for when it is planned: the
+  strength would come from a vault key derived from a passphrase of its own (a memory-hard KDF,
+  Argon2id), never stored and asked for on use, with the sealed entries carried by the existing
+  sync as opaque values; more cipher layers add little against the attacks that matter (a weak
+  passphrase, a device in someone's hands while unlocked), so one AEAD under that key, as seal
+  already uses, is the usual design.
+
+**Questions for the owner (r-8, the rename box on Windows):** which way the rename was started (the
+✎ button, Enter, or a double-click on the block); whether the box flashes and vanishes or never
+appears; whether the task had a block on the day shown, or was in the tray; the PC's display scale
+and keyboard or input method.
+
+**Recommended order for the hardening stage:** r-1 and r-2, r-3 and r-11, r-4, r-5, r-6, r-7 (all small
+or medium); then the engine's seeds (e-1), backups (stage `recovery`, `device` task 11), the open
+items of `device.md`, `android.md` and `desktop.md`, the security pass; then the rehearsal's steps 40
+and 42 to 44 again on the phone.
 
 ## How this stage is run (the owner's decisions of 2026-11-29)
 
@@ -239,12 +292,14 @@ Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is
 |---|---|---|---|---|---|
 | W1 (wf_012dc720-f15): B1 alone (cache writes 0.24 M), no continuation | 1 | 0.24 M | 0.33 M | 0.33 M | 0.33 M |
 | W2 (wf_83d897ba-985): B2 alone (cache writes 0.12 M), beside M1's CI, no continuation | 1 | 0.17 M | 0.18 M | 0.18 M | 0.51 M |
-| W3 (wf_199f1a0f-0ee): B3 alone, `sonnet` at `high` (cache writes 0.28 M), beside M1's CI, no continuation | 1 | 0.28 M | 0.36 M | 0.36 M | **0.87 M** |
+| W3 (wf_199f1a0f-0ee): B3 alone, `sonnet` at `high` (cache writes 0.28 M), beside M1's CI, no continuation | 1 | 0.28 M | 0.36 M | 0.36 M | 0.87 M |
+| W4 (wf_e42670b5-4ad): the rehearsal's diagnosis, D1 (the Android app) ∥ D2 (the desktops), `opus` at `medium`, read-only (cache writes 0.27 M) | 2 | 0.33 M | 0.33 M | 0.33 M | **1.20 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_e42670b5-4ad | W4: the rehearsal's diagnosis (D1 ∥ D2), read-only, no commits | done (7 min, 108 tool uses) | the causes of r-1 to r-11 with their evidence: the working paper `release/rehearsal-2026-11-29.md`; r-1 reproduced in headless Chromium with the release CSP and the guard, and its fix checked there |
 | wf_199f1a0f-0ee | W3: B3 (`sonnet`, `high`; brief `m3-runbooks.md`, worktree `taskdeck-m3` on M1's and M2's commits), beside M1's CI | done (16 min, 101 tool uses; no continuation) | 1ccb4fe (the eight runbooks: `README.md`, `rehearsal.md` (53 steps), `rehearsal-report.md`, `install-windows.md`, `install-macos.md`, `install-android.md`, `deploy-relay.md`, `lost-device.md`), 579fc13 (README's "Getting started with sync", "On your phone" a pointer to the Android app; SERVER.md and MOBILE.md marked as history). The literal run (below, "The runbooks' literal run"). Findings m3-1 to m3-7; m3-2 fixed by the lead (an `android:` commit) |
 | wf_83d897ba-985 | W2: B2 (brief `m2-signing.md`, worktree `taskdeck-m2` on M1's commits), beside M1's CI | done (20 min, 43 tool uses; no continuation) | 85f5d44 (`scripts/release/mac-sign.sh`: `identity` once, `sign` each build, `status`; signs by the certificate's SHA-1 and checks the designated requirement names the identifier and only that hash; hardened runtime; installs into `~/Applications` replacing only the same identifier when not running; `--data-folder` must end in `TaskDeck Rehearsal` for the rehearsal's identifier. `scripts/release/test-mac-sign.sh`: the CI self-test and the Keychain measurement, a C probe built twice and once by a second identity), ec572bb (`scripts/release/apk-sign.sh`: `tools` (Google's command-line tools for Linux, Mac arm64 and Mac x86_64 pinned by SHA-256, `build-tools;37.0.0`), `keygen` (EC P-256, 30 years, `~/.taskdeck-signing/taskdeck-release.p12`, refusing git work trees and synced folders), `sign` (unsigned `app.taskdeck.phone` only, `zipalign -P 16`, the signer's SHA-256 against `<keystore>.sha256`), `status`; `scripts/release/test-apk-sign.sh`, 20 cases), cd06ec9 (`release.yml` runs both self-tests). Its checks here: the APK built (17,458,983 bytes, the eight permissions); `apk-sign.sh tools` in the test mode installed build-tools 37.0.0; `test-apk-sign.sh` 20 of 20 on that APK, made to fail by disabling the fingerprint comparison; `scripts/tests/run.sh` all passed; `bash -n` and `bash --posix -n` on the four scripts. **Nothing macOS has run yet**: the first run of the macOS self-test is M2's pull request. Findings m2-1 to m2-6 (below) |
 | wf_012dc720-f15 | W1: B1 (brief `m1-builds.md`, worktree `taskdeck-m1`) | done (27 min, 107 tool uses; no continuation) | 84b5355 (relay: `deploy.sh --dry-run --outdir`), b7663b7 (desktop: `TASKDECK_USER_DIR_NAME`, `--data-folder`), d43e7ff (release: `release.yml`; `scripts/release/` `builds.sh` (each build's arguments in one place), `feature-check.sh`, `scan-markers.py` (`absent`, `present`, `shape`), `controls.sh`, `build-desktop.sh`; `scripts/mac-bundle.sh`), ca9cde6 (scripts: `test-release-scan.sh` 50 cases, `test-release-features.sh` 34, each made to fail by a mutation of the code it tests). Its checks in the worktree: `scripts/tests/run.sh` all passed; the root package's library tests (197; 181 without the window) and the local-only headless flow; a bad `TASKDECK_USER_DIR_NAME` fails the build; the Linux release build with `TaskDeck Rehearsal`, copied into a read-only folder, prints `…/.local/share/TaskDeck Rehearsal` with `--data-folder` and creates nothing; the relay dry run keeps a bundle; the scan finds neither marker in that release binary; both positive controls pass; the feature check is clean for all six builds, and with `test-trust` put into the root's `default` for a moment it fails. Findings m1-1 to m1-8 (below) |
@@ -394,7 +449,10 @@ Low unless marked; left as they are unless the line says otherwise.
 
 ## Open questions for the owner
 
-None blocks the rehearsal. Flagged, for the owner to keep or reverse:
+- **r-8, the rename box on Windows** (the questions are in "The rehearsal of 2026-11-29"): its
+  cause is not found without them.
+
+Flagged, for the owner to keep or reverse:
 - **m3-2:** the lead's reading of BRIDGE-SCREEN-001 ("exactly the actions of §13.1's table") as
   incomplete, with the Devices screen's two navigation rows ("Join a board", "Open Health") added
   before the spec says so.

@@ -123,7 +123,8 @@ git log -1 --format=%H
     your printer (two for a real board). You should see the paper with the same groups, the relay
     address, the date. **Stop** and write it in the report if there is no **Print…** button (the
     screen then says "This system offers no print dialog to TaskDeck") or the print fails or is not
-    readable.
+    readable. With no printer, saving the **test** sheet as a PDF is fine for the rehearsal only
+    (delete it at step 52); a real sheet is never saved as a file.
 
 17. **Type the groups back.** In the box under "Type the sheet's groups back to check you have
     them:" type all the groups **from the paper**, then click **Check**. You should see `The sheet
@@ -148,7 +149,12 @@ git log -1 --format=%H
 21. **Pair the PC: the code on the Mac.** On the Mac: **Settings**, **SYNC**, click **Pair a device**.
     It asks `Pair a new device with this board?` Click **Yes** and confirm with Touch ID or your
     password. You should see a full screen `Pair a device` with the line `On the new device, choose
-    Join a board and type:` and an **address** and a **code** in big letters.
+    Join a board and type:` and an **address** and a **code** in big letters. The **code** is the
+    **last** line: five groups, `XXXX-XXXX-XXXX-XXXX-XX`. Everything above it, from the relay's name
+    and a `/` on, is the **address**, even where it wraps onto a second line (the rehearsal of
+    2026-11-29 found the two easy to mix up; labels on the sheet come with the hardening stage).
+    If a pairing fails, close TaskDeck on both machines and open it again before the next try (the
+    hardening stage lets you retry without that).
 
 22. **Pair the PC: join.** On the PC, in **Address** and **Code** type exactly what the Mac shows;
     set **This device** to `Rehearsal PC`; click **Join**. You should see `Joining the board…`, then
@@ -275,8 +281,10 @@ sync line says (the desktop's: Settings, SYNC, `Now:`; the phone's: its top line
     (`Not synced since` and a time).
 
 45. **The Health screen.** On the phone tap **Tray**, **Devices and sync**, scroll to the end, and
-    in the section **Health** tap **Open Health**. You should see lines `Notifications:`, `Exact
-    alarms:`, `Battery optimisation:`, `Standby bucket:` and `WebView:` with a name and a version.
+    in the section **Health** tap **Open Health**. You should see lines `Notifications:`,
+    `Battery optimisation:`, `Standby bucket:` and `WebView:` with a name and a version, and from
+    Android 12 on also `Exact alarms:` (before Android 12 exact alarms need no permission, so that
+    line is not shown).
     Write each line and the phone's Android version (the phone's Settings, About phone). **Stop** if
     there is no **Open Health**: write it and write the Android version.
 
@@ -345,7 +353,8 @@ security find-generic-password -s "TaskDeck storage key"
     be signed with it.
 
 52. **Shred the paper.** Shred the printed sheet, and the paper with the Worker's name, the relay's
-    address and anything else you wrote. Delete the downloaded files from the PC's and the Mac's
-    Downloads folders (the signed APK on any place you copied it).
+    address and anything else you wrote. If you saved the test sheet as a PDF (step 16), delete it
+    and empty the Trash. Delete the downloaded files from the PC's and the Mac's Downloads folders
+    (the signed APK on any place you copied it).
 
 53. **Hand back the report.** Give `rehearsal-report.md` back as it is, with nothing secret in it.

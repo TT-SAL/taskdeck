@@ -103,7 +103,7 @@ where you can** (not secrets), and what you did next. For a **Stop**, write what
   PC:
 - Step 37, which devices showed the feed, and after how long:
 - Step 44, was the rename there (yes or no), and the phone's top line:
-- Step 45, Health's lines (Notifications, Exact alarms, Battery optimisation, Standby bucket,
+- Step 45, Health's lines (Notifications, Exact alarms from Android 12 on, Battery optimisation, Standby bucket,
   WebView) and the Android version:
 
 ## What went wrong, or looked odd
