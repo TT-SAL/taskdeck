@@ -5,7 +5,7 @@ use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRa
 use image::{ImageBuffer, Rgba};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
+use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
 
 /// The calendar's column headings. The same Monday-first list a `Recurrence`
 /// bit indexes into, so there is one place a weekday is named.
@@ -1384,7 +1384,7 @@ pub struct TaskAppConfig {
     pub startup_error: Option<String>,
     /// Wakes the event loop from another thread.
     pub event_proxy: EventLoopProxy<()>,
-    /// Frame cap while awake, or `FRAME_CAP_UNCAPPED`.
+    /// Frame cap while awake, `FRAME_CAP_AUTO` or `FRAME_CAP_UNCAPPED`.
     pub frame_cap_fps: u32,
 }
 
@@ -1643,13 +1643,15 @@ pub struct TaskApp {
     /// Points-per-pixel the text styles were last snapped for. See
     /// `apply_ui_scale` and `snap_font_points`.
     last_font_ppp: f32,
-    /// Frames per second the loop is held to while awake, or
-    /// `FRAME_CAP_UNCAPPED`. Read by `App::schedule_next_frame` every frame,
+    /// Frames per second the loop is held to while awake,
+    /// `FRAME_CAP_AUTO` or `FRAME_CAP_UNCAPPED`. Read by `App::schedule_next_frame` every frame,
     /// so a change in Settings applies at once.
     frame_cap_fps: u32,
     /// The rate the settings slider edits, kept while the cap is off so
     /// switching it on has a number to switch on *to*.
     frame_cap_input: u32,
+    /// The window's focus rule for `notify_resume` (rehearsal r-6).
+    focus_resume: crate::resume_watch::Debounce,
 
     /* ───────────────────────── Errors & Confirmations ───────────────────────── */
     /// Id of the item awaiting a complete/delete confirmation. The dialog looks
@@ -1827,7 +1829,8 @@ impl TaskApp {
             },
             last_font_ppp: 0.0,
             frame_cap_fps: config.frame_cap_fps,
-            frame_cap_input: if config.frame_cap_fps == FRAME_CAP_UNCAPPED {
+            focus_resume: crate::resume_watch::Debounce::new(crate::resume_watch::FOCUS_EVERY),
+            frame_cap_input: if config.frame_cap_fps == FRAME_CAP_UNCAPPED || config.frame_cap_fps == FRAME_CAP_AUTO {
                 FRAME_CAP_DEFAULT
             } else {
                 config.frame_cap_fps
@@ -3504,7 +3507,7 @@ impl TaskApp {
         // A finished or stopped pairing closes the code sheet.
         if self.sync_ui.pair_sheet.is_some()
             && let Some(device) = self.board.device()
-            && matches!(device.status().pairing, deck_sync::PairState::Done | deck_sync::PairState::Aborted { .. } | deck_sync::PairState::Idle)
+            && deck_sync::pairing_offers_new(&device.status().pairing)
         {
             self.sync_ui.pair_sheet = None;
         }
@@ -3684,7 +3687,8 @@ impl TaskApp {
         if self.sync_ui.device_name.is_empty() {
             self.sync_ui.device_name = deck::default_device_name();
         }
-        let joining = !matches!(status.pairing, deck_sync::PairState::Idle);
+        // An ended pairing brings the forms back (r-4), its line above Join.
+        let joining = !deck_sync::pairing_offers_new(&status.pairing);
         if !joining {
             settings_row(ui, "Create a board", |ui| settings_note(ui, "a new board on a relay, synced from this computer"));
             settings_row(ui, "Relay", |ui| {
@@ -3718,6 +3722,9 @@ impl TaskApp {
                     settings_note(ui, "the board starts empty");
                 }
             });
+            if let Some(note) = self.joining_ended_note(&status.pairing) {
+                settings_row(ui, "Pairing", |ui| settings_note(ui, note));
+            }
             settings_row(ui, "Join a board", |ui| settings_note(ui, "the address and code another device shows"));
             settings_row(ui, "Address", |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).hint_text("relay.example.org/…").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
@@ -3745,7 +3752,7 @@ impl TaskApp {
         let line = deck_sync::pairing_line(state);
         settings_row(ui, "Pairing", |ui| {
             settings_note(ui, line);
-            if !matches!(state, deck_sync::PairState::Done | deck_sync::PairState::Idle) && settings_button(ui, "Cancel").clicked() {
+            if !deck_sync::pairing_offers_new(state) && settings_button(ui, "Cancel").clicked() {
                 let _ = deck_sync::pair_cancel(device);
                 self.sync_ui.pair_sheet = None;
             }
@@ -3767,14 +3774,19 @@ impl TaskApp {
                     self.sync_ui.message = Some(sync_error("The pairing was not confirmed", &e));
                 }
             }),
-            deck_sync::PairState::Done if !existing => {
-                let folder = deck_sync::set_aside_folder(self.board.data_dir());
-                settings_row(ui, "", |ui| match folder {
-                    Some(folder) => settings_note(ui, format!("Joined. This folder's own files were set aside in {folder}.")),
-                    None => settings_note(ui, "Joined."),
-                });
-            }
             _ => {}
+        }
+    }
+
+    /// The joining side's note on its last pairing, above the form it
+    /// offers again (r-4): "Joined" with the set-aside folder, or the stop.
+    fn joining_ended_note(&self, state: &deck_sync::PairState) -> Option<String> {
+        match state {
+            deck_sync::PairState::Done => Some(match deck_sync::set_aside_folder(self.board.data_dir()) {
+                Some(folder) => format!("Joined. This folder's own files were set aside in {folder}."),
+                None => "Joined.".into(),
+            }),
+            other => deck_sync::ended_pairing_note(other),
         }
     }
 
@@ -3863,12 +3875,15 @@ impl TaskApp {
                 }
             });
         }
-        if matches!(status.pairing, deck_sync::PairState::Idle) {
+        if deck_sync::pairing_offers_new(&status.pairing) {
             settings_row(ui, "", |ui| {
                 if ui.add_enabled(self.sync_ui.busy.is_none(), Button::new(RichText::new("Pair a device").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
                     self.sync_ask(SyncPending::Pair);
                 }
             });
+            if let Some(note) = deck_sync::ended_pairing_note(&status.pairing) {
+                settings_row(ui, "", |ui| settings_note(ui, note));
+            }
         } else {
             self.sync_pairing_rows(ui, device, &status.pairing, true);
         }
@@ -4131,6 +4146,16 @@ impl TaskApp {
         if self.sync_ui.device_name.is_empty() {
             self.sync_ui.device_name = deck::default_device_name();
         }
+        // A live pairing shows its progress and Cancel; an ended one brings
+        // the form back, its line above it (r-4).
+        let state = device.status().pairing;
+        if !deck_sync::pairing_offers_new(&state) {
+            self.sync_pairing_rows(ui, device, &state, false);
+            return;
+        }
+        if let Some(note) = self.joining_ended_note(&state) {
+            settings_row(ui, "Pairing", |ui| settings_note(ui, note));
+        }
         settings_row(ui, "Pair again", |ui| settings_note(ui, "the address and code another device shows; unsent changes are sent after"));
         settings_row(ui, "Address", |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
@@ -4151,10 +4176,6 @@ impl TaskApp {
                 self.sync_ask(SyncPending::Forget { board: old.board_id, dev: old.dev });
             }
         });
-        let state = device.status().pairing;
-        if !matches!(state, deck_sync::PairState::Idle) {
-            self.sync_pairing_rows(ui, device, &state, false);
-        }
     }
 
     /// The halted view (`device.md` §17.7): while `status().engine.halt` is
@@ -4293,8 +4314,7 @@ impl TaskApp {
         if let Some(sheet) = &self.sync_ui.pair_sheet {
             ui.label("On the new device, choose Join a board and type:");
             ui.add_space(12.0);
-            ui.label(RichText::new(sheet.address_display.clone()).font(big.clone()));
-            ui.label(RichText::new(sheet.code_display.as_str()).font(big.clone()));
+            pairing_codes(ui, &sheet.address_display, sheet.code_display.as_str(), &FontFamily::Name("space".into()));
         }
         ui.add_space(16.0);
         ui.label(deck_sync::pairing_line(&state));
@@ -6094,11 +6114,7 @@ impl TaskApp {
 
                 if naming {
                     // Type the title straight into the block.
-                    let field = Rect::from_min_max(
-                        pos2(text_rect.left(), text_rect.top() + 15.0),
-                        pos2(text_rect.right(), (text_rect.top() + 41.0).min(text_rect.bottom())),
-                    );
-                    self.planner_name_editor(ui, field);
+                    self.planner_name_editor(ui, planner_block_name_field(rect));
                 } else if rect.height() > PLANNER_TWO_LINE_BLOCK {
                     clipped.text(
                         pos2(text_rect.left(), text_rect.top() + 16.0),
@@ -7042,25 +7058,22 @@ impl TaskApp {
                 }
             });
 
-            // Off by default, and off is the design (§14.1): on a desktop with a
-            // spare monitor the uncapped loop is wanted. On a laptop on battery
-            // it is a fan, and this is the one knob for that.
+            // Auto by default (r-7, the owner's decision): twice the refresh
+            // rate of the display the window is on. A fixed number is for a
+            // laptop on battery; uncapped is the flat-out loop of §14.1.
             settings_row(ui, "Frame rate", |ui| {
-                let mut capped = self.frame_cap_fps != FRAME_CAP_UNCAPPED;
-                if ui
-                    .checkbox(&mut capped, RichText::new("Cap it").size(SETTINGS_LABEL_SIZE))
-                    .changed()
-                {
-                    self.set_frame_cap(capped);
+                let mut choice = FrameCapChoice::of(self.frame_cap_fps);
+                let before = choice;
+                ui.radio_value(&mut choice, FrameCapChoice::Auto, RichText::new("Auto (twice the display)").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut choice, FrameCapChoice::Fixed, RichText::new("Fixed").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut choice, FrameCapChoice::Uncapped, RichText::new("Uncapped").size(SETTINGS_LABEL_SIZE));
+                if choice != before {
+                    self.set_frame_cap(choice);
                 }
-                settings_note(
-                    ui,
-                    if capped { "easier on a laptop battery" } else { "uncapped: as fast as the GPU allows" },
-                );
             });
 
             settings_row(ui, "", |ui| {
-                let capped = self.frame_cap_fps != FRAME_CAP_UNCAPPED;
+                let capped = FrameCapChoice::of(self.frame_cap_fps) == FrameCapChoice::Fixed;
                 let slider = ui.add_enabled(
                     capped,
                     egui::Slider::new(&mut self.frame_cap_input, FRAME_CAP_MIN..=FRAME_CAP_MAX)
@@ -7068,28 +7081,61 @@ impl TaskApp {
                         .trailing_fill(true),
                 );
                 if slider.drag_stopped() || slider.lost_focus() {
-                    self.set_frame_cap(true);
+                    self.set_frame_cap(FrameCapChoice::Fixed);
                 }
+                settings_note(
+                    ui,
+                    match FrameCapChoice::of(self.frame_cap_fps) {
+                        FrameCapChoice::Auto => "twice the refresh rate of the display the window is on",
+                        FrameCapChoice::Fixed => "easier on a laptop battery",
+                        FrameCapChoice::Uncapped => "as fast as the GPU allows",
+                    },
+                );
             });
         });
     }
 
-    /// Apply the frame-rate setting: the slider's value when `capped`, else
-    /// uncapped. Takes effect on the next frame — `App` reads it every time it
+    /// Apply the frame-rate setting: auto, the slider's value, or uncapped.
+    /// Takes effect on the next frame — `App` reads it every time it
     /// schedules one.
-    fn set_frame_cap(&mut self, capped: bool) {
-        let value = if capped { clamp_frame_cap(self.frame_cap_input.max(FRAME_CAP_MIN)) } else { FRAME_CAP_UNCAPPED };
-        if capped {
-            self.frame_cap_input = value;
-        }
+    fn set_frame_cap(&mut self, choice: FrameCapChoice) {
+        let value = match choice {
+            FrameCapChoice::Auto => FRAME_CAP_AUTO,
+            FrameCapChoice::Uncapped => FRAME_CAP_UNCAPPED,
+            FrameCapChoice::Fixed => {
+                let fixed = clamp_frame_cap(self.frame_cap_input.clamp(FRAME_CAP_MIN, FRAME_CAP_MAX));
+                self.frame_cap_input = fixed;
+                fixed
+            }
+        };
         if value == self.frame_cap_fps {
             return;
         }
         self.frame_cap_fps = value;
-        self.persist_config_value("frame_cap_fps", value as i64);
+        let (mode, fps) = frame_cap_to_file(value);
+        self.persist_config_value("frame_cap_mode", mode);
+        self.persist_config_value("frame_cap_fps", fps);
     }
 
-    /// The frame cap while awake, or `FRAME_CAP_UNCAPPED`. For `App`.
+    /// The window gained focus: a synced board whose session is not live is
+    /// told to reconnect now, at most once per 10 s (rehearsal r-6; the only
+    /// hook on Linux, which has no network-change one here).
+    pub fn on_focus_gained(&mut self) {
+        let Some(device) = self.board.device() else { return };
+        if device.mode() != taskdeck_device::Mode::Synced {
+            return;
+        }
+        let live = device.status().engine.is_some_and(|e| e.session == taskdeck_sync::SessionState::Live);
+        if crate::resume_watch::focus_wants_resume(&mut self.focus_resume, live, std::time::Instant::now()) {
+            let device = device.clone();
+            let _ = std::thread::Builder::new().name("notify-resume".into()).spawn(move || {
+                let _ = device.notify_resume();
+            });
+        }
+    }
+
+    /// The frame cap setting: a number, `FRAME_CAP_AUTO` or
+    /// `FRAME_CAP_UNCAPPED`. For `App`.
     pub fn frame_cap_fps(&self) -> u32 {
         self.frame_cap_fps
     }
@@ -8723,9 +8769,134 @@ fn set_world_map(ctx: &Context) -> TextureHandle {
     ctx.load_texture("world_map", texture, Default::default())
 }
 
+/// Where a block's name editor sits (rehearsal r-8). A block tall enough for
+/// two lines takes it on its second line, under the times. A shorter one
+/// (`PLANNER_TWO_LINE_BLOCK` or less) gets a fixed 26-point field over its own
+/// row, centred on the block like the due marker's and allowed to overflow a
+/// very short block: the second-line placement there was inverted below about
+/// 25 points, so the field kept focus and keystrokes but drew nothing.
+fn planner_block_name_field(rect: Rect) -> Rect {
+    let text_rect = rect.shrink2(vec2(8.0, 5.0));
+    let right = text_rect.right().max(text_rect.left() + 60.0);
+    if rect.height() <= PLANNER_TWO_LINE_BLOCK {
+        Rect::from_min_max(pos2(text_rect.left(), rect.center().y - 13.0), pos2(right, rect.center().y + 13.0))
+    } else {
+        Rect::from_min_max(pos2(text_rect.left(), text_rect.top() + 15.0), pos2(right, (text_rect.top() + 41.0).min(text_rect.bottom())))
+    }
+}
+
+/// Settings → Window → Frame rate's three choices (r-7).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FrameCapChoice {
+    Auto,
+    Fixed,
+    Uncapped,
+}
+
+impl FrameCapChoice {
+    fn of(setting: u32) -> Self {
+        match setting {
+            FRAME_CAP_AUTO => FrameCapChoice::Auto,
+            FRAME_CAP_UNCAPPED => FrameCapChoice::Uncapped,
+            _ => FrameCapChoice::Fixed,
+        }
+    }
+}
+
+/// The size the pairing sheet's address and code are drawn at when they fit.
+const PAIRING_BIG: f32 = 30.0;
+
+/// The largest font of `family`, at most [`PAIRING_BIG`], that sets `text`
+/// on one line within `width`.
+fn one_line_font(ui: &Ui, text: &str, family: &FontFamily, width: f32) -> FontId {
+    let at_big = ui.ctx().fonts_mut(|f| f.layout_no_wrap(text.to_owned(), FontId::new(PAIRING_BIG, family.clone()), Color32::WHITE)).size().x;
+    let size = if at_big > width && at_big > 0.0 { (PAIRING_BIG * width / at_big).floor().max(1.0) } else { PAIRING_BIG };
+    FontId::new(size, family.clone())
+}
+
+/// The pairing sheet's two values (rehearsal r-5), each under the Join
+/// form's own word for it, "Address" and "Code", with clear space between.
+/// Both are hyphenated groups of four ending in a group of two, so the
+/// address never wraps (its tail would read as the code's first line): its
+/// font shrinks until it fits the sheet's width, and so does the code's.
+fn pairing_codes(ui: &mut Ui, address: &str, code: &str, family: &FontFamily) {
+    let width = (ui.available_width() - 4.0).max(1.0);
+    let caption = |ui: &mut Ui, text: &str| {
+        ui.label(RichText::new(text).size(16.0).color(Color32::from_gray(160)));
+    };
+    caption(ui, "Address");
+    ui.add(Label::new(RichText::new(address).font(one_line_font(ui, address, family, width))).wrap_mode(egui::TextWrapMode::Extend));
+    ui.add_space(28.0);
+    caption(ui, "Code");
+    ui.add(Label::new(RichText::new(code).font(one_line_font(ui, code, family, width))).wrap_mode(egui::TextWrapMode::Extend));
+}
+
 #[cfg(test)]
 mod tests {
     use super::{preview_color, snap_font_points, Color32, PreviewItem, FIXEDSYS_GRID_PX};
+
+    /// r-5: the sheet's text items at the window's smallest size (200 by
+    /// 200 points, `initialization.rs`): both captions, and the address on
+    /// one line inside the window.
+    #[test]
+    fn the_pairing_sheet_labels_both_and_keeps_the_address_on_one_line() {
+        let address = "relay.example.org/ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-AB";
+        let code = "ABCD-EFGH-JKMN-PQRS-TV";
+        for side in [200.0_f32, 1200.0] {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(side, 200.0))), ..Default::default() };
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let out = ctx.run_ui(input.clone(), |ui| {
+                    ui.vertical_centered(|ui| super::pairing_codes(ui, address, code, &egui::FontFamily::Monospace));
+                });
+                texts = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.rows.len(), t.visual_bounding_rect())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            let find = |s: &str| texts.iter().find(|t| t.0 == s).unwrap_or_else(|| panic!("{s:?} drawn at {side}: {texts:?}"));
+            find("Address");
+            find("Code");
+            let (_, rows, rect) = find(address);
+            assert_eq!(*rows, 1, "the address on one line at {side}");
+            assert!(rect.left() >= -0.5 && rect.right() <= side + 0.5, "the address inside the window at {side}: {rect:?}");
+            let (_, rows, _) = find(code);
+            assert_eq!(*rows, 1);
+            let (_, _, a) = find("Address");
+            let (_, _, c) = find("Code");
+            assert!(c.top() - a.bottom() > 28.0, "clear space between the two");
+        }
+    }
+
+    /// r-8: the block's name field is never inverted: 26 points high on a
+    /// short block's own row and on a tall block's second line, and never
+    /// thinner than a line in between.
+    #[test]
+    fn the_block_name_field_is_never_inverted() {
+        use egui::{Rect, pos2};
+        let block = |h: f32| Rect::from_min_max(pos2(100.0, 300.0), pos2(260.0, 300.0 + h));
+        for h in [6.0, 12.0, 20.0, 24.0, 30.0, super::PLANNER_TWO_LINE_BLOCK] {
+            let f = super::planner_block_name_field(block(h));
+            assert_eq!(f.height(), 26.0, "a {h}-point block");
+            assert!((f.center().y - block(h).center().y).abs() < 0.01, "centred on the block");
+            assert!(f.width() > 100.0);
+        }
+        let tall = super::planner_block_name_field(block(80.0));
+        assert_eq!(tall.height(), 26.0);
+        assert_eq!(tall.top(), 320.0, "on the second line, under the times");
+        for h in (1..200).map(|h| h as f32) {
+            let f = super::planner_block_name_field(block(h));
+            assert!(f.height() >= 20.0 && f.width() > 0.0, "a {h}-point block: {f:?}");
+        }
+        // A column too narrow for the text still gets a usable field.
+        let narrow = super::planner_block_name_field(Rect::from_min_max(pos2(0.0, 0.0), pos2(12.0, 15.0)));
+        assert!(narrow.width() >= 60.0 && narrow.height() == 26.0);
+    }
 
     fn scheme(alpha: [u8; 6]) -> [Color32; 6] {
         std::array::from_fn(|i| Color32::from_rgba_unmultiplied(10 * i as u8, 20, 30, alpha[i]))

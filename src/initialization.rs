@@ -178,9 +178,15 @@ pub fn clamp_ui_scale_percent(percent: u32) -> u32 {
     }
 }
 
-/// `frame_cap_fps = 0` means uncapped — the render loop of `DOCUMENTATION.md`
-/// §14.1, which is the default and the intended way to run on a desktop.
+/// The uncapped loop of `DOCUMENTATION.md` §14.1, chosen in Settings
+/// (`frame_cap_mode = "uncapped"`).
 pub const FRAME_CAP_UNCAPPED: u32 = 0;
+/// The default (rehearsal r-7, the owner's decision): twice the refresh rate
+/// of the display the window is on (`frame_cap_mode = "auto"`), see
+/// [`auto_frame_cap`].
+pub const FRAME_CAP_AUTO: u32 = u32::MAX;
+/// The auto cap when the display does not say its refresh rate.
+pub const FRAME_CAP_UNKNOWN_DISPLAY: u32 = 120;
 /// Bounds for a cap that is set. The floor is where the row animations stop
 /// reading as motion; the ceiling is past any display this runs on.
 pub const FRAME_CAP_MIN: u32 = 15;
@@ -188,12 +194,52 @@ pub const FRAME_CAP_MAX: u32 = 360;
 /// What the settings slider offers when the cap is first switched on.
 pub const FRAME_CAP_DEFAULT: u32 = 60;
 
-/// Clamp a configured frame cap, preserving the `0` = uncapped sentinel.
+/// Clamp a configured frame cap, preserving the uncapped and auto sentinels.
 pub fn clamp_frame_cap(fps: u32) -> u32 {
-    if fps == FRAME_CAP_UNCAPPED {
-        FRAME_CAP_UNCAPPED
+    if fps == FRAME_CAP_UNCAPPED || fps == FRAME_CAP_AUTO {
+        fps
     } else {
         fps.clamp(FRAME_CAP_MIN, FRAME_CAP_MAX)
+    }
+}
+
+/// The auto cap: twice the display's refresh rate (winit's
+/// `refresh_rate_millihertz`), rounded, within `FRAME_CAP_MIN..=FRAME_CAP_MAX`;
+/// [`FRAME_CAP_UNKNOWN_DISPLAY`] when the rate is unknown.
+pub fn auto_frame_cap(refresh_millihertz: Option<u32>) -> u32 {
+    match refresh_millihertz {
+        Some(mhz) if mhz > 0 => (((mhz as u64 * 2 + 500) / 1000).min(u32::MAX as u64) as u32).clamp(FRAME_CAP_MIN, FRAME_CAP_MAX),
+        _ => FRAME_CAP_UNKNOWN_DISPLAY,
+    }
+}
+
+/// The cap the loop runs at: the setting, with auto resolved to `auto_fps`.
+pub fn effective_frame_cap(setting: u32, auto_fps: u32) -> u32 {
+    if setting == FRAME_CAP_AUTO { auto_fps } else { setting }
+}
+
+/// The setting from the file's `frame_cap_mode` and `frame_cap_fps`. Before
+/// r-7 there was no mode and `frame_cap_fps = 0`, uncapped, was the default
+/// that `write_normalized_config` wrote into every file; so with no mode a
+/// `0` or a missing or unreadable number is auto, and any other number is that
+/// cap. An unknown mode reads as no mode.
+pub fn frame_cap_from(mode: Option<&str>, fps: Option<&str>) -> u32 {
+    let number = fps.and_then(|n| n.trim().parse::<u32>().ok()).filter(|&n| n != 0).map(clamp_frame_cap);
+    match mode.map(str::trim) {
+        Some("auto") => FRAME_CAP_AUTO,
+        Some("uncapped") => FRAME_CAP_UNCAPPED,
+        _ => number.unwrap_or(FRAME_CAP_AUTO),
+    }
+}
+
+/// The setting as the file spells it: `(frame_cap_mode, frame_cap_fps)`. The
+/// number is `0` unless the cap is fixed, so a build from before the mode
+/// existed reads an auto or uncapped file as uncapped, as it always did.
+pub fn frame_cap_to_file(setting: u32) -> (&'static str, i64) {
+    match setting {
+        FRAME_CAP_AUTO => ("auto", 0),
+        FRAME_CAP_UNCAPPED => ("uncapped", 0),
+        n => ("fixed", clamp_frame_cap(n) as i64),
     }
 }
 
@@ -289,11 +335,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(BACKGROUND_LIGHT_DEFAULT)
             .min(100),
-        frame_cap_fps: extracted
-            .get("frame_cap_fps")
-            .and_then(|n| n.parse::<u32>().ok())
-            .map(clamp_frame_cap)
-            .unwrap_or(FRAME_CAP_UNCAPPED),
+        frame_cap_fps: frame_cap_from(extracted.get("frame_cap_mode").map(String::as_str), extracted.get("frame_cap_fps").map(String::as_str)),
     }
 }
 
@@ -358,7 +400,9 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["background_light_percent"] = value(config.background_light_percent as i64);
     doc["background_image_tint_percent"] = value(config.background_image_tint_percent as i64);
     doc["ui_scale_percent"] = value(config.ui_scale_percent as i64);
-    doc["frame_cap_fps"] = value(config.frame_cap_fps as i64);
+    let (mode, fps) = frame_cap_to_file(config.frame_cap_fps);
+    doc["frame_cap_mode"] = value(mode);
+    doc["frame_cap_fps"] = value(fps);
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -389,9 +433,10 @@ pub struct Config {
     /// Percentage the whole UI is scaled by, or `UI_SCALE_AUTO` (0) to fit the
     /// layout to the window automatically.
     pub ui_scale_percent: u32,
-    /// Frames per second the render loop is held to while awake, or
-    /// `FRAME_CAP_UNCAPPED` (0) for the flat-out loop of §14.1. For laptops on
-    /// battery; see `App::schedule_next_frame`.
+    /// Frames per second the render loop is held to while awake,
+    /// `FRAME_CAP_AUTO` (the default: twice the display's refresh rate) or
+    /// `FRAME_CAP_UNCAPPED` (0) for the flat-out loop of §14.1; see
+    /// `App::schedule_next_frame` and [`frame_cap_from`].
     pub frame_cap_fps: u32,
 }
 
@@ -558,6 +603,9 @@ pub struct App<'a> {
     /// When the next frame is due under a frame cap, if one is set and the
     /// loop is waiting for it. See `schedule_next_frame`.
     redraw_at: Option<Instant>,
+    /// The auto cap for the display the window is on, read again when the
+    /// window moves or its scale changes (it may be on another display).
+    auto_frame_cap: u32,
     window_size_startup: [f32; 2],
     selected_monitor_name: String,
 }
@@ -576,6 +624,7 @@ impl<'a> App<'a> {
             last_active: Some(std::time::Instant::now()),
             in_sleep: false,
             redraw_at: None,
+            auto_frame_cap: FRAME_CAP_UNKNOWN_DISPLAY,
             window_size_startup,
             selected_monitor_name,
         }
@@ -598,7 +647,7 @@ impl<'a> App<'a> {
     /// the loop that would otherwise chase its own tail.
     fn schedule_next_frame(&mut self, event_loop: &ActiveEventLoop, frame_start: Instant) {
         let Some(window) = self.window.as_ref() else { return };
-        let cap = self.task_app.frame_cap_fps();
+        let cap = effective_frame_cap(self.task_app.frame_cap_fps(), self.auto_frame_cap);
         if cap == FRAME_CAP_UNCAPPED {
             window.request_redraw();
             return;
@@ -609,6 +658,13 @@ impl<'a> App<'a> {
         } else {
             self.redraw_at = Some(due);
             event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+        }
+    }
+
+    /// Reads the auto cap again from the display the window is on now.
+    fn read_display_rate(&mut self) {
+        if let Some(window) = self.window.as_ref() {
+            self.auto_frame_cap = auto_frame_cap(window.current_monitor().and_then(|m| m.refresh_rate_millihertz()));
         }
     }
 
@@ -649,6 +705,7 @@ impl<'a> App<'a> {
         .await;
 
         self.window.get_or_insert(window);
+        self.read_display_rate();
 
         let ctx = state.context();
         self.task_app.init_with_context(ctx);
@@ -961,6 +1018,7 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::Resized(new_size) => {
                 self.handle_resized(new_size.width, new_size.height);
             }
+            WindowEvent::Moved(_) => self.read_display_rate(),
             // Moving the window to a monitor with a different DPI (or changing the
             // display scale) only requires reconfiguring the surface to the new
             // physical size. egui's own points-per-pixel is re-read from the window
@@ -971,6 +1029,7 @@ impl ApplicationHandler for App<'_> {
             // window. (Invisible on a 1× Windows display, where the factor is 1 and
             // this event never fires.)
             WindowEvent::ScaleFactorChanged { mut inner_size_writer, .. } => {
+                self.read_display_rate();
                 let physical_size = self.window.as_ref().unwrap().inner_size();
 
                 if let Some(state) = self.state.as_mut() {
@@ -981,6 +1040,9 @@ impl ApplicationHandler for App<'_> {
                 let _ = inner_size_writer.request_inner_size(physical_size);
             }
             WindowEvent::Focused(bool) => {
+                if bool && !self.window_is_focused {
+                    self.task_app.on_focus_gained();
+                }
                 self.window_is_focused = bool;
                 self.cursor_inside_window = bool;
 
@@ -1079,8 +1141,60 @@ mod tests {
             background_blur_percent: BACKGROUND_BLUR_DEFAULT,
             background_light_percent: BACKGROUND_LIGHT_DEFAULT,
             ui_scale_percent: UI_SCALE_AUTO,
-            frame_cap_fps: FRAME_CAP_UNCAPPED,
+            frame_cap_fps: FRAME_CAP_AUTO,
         }
+    }
+
+    /// r-7: twice the display's rate, within the bounds; 120 when unknown.
+    #[test]
+    fn the_auto_cap_is_twice_the_display() {
+        assert_eq!(auto_frame_cap(Some(60_000)), 120);
+        assert_eq!(auto_frame_cap(Some(59_940)), 120);
+        assert_eq!(auto_frame_cap(Some(144_000)), 288);
+        assert_eq!(auto_frame_cap(Some(120_000)), 240);
+        assert_eq!(auto_frame_cap(Some(240_000)), FRAME_CAP_MAX);
+        assert_eq!(auto_frame_cap(Some(5_000)), FRAME_CAP_MIN);
+        assert_eq!(auto_frame_cap(Some(0)), 120);
+        assert_eq!(auto_frame_cap(None), 120);
+        assert_eq!(effective_frame_cap(FRAME_CAP_AUTO, 288), 288);
+        assert_eq!(effective_frame_cap(FRAME_CAP_UNCAPPED, 288), FRAME_CAP_UNCAPPED);
+        assert_eq!(effective_frame_cap(90, 288), 90);
+        assert_eq!(clamp_frame_cap(FRAME_CAP_AUTO), FRAME_CAP_AUTO);
+    }
+
+    /// r-7's cutover: every file today's and the older builds wrote reads on,
+    /// an old `0` (the old default, written into every file) as auto.
+    #[test]
+    fn the_frame_cap_reads_old_and_new_files() {
+        let read = |text: &str| config_from(&parse_config_text(text)).frame_cap_fps;
+        assert_eq!(read("frame_cap_fps = 0\n"), FRAME_CAP_AUTO, "the old default");
+        assert_eq!(read("frame_cap_fps = 90\n"), 90, "an old number is kept");
+        assert_eq!(read("frame_cap_fps = 5000\n"), FRAME_CAP_MAX);
+        assert_eq!(read("background = \"x\"\n"), FRAME_CAP_AUTO, "no key at all (the older main build)");
+        assert_eq!(read(""), FRAME_CAP_AUTO);
+        assert_eq!(read("frame_cap_mode = \"auto\"\nframe_cap_fps = 0\n"), FRAME_CAP_AUTO);
+        assert_eq!(read("frame_cap_mode = \"auto\"\nframe_cap_fps = 90\n"), FRAME_CAP_AUTO);
+        assert_eq!(read("frame_cap_mode = \"uncapped\"\nframe_cap_fps = 0\n"), FRAME_CAP_UNCAPPED);
+        assert_eq!(read("frame_cap_mode = \"fixed\"\nframe_cap_fps = 75\n"), 75);
+        assert_eq!(read("frame_cap_mode = \"fixed\"\nframe_cap_fps = 0\n"), FRAME_CAP_AUTO, "fixed with no number");
+        assert_eq!(read("frame_cap_mode = \"sideways\"\nframe_cap_fps = 75\n"), 75, "an unknown mode reads as none");
+        for setting in [FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, 15, 75, 360] {
+            let (mode, fps) = frame_cap_to_file(setting);
+            assert_eq!(read(&format!("frame_cap_mode = \"{mode}\"\nframe_cap_fps = {fps}\n")), setting, "{setting} round-trips");
+        }
+    }
+
+    #[test]
+    fn write_normalized_config_writes_the_frame_cap_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("userconfig.toml");
+        fs::write(&path, "frame_cap_fps = 0\n").unwrap();
+        let config = get_check_and_set_config(&path);
+        assert_eq!(config.frame_cap_fps, FRAME_CAP_AUTO);
+        let doc = fs::read_to_string(&path).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+        assert_eq!(doc["frame_cap_mode"].as_str(), Some("auto"));
+        assert_eq!(doc["frame_cap_fps"].as_integer(), Some(0));
+        assert_eq!(get_check_and_set_config(&path).frame_cap_fps, FRAME_CAP_AUTO, "and reads back as auto");
     }
 
     #[test]
