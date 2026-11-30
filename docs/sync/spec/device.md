@@ -865,7 +865,7 @@ Without the feature none of these items exists in the compiled crate: the code i
 
 ### 11.2 How `release` proves an artifact lacks it
 
-1. **At build time**, the release workflow runs `cargo tree -e features --locked` with the exact package, target and feature arguments of each release build, and fails when the output contains `taskdeck-device feature "test-trust"`, `taskdeck-seal feature "test-entropy"` or `taskdeck-sync feature "sim"`.
+1. **At build time**, the release workflow runs `cargo tree -e features --locked` with the exact package, target and feature arguments of each release build, and the same with `-i taskdeck-device`, `-i taskdeck-seal` and `-i taskdeck-sync` (the plain tree does not show a dependency's feature that the root package turns on through its own `[features]` table; the inverted tree does), and fails when an output contains `taskdeck-device feature "test-trust"`, `taskdeck-seal feature "test-entropy"` or `taskdeck-sync feature "sim"`.
 2. **On the artifact**, a script searches every release binary (the Windows and macOS apps, `libtaskdeck.so` for each ABI inside the APK, `taskdeck-recover`) for the byte strings `taskdeck-test-trust-enabled-6f1c2a` and `taskdeck-test-entropy-enabled-3b9e5d` (`taskdeck_seal::TEST_ENTROPY_MARKER`, `seal.md` SEAL-GEN-014), and fails when one is found.
 3. **Positive controls**: the same script run on a `taskdeck-devicectl` binary must find `taskdeck-test-trust-enabled-6f1c2a`, and run on the test binary of `taskdeck-seal` built with `test-entropy` (`cargo test -p taskdeck-seal --features test-entropy --no-run`) must find `taskdeck-test-entropy-enabled-3b9e5d`, so that a broken search cannot pass.
 
