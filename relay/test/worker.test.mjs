@@ -109,7 +109,7 @@ test('a new board object runs the schema while it blocks other events, and regis
   c.storage.sql.exec = (q) => { statements.push(q); return { toArray: () => [], rowsWritten: 0 }; };
   const b = new Board(c, envOf().env);
   await c.blocked;
-  assert.deepEqual(statements, [...core.SQL.schema, core.SQL.devColumns, core.SQL.devAddBytes]); // this fake reports no columns, so the core adds app_bytes
+  assert.deepEqual(statements, [...core.SQL.schema, core.SQL.devColumns, core.SQL.devAddBytes, core.SQL.boardColumns, ...core.SQL.boardAddNonce]); // this fake reports no columns, so the core adds app_bytes and the nonce counters
   assert.deepEqual([c.auto.request, c.auto.response], ['ping', 'pong']);
   assert.equal(typeof b.webSocketMessage, 'function');
   assert.equal(b.alarm, undefined);

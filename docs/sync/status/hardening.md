@@ -465,6 +465,25 @@ repository), what changed, the test.
   deadline; the fourth door append and the twelfth append in all are refused unread; the freed bytes are
   usable again) fail on the old code; `relay/test/standby.test.mjs` (the same refusal on raw sockets).
   The model relay has no front and no clock of bodies, so it is unchanged for this item.
+- **L7 and L8 (low): the door's nonces had no count, and a fenced board stayed open to them.**
+  `relay-core.js` counts the nonces the door asks for in three new columns of the board row
+  (`nonce_day`, `nonce_login`, `nonce_admin`; an older board gains them by `ALTER`, RELAY-STORE-009,
+  as `app_bytes` did): at most 256 login nonces and, apart, 256 admin nonces a board and UTC day, then
+  `429 relay/budget` with `until`, nothing written (RELAY-BUDGET-006). Tokens' and the create secret's
+  nonces are not counted. `login-nonce` still works on a fenced board (a device logs in there to read
+  the Fence) and the count applies there as a count only. Separate counts mean a login-nonce flood
+  never blocks the recovery identity's admin nonces (the reverse, a flood of admin nonces by someone
+  who knows a recovery identity's id, pauses them until 00:00 UTC: accepted, written in SYNC.md §7's
+  DoS row). Reused the code `relay/budget`, so no client changes. A door nonce now writes one more
+  row (relay.md §16.1, the import's total 10,321). L8's runbook part: `lost-device.md` section D says
+  that the old board stays alive after Reset trust or a move, to make the new board on a separate
+  Worker, to delete the old Worker (never while the new board shares it: deleting a Worker deletes
+  every board on it) or to revoke the devices before pressing Reset trust. Tests:
+  `relay/test/vectors/cases-c.mjs` (the 257th door login nonce, the 257th admin nonce, the separate
+  counts, the next day, the fenced board; fail on the old code), `relay/test/scan.test.mjs` (the
+  migration), the rows families updated by one row. The model relay does not model nonces
+  (`relay_conformance.rs` skips the nonce routes), so its code is unchanged and its comments say
+  so. The runbook text cannot be driven by a test.
 
 #### The content paths and the phone (builder E2, branch `h17-device`)
 

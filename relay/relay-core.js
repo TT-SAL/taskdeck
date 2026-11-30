@@ -12,7 +12,7 @@ export const LIMITS = Object.freeze({
   maxAppendBody: 4194373, maxSocketMessage: 4194378,
   deadlineBaseMs: 10000, deadlineBytesPerSecond: 65536,
   pageEntries: 256, pageBytes: 1048576, maxLimit: 256,
-  nonceLifetimeMs: 120000, noncesPerDevice: 4, noncesCreate: 8,
+  nonceLifetimeMs: 120000, noncesPerDevice: 4, noncesCreate: 8, doorNoncesPerDay: 256,
   ticketLifetimeMs: 600000, maxTickets: 4, maxTries: 5,
   slotA: 84, slotBMin: 155, slotBMax: 278, slotC: 100, slotDMin: 76, slotDMax: 16076,
   minBlob: 67, maxBlob: 67108864, partBytes: 1048576, maxParts: 64,
@@ -638,7 +638,10 @@ export const SQL = Object.freeze({
   fence_door    BLOB,
   seed_signer   BLOB,
   seed_last_seq INTEGER,
-  seed_chain    BLOB
+  seed_chain    BLOB,
+  nonce_day     INTEGER NOT NULL DEFAULT 0,
+  nonce_login   INTEGER NOT NULL DEFAULT 0,
+  nonce_admin   INTEGER NOT NULL DEFAULT 0
 )`,
     `CREATE TABLE IF NOT EXISTS devices (
   dev      BLOB    PRIMARY KEY NOT NULL,
@@ -703,6 +706,13 @@ export const SQL = Object.freeze({
   ]),
   boardGet: 'SELECT * FROM board WHERE one = 1',
   boardInsert: 'INSERT INTO board (one, schema, board_id, state, created_at, base_seq, base_chain, compact_floor, purge_floor, purge_done, compact_snap, del_day, del_count, read_epoch, home_gen, fence_host, fence_door, seed_signer, seed_last_seq, seed_chain) VALUES (1, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, 1, ?, NULL, NULL, ?, ?, ?)',
+  boardColumns: 'PRAGMA table_info(board)',
+  boardAddNonce: Object.freeze([
+    'ALTER TABLE board ADD COLUMN nonce_day INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN nonce_login INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN nonce_admin INTEGER NOT NULL DEFAULT 0',
+  ]),
+  boardNonces: 'UPDATE board SET nonce_day = ?, nonce_login = ?, nonce_admin = ? WHERE one = 1',
   boardFence: 'UPDATE board SET state = 2, home_gen = ?, fence_host = ?, fence_door = ? WHERE one = 1',
   boardOpen: 'UPDATE board SET state = 1, seed_signer = NULL, seed_last_seq = NULL, seed_chain = NULL WHERE one = 1',
   boardCompact: 'UPDATE board SET compact_floor = ?, compact_snap = ?, del_day = ?, del_count = ? WHERE one = 1',
@@ -968,6 +978,8 @@ export class BoardCore {
     for (const q of SQL.schema) this.s.run(q);
     // A board created before RELAY-BUDGET-004 gains the column, 0 in every row (§7.1).
     if (!this.s.all(SQL.devColumns).some((c) => c.name === 'app_bytes')) this.s.run(SQL.devAddBytes);
+    // A board created before RELAY-BUDGET-006 gains the three columns, 0 in its row (§7.1).
+    if (!this.s.all(SQL.boardColumns).some((c) => c.name === 'nonce_day')) for (const q of SQL.boardAddNonce) this.s.run(q);
   }
 
   // One request of §10.1 that passed the gate: a Reply, or { socket: true, reply } for an accepted upgrade.
@@ -1076,6 +1088,18 @@ export class BoardCore {
     const nonce = this.random(32);
     this.run(SQL.nonceInsert, nonce, stored, dev, now);
     return nonce;
+  }
+  // RELAY-BUDGET-006: the door may ask at most 256 login nonces and 256 admin nonces for the whole
+  // board in a UTC day of the relay clock; the counters live in the board row. Returns the write
+  // that counts this nonce (the caller runs it with the issue), or null for a credential that is
+  // not counted. A refused request has written nothing.
+  doorNonceBudget(board, cred, kind, now) {
+    if (cred.cred !== 'door') return null;
+    const day = Math.floor(now / DAY), today = board.nonce_day === day;
+    const used = { login: today ? board.nonce_login : 0, admin: today ? board.nonce_admin : 0 };
+    if (used[kind] >= LIMITS.doorNoncesPerDay) fail('relay/budget', { until: (day + 1) * DAY });
+    used[kind]++;
+    return () => this.run(SQL.boardNonces, day, used.login, used.admin);
   }
   // The unexpired nonce row of this purpose and device, compared in constant time.
   findNonce(nonce, purpose, dev, now) {
@@ -1462,13 +1486,16 @@ const HANDLERS = {
     const dev = exact(req.body, 16);
     return c.tx(() => {
       const own = c.credRow(req.cred, true);
-      c.need(c.boardRow(), req.cred, 1, 2);
+      const board = c.boardRow();
+      c.need(board, req.cred, 1, 2); // a fenced board too: devices log in on it to read the Fence (RELAY-BUDGET-006 counts, never blocks)
       if (own && !ctEqual(dev, req.cred.dev)) fail('relay/forbidden');
       const d = own || c.one(SQL.devGet, dev);
       if (!d || d.role !== 1) fail('relay/unauthorized');
       if (d.state !== 1) fail('relay/revoked');
       if (d.gen >= MAXGEN) fail('relay/gen_exhausted');
+      const count = c.doorNonceBudget(board, req.cred, 'login', now);
       const nonce = c.issueNonce(1, dev, req.cred, now);
+      if (count) count();
       return json(200, { nonce: hex(nonce), gen: d.gen + 1, expires: now + 120000 });
     });
   },
@@ -1714,7 +1741,9 @@ const HANDLERS = {
           if (row.state !== 1) fail('relay/revoked');
         }
       }
+      const count = c.doorNonceBudget(board, cred, 'admin', now);
       const nonce = c.issueNonce(2, signer, cred, now);
+      if (count) count();
       return json(200, { nonce: hex(nonce), expires: now + 120000 });
     });
   },

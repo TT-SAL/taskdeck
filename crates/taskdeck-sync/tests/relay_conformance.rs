@@ -30,7 +30,8 @@
 //! what it sends and what it expects, never on what the model answers:
 //! - routes the model does not have: `admin-nonce`, `login-nonce`, `caps`,
 //!   `door`, the pairing routes, `mint_read_token`, `revoke_read_token`
-//!   (nonces, tickets and read tokens are not modelled, §31.3);
+//!   (nonces, tickets and read tokens are not modelled, §31.3; so the door's nonce budgets of
+//!   RELAY-BUDGET-006 are checked by the JavaScript suite alone);
 //! - credentials the gate decides: a backup-read token, a token or door of
 //!   another board, a wrong create secret, no or a raw credential;
 //! - a step whose expectation says the gate answered (`x_td_relay: "gate"`

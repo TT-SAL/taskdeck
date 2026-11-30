@@ -48,7 +48,7 @@
    "expect": {
     "worker_requests": 317,
     "object_requests": 317,
-    "rows_written": 10319
+    "rows_written": 10321
    },
    "limits": {
     "worker_requests": 100000,

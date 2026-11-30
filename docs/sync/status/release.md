@@ -478,3 +478,7 @@ that mark every area; the hardening stage, or the engine's session, settles them
   outside the repository>`
 - Tokens of a finished workflow: `python3 docs/sync/status/foundation/tools/tokens.py
   <transcript dir>/journal.jsonl`
+- **2026-11-30, by stage `hardening` (second outsider review L8, builder E1, H17):
+  `docs/sync/runbooks/lost-device.md` section D.** After Reset trust or a move the old board stays alive
+  on its Worker: the runbook now says to put the new board on a separate Worker and delete the old one
+  (never while the new board shares it), or to revoke devices before Reset trust.

@@ -247,6 +247,28 @@ export const budgetF = [
     at(U - 1, append(T('alice'), [F('alice', 65)], [REF(429, 'relay/budget')], 429, { rows_written: 0 })),
     at(U, append(T('alice'), [F('alice', 65, BIG)], [N(67)], 200, { rows_written: 3, storage: { devices: { alice: { app_count: 1, app_bytes: 262144, app_day: Math.floor(NOW / DAY) + 1 } } } })),
   ], { targets: LOCAL, state: [{ fill_log: { board: 'main', cred: T('alice'), author: 'alice', from_ctr: 1, count: 63, frame: BIG } }] }),
+  kase('budget', 'the door asks at most 256 login nonces and 256 admin nonces a UTC day for the whole board, each counted apart', ['RELAY-BUDGET-006', 'RELAY-LOGIN-005'], [
+    range(255, () => step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200 })),
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { board: { nonce_day: Math.floor(NOW / DAY), nonce_login: 256, nonce_admin: 0 } } }),
+    // the 257th, for the same device or another: refused before any write
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 }),
+    step(req('login-nonce', DOOR, { body: { $dev: 'bob' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 }),
+    // a device with a token, and the recovery identity's admin nonces, are not held up by it
+    step(req('login-nonce', T('alice'), { body: { $dev: 'alice' } }), { status: 200, rows_written: 1 }),
+    range(256, () => step(req('admin-nonce', DOOR, { body: { $dev: 'rec' } }), { status: 200 })),
+    step(req('admin-nonce', DOOR, { body: { $dev: 'rec' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 }),
+    step(req('admin-nonce', T('alice'), { body: { $dev: 'alice' } }), { status: 200, rows_written: 1 }),
+    step(req('admin-nonce', CREATE, { body: { $dev: 'alice' } }), err(409, 'relay/exists')),
+    at(U - 1, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 })),
+    at(U, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { board: { nonce_day: Math.floor(NOW / DAY) + 1, nonce_login: 1, nonce_admin: 0 } } })),
+  ], { targets: LOCAL, state: [addDevice('bob', 2)] }),
+  kase('budget', 'the door\'s nonce budget counts on a fenced board and never blocks the login that reads the Fence', ['RELAY-BUDGET-006', 'RELAY-FENCE-001'], [
+    admin('fence', 'alice', T('alice'), { host: 'new.relay.test', door: '0102030405', home_gen: 2 }, { status: 200, x_td_relay: 'object', json: { seq: 2, chain: { $chain: 2 } } }, { extra: F('alice', 1) }),
+    range(256, () => step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200 })),
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 }),
+    step(req('admin-nonce', DOOR, { body: { $dev: 'rec' } }), { ...err(403, 'relay/fenced'), rows_written: 0 }),
+    at(U, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { board: { state: 2, nonce_login: 1 } } })),
+  ], { targets: LOCAL }),
   kase('budget', 'a board stores at most 32 MiB of frames of all its authors in a UTC day, and the recovery identity is not counted', ['RELAY-BUDGET-005', 'RELAY-BUDGET-004', 'RELAY-SEQ-011'], [
     append(T('carol'), [F('carol', 1, BIG), F('carol', 2, BIG), F('carol', 3)], [N(130), REF(429, 'relay/budget'), 'skipped'], 429, { rows_written: 3, storage: { devices: { carol: { app_count: 1, app_bytes: 262144 } } } }),
     append(T('carol'), [F('carol', 2, BIG)], [REF(429, 'relay/budget')], 429, { rows_written: 0 }),

@@ -403,3 +403,8 @@ it; every other check stands before the operation's first write.
   RELAY-GATE-012: the front reserves each body's `Content-Length` (48 MiB per isolate, 16 MiB of it for
   door and create-secret requests) before it reads, answers `503 relay/object_unavailable` when it does
   not fit, and cancels a read whose deadline passed. A relay change, due before the cutover's deploy.
+- **2026-11-30, by stage `hardening` (second outsider review L7 and L8, builder E1, H17):
+  `relay/relay-core.js`, its vectors and tests, relay.md §7.1, §10.3, §12.1, §14.1, §16.** RELAY-BUDGET-006
+  and RELAY-STORE-009: the door's login and admin nonces are counted in the board row (256 each a UTC
+  day, then `429 relay/budget`), on a fenced board too; the three columns are added to older boards. A
+  door nonce writes one row more. A relay change, due before the cutover's deploy.

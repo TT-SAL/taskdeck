@@ -326,7 +326,7 @@ const nonceFor = (key, cred = DOOR, more) => step(req('login-nonce', cred, { bod
 const tryLogin = (body, expect, cred = DOOR) => step(req('login', cred, { body: { $login: body } }), expect);
 export const loginF = [
   l('a device logs in with the door', ['RELAY-LOGIN-001', 'RELAY-LOGIN-003', 'RELAY-LOGIN-004', 'RELAY-LOGIN-006', 'SEAL-SIG-001', 'SEAL-ENC-005', 'RELAY-GEN-001'], [
-    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, x_td_relay: 'object', json: { nonce: '$any', gen: 2, expires: { $time: 120000 } }, rows_written: 1, rows_read_max: 66, storage: { nonces: [{ purpose: 17, dev: { $dev: 'alice' }, at: { $time: 0 } }] } }),
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, x_td_relay: 'object', json: { nonce: '$any', gen: 2, expires: { $time: 120000 } }, rows_written: 2, rows_read_max: 66, storage: { nonces: [{ purpose: 17, dev: { $dev: 'alice' }, at: { $time: 0 } }] } }),
     tryLogin({ dev: 'alice', gen: 2 }, { status: 200, x_td_relay: 'object', json: { token: { $token: { key: 'alice', gen: 2 } }, gen: 2, push: '$push' }, rows_written: 2, storage: { count: { nonces: 0 }, devices: { alice: { gen: 2 } } } }),
     step(req('hello', T('alice', 2)), { status: 200 }),
   ]),
@@ -381,7 +381,7 @@ export const loginF = [
     range(10, (i) => at(NOW + i, nonceFor('alice', DOOR, i === 0 ? { save: { first: 'nonce' } } : i === 4 ? { save: { fifth: 'nonce' } } : i === 9 ? { save: { last: 'nonce' } } : {}))),
     range(10, (i) => at(NOW + 20 + i, nonceFor('bob', DOOR))),
     // 1 + 4 for alice, 1 + 4 for bob: the door's own pool is the only one that was trimmed
-    at(NOW + 40, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 2, storage: { count: { nonces: 10 } } })),
+    at(NOW + 40, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 3, storage: { count: { nonces: 10 } } })),
     at(NOW + 41, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.first' }, err(401, 'relay/no_nonce'))),
     // a nonce asked for with the door logs in with a token and the other way round
     at(NOW + 42, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.last' }, { status: 200 }, T('alice'))),

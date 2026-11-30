@@ -191,7 +191,7 @@ export const adminF = [
     nonce(T('alice'), 'mallory', { ...err(401, 'relay/unauthorized'), rows_written: 0 }),
     nonce(DOOR, 'alice', { ...err(403, 'relay/forbidden'), rows_written: 0 }),
     nonce(DOOR, 'mallory', { ...err(401, 'relay/unauthorized'), rows_written: 0 }),
-    nonce(DOOR, 'rec', { status: 200, rows_written: 1 }),
+    nonce(DOOR, 'rec', { status: 200, rows_written: 2 }),
     step(req('admin-nonce', DOOR, { board: 'none', body: { $dev: 'rec' } }), { ...err(404, 'relay/no_board'), rows_written: 0 }),
     step(req('admin-nonce', T('alice'), { board: 'none', body: { $dev: 'alice' } }), err(401, 'relay/unauthorized')),
     step(req('admin', DOOR, { board: 'none', params: { op: 'revoke' }, body: { $admin: { op: 'revoke', signer: 'rec', nonce: { $hex: K(0) }, args: { dev: 'alice' } } } }), err(404, 'relay/no_board')),

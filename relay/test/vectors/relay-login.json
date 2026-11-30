@@ -119,7 +119,7 @@
         "$time": 120000
        }
       },
-      "rows_written": 1,
+      "rows_written": 2,
       "rows_read_max": 66,
       "storage": {
        "nonces": [
@@ -2373,7 +2373,7 @@
      },
      "expect": {
       "status": 200,
-      "rows_written": 2,
+      "rows_written": 3,
       "storage": {
        "count": {
         "nonces": 10

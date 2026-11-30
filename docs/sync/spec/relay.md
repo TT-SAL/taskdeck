@@ -376,7 +376,10 @@ CREATE TABLE IF NOT EXISTS board (
   fence_door    BLOB,              -- 5 or NULL
   seed_signer   BLOB,              -- 16 or NULL: while seeding, the device that seeded
   seed_last_seq INTEGER,           -- or NULL: while seeding, the last seq of the tail
-  seed_chain    BLOB               -- 32 or NULL: while seeding, C_seed_last_seq
+  seed_chain    BLOB,              -- 32 or NULL: while seeding, C_seed_last_seq
+  nonce_day     INTEGER NOT NULL DEFAULT 0,  -- UTC day of nonce_login and nonce_admin (RELAY-BUDGET-006)
+  nonce_login   INTEGER NOT NULL DEFAULT 0,  -- login nonces the door asked on nonce_day
+  nonce_admin   INTEGER NOT NULL DEFAULT 0   -- admin nonces the door asked on nonce_day
 );
 
 CREATE TABLE IF NOT EXISTS devices (
@@ -454,6 +457,7 @@ Every table except `log` and `parts` is `WITHOUT ROWID` with no secondary index,
 - **RELAY-STORE-001** (relay) The object's database MUST have exactly the tables, columns, keys and index of §7.1, and no other.
 - **RELAY-STORE-002** (relay) The core MUST run `SQL.schema` before it handles the first event of an object instance (in the Worker inside `ctx.blockConcurrencyWhile` in the constructor), and running it on a database that already has the schema MUST write no row.
 - **RELAY-STORE-008** (relay) After `SQL.schema`, when the `devices` table has no column `app_bytes` (a board created before RELAY-BUDGET-004), the core MUST add it with `ALTER TABLE devices ADD COLUMN app_bytes INTEGER NOT NULL DEFAULT 0` (`SQL.devColumns` reads the columns, `SQL.devAddBytes` adds it), so that every existing row reads 0; on a database that has the column it MUST run no `ALTER`.
+- **RELAY-STORE-009** (relay) After `SQL.schema`, when the `board` table has no column `nonce_day` (a board created before RELAY-BUDGET-006), the core MUST add `nonce_day`, `nonce_login` and `nonce_admin` with `ALTER TABLE board ADD COLUMN … INTEGER NOT NULL DEFAULT 0` (`SQL.boardColumns` reads the columns, `SQL.boardAddNonce` adds them), so that the row reads 0; on a database that has them it MUST run no `ALTER`.
 - **RELAY-STORE-003** (relay) Every `log` row MUST satisfy `hash = H(frame)` and `chain = H(ctx("chain") ‖ C_{seq−1} ‖ u64 seq ‖ hash)` where `C_{seq−1}` is the `chain` of row `seq − 1`, or `base_chain` when `seq − 1 = base_seq` (SEAL-CHAIN-001).
 - **RELAY-STORE-004** (relay) The object MUST store `at` as `max(now, at of the row at seq − 1)` (`max(now, created_at)` for the first stored row), so that `at` never decreases with seq.
 - **RELAY-STORE-005** (relay) The seqs of the `log` rows at or above `floor` MUST be contiguous up to the relay head; below `floor` only rows kept by compaction (§12.8) may remain, and below `purge_floor` none MUST be served.
@@ -711,9 +715,9 @@ Login gives a device a token, on the board's relay or on a new relay after a re-
 
 **Step 1, `login-nonce`.** Request: `dev[16]` (16 bytes). With a token, `dev` must equal the token's `dev` (else `403 relay/forbidden`).
 
-Checks: a devices row for `dev` with `role = 1` (else `401 relay/unauthorized`); `state = 1` (else `403 relay/revoked`); `gen < 2^32 − 1` (else `409 relay/gen_exhausted`).
+Checks: a devices row for `dev` with `role = 1` (else `401 relay/unauthorized`); `state = 1` (else `403 relay/revoked`); `gen < 2^32 − 1` (else `409 relay/gen_exhausted`). The board may be `open` or `fenced` (§8.1). With the door, the day's count of door login nonces is below 256 (else `429 relay/budget` with `until`, §14.1).
 
-Effects, in one transaction: delete every `nonces` row with `at < now − 120,000`; let the **pool** of the request be the credential that made it (0 a token, 1 the door, 2 the create secret) and `purpose' = purpose + 16 × pool`; if the table holds 4 or more rows with this `purpose'` and this `dev` (for the create secret: 8 or more rows with this `purpose'`, whatever the `dev`), delete those with the smallest `(at, nonce)` until 3 (7) remain; insert `(nonce, purpose', dev, now)` with `purpose` 1 and a fresh 32-byte `nonce` from `crypto.getRandomValues`. A later request names a nonce by `purpose` and `dev` alone, whatever pool it was issued in: a `login` and an admin request look for `purpose' mod 16 = purpose`. A nonce a door request asked for therefore never displaces one a token asked for, and each device has its own rows, so no request can make the login of a device with its token fail by asking for nonces (a flood with the door can still make the door's own nonces of that device fail, and a flood by a device's own token its own).
+Effects, in one transaction: delete every `nonces` row with `at < now − 120,000`; let the **pool** of the request be the credential that made it (0 a token, 1 the door, 2 the create secret) and `purpose' = purpose + 16 × pool`; if the table holds 4 or more rows with this `purpose'` and this `dev` (for the create secret: 8 or more rows with this `purpose'`, whatever the `dev`), delete those with the smallest `(at, nonce)` until 3 (7) remain; insert `(nonce, purpose', dev, now)` with `purpose` 1 and a fresh 32-byte `nonce` from `crypto.getRandomValues`. A later request names a nonce by `purpose` and `dev` alone, whatever pool it was issued in: a `login` and an admin request look for `purpose' mod 16 = purpose`. A nonce a door request asked for therefore never displaces one a token asked for, and each device has its own rows, so no request can make the login of a device with its token fail by asking for nonces (a flood with the door can still make the door's own nonces of that device fail, and a flood by a device's own token its own). A nonce the door asked for is also counted in the board row (§14.1: `nonce_day`, `nonce_login`), in the same transaction.
 
 Response (200):
 
@@ -1065,7 +1069,7 @@ An admin operation changes what the relay will accept, or deletes what it holds.
 
 ### 12.1 The nonce and the envelope
 
-**`admin-nonce`.** Request: `signer[16]`. With a role-1 token, `signer` must be the token's `dev` or the `dev` of a role-2 row; with the door, a role-2 row; with the create secret, the board must be empty or seeding (else `409 relay/exists`) and `signer` is not looked up. For a token or the door, the signer's row must exist (`401 relay/unauthorized`) and have `state = 1` (`403 relay/revoked`). The board must be `open` for a token or the door (`403 relay/fenced`, `409 relay/seeding`, `404 relay/no_board`). Effects as §10.3 step 1, with `purpose = 2` and `dev = signer`. Response (200): `{"nonce": hex32, "expires": integer}`.
+**`admin-nonce`.** Request: `signer[16]`. With a role-1 token, `signer` must be the token's `dev` or the `dev` of a role-2 row; with the door, a role-2 row; with the create secret, the board must be empty or seeding (else `409 relay/exists`) and `signer` is not looked up. For a token or the door, the signer's row must exist (`401 relay/unauthorized`) and have `state = 1` (`403 relay/revoked`). The board must be `open` for a token or the door (`403 relay/fenced`, `409 relay/seeding`, `404 relay/no_board`). With the door, the day's count of door admin nonces must be below 256 (else `429 relay/budget` with `until`, §14.1). Effects as §10.3 step 1, with `purpose = 2` and `dev = signer`, and a door nonce counted in `nonce_admin` of the board row. Response (200): `{"nonce": hex32, "expires": integer}`.
 
 **Admin request** (`POST …/admin/{op}`):
 
@@ -1369,6 +1373,10 @@ The budget above multiplies with the devices a member can register (up to 16 cur
 - **RELAY-BUDGET-004** (relay) The object MUST refuse with `429 relay/budget` (the answer of RELAY-BUDGET-001) a new frame of a role-1 author whose length, added to the frame bytes that author has already stored as new frames in the current UTC day of the relay clock (`app_bytes`), would exceed 16,777,216 bytes, counting the frames §14.1 counts.
 - **RELAY-BUDGET-005** (relay) The object MUST refuse with `429 relay/budget` a new frame of a role-1 author whose length, added to the sum of `app_bytes` over the role-1 rows whose `app_day` is the current UTC day of the relay clock (the frames of the same request stored before it included), would exceed 33,554,432 bytes, and MUST NOT add a column or a row to keep that sum.
 
+A request with the door may ask for a login nonce or an admin nonce for any active device, and a former member knows the `dev` of devices that are still active, so without a count that holder of the relay address could write rows (two for each request once the pool is full) until the free plan's daily allowance is spent. So the object counts the nonces the door asked for, for the board as a whole: at most 256 login nonces and, apart from them, 256 admin nonces per UTC day of the relay clock, in `nonce_login` and `nonce_admin` of the board row with `nonce_day` (a new day is noticed when a nonce is asked and resets both in the same write; no timer). The 257th gets `429 relay/budget` with `until`, writing nothing. The two counts are apart, so a flood of login nonces never blocks the recovery identity's admin nonces; a flood of admin nonces, which needs the `dev` of a recovery identity, blocks them until 00:00 UTC (the daily pause SYNC.md §7 accepts). Normal use asks a few: a login a device needs now and then, and an admin request that is rare. Only the door's nonces are counted: a device's own token and the create secret are not (a member is out of this budget's reach, SYNC.md §7). The count holds on a fenced board too: a fenced board still serves `login-nonce` (a device logs in on it to read the Fence, RELAY-FENCE-002), so the budget refuses by day and never because of the state; `admin-nonce` is refused on a fenced board by its state (§12.1). A fenced board's door and devices stay live (§12.6), so the owner who moves a board leaves the old Worker (`runbooks/lost-device.md` section D says how).
+
+- **RELAY-BUDGET-006** (relay) The object MUST refuse with `429 relay/budget` (with `until`, writing nothing) a `login-nonce` made with the door when `nonce_login` of the board row is already 256 for the current UTC day of the relay clock, and an `admin-nonce` made with the door when `nonce_admin` is already 256; MUST count each nonce it issues to the door in the board row in the same transaction (a day other than `nonce_day` counts as 0 and the write sets it); MUST NOT count a nonce a token or the create secret asked for; and MUST apply the count to a fenced board as a count only.
+
 ### 14.2 The delete budget
 
 Compaction and purge together delete at most 5,000 `log` rows per board per UTC day (§12.8, RELAY-COMPACT-005): deletes count as rows written (R3 §2.1), one for each deleted row (§7.1), so 5,000 deletes cost 5,000 rows written, 5% of the daily limit, on a day with a backlog. The count is `del_day` and `del_count` of the board row.
@@ -1456,7 +1464,7 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | any gate refusal; `caps`; `door` | 0 (no object call) | 0 |
 | `create` | 5 (board, 2 devices, log row and its index) | 3 |
 | `create` repeat | 1 | 4 |
-| `login-nonce`, `admin-nonce` | 1 + `x` (`x` is 1 when the pool of the request was full, RELAY-LOGIN-005) | 4 + 3`n`; 12 + 3`n` when it was full |
+| `login-nonce`, `admin-nonce` | 1 + `x` (`x` is 1 when the pool of the request was full, RELAY-LOGIN-005), and 1 more for a request with the door (its count in the board row, RELAY-BUDGET-006) | 4 + 3`n`; 12 + 3`n` when it was full |
 | `login` (success) | 2 (nonce, device) | 8 + 2`n` |
 | `login` (refused after the nonce was found) | 1 | 8 + 2`n` |
 | `hello`; socket upgrade; socket hello | 0 | 3 |
@@ -1526,13 +1534,13 @@ SYNC.md §6.2's import: 5,000 commands of another board brought in as ordinary c
 
 | Item | Count | Worker requests | Object requests | Rows written | Rows read |
 |---|---|---|---|---|---|
-| `login-nonce` and `login`, each day | 4 | 4 | 4 | 6 | 26 |
+| `login-nonce` (door) and `login`, each day | 4 | 4 | 4 | 8 | 26 |
 | appends (188 on the first day, 125 on the second) | 313 | 313 | 313 | 2 × 5,000 + 313 = 10,313 | 313 × (5 + 3 + 2 × 16 + 3) = 13,459 |
-| **total** | | **317** | **317** | **10,319** | **13,485** |
+| **total** | | **317** | **317** | **10,321** | **13,485** |
 | free-plan daily limit | | 100,000 | 100,000 | 100,000 | 5,000,000 |
 | **share** | | **0.32%** | **0.32%** | **10.32%** | **0.27%** |
 
-Measured by the suite under `wrangler dev` on 2026-11-24, before the board-wide byte budget (§14.1): 317 Worker requests, 317 object requests, 10,319 rows written and 6,900 rows read.
+Measured by the suite under `wrangler dev` on 2026-11-24, before the board-wide byte budget (§14.1): 317 Worker requests, 317 object requests, 10,319 rows written and 6,900 rows read (10,321 rows written once the door's nonce counts of RELAY-BUDGET-006 are added).
 
 - **RELAY-ROWS-003** (relay) The conformance suite MUST store the import of §16.2 (5,000 new frames of one role-1 author, 16 per `append`, over two UTC days of the relay clock as the append budget allows) against the Worker target and MUST fail unless the Worker requests, object requests, rows written and rows read it measures, summed over both days, each stay below 20% of the daily limit of the table.
 
@@ -1629,7 +1637,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | `relay/unknown_author` | no row for the frame's `dev` (400; per frame) | §9.3 P4, §12.7, §12.9 | a new device waits for its registration; else a bug |
 | `relay/not_author` | the frame's author is not the token's device and not a recovery identity (403; per frame) | §9.3 P5, §12.3, §12.6 | a client bug |
 | `relay/bad_signature` | the frame's signature fails strictly (400; per frame) | §9.3 P7, §12.7, §12.9 | `engine.md`: someone else is signing, or local corruption |
-| `relay/budget` | the author's daily append budget is used (429; per frame or JSON, with `until`) | §14.1 | §14.5 |
+| `relay/budget` | the author's or the board's daily append budget is used, or the door's daily budget of nonces (429; per frame or JSON, with `until`) | §14.1 | §14.5 |
 | `relay/conflict` | another frame is stored under this `(dev, ctr)`, or none is held any more (409; per frame, or JSON; for the frame of `register` or `fence` with `last_ctr` and `last_seq`) | §9.4 T3b, T3c; §12.3; §12.6; §12.7; §12.9 | SYNC.md §4.3 rule 4 (`engine.md`); the recovery tool re-seals with `last_ctr + 1` (`device.md` §15.8) |
 | `relay/gap` | the counter is above the next one (409; per frame, or JSON; for the frame of `register` or `fence` with `last_ctr` and `last_seq`) | §9.4 T3d; §12.3; §12.6; §12.7; §12.9 | SYNC.md §4.3 rule 3: fetch own frames first; the recovery tool re-seals with `last_ctr + 1` (`device.md` §15.8) |
 | `relay/duplicate_key` | the id or key is already registered (409) | §12.3, §12.12 | the device generates new keys and pairs again |
@@ -1676,6 +1684,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | `limit` | 1 to 256 | entries | RELAY-ENC-002 |
 | login and admin nonce lifetime | 120,000 | ms | RELAY-LOGIN-001, RELAY-ADMIN-001 |
 | nonces stored | 4 per pool, purpose and device; 8 per purpose for the create secret | rows | RELAY-LOGIN-005 |
+| nonces the door asks | 256 login and 256 admin per UTC day, per board | nonces | RELAY-BUDGET-006 |
 | ticket lifetime | 600,000 | ms | RELAY-PAIR-001 |
 | tickets per board | 4 | tickets | RELAY-PAIR-005 |
 | slot-B tries | 5 (the fifth burns) | posts | RELAY-PAIR-003 |

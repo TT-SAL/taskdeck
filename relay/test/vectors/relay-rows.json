@@ -528,7 +528,7 @@
      },
      "expect": {
       "status": 200,
-      "rows_written": 1,
+      "rows_written": 2,
       "rows_read_max": 4
      }
     },
@@ -626,7 +626,7 @@
      },
      "expect": {
       "status": 200,
-      "rows_written": 1,
+      "rows_written": 2,
       "rows_read_max": 7
      }
     },
@@ -751,7 +751,7 @@
      },
      "expect": {
       "status": 200,
-      "rows_written": 1,
+      "rows_written": 2,
       "rows_read_max": 19
      }
     },

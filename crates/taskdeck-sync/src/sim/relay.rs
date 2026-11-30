@@ -5,7 +5,8 @@
 //! its tables (§7.1: board, devices, log, blobs, parts), its sockets (§11) and
 //! nothing else. It models §8.1, §9, §10.2, §10.4, §10.5, §10.7, §11.3, §11.4,
 //! §12.3 to §12.10, §12.12, §13 and §14.1 to §14.2. It does not model the gate,
-//! the door's MAC, token MACs, nonces or admin signatures: a request's
+//! the door's MAC, token MACs, nonces (so neither the door's daily nonce budgets, RELAY-BUDGET-006,
+//! nor the three counters they keep in the board row) or admin signatures: a request's
 //! credential is a [`Cred`] the caller states, an admin request passes §12.1
 //! A4 and A6 by construction, and A5 is checked against the rows. Frames carry
 //! the fake signature of engine.md §6.3, verified here from its formula.
