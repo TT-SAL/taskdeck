@@ -57,6 +57,7 @@ pub(crate) struct Flow {
     /// The sealed genesis snapshot, for a genesis board that is not empty.
     genesis_blob: Option<GenesisBlob>,
     source: Kind,
+    _hold: Option<CreateHold>,
     /// The import report of a folder source (§18.1 step 2).
     report: Option<taskdeck_core::legacy::ImportReport>,
 }
@@ -69,6 +70,21 @@ pub(crate) enum Kind {
     ThisFolder,
     Folder,
     CurrentBoard,
+}
+
+/// Held by a flow from this folder from its import on: its drop, finished
+/// or not, lifts the hold on local submits (fit f6-9); a pending create
+/// keeps its own (`pending.tds`).
+pub(crate) struct CreateHold(Arc<crate::Inner>);
+
+impl Drop for CreateHold {
+    fn drop(&mut self) {
+        if let Ok(g) = self.0.tx.lock()
+            && let Some(t) = g.as_ref()
+        {
+            let _ = t.send(crate::runtime::Msg::Call(Call::CreateFlowEnded));
+        }
+    }
 }
 
 /// The source of step 2 that the sync thread reads (`Call::GenesisBoard`).
@@ -186,10 +202,12 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
     // device's file layer), or the engine's confirmed board unchanged.
     let sm = CoreMachine::new();
     let empty = sm.canonical_bytes(&BoardData::empty());
+    let mut hold = None;
     let (genesis, report) = match request.source {
         CreateSource::Empty => (empty.clone(), None),
         CreateSource::ThisFolder => {
             let (b, r) = ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::ThisFolder, reply })??;
+            hold = Some(CreateHold(inner.clone()));
             (b, Some(r))
         }
         CreateSource::Folder(p) => {
@@ -279,6 +297,7 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
         recovery: rp,
         genesis_blob,
         source: kind,
+        _hold: hold,
         report,
     })
 }
@@ -525,6 +544,14 @@ impl Flow {
         let mut settings = DeviceSettings::new(&self.name);
         settings.history_complete = true;
         settings.minter = Some(IdMinter::new(1));
+        // fit f6-4: the source is durable with the pending identity, so that
+        // `resume_create` ends the create as this flow would have.
+        settings.create_source = Some(match self.source {
+            Kind::Empty => store::CreateSourceKind::Empty,
+            Kind::ThisFolder => store::CreateSourceKind::ThisFolder,
+            Kind::Folder => store::CreateSourceKind::Folder,
+            Kind::CurrentBoard => store::CreateSourceKind::CurrentBoard,
+        });
         settings.other.insert(
             "backup".into(),
             serde_json::json!({
@@ -558,6 +585,7 @@ impl Flow {
         if self.source == Kind::CurrentBoard {
             close_old_board(&inner, &self.host, self.door)?;
         }
+        crate::crash_point("create_uploaded");
         // 10.
         let set_aside = self.source == Kind::ThisFolder;
         ask(&inner.tx, |reply| Call::CreateActivate { token, set_aside, reply })??;
@@ -662,18 +690,29 @@ pub(crate) fn save_token(rt: &mut Runtime, token: RelayToken) -> Result<(), Devi
 /// active (§18.2).
 pub(crate) fn activate(rt: &mut Runtime, token: RelayToken, set_aside: bool) -> Result<(), DeviceError> {
     let Some(mut store) = rt.pending_create.take() else { return Err(err("device/wrong_mode")) };
+    let now = rt.wall_ms();
     let mut settings = store.settings().clone();
     settings.put_token(token);
+    settings.create_source = None;
+    // The folder's name is durable with the identity, so that the user is
+    // told it until they acknowledge it (§18.2, `ack_set_aside`).
+    if set_aside {
+        settings.set_aside = Some(crate::local::pre_sync_name(now, rt.zone.zone()));
+    }
     store.write_settings(settings)?;
     let d = store::read_store_descriptor(&*rt.files, store.dir())?;
     drop(store);
     store::activate(&*rt.files, &rt.data_dir, &d.board_id, &d.dev)?;
     let aside = if set_aside {
-        crate::local::set_aside_pre_sync(&*rt.files, &rt.data_dir, rt.wall_ms(), rt.zone.zone()).map(|_| ())
+        crate::local::set_aside_pre_sync(&*rt.files, &rt.data_dir, now, rt.zone.zone()).map(|_| ())
     } else {
         Ok(())
     };
     rt.reopen()?;
+    if aside.is_err() {
+        // Every move was undone: no folder to name.
+        let _ = rt.change_settings(crate::runtime::SettingsChange::AckSetAside);
+    }
     aside
 }
 
@@ -715,13 +754,28 @@ pub(crate) fn persist_join(
         added_seq: bundle.added_seq,
         relay: RelayTarget { host: bundle.host.clone(), door: bundle.door, home_gen },
     };
-    let descriptor = StoreDescriptor { board_id: board, dev, key_store: rt.key_store.kind(), created_ms: rt.wall_ms() };
+    // §18.4: a re-pair's unsent commands go into the new directory too,
+    // with `resubmit` naming the old one, before it is made active: the
+    // resubmit resumes at `open` after a restart (DEV-PAIR-005).
+    let repair = rt.repair.as_ref().filter(|r| !r.sent);
+    if let Some(rp) = repair {
+        let from = rp.old_dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| err("device/write_failed"))?;
+        settings.resubmit = Some(crate::store::Resubmit { from: from.to_string(), order: None });
+    }
+    // §18.4: the folder the plain files go to, named in `device.tdk` until
+    // the user acknowledges it (`ack_set_aside`).
+    let now = rt.wall_ms();
+    settings.set_aside = crate::local::set_aside_name(&*rt.files, &rt.data_dir, now, rt.zone.zone());
+    let descriptor = StoreDescriptor { board_id: board, dev, key_store: rt.key_store.kind(), created_ms: now };
     let new = NewIdentity { descriptor, identity: &identity, settings, bootstrap: &bootstrap, genesis_blob: None, history: &history };
-    let store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
+    let mut store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
+    if let Some(rp) = repair {
+        store.write_unsent(rp.from_device_no, &rp.origin_state, &rp.commands)?;
+    }
     drop(store);
     // §18.4: a local board is never overwritten; a failed move leaves the
     // new directory inactive (ignored by `open`) and the join not activated.
-    crate::local::set_aside(&*rt.files, &rt.data_dir, rt.wall_ms(), rt.zone.zone())?;
+    crate::local::set_aside(&*rt.files, &rt.data_dir, now, rt.zone.zone())?;
     store::activate(&*rt.files, &rt.data_dir, &board, &dev)?;
     rt.reopen()
 }

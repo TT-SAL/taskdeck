@@ -188,6 +188,15 @@ fn background_run_on_android() {
         phone.wait(since, 100);
     }
     assert_eq!(requests(&phone.status()), after, "held again after the run");
+
+    // Android finding a-1: the time of the job's sync outlives the process;
+    // a fresh process, held, shows it until a newer sync.
+    let synced_at = s["engine"]["last_synced_ms"].as_i64().expect("the run's sync time");
+    assert_eq!(phone.shutdown(), 0);
+    phone.restart();
+    let s = phone.status();
+    assert!(s["engine"]["session"] != json!("live"), "held: {s}");
+    assert_eq!(s["engine"]["last_synced_ms"], json!(synced_at), "the last sync kept across the restart: {s}");
     assert_eq!(phone.shutdown(), 0);
     assert_eq!(desk.shutdown(), 0);
 }

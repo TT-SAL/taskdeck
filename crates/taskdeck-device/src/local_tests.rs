@@ -245,6 +245,49 @@ fn the_config_reader_takes_coordinates_and_the_scheme() {
     assert_eq!(read_config(&OsFiles, t.path()).coordinates, None);
 }
 
+/// fit f4-1: every fixture's `userconfig.toml` (today's app's and the older
+/// `main` build's, which writes the scheme id as a string) gives its home
+/// place and its scheme; TOML shapes the old line reader missed read too,
+/// and a `coordinates` rewrite keeps the file TOML.
+#[test]
+fn every_fixture_config_and_every_toml_shape_reads() {
+    let mut seen = 0;
+    for base in ["legacy-main", "legacy-other", "boards"] {
+        for e in std::fs::read_dir(fixtures().join(base)).expect("fixtures") {
+            let d = e.expect("entry").path();
+            if !d.join(CONFIG).exists() {
+                continue;
+            }
+            let c = read_config(&OsFiles, &d);
+            assert_eq!(c.coordinates, Some([-41.25, -132.5]), "{}", d.display());
+            let want = if base == "boards" { 100 } else { 1 };
+            assert_eq!(c.selected_colorscheme_id, Some(want), "{}", d.display());
+            seen += 1;
+        }
+    }
+    assert!(seen >= 14, "every fixture: {seen}");
+    let t = tempfile::tempdir().expect("tmp");
+    let w = |text: &str| std::fs::write(t.path().join(CONFIG), text).expect("write");
+    for text in [
+        "coordinates = [\n  52.52,\n  13.41,\n]\nselected_colorscheme_id = 7\n",
+        "window = { width = 1280, height = 720 }\ncoordinates = [52.52, 13.41] # home\nselected_colorscheme_id = \"7\"\n",
+        "\"coordinates\" = [52.52, 13.41]\n'selected_colorscheme_id' = 7\n[desktop]\nx = 1\n",
+        "selected_colorscheme_id = 7\ncoordinates = [52, 13.41]\n",
+    ] {
+        w(text);
+        let c = read_config(&OsFiles, t.path());
+        let want = if text.contains("[52, 13.41]") { [52.0, f64::from(13.41_f32)] } else { [f64::from(52.52_f32), f64::from(13.41_f32)] };
+        assert_eq!(c.coordinates, Some(want), "{text}");
+        assert_eq!(c.selected_colorscheme_id, Some(7), "{text}");
+    }
+    // The rewrite of a multi-line array replaces the whole value.
+    w("a = 1\ncoordinates = [\n  52.52,\n  13.41,\n]\nb = 2\n");
+    write_coordinates(&OsFiles, t.path(), 4850, 235).expect("write");
+    let text = String::from_utf8(read(t.path(), CONFIG)).expect("utf-8");
+    assert_eq!(text, "a = 1\ncoordinates = [48.5, 2.35]\nb = 2\n");
+    assert_eq!(read_config(&OsFiles, t.path()).coordinates, Some([48.5, f64::from(2.35_f32)]));
+}
+
 // ---------------------------------------------------------------- opening
 
 /// DEV-OPEN-004: a folder with neither plain files nor a board opens as an
@@ -1005,4 +1048,25 @@ fn write_legacy_files_writes_a_local_only_folder_that_imports_back() {
     std::fs::create_dir(&empty).expect("mkdir");
     crate::store::write_legacy_files(&empty, &board, &z).expect("written");
     assert_eq!(names(&empty).len(), 6);
+}
+
+/// fit f6-9 (§18.1, §18.2): a "Create board from this folder" holds local
+/// submits from its import until the flow ends (tests/e2e/genesis.rs drives
+/// the flow against a relay); a flow that fails after its import (here: no
+/// relay answers the door) lifts the hold at once, so the folder is never
+/// left refusing edits.
+#[test]
+fn a_create_from_this_folder_that_fails_lifts_its_hold() {
+    let (_t, data) = copy_of("legacy-main/small");
+    let (d, _) = open_device(&data, berlin());
+    let palette = Intent::SetPalette { colors: [[0; 4]; 6] };
+    let r = d.begin_create(crate::CreateRequest {
+        relay_host: "https://relay.invalid".into(),
+        create_secret: zeroize::Zeroizing::new("ab".repeat(32)),
+        source: crate::CreateSource::ThisFolder,
+        device_name: "desk".into(),
+    });
+    assert!(r.is_err(), "no relay answers");
+    d.submit(palette).expect("a submit after the failed flow");
+    d.shutdown().expect("shutdown");
 }

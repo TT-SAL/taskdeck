@@ -86,6 +86,8 @@ pub struct RunOptions {
     /// The fetchers' test hooks (`--resolve`, `--weather-origin`,
     /// `--ics-panic`; §11.1 item 8).
     pub hooks: crate::TestHooks,
+    /// `--abort-at <point>`: the process aborts at that named point.
+    pub abort_at: Option<String>,
 }
 
 /// Parses the arguments after `run`.
@@ -100,6 +102,7 @@ pub fn parse_run(args: &[String]) -> Result<RunOptions, String> {
         manual_start: None,
         build_id: "devicectl".into(),
         hooks: crate::TestHooks::default(),
+        abort_at: None,
     };
     let (mut data, mut keys) = (None, None);
     let mut it = args.iter();
@@ -152,6 +155,7 @@ pub fn parse_run(args: &[String]) -> Result<RunOptions, String> {
             }
             "--weather-origin" => o.hooks.weather_origin = Some(val()?),
             "--ics-panic" => o.hooks.panic_url = Some(val()?),
+            "--abort-at" => o.abort_at = Some(val()?),
             "--trust-pem" | "--crash-at" => return Err(format!("{a} is not built yet")),
             _ => return Err(format!("unknown option {a}")),
         }
@@ -185,6 +189,7 @@ pub fn run(o: RunOptions) -> i32 {
     let clock = Arc::new(ManualClock::new(o.manual_start.unwrap_or(host_ms)));
     // The fetchers run in devicectl, with its hooks (fit.md x1-4).
     crate::set_test_hooks(o.hooks.clone());
+    crate::set_abort_at(o.abort_at.clone());
     let options = OpenOptions {
         data_dir: o.data,
         platform: o.platform,
@@ -715,6 +720,7 @@ impl Ctl {
                 }
                 answer(self.device.move_board(&host, Zeroizing::new(secret)).map(ticket))
             }
+            "old_relay_gone" if empty(&a) => answer(self.device.old_relay_gone().map(|()| Map::new())),
             "move_status" if empty(&a) => {
                 let m = self.device.move_status();
                 // Test only: the move code leaves the device here (as a pairing code does).
@@ -879,6 +885,7 @@ impl Ctl {
                 answer(self.device.set_foreground(visible).map(|()| Map::new()))
             }
             "resume" if empty(&a) => answer(self.device.notify_resume().map(|()| Map::new())),
+            "ack_set_aside" if empty(&a) => answer(self.device.ack_set_aside().map(|()| Map::new())),
             "set_weather_place" => {
                 let source = match a.string("source").as_deref() {
                     Some("home") => crate::WeatherSource::Home,
@@ -1174,6 +1181,9 @@ fn status_json(s: &DeviceStatus) -> Value {
     m.insert("pairing".into(), pair_json(&s.pairing));
     m.insert("backup".into(), backup_json(&s.backup));
     m.insert("device_name".into(), json!(s.device_name));
+    if let Some(a) = &s.set_aside {
+        m.insert("set_aside".into(), json!(a));
+    }
     let picture = match s.picture {
         crate::PictureStatus::None => "none",
         crate::PictureStatus::Ready => "ready",
