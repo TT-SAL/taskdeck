@@ -151,7 +151,7 @@ Every message from the page is a JSON object with the field `k` saying which of 
 | `v` | integer | required | `1` | |
 | `k` | string | required | `"req"` | |
 | `id` | integer | required | 1 to 2^53 − 1; not the `id` of another request of this page load still in flight | the request id, echoed in the reply |
-| `method` | string | required | `"GET"` or `"POST"` | |
+| `method` | string | required | `"GET"` or `"POST"`, or `"HEAD"` or `"OPTIONS"` without a body, which pass this step and are answered by §6.6 (`404 bridge/no_route`) | |
 | `path` | string | required | 1 to 2,048 bytes; starts with `/`; ASCII 0x21–0x7E only | the path and query, as the page's `api()` was given it |
 | `body` | string | optional | at most 84,096 bytes of UTF-8 | a JSON body (`api()` was given a string) |
 | `body_b64` | string | optional | at most 8,388,608 characters; base64 (README §5.4) | a binary body (`api()` was given an `ArrayBuffer`) |
@@ -215,7 +215,7 @@ Events replace the long poll: today's `/api/wait` held a request until the board
 
 | `ev` | Sent when | `data` |
 |---|---|---|
-| `hello` | after the load's `ready`, as soon as `CoreHost.ensureOpen` has returned `Open` or `Failed` (§5.8) | `{"mode": "local" \| "synced" \| "key_lost" \| "failed" \| "echo", "code": string (with `failed` only), "api": integer (the SDK level), "flavour": "echo" \| "full", "sync": <sync data> (absent in `echo`)}` |
+| `hello` | after the load's `ready`, as soon as `CoreHost.ensureOpen` has returned `Open` or `Failed` (§5.8) | `{"mode": "local" \| "synced" \| "key_lost" \| "failed" \| "echo", "code": string (with `failed` only), "api": integer (the SDK level), "flavour": "echo" \| "full", "sync": <sync data> (absent in `echo` and with `failed`, after which no `sync` or `notices` event follows)}` |
 | `changed` | `Changes.view` moved | `{"version": <Published::version()>}` |
 | `sync` | `Changes.status` moved, or `Changes.view` moved while `pending_marks()` changed (`android` only) | the sync data below |
 | `notices` | `Changes.notices` moved (`android` only) | the notices data below |
@@ -799,7 +799,7 @@ Applied to every WebView before its first `loadUrl`:
 | `WebViewClient.shouldInterceptRequest` | the asset handler (§7.1), never `null` |
 | `WebViewClient.shouldOverrideUrlLoading` (both forms) | `true`: the WebView never navigates; the initial `loadUrl` of the page is made by the shell and is not asked about |
 | `WebViewClient.onPageStarted` | ends the current page load (§5.6) |
-| `WebViewClient.onReceivedSslError` | `handler.cancel()` |
+| `WebViewClient.onReceivedSslError` | not overridden: the platform's own answer is `handler.cancel()`, and overriding it would name `android.net.http.SslError` (BRIDGE-GEN-008); no TLS load can happen anyway (`blockNetworkLoads`, every request answered by the asset handler) |
 | `WebViewClient.onReceivedHttpAuthRequest` | `handler.cancel()` |
 | `WebViewClient.onReceivedClientCertRequest` | `request.cancel()` |
 | `WebViewClient.onRenderProcessGone` | §9.7, returning `true` |
@@ -977,7 +977,7 @@ Before `open` succeeded, `request` answers `503 bridge/not_open` (§6.5), `call`
 | `data_dir` | string | required | absolute path, 1 to 4,096 bytes | `<Context.getFilesDir()>/taskdeck_data` (`device.md` §5.1) |
 | `api` | integer | required | 26 to 1,000 | `Build.VERSION.SDK_INT`; becomes `Platform::Android { api }` |
 | `build_id` | string | required | 1 to 64 bytes | `BuildConfig.VERSION_NAME` |
-| `device_name` | string | required | `seal.md` §5.5 | `Settings.Global.getString(cr, "device_name")`, else `Build.MODEL`, cut to that limit at a scalar boundary; becomes `default_device_name` |
+| `device_name` | string | required | `seal.md` §5.5 | `Settings.Global.getString(cr, "device_name")`, else `Build.MODEL`, with control characters and unpaired surrogates dropped, cut to that limit at a scalar boundary, and `Android phone` when nothing is left (so `open` never refuses it); becomes `default_device_name` |
 | `trust` | string | required | `"platform"` or `"bundled"` | §12.6; becomes `TrustRoots` |
 | `zone` | object | required | §12.7 | becomes `ZoneSource::Table` |
 
