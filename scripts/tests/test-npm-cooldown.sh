@@ -120,8 +120,29 @@ git -C "$R" add -A
 expect "a tracked yarn.lock fails: nothing reads it" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
 output_has "  says so" "a lockfile format this check does not read"
 
-echo "-- the shipped files"
+echo "-- a tracked .npmrc may not set a registry"
+rm "$R/yarn.lock"
+git -C "$R" add -A
+for setting in "registry=https://registry.example.invalid/" "@scope:registry=https://registry.example.invalid/" "replace-registry-host=example.invalid" "  Registry = https://registry.example.invalid/"; do
+    printf '# a comment\nsave-exact=true\n%s\n' "$setting" >"$R/other/.npmrc"
+    git -C "$R" add -A
+    expect "a tracked .npmrc with '${setting# }' fails" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
+    output_has "  names the file and the setting" "other/.npmrc: sets"
+done
+printf 'registry=https://registry.example.invalid/\n' >"$R/.npmrc"
+git -C "$R" rm -q --cached other/.npmrc && rm "$R/other/.npmrc" && git -C "$R" add -A
+expect "a root .npmrc is checked too" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
+printf 'registry=https://registry.example.invalid/\n' >"$R/.npmrc"
+expect "it fails with an explicit lockfile as well" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD" --lockfile "$TMP/ok.json"
+printf '# only settings that do not name a registry\nsave-exact=true\n//registry.npmjs.org/:_authToken=${NPM_TOKEN}\nignore-scripts=true\n' >"$R/.npmrc"
+git -C "$R" add -A
+expect "a tracked .npmrc without a registry setting passes" 0 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
+git -C "$R" rm -q --cached .npmrc && rm "$R/.npmrc"
+git -C "$R" add -A
 verdict() { if [[ "$2" == "$3" ]]; then PASSES=$((PASSES + 1)); echo "ok    $1"; else FAILS=$((FAILS + 1)); echo "FAIL  $1: got '$2', wanted '$3'"; fi; }
+verdict "the repository tracks no .npmrc" "$(git -C "$REPO_DIR" ls-files | grep -Ec '(^|/)\.npmrc$')" "0"
+
+echo "-- the shipped files"
 verdict "the repository tracks the one lockfile the deploy tool installs" \
     "$(git -C "$REPO_DIR" ls-files | grep -c 'package-lock.json$')" "1"
 expect "the shipped exemptions file reads (no line past its expiry)" 0 python3 -I - "$SCRIPTS_DIR" <<'PYEOF'

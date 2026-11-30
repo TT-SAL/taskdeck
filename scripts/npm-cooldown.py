@@ -19,6 +19,11 @@ scripts/cooldown-exemptions.txt (`<package> <exact version> <expiry YYYY-MM-DD>
 <reason>`; a scoped name is written as is, `@scope/name`). An exemption covers only
 the age rule, and a line past its expiry fails the check.
 
+No tracked `.npmrc` (`git ls-files`, at the root or below) may set `registry`, a
+`@scope:registry` or `replace-registry-host`: the lockfile's `resolved` address
+names the registry's host, and npm can be told to fetch it from another one
+(H18, N5).
+
 Other lockfile formats (npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml) that the
 repository tracks fail the check: nothing here reads them.
 
@@ -80,16 +85,40 @@ def lock_packages(path):
     return found, skipped
 
 
-def tracked_lockfiles(repo):
+def tracked_names(repo):
     r = subprocess.run(["git", "-C", repo, "ls-files", "-z"], capture_output=True)
     if r.returncode == 0:
-        names = [p for p in r.stdout.decode().split("\0") if p]
-    else:
-        names = []
-        for d, dirs, files in os.walk(repo):
-            dirs[:] = [x for x in dirs if x not in (".git", "node_modules", "target")]
-            for f in files:
-                names.append(os.path.relpath(os.path.join(d, f), repo))
+        return [p for p in r.stdout.decode().split("\0") if p]
+    names = []
+    for d, dirs, files in os.walk(repo):
+        dirs[:] = [x for x in dirs if x not in (".git", "node_modules", "target")]
+        for f in files:
+            names.append(os.path.relpath(os.path.join(d, f), repo))
+    return names
+
+
+def npmrc_violations(repo, names):
+    """A tracked .npmrc that points npm at another registry (a `registry`, a `@scope:registry` or a
+    `replace-registry-host` setting) or that cannot be read."""
+    out = []
+    for n in sorted(x for x in names if os.path.basename(x) == ".npmrc"):
+        try:
+            with open(os.path.join(repo, n), encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            out.append(f"{n}: cannot read: {e}")
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line or line[0] in "#;":
+                continue
+            key = line.split("=", 1)[0].strip().strip("\"'").lower()
+            if key == "registry" or key == "replace-registry-host" or (key.startswith("@") and key.endswith(":registry")):
+                out.append(f"{n}: sets {key}: npm would fetch from another registry than the lockfile names")
+    return out
+
+
+def tracked_lockfiles(repo, names):
     npm = sorted(os.path.join(repo, n) for n in names if os.path.basename(n) == "package-lock.json")
     other = sorted(n for n in names if os.path.basename(n) in ("npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"))
     return npm, other
@@ -172,16 +201,18 @@ def main(argv):
     reference = min(now, commit) if commit else now
     exemptions = cooldown.read_exemptions(args.exemptions or os.path.join(HERE, "npm-cooldown-exemptions.txt"), now)
 
+    tracked = tracked_names(repo)
     if args.lockfile:
         lockfiles, other = args.lockfile, []
     else:
-        lockfiles, other = tracked_lockfiles(repo)
+        lockfiles, other = tracked_lockfiles(repo, tracked)
         if not lockfiles:
             raise Fatal("no package-lock.json is tracked: nothing to check (the gate expects scripts/wrangler/package-lock.json)")
 
     violations, exempted, checked, skipped_total = [], [], 0, 0
     for n in other:
         violations.append(f"{n}: a lockfile format this check does not read")
+    violations += npmrc_violations(repo, tracked)
 
     entries = []
     for lock in lockfiles:

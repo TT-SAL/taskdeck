@@ -723,3 +723,6 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   `scripts/tests/test-crypto-closure.sh`, `supply-chain/reviews.txt` (its header).** The baseline is frozen:
   `FROZEN_BASELINE` lists the 48 (crate, version) pairs of the baseline lines at 38971f8, and a baseline
   line for any other pair fails the check. `--suggest` (which printed baseline lines) is removed.
+- **2026-11-30, by stage `hardening` (builder H18, N5): `scripts/npm-cooldown.py`, `scripts/tests/test-npm-cooldown.sh`.**
+  The gate fails when a tracked `.npmrc` (any directory) sets `registry`, a `@scope:registry` or
+  `replace-registry-host`; the repository tracks none.
