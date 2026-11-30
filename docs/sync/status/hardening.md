@@ -1,8 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 13:00 UTC): every pull request of the stage merged (#80 to #94); H16, the
-relay fixes of the follow-up review and the owner's decisions, up as its own pull request. Not the
-exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-11-30, 20:40 UTC): every pull request of the stage merged (#80 to #95); H17, the
+fixes of the second outsider review, in progress: three pull requests (S, P, E) built in worktrees
+and landed one at a time. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -252,6 +252,26 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   from a seed in code it does not touch; stop on anything else).
 - **H15. The follow-up security review (the owner's word).** Two Haiku agents at `max`: a list of
   attack surfaces, then its verification and more (Q7).
+- **H17. The second outsider review and the owner's go-ahead (2026-11-30, about 20:40 UTC).** At the
+  owner's word, a second review for attackers with no access to the owner's devices (W14: twelve
+  Haiku finders at `max`, two verifiers for each medium or high candidate, a gap round of four)
+  confirmed 23 findings: 5 high, 9 medium, 9 low. The report stays out of this public repository;
+  what each fix closes is written in the H17 section below. The owner's word: fix everything as the
+  lead proposed, in three pull requests. **S**, the engine (`opus` at `high`): H1, a relay's
+  `conflict` with seq 0 re-seals an own record the log may hold, so one command applies twice; M2,
+  a relay's revocation claim and a wrap that does not open halt a device for good; M3, a resubmit
+  after re-pair re-sends acknowledged commands; L4 and an unverified low, a relay's word alone stops
+  the engine as `identity_clone`; M4, a relay keeping devices on separate forks, accepted and
+  written in SYNC.md §7. **P**, the supply chain and the release tools (`sonnet` at `high`): H2, the
+  Android build tools pinned by SHA-256 and the signed APK compared with the unsigned one; H5, the
+  compiler's archives pinned; H4 and M8, a recorded review for every version of a crypto crate;
+  M7, the supply gate also run from the base; M6, an age rule for npm; M9 and the rest written as
+  accepted. **E**, the relay, the content paths and the phone (two `sonnet` builders at `high`, one
+  pull request): H3, the vendored verifier AAR removed and bundled roots on every Android version;
+  M1, slow bodies; M5, the overlay's cap; L3, L5, L7, L8, L9 and five cheap unverified lows. An
+  independent `sonnet` reviewer per pull request, a fix round where it finds a blocking issue, the
+  landing by a `sonnet` agent (H14). Left as they are: L1, L2, L6 (written with H3) and the other
+  unverified lows. Estimate 3 to 4 M tokens; the lead reports at 5 M.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -414,6 +434,28 @@ Filled from the builders' reports, beside what the earlier stages left (`device/
   destination's "earliest nightly file of each month" is by the local month of the file name's date.
   §23 names a vector `device-backup-names.json` that does not exist (b1-4).
 
+## H17: the second outsider review's fixes
+
+Each builder fills its own part; the lead fills the pull request rows.
+
+### H17-S: the engine (builder S, branch `h17-sync`)
+
+Not yet filled: builder S writes here what changed, for which finding, and the test that shows it.
+
+### H17-P: the supply chain and the release tools (builder P, branch `h17-supply`)
+
+Not yet filled: builder P writes here what changed, for which finding, and the test that shows it.
+
+### H17-E: the relay, the content paths and the phone (builders E1 and E2)
+
+#### The relay (builder E1, branch `h17-relay`)
+
+Not yet filled: builder E1 writes here.
+
+#### The content paths and the phone (builder E2, branch `h17-device`)
+
+Not yet filled: builder E2 writes here.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
@@ -434,6 +476,7 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 | W11: the landing agent (`sonnet`), after the owner's word (H14) | 1 | — | 0.08 M | 0.08 M | (beyond the budget) |
 | W12 (wf_037b1360-61b): the follow-up review, two Haiku at `max`, at the owner's word (Q7) | 2 | — | 0.92 M | 0.92 M | (beyond the budget) |
 | W13 (wf_cc72eb71-510): H16, a Sonnet builder and an independent Sonnet reviewer (no blocking finding, no fix round) | 2 | — | 0.67 M | 0.67 M | (beyond the budget) |
+| W14 (wf_fe893e98-728): the second outsider review, 81 Haiku agents at `max` (12 finders, the verifiers, a gap round), at the owner's word (H17) | 81 | — | 21.84 M | 21.84 M | (beyond the budget) |
 
 **The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
 lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
@@ -443,6 +486,7 @@ text where it is short, and the report.
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_fe893e98-728 | W14: the second outsider review (twelve surfaces, two-lens verification, a gap round of four) | done (7 h 11 min, 2,946 tool uses) | 69 candidates: 23 confirmed (5 high, 9 medium, 9 low), 5 dropped, 39 unverified lows; the report kept outside the repository; the fixes: H17 |
 | wf_42ca3bc0-b0c | W10: F (worktree `taskdeck-f`: every branch merged), the cut brief: this stage's list, the flagged readings, the freeze | stopped by the lead at 0.16 M (the budget) before it committed | its edits kept by the lead as 400c9d4 (`bridge.md` §9.6, §13.1, §14.1 for r-1, r-3, r-11, m3-2; `device.md` §15.1, §15.3, §15.8, §18.5, §19.2, §21, §24 for B1, B2, B3, D); the lead wrote a17e15e (DEV-GEN-001 and DEV-GEN-003 settled, SEAL-FRAME-005 stands, README §8.1 "Frozen at the cutover", `CHANGES.md`); `spec-lint` ok |
 | wf_dd3552a4-1dd | W9: X2 (s2-1) ∥ X3 (s3-1), beside O | done (13 min, 85 tool uses) | **X2:** f589f04 (desktop: `src/secret_field.rs`, one field for every SYNC secret: a fixed id per field, its undo history cleared every frame, its egui state removed when its sheet or flow closes, copy and cut dropped, paste dropped except for the create secret; all 11 secret fields of `src/ui.rs` through it, their look unchanged; the reproduction script replaced by the lib tests `the_seed_leaves_no_undo_copy_and_never_reaches_the_clipboard` and `the_pairing_code_field_takes_no_paste`, both failing without the fix); its checks: the root package's 210 and 190 lib tests, headless 11. **X3:** adb1303 (spec: `relay.md` RELAY-BUDGET-004, 16 MiB of frames per author per UTC day, RELAY-STORE-008 and §7.1's `app_bytes` column with its migration, RELAY-BUDGET-002 resets the bytes too; `CHANGES.md`), 13e1805 (relay: `decide` refuses past 16 MiB with the frame budget's `429 relay/budget`; `migrate` adds the column to an old board; a vector case in `relay-budget.json`; scan and worker tests; the reproduction now `relay/test/storage-fill.test.mjs`: 5 GB lasts about 298 days), caa10cb (engine: the model relay keeps the same rule; `relay_conformance` compares `app_bytes`); its checks: the relay suite on core 169, standby 109, worker 120 (pinned wrangler, nothing deployed), `relay_conformance` 16, the simulator's unit tests 87 |
 | wf_651b4441-63a | W8: S2 then S3 (worktree `taskdeck-s23`: every branch merged), beside O | done (16 min, 127 tool uses) | **S2:** one finding, **s2-1 (medium)**: the recovery seed retyped at create, reset trust or a recovery-key change stays in egui's undo memory for the rest of the run after the zeroized string is wiped, Ctrl+C or Ctrl+X puts it on the system clipboard, and the pairing code field takes a paste and keeps undo copies (plan §3.4, SYNC.md §5.5, §5.3 step 3; worse than desktop notes b2-5); reproduction `tests/security/s2/repro-egui-secret-fields.sh` (b2ea8ba). Covered and sound: the relay's logging (none) and `wrangler.toml` (observability off, preview URLs off); the token gate, the create secret and the door; the pairing slots and the pairing cryptography; the device's network (no redirects, no proxy, tokens only in `Authorization`); data at rest on the desktop (every identity file sealed, `L_d` under DPAPI or the Keychain); backups sealed to the pinned key; the recovery tool's seed handling; capture exclusion and printing; Android at rest and on screen; the release artifacts against test-trust. **S3:** two findings, **s3-1 (medium)**: one member device can append 3,000 frames of 262,144 bytes a day (the only append limit counts frames), about 750 MiB a day, filling the free plan's 5 GB in about 6.4 days, an outage of weeks (compaction keeps a year, purge 5,000 rows a day); a relay change (`tests/security/s3/relay-storage-fill.test.mjs`, 2b9cb2a). **s3-2 (medium)**: a desktop clock that once ran ahead (to 2027-06-18) stops nightly backups until that date comes round, and `backup_stale` never fires (`tests/e2e/s3_backup_clock.rs`, f984b72). Covered and sound: the relay's gate, sequencing, compaction, purge, blob retention and admin operations; the backup writer's write-and-check; the restore's chain; the store's replace procedure |
