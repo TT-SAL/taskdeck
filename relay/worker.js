@@ -2,7 +2,7 @@
 // The Worker is the gate and one call to the object; the object hands every
 // request and socket message to the core. Neither decides anything itself.
 import { DurableObject } from 'cloudflare:workers';
-import { BoardCore, checkBody, gate, hex, makeConfig, refusal, unhex } from './relay-core.js';
+import { BodyBudget, BoardCore, checkBody, gate, hex, makeConfig, readStream, refusal, unhex } from './relay-core.js';
 
 // TOKEN_KEY and CREATE_SECRET are decoded once per isolate (RELAY-GEN-006): the Worker
 // and every board object of the isolate take the same Config from here.
@@ -18,13 +18,8 @@ function configOf(env) {
 
 const respond = (reply) => new Response(reply.body, { status: reply.status, headers: reply.headers });
 
-// Step 9 of §6.2: the whole body within its deadline, null when the deadline passed.
-function readBody(request, deadlineMs) {
-  const late = AbortSignal.timeout(deadlineMs);
-  const never = new Promise((resolve) => late.addEventListener('abort', () => resolve(null)));
-  const all = request.arrayBuffer().then((b) => new Uint8Array(b), () => null);
-  return Promise.race([all, never]);
-}
+// RELAY-GATE-012: what this isolate holds for request bodies, whatever boards they are for.
+const inflight = new BodyBudget();
 
 export default {
   async fetch(request, env) {
@@ -33,27 +28,39 @@ export default {
     for (const [name, value] of request.headers) (headers[name] || (headers[name] = [])).push(value);
     const g = await gate({ method: request.method, path: url.pathname, query: request.url.includes('?') ? url.search.slice(1) : null, headers }, configOf(env));
     if (g.reply) return respond(g.reply);
-    const body = g.contentLength > 0 ? await readBody(request, g.deadlineMs) : new Uint8Array(0);
-    const short = checkBody(g.contentLength, body);
-    if (short) return respond(short);
+    // Step 9 of §6.2: the bytes are reserved before the first one is read (RELAY-GATE-012), the body
+    // is read within its deadline and the read is cancelled when the deadline wins (RELAY-GATE-006).
+    const release = g.contentLength > 0 ? inflight.take(g.contentLength, g.cred) : () => {};
+    if (!release) return respond(refusal('relay/object_unavailable'));
     try {
-      // Nothing the client sent goes on but the method, the route, the path parameters,
-      // the query values and the body; the credential travels as the gate verified it (§6.4).
-      const to = new Headers({ 'X-TD-Cred': g.cred.cred });
-      if (g.cred.cred === 'token') {
-        to.set('X-TD-Role', String(g.cred.role));
-        to.set('X-TD-Dev', hex(g.cred.dev));
-        to.set('X-TD-Gen', String(g.cred.gen));
-      }
-      if (g.route.name === 'socket') to.set('Upgrade', 'websocket');
-      const q = new URLSearchParams({ ...g.params, ...g.query });
-      const stub = env.BOARD.get(env.BOARD.idFromName(g.params.board));
-      return await stub.fetch(`https://object/${g.route.name}?${q}`, { method: request.method, headers: to, body: body.length ? body : undefined });
-    } catch {
-      return respond(refusal('relay/object_unavailable'));
+      return await forward(request, env, g);
+    } finally {
+      release();
     }
   },
 };
+
+async function forward(request, env, g) {
+  const body = g.contentLength > 0 && request.body ? await readStream(request.body, g.contentLength, g.deadlineMs) : new Uint8Array(0);
+  const short = checkBody(g.contentLength, body);
+  if (short) return respond(short);
+  try {
+    // Nothing the client sent goes on but the method, the route, the path parameters,
+    // the query values and the body; the credential travels as the gate verified it (§6.4).
+    const to = new Headers({ 'X-TD-Cred': g.cred.cred });
+    if (g.cred.cred === 'token') {
+      to.set('X-TD-Role', String(g.cred.role));
+      to.set('X-TD-Dev', hex(g.cred.dev));
+      to.set('X-TD-Gen', String(g.cred.gen));
+    }
+    if (g.route.name === 'socket') to.set('Upgrade', 'websocket');
+    const q = new URLSearchParams({ ...g.params, ...g.query });
+    const stub = env.BOARD.get(env.BOARD.idFromName(g.params.board));
+    return await stub.fetch(`https://object/${g.route.name}?${q}`, { method: request.method, headers: to, body: body.length ? body : undefined });
+  } catch {
+    return respond(refusal('relay/object_unavailable'));
+  }
+}
 
 const row = (r) => {
   for (const k in r) if (r[k] instanceof ArrayBuffer) r[k] = new Uint8Array(r[k]);

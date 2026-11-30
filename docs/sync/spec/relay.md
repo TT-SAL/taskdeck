@@ -304,7 +304,7 @@ The front runs these steps in order; the first that fails answers with its code 
 | 6 | the `Authorization` header has one of the forms of §5.6, and that form is accepted by the route (§10.1) | `401 relay/unauthorized` |
 | 7 | the credential verifies: a token as §5.1 (MAC and board), with a role the route accepts; a door as §5.3; the create secret as §5.5; on routes that require it, `X-TD-Proof` has the form of §5.6 and `H(ctx("pair-tid") ‖ ticket_key)[0..16]` equals the path's `tid` in constant time | `401 relay/unauthorized`; a token of the wrong role `403 relay/forbidden`; `403 relay/create_disabled`; `403 relay/bad_proof` |
 | 8 | gate-only routes (`caps`, `door`; on the standby `socket`) are answered here (§10.9, §15.2) | |
-| 9 | the whole body arrives within `deadline_ms = 10,000 + ceil(Content-Length × 1,000 / 65,536)` milliseconds of the front receiving the request, and its length equals `Content-Length` | `408 relay/slow`; `400 relay/bad_body` |
+| 9 | the front first reserves `Content-Length` bytes in its budget of bodies held (RELAY-GATE-012); then the whole body arrives within `deadline_ms = 10,000 + ceil(Content-Length × 1,000 / 65,536)` milliseconds of the front receiving the request, and its length equals `Content-Length` | `503 relay/object_unavailable`; `408 relay/slow`; `400 relay/bad_body` |
 | 10 | the object is called once (§6.4); if the call throws | `503 relay/object_unavailable` |
 
 The deadline is 10 seconds of grace plus 1 second per 64 KiB: a 1 MiB blob part has 26 seconds, a full 16-frame batch 74 seconds. A test drives "too slowly" by declaring `Content-Length: 1000`, sending 10 bytes and then nothing: the front must answer `408 relay/slow` between 10,016 and 11,016 ms after the request, and the object must not have been called.
@@ -345,6 +345,10 @@ In the Worker these travel as the headers `X-TD-Cred`, `X-TD-Role`, `X-TD-Dev` (
 - **RELAY-GATE-010** (relay) The front MUST pass to the object only the fields of §6.4 and the method, route, path parameters, query values and body, and MUST remove every client-supplied header whose name starts with `X-TD-` before it adds its own.
 - **RELAY-GATE-011** (relay) The front MUST collect the headers it receives in a structure that has no inherited members (a `Map`, or an object with a null prototype), so that a header whose name is a member of `Object.prototype` (such as `constructor`, `__proto__` or `toString`) is read as an ordinary header that no route looks at, and a request carrying one is answered as if it did not.
 
+A request holds its `Content-Length` bytes from before the first byte of its body is read until its answer is decided (the object's answer included), and one front (a Worker isolate, or the standby process) holds at most 50,331,648 bytes (48 MiB) this way. Requests with a door or create-secret credential hold at most 16,777,216 bytes (16 MiB) of that together, so a holder of the relay address cannot use up what the devices of the board's members need: that part is 4 full append bodies, and the 48 MiB are 11 of them. The figures are far above normal use (a few devices, one append of at most 4 MiB each at a time). A body that did not complete within its deadline is cancelled, not only abandoned: without both, about 30 connections that declare a full append body and withhold its last byte would hold about 120 MiB at once (security review H17, M1); the nothing-is-written outcome of such a request does not change.
+
+- **RELAY-GATE-012** (relay) The front MUST reserve a request's `Content-Length` in a budget of 48 MiB per isolate (standby: per process), 16 MiB of it for requests with a door or create-secret credential, before it reads any of the body, MUST answer `503 relay/object_unavailable` (gate) without reading when the bytes do not fit, MUST give the bytes back when the answer is decided, and MUST cancel the read of a body whose deadline passed (RELAY-GATE-006).
+
 ## 7. Storage schema
 
 ### 7.1 Tables
@@ -372,7 +376,13 @@ CREATE TABLE IF NOT EXISTS board (
   fence_door    BLOB,              -- 5 or NULL
   seed_signer   BLOB,              -- 16 or NULL: while seeding, the device that seeded
   seed_last_seq INTEGER,           -- or NULL: while seeding, the last seq of the tail
-  seed_chain    BLOB               -- 32 or NULL: while seeding, C_seed_last_seq
+  seed_chain    BLOB,              -- 32 or NULL: while seeding, C_seed_last_seq
+  nonce_day     INTEGER NOT NULL DEFAULT 0,  -- UTC day of nonce_login and nonce_admin (RELAY-BUDGET-006)
+  nonce_login   INTEGER NOT NULL DEFAULT 0,  -- login nonces the door asked on nonce_day
+  nonce_admin   INTEGER NOT NULL DEFAULT 0,  -- admin nonces the door asked on nonce_day
+  restore_day   INTEGER NOT NULL DEFAULT 0,  -- UTC day of restore_frames and restore_bytes (RELAY-BUDGET-007)
+  restore_frames INTEGER NOT NULL DEFAULT 0, -- frames `restore_tail` stored on restore_day
+  restore_bytes INTEGER NOT NULL DEFAULT 0   -- frame bytes `restore_tail` stored on restore_day
 );
 
 CREATE TABLE IF NOT EXISTS devices (
@@ -450,6 +460,7 @@ Every table except `log` and `parts` is `WITHOUT ROWID` with no secondary index,
 - **RELAY-STORE-001** (relay) The object's database MUST have exactly the tables, columns, keys and index of §7.1, and no other.
 - **RELAY-STORE-002** (relay) The core MUST run `SQL.schema` before it handles the first event of an object instance (in the Worker inside `ctx.blockConcurrencyWhile` in the constructor), and running it on a database that already has the schema MUST write no row.
 - **RELAY-STORE-008** (relay) After `SQL.schema`, when the `devices` table has no column `app_bytes` (a board created before RELAY-BUDGET-004), the core MUST add it with `ALTER TABLE devices ADD COLUMN app_bytes INTEGER NOT NULL DEFAULT 0` (`SQL.devColumns` reads the columns, `SQL.devAddBytes` adds it), so that every existing row reads 0; on a database that has the column it MUST run no `ALTER`.
+- **RELAY-STORE-009** (relay) After `SQL.schema`, when the `board` table has no column `nonce_day` (a board created before RELAY-BUDGET-006), the core MUST add `nonce_day`, `nonce_login`, `nonce_admin`, `restore_day`, `restore_frames` and `restore_bytes` with `ALTER TABLE board ADD COLUMN … INTEGER NOT NULL DEFAULT 0` (`SQL.boardColumns` reads the columns, `SQL.boardAddNonce` adds them), so that the row reads 0; on a database that has them it MUST run no `ALTER`.
 - **RELAY-STORE-003** (relay) Every `log` row MUST satisfy `hash = H(frame)` and `chain = H(ctx("chain") ‖ C_{seq−1} ‖ u64 seq ‖ hash)` where `C_{seq−1}` is the `chain` of row `seq − 1`, or `base_chain` when `seq − 1 = base_seq` (SEAL-CHAIN-001).
 - **RELAY-STORE-004** (relay) The object MUST store `at` as `max(now, at of the row at seq − 1)` (`max(now, created_at)` for the first stored row), so that `at` never decreases with seq.
 - **RELAY-STORE-005** (relay) The seqs of the `log` rows at or above `floor` MUST be contiguous up to the relay head; below `floor` only rows kept by compaction (§12.8) may remain, and below `purge_floor` none MUST be served.
@@ -707,9 +718,9 @@ Login gives a device a token, on the board's relay or on a new relay after a re-
 
 **Step 1, `login-nonce`.** Request: `dev[16]` (16 bytes). With a token, `dev` must equal the token's `dev` (else `403 relay/forbidden`).
 
-Checks: a devices row for `dev` with `role = 1` (else `401 relay/unauthorized`); `state = 1` (else `403 relay/revoked`); `gen < 2^32 − 1` (else `409 relay/gen_exhausted`).
+Checks: a devices row for `dev` with `role = 1` (else `401 relay/unauthorized`); `state = 1` (else `403 relay/revoked`); `gen < 2^32 − 1` (else `409 relay/gen_exhausted`). The board may be `open` or `fenced` (§8.1). With the door, the day's count of door login nonces is below 256 (else `429 relay/budget` with `until`, §14.1).
 
-Effects, in one transaction: delete every `nonces` row with `at < now − 120,000`; let the **pool** of the request be the credential that made it (0 a token, 1 the door, 2 the create secret) and `purpose' = purpose + 16 × pool`; if the table holds 4 or more rows with this `purpose'` and this `dev` (for the create secret: 8 or more rows with this `purpose'`, whatever the `dev`), delete those with the smallest `(at, nonce)` until 3 (7) remain; insert `(nonce, purpose', dev, now)` with `purpose` 1 and a fresh 32-byte `nonce` from `crypto.getRandomValues`. A later request names a nonce by `purpose` and `dev` alone, whatever pool it was issued in: a `login` and an admin request look for `purpose' mod 16 = purpose`. A nonce a door request asked for therefore never displaces one a token asked for, and each device has its own rows, so no request can make the login of a device with its token fail by asking for nonces (a flood with the door can still make the door's own nonces of that device fail, and a flood by a device's own token its own).
+Effects, in one transaction: delete every `nonces` row with `at < now − 120,000`; let the **pool** of the request be the credential that made it (0 a token, 1 the door, 2 the create secret) and `purpose' = purpose + 16 × pool`; if the table holds 4 or more rows with this `purpose'` and this `dev` (for the create secret: 8 or more rows with this `purpose'`, whatever the `dev`), delete those with the smallest `(at, nonce)` until 3 (7) remain; insert `(nonce, purpose', dev, now)` with `purpose` 1 and a fresh 32-byte `nonce` from `crypto.getRandomValues`. A later request names a nonce by `purpose` and `dev` alone, whatever pool it was issued in: a `login` and an admin request look for `purpose' mod 16 = purpose`. A nonce a door request asked for therefore never displaces one a token asked for, and each device has its own rows, so no request can make the login of a device with its token fail by asking for nonces (a flood with the door can still make the door's own nonces of that device fail, and a flood by a device's own token its own). A nonce the door asked for is also counted in the board row (§14.1: `nonce_day`, `nonce_login`), in the same transaction.
 
 Response (200):
 
@@ -1061,7 +1072,7 @@ An admin operation changes what the relay will accept, or deletes what it holds.
 
 ### 12.1 The nonce and the envelope
 
-**`admin-nonce`.** Request: `signer[16]`. With a role-1 token, `signer` must be the token's `dev` or the `dev` of a role-2 row; with the door, a role-2 row; with the create secret, the board must be empty or seeding (else `409 relay/exists`) and `signer` is not looked up. For a token or the door, the signer's row must exist (`401 relay/unauthorized`) and have `state = 1` (`403 relay/revoked`). The board must be `open` for a token or the door (`403 relay/fenced`, `409 relay/seeding`, `404 relay/no_board`). Effects as §10.3 step 1, with `purpose = 2` and `dev = signer`. Response (200): `{"nonce": hex32, "expires": integer}`.
+**`admin-nonce`.** Request: `signer[16]`. With a role-1 token, `signer` must be the token's `dev` or the `dev` of a role-2 row; with the door, a role-2 row; with the create secret, the board must be empty or seeding (else `409 relay/exists`) and `signer` is not looked up. For a token or the door, the signer's row must exist (`401 relay/unauthorized`) and have `state = 1` (`403 relay/revoked`). The board must be `open` for a token or the door (`403 relay/fenced`, `409 relay/seeding`, `404 relay/no_board`). With the door, the day's count of door admin nonces must be below 256 (else `429 relay/budget` with `until`, §14.1). Effects as §10.3 step 1, with `purpose = 2` and `dev = signer`, and a door nonce counted in `nonce_admin` of the board row. Response (200): `{"nonce": hex32, "expires": integer}`.
 
 **Admin request** (`POST …/admin/{op}`):
 
@@ -1259,9 +1270,9 @@ After a plain relay rollback, any device that holds more than the relay re-uploa
 
 `args = u64 first_seq ‖ u32 n ‖ n × frame_hash[32]` (`n` from 1 to 64). `extra = chain_before[32] ‖ n × (u32 len ‖ frame)`, the frames in seq order, their lengths summing to at most 1,048,576. `chain_before` is the client's `C_{first_seq − 1}`; it is not signed, because it only lets the relay refuse a client that disagrees with its head.
 
-Checks, in order: `first_seq = head_seq + 1` (else `409 relay/not_next`); `chain_before = head_chain` (else `409 relay/chain_mismatch`); for each frame `i` in order: `H(frame_i) = frame_hash_i` (`400 relay/frame_mismatch`); P1 to P3 of §9.3; an author row exists, of any role and state (`400 relay/unknown_author`); `verifyStrict` (`400 relay/bad_signature`); `ctr` = the author's `last_ctr` + 1 counting earlier frames of this request (`409 relay/gap` above, `409 relay/conflict` below). A failing frame refuses the whole request, with its `index` in the error body (§4.2); a refused `restore_tail` writes nothing but the nonce deletion of A4.
+Checks, in order: `first_seq = head_seq + 1` (else `409 relay/not_next`); `chain_before = head_chain` (else `409 relay/chain_mismatch`); the day's budget of restored frames has room for these frames (RELAY-BUDGET-007; else `429 relay/budget` with `until`); for each frame `i` in order: `H(frame_i) = frame_hash_i` (`400 relay/frame_mismatch`); P1 to P3 of §9.3; an author row exists, of any role and state (`400 relay/unknown_author`); `verifyStrict` (`400 relay/bad_signature`); `ctr` = the author's `last_ctr` + 1 counting earlier frames of this request (`409 relay/gap` above, `409 relay/conflict` below). A failing frame refuses the whole request, with its `index` in the error body (§4.2); a refused `restore_tail` writes nothing but the nonce deletion of A4.
 
-Effects, in one transaction: store every frame as §9.4 T5, without the budget; each author row written once. After commit: push. Response (200): `{"head": {"seq": integer, "chain": hex32}}`.
+Effects, in one transaction: store every frame as §9.4 T5, without the budgets of §14.1 (they have their own, RELAY-BUDGET-007), and add them to the day's count in the board row; each author row written once. After commit: push. Response (200): `{"head": {"seq": integer, "chain": hex32}}`.
 
 Restore tail does not change any device row's role, state or key, nor any floor. A restore tail restores log rows and the author rows they need, not blobs: a blob that the rollback lost stays lost, and no device uploads it again, because its sealed bytes, which the announcing `snap` entry pins by `sha256`, cannot be reproduced. A compaction that relies on such a blob is refused with `409 relay/no_snapshot` (§12.8 step 4). A rollback that lost a registration, revocation, reinstatement, recovery-key change, fence or purge is repaired by the restoring device: after each restored control entry, and before its next `restore_tail`, it sends what that entry requires, in item order: `register` or `recovery_register` in seq mode, `revoke`, `reinstate` (recovery-signed), `fence` without a frame, or, for a restored rotation that carries `purge_before`, `purge` (`engine.md` §21.3). A `restore_tail` request that contains a control entry ends with it, so that a frame by an author that entry registers is never checked before the author's row exists (`relay/unknown_author`).
 
@@ -1354,7 +1365,7 @@ A compaction relies on the complete purpose-1 snapshot `blob_id` at `S ≥ below
 
 ### 14.1 The append budget
 
-Each role-1 author may store at most 3,000 new frames per UTC day of the relay clock (SYNC.md §6.2). The count lives in the author's devices row (`app_day`, `app_count`), which every stored frame updates anyway, so counting costs no row; a new day is noticed when a frame arrives and resets the count in the same write (no timer). `dup`, `conflict` and `gap` results, refused frames, the frames of `restore_tail` and `seed-tail`, and frames authored by a recovery identity do not count. At the budget, a frame gets the refused result `429 relay/budget` (§9.4 T4), and `hello` and the welcome show `appends_left = 0`. Reads go on.
+Each role-1 author may store at most 3,000 new frames per UTC day of the relay clock (SYNC.md §6.2). The count lives in the author's devices row (`app_day`, `app_count`), which every stored frame updates anyway, so counting costs no row; a new day is noticed when a frame arrives and resets the count in the same write (no timer). `dup`, `conflict` and `gap` results, refused frames, the frames of `restore_tail` (which have their own budget, below), the frames of `seed-tail` and frames authored by a recovery identity do not count. At the budget, a frame gets the refused result `429 relay/budget` (§9.4 T4), and `hello` and the welcome show `appends_left = 0`. Reads go on.
 
 The same author may also store at most 16,777,216 bytes of frames (16 MiB, the sum of `len(frame)` of the frames counted above) per UTC day, kept in `app_bytes` of the same row and reset in the same write. Without it, 3,000 frames of the 262,144-byte cap (§9.1) store 750 MiB a day, and one member device fills the free plan's 5 GB of storage (SYNC.md §6.2) in about a week, longer than compaction and purge can free (§14.2); at 16 MiB it takes about 300 days. A frame that would take the day past 16 MiB gets the same refused result `429 relay/budget`, so the device pauses its appends until 00:00 UTC as for the frame count; `appends_left` counts frames only. The typical day of §16.2 stores far less than 16 MiB.
 
@@ -1364,6 +1375,14 @@ The budget above multiplies with the devices a member can register (up to 16 cur
 - **RELAY-BUDGET-002** (relay) The object MUST keep the append count and the append bytes only in the author's devices row and MUST reset them only when a frame of that author is stored on a later UTC day.
 - **RELAY-BUDGET-004** (relay) The object MUST refuse with `429 relay/budget` (the answer of RELAY-BUDGET-001) a new frame of a role-1 author whose length, added to the frame bytes that author has already stored as new frames in the current UTC day of the relay clock (`app_bytes`), would exceed 16,777,216 bytes, counting the frames §14.1 counts.
 - **RELAY-BUDGET-005** (relay) The object MUST refuse with `429 relay/budget` a new frame of a role-1 author whose length, added to the sum of `app_bytes` over the role-1 rows whose `app_day` is the current UTC day of the relay clock (the frames of the same request stored before it included), would exceed 33,554,432 bytes, and MUST NOT add a column or a row to keep that sum.
+
+A request with the door may ask for a login nonce or an admin nonce for any active device, and a former member knows the `dev` of devices that are still active, so without a count that holder of the relay address could write rows (two for each request once the pool is full) until the free plan's daily allowance is spent. So the object counts the nonces the door asked for, for the board as a whole: at most 256 login nonces and, apart from them, 256 admin nonces per UTC day of the relay clock, in `nonce_login` and `nonce_admin` of the board row with `nonce_day` (a new day is noticed when a nonce is asked and resets both in the same write; no timer). The 257th gets `429 relay/budget` with `until`, writing nothing. The two counts are apart, so a flood of login nonces never blocks the recovery identity's admin nonces; a flood of admin nonces, which needs the `dev` of a recovery identity, blocks them until 00:00 UTC (the daily pause SYNC.md §7 accepts). Normal use asks a few: a login a device needs now and then, and an admin request that is rare. Only the door's nonces are counted: a device's own token and the create secret are not (a member is out of this budget's reach, SYNC.md §7). The count holds on a fenced board too: a fenced board still serves `login-nonce` (a device logs in on it to read the Fence, RELAY-FENCE-002), so the budget refuses by day and never because of the state; `admin-nonce` is refused on a fenced board by its state (§12.1). A fenced board's door and devices stay live (§12.6), so the owner who moves a board leaves the old Worker (`runbooks/lost-device.md` section D says how).
+
+- **RELAY-BUDGET-006** (relay) The object MUST refuse with `429 relay/budget` (with `until`, writing nothing) a `login-nonce` made with the door when `nonce_login` of the board row is already 256 for the current UTC day of the relay clock, and an `admin-nonce` made with the door when `nonce_admin` is already 256; MUST count each nonce it issues to the door in the board row in the same transaction (a day other than `nonce_day` counts as 0 and the write sets it); MUST NOT count a nonce a token or the create secret asked for; and MUST apply the count to a fenced board as a count only.
+
+The frames of `restore_tail` (§12.9) are stored in a request with a nonce and a signature of any current device, so a member could store frames of its own through it without the budgets above, and one request may carry 1 MiB. They get a budget of their own, by board and not by author, because a restore re-uploads the frames of every author: at most 16,384 frames and 67,108,864 bytes (64 MiB, twice the board's budget above) per UTC day of the relay clock, counted in `restore_day`, `restore_frames` and `restore_bytes` of the board row (a new day resets them in the same write). A request that would take either past its limit gets `429 relay/budget` with `until` and stores nothing. The figures let a large restore finish: a rollback of a few days of a busy board is a few thousand frames, and a bigger one needs more than one UTC day (the engine's handling of this answer is `engine.md` §21.3's, which this change leaves to stage `engine`). The other two ways of storing frames outside §14.1 are not counted, for these reasons. The frames of a recovery identity are not counted because only its holder can author them. `seed-tail` frames are not counted because only a board that is seeding takes them, a board is seeded only by `admin/seed`, which takes the create secret alone (§12.7), and the create secret is open only while the owner makes or moves a board and is deleted at all other times (§5.5); no member of an open board, and no one who holds only the relay's address, can reach `seed-tail`.
+
+- **RELAY-BUDGET-007** (relay) The object MUST refuse with `429 relay/budget` (with `until`, storing nothing) a `restore_tail` whose frames, added to the frames and to the frame bytes `restore_tail` stored on the current UTC day of the relay clock (`restore_frames`, `restore_bytes`), would pass 16,384 frames or 67,108,864 bytes, whoever signs it, and MUST add the frames it stores to those counts in the same transaction.
 
 ### 14.2 The delete budget
 
@@ -1396,7 +1415,7 @@ Every response the relay's own code produces carries `X-TD-Relay` (§4.2), so a 
 | no HTTP response: DNS, TCP or TLS failure, or no response within its timeout (`device.md`) | unreachable | "relay unreachable since 14:05 · 3 waiting" | backoff with full jitter, 1 to 60 s (SYNC.md §6.2) |
 | a response without `X-TD-Relay`, status 429 (Cloudflare's Error 1027) | the platform's daily quota | "sync paused until 00:00 UTC" | no request until the next 00:00 UTC of its own clock, then one `hello` |
 | a response without `X-TD-Relay`, any other status | the platform failed | as unreachable | as unreachable |
-| `503 relay/object_unavailable` | the board's object failed or is over its quota | as unreachable | as unreachable |
+| `503 relay/object_unavailable` | the board's object failed or is over its quota, or the front already holds the most body bytes it may (§6.2 step 9) | as unreachable | as unreachable |
 | `408 relay/slow` | the request body did not arrive within the gate's deadline (§6.2 step 9): the link is slower than the 64 KiB/s §6.2 assumes, or stalled | as unreachable | as unreachable: the session ends, and the request is sent again after the backoff (a blob upload resumes from `blob-meta`) |
 | `507 relay/storage_refused` | the platform refused a write (rows-written quota or storage full) | "sync paused until 00:00 UTC" | no append until the next 00:00 UTC; reads go on |
 | `429 relay/budget` (append result or JSON) | this device's append budget | "daily sync limit reached until 00:00 UTC" | no append until `until` (the next 00:00 UTC); reads go on |
@@ -1452,7 +1471,7 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | any gate refusal; `caps`; `door` | 0 (no object call) | 0 |
 | `create` | 5 (board, 2 devices, log row and its index) | 3 |
 | `create` repeat | 1 | 4 |
-| `login-nonce`, `admin-nonce` | 1 + `x` (`x` is 1 when the pool of the request was full, RELAY-LOGIN-005) | 4 + 3`n`; 12 + 3`n` when it was full |
+| `login-nonce`, `admin-nonce` | 1 + `x` (`x` is 1 when the pool of the request was full, RELAY-LOGIN-005), and 1 more for a request with the door (its count in the board row, RELAY-BUDGET-006) | 4 + 3`n`; 12 + 3`n` when it was full; 1 more with the door (the count's `UPDATE` touches the board row) |
 | `login` (success) | 2 (nonce, device) | 8 + 2`n` |
 | `login` (refused after the nonce was found) | 1 | 8 + 2`n` |
 | `hello`; socket upgrade; socket hello | 0 | 3 |
@@ -1479,7 +1498,7 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | `seed` | 2 + `e` (nonce, board, devices); plus every row deleted on a re-seed | 4 + 2`n` + `e`; plus every row deleted on a re-seed |
 | `seed-tail` | `2f + a`; + 1 (board) when it completes | 5 + 3`a` + 2`f` |
 | `compact` | 2 + `d` + Σ(1 + `P`) over genesis blobs | `A` + 8 + `B` + `d` + Σ(2 + `P`) |
-| `restore_tail` | 1 + `2f + a` | `A` + 1 + 3`a` + `f` |
+| `restore_tail` | 2 + `2f + a` (nonce, the frames, the authors, the board row's count) | `A` + 2 + 3`a` + `f` |
 | `purge` | 2 + `r` + `d` + Σ(1 + `P`) over deleted blobs | `A` + 6 + `B` + `RT` + 3`d` + Σ(2 + `P`) |
 | `mint_read_token` | 2 + `r` (nonce, the writer's row); 3 + `r` when it raises `read_epoch` (the board row too) | `A` + 3 + `RT` |
 | `revoke_read_token` | 2 | `A` + 2 |
@@ -1522,13 +1541,13 @@ SYNC.md §6.2's import: 5,000 commands of another board brought in as ordinary c
 
 | Item | Count | Worker requests | Object requests | Rows written | Rows read |
 |---|---|---|---|---|---|
-| `login-nonce` and `login`, each day | 4 | 4 | 4 | 6 | 26 |
+| `login-nonce` (door) and `login`, each day | 4 | 4 | 4 | 8 | 26 |
 | appends (188 on the first day, 125 on the second) | 313 | 313 | 313 | 2 × 5,000 + 313 = 10,313 | 313 × (5 + 3 + 2 × 16 + 3) = 13,459 |
-| **total** | | **317** | **317** | **10,319** | **13,485** |
+| **total** | | **317** | **317** | **10,321** | **13,485** |
 | free-plan daily limit | | 100,000 | 100,000 | 100,000 | 5,000,000 |
 | **share** | | **0.32%** | **0.32%** | **10.32%** | **0.27%** |
 
-Measured by the suite under `wrangler dev` on 2026-11-24, before the board-wide byte budget (§14.1): 317 Worker requests, 317 object requests, 10,319 rows written and 6,900 rows read.
+Measured by the suite under `wrangler dev` on 2026-11-24, before the board-wide byte budget (§14.1): 317 Worker requests, 317 object requests, 10,319 rows written and 6,900 rows read (10,321 rows written once the door's nonce counts of RELAY-BUDGET-006 are added).
 
 - **RELAY-ROWS-003** (relay) The conformance suite MUST store the import of §16.2 (5,000 new frames of one role-1 author, 16 per `append`, over two UTC days of the relay clock as the append budget allows) against the Worker target and MUST fail unless the Worker requests, object requests, rows written and rows read it measures, summed over both days, each stay below 20% of the daily limit of the table.
 
@@ -1602,7 +1621,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | `relay/create_disabled` | no `CREATE_SECRET` configured (403; gate) | §5.5 | the owner sets it, or nothing to do |
 | `relay/bad_proof` | ticket proof does not match `tid` (403; gate) | §6.2 step 7 | N re-enters the code |
 | `relay/slow` | body not complete within its deadline (408; gate) | §6.2 step 9 | retry with backoff |
-| `relay/object_unavailable` | the object call threw (503; gate) | §6.2 step 10, §14.5 | as unreachable (§14.5) |
+| `relay/object_unavailable` | the object call threw, or the front's budget of bodies held is full (503; gate) | §6.2 steps 9 and 10, §14.5 | as unreachable (§14.5) |
 | `relay/misconfigured` | invalid relay configuration (503; gate) | §6.2 step 0, §17.1 | as unreachable; the owner fixes the deploy |
 | `relay/no_push` | the standby has no socket (501; gate) | §15.2 | poll |
 | `relay/no_board` | the board does not exist here (404) | §8.1 | check the relay address |
@@ -1625,7 +1644,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | `relay/unknown_author` | no row for the frame's `dev` (400; per frame) | §9.3 P4, §12.7, §12.9 | a new device waits for its registration; else a bug |
 | `relay/not_author` | the frame's author is not the token's device and not a recovery identity (403; per frame) | §9.3 P5, §12.3, §12.6 | a client bug |
 | `relay/bad_signature` | the frame's signature fails strictly (400; per frame) | §9.3 P7, §12.7, §12.9 | `engine.md`: someone else is signing, or local corruption |
-| `relay/budget` | the author's daily append budget is used (429; per frame or JSON, with `until`) | §14.1 | §14.5 |
+| `relay/budget` | the author's or the board's daily append budget is used, or the door's daily budget of nonces (429; per frame or JSON, with `until`) | §14.1 | §14.5 |
 | `relay/conflict` | another frame is stored under this `(dev, ctr)`, or none is held any more (409; per frame, or JSON; for the frame of `register` or `fence` with `last_ctr` and `last_seq`) | §9.4 T3b, T3c; §12.3; §12.6; §12.7; §12.9 | SYNC.md §4.3 rule 4 (`engine.md`); the recovery tool re-seals with `last_ctr + 1` (`device.md` §15.8) |
 | `relay/gap` | the counter is above the next one (409; per frame, or JSON; for the frame of `register` or `fence` with `last_ctr` and `last_seq`) | §9.4 T3d; §12.3; §12.6; §12.7; §12.9 | SYNC.md §4.3 rule 3: fetch own frames first; the recovery tool re-seals with `last_ctr + 1` (`device.md` §15.8) |
 | `relay/duplicate_key` | the id or key is already registered (409) | §12.3, §12.12 | the device generates new keys and pairs again |
@@ -1667,10 +1686,13 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | append body | 4,194,373 | bytes | RELAY-GATE-005 |
 | socket message | 4,194,378 | bytes | RELAY-SOCK-009 |
 | body deadline | 10,000 + ceil(length × 1,000 / 65,536) | ms | RELAY-GATE-006 |
+| body bytes held by one front | 50,331,648, of which 16,777,216 for door and create-secret requests | bytes | RELAY-GATE-012 |
 | page | 256 entries and 1,048,576 bytes of frames (at least one entry) | | RELAY-READ-001 |
 | `limit` | 1 to 256 | entries | RELAY-ENC-002 |
 | login and admin nonce lifetime | 120,000 | ms | RELAY-LOGIN-001, RELAY-ADMIN-001 |
 | nonces stored | 4 per pool, purpose and device; 8 per purpose for the create secret | rows | RELAY-LOGIN-005 |
+| frames `restore_tail` stores | 16,384 frames and 67,108,864 bytes per UTC day, per board | | RELAY-BUDGET-007 |
+| nonces the door asks | 256 login and 256 admin per UTC day, per board | nonces | RELAY-BUDGET-006 |
 | ticket lifetime | 600,000 | ms | RELAY-PAIR-001 |
 | tickets per board | 4 | tickets | RELAY-PAIR-005 |
 | slot-B tries | 5 (the fifth burns) | posts | RELAY-PAIR-003 |

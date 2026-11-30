@@ -7,7 +7,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { BoardCore, ROUTES, bodyDeadlineMs, checkBody, configError, gate, makeConfig, noSockets, refusal, sqliteStorage } from './relay-core.js';
+import { BodyBudget, BoardCore, ROUTES, bodyDeadlineMs, checkBody, configError, gate, makeConfig, noSockets, refusal, sqliteStorage } from './relay-core.js';
 
 const NAMES = { tokenKey: 'TD_TOKEN_KEY', createSecret: 'TD_CREATE_SECRET', origin: 'TD_RELAY_ORIGIN' };
 const GONE = Symbol('the client went away');
@@ -40,6 +40,7 @@ export async function startStandby({ tokenKey, createSecret, origin, dataDir, li
   if (!tlsCert !== !tlsKey) throw new Error('TD_TLS_CERT and TD_TLS_KEY go together');
   const config = makeConfig({ tokenKey, createSecret, origin, push: false });
   const clock = now || Date.now;
+  const inflight = new BodyBudget(); // RELAY-GATE-012
 
   // One core and one database file per board; its requests run one at a time, in arrival order.
   const boards = new Map();
@@ -80,13 +81,19 @@ export async function startStandby({ tokenKey, createSecret, origin, dataDir, li
     const q = req.url.indexOf('?');
     const g = await gate({ method: req.method, path: q < 0 ? req.url : req.url.slice(0, q), query: q < 0 ? null : req.url.slice(q + 1), headers }, config);
     if (g.reply) return answer(req, res, g.reply, true);
-    const body = await readBody(req, g.contentLength, g.deadlineMs);
-    if (body === GONE) return undefined;
-    const short = checkBody(g.contentLength, body);
-    if (short) return answer(req, res, short, true);
-    let reply;
-    try { reply = await call(g, body); } catch { reply = refusal('relay/object_unavailable'); }
-    return answer(req, res, reply, false);
+    const release = g.contentLength > 0 ? inflight.take(g.contentLength, g.cred) : () => {};
+    if (!release) return answer(req, res, refusal('relay/object_unavailable'), true);
+    try {
+      const body = await readBody(req, g.contentLength, g.deadlineMs);
+      if (body === GONE) return undefined;
+      const short = checkBody(g.contentLength, body);
+      if (short) return answer(req, res, short, true);
+      let reply;
+      try { reply = await call(g, body); } catch { reply = refusal('relay/object_unavailable'); }
+      return answer(req, res, reply, false);
+    } finally {
+      release();
+    }
   };
   const onRequest = (req, res) => {
     handle(req, res).catch(() => {

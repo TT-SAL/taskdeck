@@ -12,7 +12,7 @@ export const LIMITS = Object.freeze({
   maxAppendBody: 4194373, maxSocketMessage: 4194378,
   deadlineBaseMs: 10000, deadlineBytesPerSecond: 65536,
   pageEntries: 256, pageBytes: 1048576, maxLimit: 256,
-  nonceLifetimeMs: 120000, noncesPerDevice: 4, noncesCreate: 8,
+  nonceLifetimeMs: 120000, noncesPerDevice: 4, noncesCreate: 8, doorNoncesPerDay: 256, restoreFramesPerDay: 16384, restoreBytesPerDay: 67108864,
   ticketLifetimeMs: 600000, maxTickets: 4, maxTries: 5,
   slotA: 84, slotBMin: 155, slotBMax: 278, slotC: 100, slotDMin: 76, slotDMax: 16076,
   minBlob: 67, maxBlob: 67108864, partBytes: 1048576, maxParts: 64,
@@ -511,6 +511,66 @@ export function bodyDeadlineMs(contentLength) {
   return 10000 + Math.ceil((contentLength * 1000) / 65536);
 }
 
+// RELAY-GATE-012: the bytes the front holds for bodies it is still reading or has handed to
+// the object, in one isolate (or one standby process). A request reserves its Content-Length
+// before it reads one byte and gives it back when its answer is decided; one that does not
+// fit is refused `503 relay/object_unavailable` at the gate. Door and create-secret requests
+// share a smaller part, so a door holder cannot use up what the members' devices need.
+export const BODY_INFLIGHT = 48 * MIB;
+export const BODY_INFLIGHT_DOOR = 16 * MIB;
+export class BodyBudget {
+  constructor(total = BODY_INFLIGHT, door = BODY_INFLIGHT_DOOR) {
+    this.total = total;
+    this.door = door;
+    this.held = 0;
+    this.heldDoor = 0;
+  }
+  // A release function, or null when the bytes do not fit.
+  take(n, cred) {
+    const door = !cred || cred.cred !== 'token';
+    if (this.held + n > this.total || (door && this.heldDoor + n > this.door)) return null;
+    this.held += n;
+    if (door) this.heldDoor += n;
+    let open = true;
+    return () => {
+      if (!open) return;
+      open = false;
+      this.held -= n;
+      if (door) this.heldDoor -= n;
+    };
+  }
+}
+
+// Step 9 of §6.2 on a web stream (the Worker): the whole body within its deadline, null when
+// the deadline passed. The stream is cancelled when the deadline wins, and a stream that
+// delivers more than `length` bytes is cancelled too, so nothing stays held past either.
+export async function readStream(stream, length, deadlineMs) {
+  const reader = stream.getReader();
+  const late = AbortSignal.timeout(deadlineMs);
+  let onLate;
+  const never = new Promise((resolve) => { onLate = () => resolve(null); late.addEventListener('abort', onLate); });
+  const chunks = [];
+  let got = 0;
+  const all = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      if (got > length) break;
+    }
+    const out = new Uint8Array(got);
+    let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+  })().catch(() => null);
+  const result = await Promise.race([all, never]);
+  late.removeEventListener('abort', onLate);
+  chunks.length = 0;
+  if (result === null || result.length > length) await reader.cancel().catch(() => {}); // the deadline won, the stream failed, or it ran past its length
+  return result;
+}
+
 // Step 8 of §6.2: caps and door, and the socket route on a relay without push (§15.2).
 export function gateAnswer(r, params, cred, config) {
   if (r.name === 'caps') {
@@ -578,7 +638,13 @@ export const SQL = Object.freeze({
   fence_door    BLOB,
   seed_signer   BLOB,
   seed_last_seq INTEGER,
-  seed_chain    BLOB
+  seed_chain    BLOB,
+  nonce_day     INTEGER NOT NULL DEFAULT 0,
+  nonce_login   INTEGER NOT NULL DEFAULT 0,
+  nonce_admin   INTEGER NOT NULL DEFAULT 0,
+  restore_day   INTEGER NOT NULL DEFAULT 0,
+  restore_frames INTEGER NOT NULL DEFAULT 0,
+  restore_bytes INTEGER NOT NULL DEFAULT 0
 )`,
     `CREATE TABLE IF NOT EXISTS devices (
   dev      BLOB    PRIMARY KEY NOT NULL,
@@ -643,6 +709,17 @@ export const SQL = Object.freeze({
   ]),
   boardGet: 'SELECT * FROM board WHERE one = 1',
   boardInsert: 'INSERT INTO board (one, schema, board_id, state, created_at, base_seq, base_chain, compact_floor, purge_floor, purge_done, compact_snap, del_day, del_count, read_epoch, home_gen, fence_host, fence_door, seed_signer, seed_last_seq, seed_chain) VALUES (1, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, 1, ?, NULL, NULL, ?, ?, ?)',
+  boardColumns: 'PRAGMA table_info(board)',
+  boardAddNonce: Object.freeze([
+    'ALTER TABLE board ADD COLUMN nonce_day INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN nonce_login INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN nonce_admin INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN restore_day INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN restore_frames INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE board ADD COLUMN restore_bytes INTEGER NOT NULL DEFAULT 0',
+  ]),
+  boardRestore: 'UPDATE board SET restore_day = ?, restore_frames = ?, restore_bytes = ? WHERE one = 1',
+  boardNonces: 'UPDATE board SET nonce_day = ?, nonce_login = ?, nonce_admin = ? WHERE one = 1',
   boardFence: 'UPDATE board SET state = 2, home_gen = ?, fence_host = ?, fence_door = ? WHERE one = 1',
   boardOpen: 'UPDATE board SET state = 1, seed_signer = NULL, seed_last_seq = NULL, seed_chain = NULL WHERE one = 1',
   boardCompact: 'UPDATE board SET compact_floor = ?, compact_snap = ?, del_day = ?, del_count = ? WHERE one = 1',
@@ -908,6 +985,8 @@ export class BoardCore {
     for (const q of SQL.schema) this.s.run(q);
     // A board created before RELAY-BUDGET-004 gains the column, 0 in every row (§7.1).
     if (!this.s.all(SQL.devColumns).some((c) => c.name === 'app_bytes')) this.s.run(SQL.devAddBytes);
+    // A board created before RELAY-BUDGET-006 gains the six columns, 0 in its row (§7.1).
+    if (!this.s.all(SQL.boardColumns).some((c) => c.name === 'nonce_day')) for (const q of SQL.boardAddNonce) this.s.run(q);
   }
 
   // One request of §10.1 that passed the gate: a Reply, or { socket: true, reply } for an accepted upgrade.
@@ -1016,6 +1095,18 @@ export class BoardCore {
     const nonce = this.random(32);
     this.run(SQL.nonceInsert, nonce, stored, dev, now);
     return nonce;
+  }
+  // RELAY-BUDGET-006: the door may ask at most 256 login nonces and 256 admin nonces for the whole
+  // board in a UTC day of the relay clock; the counters live in the board row. Returns the write
+  // that counts this nonce (the caller runs it with the issue), or null for a credential that is
+  // not counted. A refused request has written nothing.
+  doorNonceBudget(board, cred, kind, now) {
+    if (cred.cred !== 'door') return null;
+    const day = Math.floor(now / DAY), today = board.nonce_day === day;
+    const used = { login: today ? board.nonce_login : 0, admin: today ? board.nonce_admin : 0 };
+    if (used[kind] >= LIMITS.doorNoncesPerDay) fail('relay/budget', { until: (day + 1) * DAY });
+    used[kind]++;
+    return () => this.run(SQL.boardNonces, day, used.login, used.admin);
   }
   // The unexpired nonce row of this purpose and device, compared in constant time.
   findNonce(nonce, purpose, dev, now) {
@@ -1402,13 +1493,16 @@ const HANDLERS = {
     const dev = exact(req.body, 16);
     return c.tx(() => {
       const own = c.credRow(req.cred, true);
-      c.need(c.boardRow(), req.cred, 1, 2);
+      const board = c.boardRow();
+      c.need(board, req.cred, 1, 2); // a fenced board too: devices log in on it to read the Fence (RELAY-BUDGET-006 counts, never blocks)
       if (own && !ctEqual(dev, req.cred.dev)) fail('relay/forbidden');
       const d = own || c.one(SQL.devGet, dev);
       if (!d || d.role !== 1) fail('relay/unauthorized');
       if (d.state !== 1) fail('relay/revoked');
       if (d.gen >= MAXGEN) fail('relay/gen_exhausted');
+      const count = c.doorNonceBudget(board, req.cred, 'login', now);
       const nonce = c.issueNonce(1, dev, req.cred, now);
+      if (count) count();
       return json(200, { nonce: hex(nonce), gen: d.gen + 1, expires: now + 120000 });
     });
   },
@@ -1654,7 +1748,9 @@ const HANDLERS = {
           if (row.state !== 1) fail('relay/revoked');
         }
       }
+      const count = c.doorNonceBudget(board, cred, 'admin', now);
       const nonce = c.issueNonce(2, signer, cred, now);
+      if (count) count();
       return json(200, { nonce: hex(nonce), expires: now + 120000 });
     });
   },
@@ -1915,9 +2011,14 @@ const ADMIN = {
     const head = c.head(board), n = p.a.hashes.length;
     if (p.a.first !== head.seq + 1) fail('relay/not_next', { head: { seq: head.seq, chain: hex(head.chain) } });
     if (!ctEqual(p.x.chainBefore, head.chain)) fail('relay/chain_mismatch');
+    // RELAY-BUDGET-007: the frames stored this way have a budget of their own, by board and UTC day.
+    const day = Math.floor(now / DAY), today = board.restore_day === day;
+    const frames = (today ? board.restore_frames : 0) + n, bytes = (today ? board.restore_bytes : 0) + p.x.frames.reduce((t, f) => t + f.length, 0);
+    if (frames > LIMITS.restoreFramesPerDay || bytes > LIMITS.restoreBytesPerDay) fail('relay/budget', { until: (day + 1) * DAY });
     const out = c.tail(pre, n, now, head, (i) => {
       if (!ctEqual(frameHash(p.x.frames[i]), p.a.hashes[i])) fail('relay/frame_mismatch', { index: i });
     }, null);
+    c.run(SQL.boardRestore, day, frames, bytes);
     return { json: { head: { seq: out.head.seq, chain: hex(out.head.chain) } }, after: () => c.push(out.stored, now) };
   },
 

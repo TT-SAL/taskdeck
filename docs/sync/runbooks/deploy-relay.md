@@ -132,6 +132,11 @@ The create secret, shown once. Give it to the device that creates or seeds the b
 and under it a line of 64 letters and digits, then `Deployed. The relay origin is` and your
 address. **Stop** if it ends with an error, and write the error's last lines.
 
+If instead you see `could not read the list of secrets`, **no secret was changed** (the Worker's code
+was uploaded again, which is harmless): no key was written (`deploy.sh` never takes a list it could not read for "no TOKEN_KEY", because a new `TOKEN_KEY` would
+cut off every device). Read the lines wrangler said under it (usually the network or the login),
+fix that and run the same command again. The same holds for `--open` and `--close`.
+
 14. **Write the create secret on paper now.** It is shown once and not kept anywhere. Keep the
     window open. (Lost? `bash relay/deploy.sh --name "$NAME" --open` makes a new one.)
 

@@ -398,3 +398,19 @@ it; every other check stands before the operation's first write.
   and vectors.** RELAY-BUDGET-004: at most 16 MiB of frame bytes per author per UTC day (`429
   relay/budget`), and RELAY-STORE-008's `devices.app_bytes` with its migration; S3's reproduction
   became `relay/test/storage-fill.test.mjs`. A relay change, due before the cutover's deploy.
+- **2026-11-30, by stage `hardening` (second outsider review M1, builder E1, H17): `relay/worker.js`,
+  `relay/standby.js`, `relay/relay-core.js` (`BodyBudget`, `readStream`), their tests, relay.md §6.2.**
+  RELAY-GATE-012: the front reserves each body's `Content-Length` (48 MiB per isolate, 16 MiB of it for
+  door and create-secret requests) before it reads, answers `503 relay/object_unavailable` when it does
+  not fit, and cancels a read whose deadline passed. A relay change, due before the cutover's deploy.
+- **2026-11-30, by stage `hardening` (second outsider review L7 and L8, builder E1, H17):
+  `relay/relay-core.js`, its vectors and tests, relay.md §7.1, §10.3, §12.1, §14.1, §16.** RELAY-BUDGET-006
+  and RELAY-STORE-009: the door's login and admin nonces are counted in the board row (256 each a UTC
+  day, then `429 relay/budget`), on a fenced board too; the three columns are added to older boards. A
+  door nonce writes one row more. A relay change, due before the cutover's deploy.
+- **2026-11-30, by stage `hardening` (second outsider review, unverified lows 3 and 6, builder E1, H17):
+  `relay/relay-core.js`, its vectors, relay.md §7.1, §12.9, §14.1, §16.1.** RELAY-BUDGET-007: the frames of
+  `restore_tail` are counted in the board row (16,384 frames and 64 MiB a UTC day, `429 relay/budget`
+  beyond); `seed-tail` stays uncounted, with its reason in §14.1. The restore row writes one row more.
+- **2026-11-30, by stage `hardening` (builder E1, H17): `relay/test/deploy.test.mjs`.** A new test file: the
+  fake-wrangler test of `relay/deploy.sh`'s fail-closed secret list, run on the core target only.

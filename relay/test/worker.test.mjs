@@ -109,8 +109,81 @@ test('a new board object runs the schema while it blocks other events, and regis
   c.storage.sql.exec = (q) => { statements.push(q); return { toArray: () => [], rowsWritten: 0 }; };
   const b = new Board(c, envOf().env);
   await c.blocked;
-  assert.deepEqual(statements, [...core.SQL.schema, core.SQL.devColumns, core.SQL.devAddBytes]); // this fake reports no columns, so the core adds app_bytes
+  assert.deepEqual(statements, [...core.SQL.schema, core.SQL.devColumns, core.SQL.devAddBytes, core.SQL.boardColumns, ...core.SQL.boardAddNonce]); // this fake reports no columns, so the core adds app_bytes and the nonce counters
   assert.deepEqual([c.auto.request, c.auto.response], ['ping', 'pong']);
   assert.equal(typeof b.webSocketMessage, 'function');
   assert.equal(b.alarm, undefined);
+});
+
+// A body that never finishes: it sends `first` bytes, then waits; `state.cancelled` says whether
+// the Worker gave the stream back.
+function stalled(first, state) {
+  let sent = false;
+  return new ReadableStream({
+    pull(c) {
+      if (!sent) { sent = true; c.enqueue(new Uint8Array(first)); return undefined; }
+      return new Promise(() => {}); // never
+    },
+    cancel() { state.cancelled = true; },
+  });
+}
+// The deadline of each read, under the test's hand: `fire()` makes every pending deadline pass.
+function deadlines() {
+  const real = AbortSignal.timeout, made = [];
+  AbortSignal.timeout = (ms) => { const c = new AbortController(); made.push({ ms, c }); return c.signal; };
+  return { made, fire: () => made.forEach((m) => m.c.abort()), restore: () => { AbortSignal.timeout = real; } };
+}
+
+// spec: RELAY-GATE-006
+test('a body whose deadline passed is answered 408 and its read is cancelled, so nothing stays held', async () => {
+  const { env, calls } = envOf();
+  const door = hex(core.door(unhex(STD.token_key), board));
+  const d = deadlines();
+  try {
+    const state = {};
+    const pending = worker.fetch(new Request(url('append'), { method: 'POST', duplex: 'half', body: stalled(10, state), headers: { Authorization: `Door ${door}`, 'Content-Length': '4194373' } }), env);
+    while (d.made.length < 1) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(d.made.map((m) => m.ms), [core.bodyDeadlineMs(4194373)], 'the deadline of a full append batch');
+    assert.equal(state.cancelled, undefined, 'the read goes on until the deadline');
+    d.fire();
+    const res = await pending;
+    assert.deepEqual([res.status, await res.json(), res.headers.get('X-TD-Relay'), calls.length], [408, { error: 'relay/slow' }, 'gate', 0]);
+    assert.equal(state.cancelled, true, 'the body stream was cancelled when the deadline won');
+  } finally {
+    d.restore();
+  }
+});
+
+// spec: RELAY-GATE-012
+test('the Worker holds at most 48 MiB of declared bodies at once, 16 MiB of them for door requests, and gives them back', async () => {
+  const { env, calls } = envOf();
+  const key = unhex(STD.token_key);
+  const door = hex(core.door(key, board));
+  const token = core.makeToken(key, 1, board, dev, 1);
+  const d = deadlines();
+  const append = (auth, state) => worker.fetch(new Request(url('append'), { method: 'POST', duplex: 'half', body: stalled(10, state), headers: { Authorization: auth, 'Content-Length': '4194373' } }), env);
+  try {
+    const states = [], held = [];
+    // Three door appends fit in 16 MiB; the fourth, the one a flood would send next, is refused before a byte is read.
+    for (let i = 0; i < 3; i++) { states.push({}); held.push(append(`Door ${door}`, states.at(-1))); }
+    while (d.made.length < 3) await new Promise((r) => setTimeout(r, 5));
+    const extra = {};
+    let res = await append(`Door ${door}`, extra);
+    assert.deepEqual([res.status, await res.json(), res.headers.get('X-TD-Relay')], [503, { error: 'relay/object_unavailable' }, 'gate']);
+    assert.equal(d.made.length, 3, 'the refused request never started a read');
+    // Devices with tokens use the rest: eight more fit in the remaining 32 MiB, the next does not.
+    for (let i = 0; i < 8; i++) { states.push({}); held.push(append(`Bearer ${token}`, states.at(-1))); }
+    while (d.made.length < 11) await new Promise((r) => setTimeout(r, 5));
+    res = await append(`Bearer ${token}`, {});
+    assert.deepEqual([res.status, await res.json()], [503, { error: 'relay/object_unavailable' }]);
+    // The deadline passes for all of them: every reservation is given back, and a request gets through again.
+    d.fire();
+    for (const p of held) assert.equal((await p).status, 408);
+    assert.ok(states.every((s) => s.cancelled));
+    const ok = await worker.fetch(new Request(url('append'), { method: 'POST', body: new Uint8Array(20), headers: { Authorization: `Door ${door}`, 'Content-Length': '20' } }), env);
+    assert.equal(calls.length, 1, 'the object was called once the budget was free');
+    assert.notEqual(ok.status, 503);
+  } finally {
+    d.restore();
+  }
 });

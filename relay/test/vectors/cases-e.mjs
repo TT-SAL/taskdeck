@@ -12,7 +12,7 @@ export const day = [
     name: 'a 5,000-command import over two UTC days',
     clauses: ['RELAY-ROWS-003'], targets: ['core', 'worker'], script: 'import',
     counts: { frames: 5000, per_append: 16, first_day: 3000 },
-    expect: { worker_requests: 317, object_requests: 317, rows_written: 10319 },
+    expect: { worker_requests: 317, object_requests: 317, rows_written: 10321 },
     limits: LIMITS, share: 0.2,
   },
 ];

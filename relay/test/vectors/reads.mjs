@@ -32,7 +32,7 @@ export const READS = {
   revoke: (D, RT) => A() + D + 1 + RT,
   revokeRead: A() + 2,
   fence: (frame, D = 3) => A() + 1 + (frame ? 5 + D : 0),
-  restore: (f, a) => A() + 1 + 3 * a + f,
+  restore: (f, a) => A() + 2 + 3 * a + f, // + 1: the board row's restore count (RELAY-BUDGET-007)
   purge: (RT, d, gone) => A() + 6 + gone + RT + 3 * d + 3 * gone,
   compact: (B, d, gone) => A() + 8 + B + d + 3 * gone,
   recovery: (D) => A() + 2 * D + 3,

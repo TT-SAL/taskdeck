@@ -14,7 +14,8 @@
 #
 # - <worker name> is a random name of your own (SYNC.md §6.1); it is not written into the repository.
 # - TOKEN_KEY is drawn once, on the first deploy of a name, and never again: a new key is a new
-#   relay (docs/sync/spec/relay.md §5.3). It is never shown.
+#   relay (docs/sync/spec/relay.md §5.3). It is never shown. A list of secrets that cannot be read
+#   stops the script with the reason and changes no secret (it is never read as "no TOKEN_KEY").
 # - The create secret is shown once, for the device that creates or seeds the board. Run --close
 #   as soon as the board exists.
 # Needs: wrangler (the version of relay/package.json), logged in to your account, and openssl.
@@ -57,7 +58,23 @@ if [[ "${CI:-}" == true || "${CLAUDE_CODE_REMOTE:-}" == true ]]; then
     exit 2
 fi
 command -v openssl >/dev/null || { echo "deploy.sh: openssl is needed" >&2; exit 2; }
-has_secret() { "$wrangler" secret list --name "$name" 2>/dev/null | grep -q "\"$1\""; }
+# `wrangler secret list` fails closed: a list that could not be read is not "no secret". A redeploy
+# that took it for "no TOKEN_KEY" would write a new one and cut off every device (relay.md §5.3).
+# list_secrets prints the list; on any failure it says why on stderr, changes nothing and returns 1.
+list_secrets() {
+    local out status=0
+    out="$("$wrangler" secret list --name "$name" 2>&1)" || status=$?
+    if [[ "$status" -ne 0 ]] || ! grep -Eq '^[[:space:]]*\[' <<<"$out" || ! grep -Eq '\][[:space:]]*$' <<<"$out"; then
+        {
+            echo "deploy.sh: could not read the list of secrets of $name (wrangler secret list, status $status)."
+            echo "deploy.sh: nothing was changed and no secret was written. Fix the cause and run it again. Wrangler said:"
+            printf '%s\n' "$out" | tail -n 15 | sed 's/^/    /'
+        } >&2
+        return 1
+    fi
+    printf '%s\n' "$out"
+}
+has_secret() { grep -q "\"$1\"" <<<"$secrets"; }
 new_create_secret() {
     local secret
     secret="$(openssl rand -hex 32)"
@@ -69,16 +86,24 @@ new_create_secret() {
 
 case "$mode" in
     close)
+        secrets="$(list_secrets)" || exit 1
+        if ! has_secret CREATE_SECRET; then
+            echo "$name has no create secret: nothing to delete, no board can be created or seeded on it."
+            exit 0
+        fi
         "$wrangler" secret delete CREATE_SECRET --name "$name"
         echo "The create secret is deleted: no board can be created or seeded on $name."
         ;;
     open)
+        secrets="$(list_secrets)" || exit 1
         has_secret TOKEN_KEY || { echo "deploy.sh: $name has no TOKEN_KEY: deploy it first" >&2; exit 1; }
         new_create_secret
         ;;
     deploy)
         [[ "$origin" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]] || { echo "deploy.sh: --origin https://<worker host> is needed (lowercase, no path)" >&2; exit 2; }
         "$wrangler" deploy --name "$name" --var "RELAY_ORIGIN:$origin"
+        # The code is deployed (it is the same code again on a redeploy); no secret is touched unless the list was read.
+        secrets="$(list_secrets)" || { echo "deploy.sh: the code is deployed, TOKEN_KEY was not touched." >&2; exit 1; }
         if has_secret TOKEN_KEY; then
             echo "TOKEN_KEY is already set on $name and stays as it is."
         else
