@@ -9,6 +9,7 @@
 
 mod harness;
 mod backups;
+mod backup_clock;
 mod fetchers;
 mod first_sync;
 mod genesis;

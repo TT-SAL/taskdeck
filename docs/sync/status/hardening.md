@@ -1,7 +1,7 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 10:04 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1 and H4 to H7
-and s2-1's fix merged (#83 to #88), s3-1's fix up; the pull requests going up one at a time; not final.** Lead: the session on branch
+**State (2026-11-30, 10:22 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1, H4 to H7,
+s2-1's and s3-1's fixes merged (#83 to #89), s3-2's fix up; the pull requests going up one at a time; not final.** Lead: the session on branch
 `claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
 appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
 
@@ -365,6 +365,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#89 | s3-1's fix, "relay: a byte budget of 16 MiB per author per UTC day": builder X3's RELAY-BUDGET-004 and RELAY-STORE-008 (spec), the relay with its migration, and the model relay. Round 1: green on every job. | dec23c2 |
 | TT-SAL/taskdeck#88 | s2-1's fix, "desktop: one secret field for every SYNC secret": builder X2's `src/secret_field.rs` with its two lib tests, and S2's reproduction it replaced. Round 1: green on every job. | 70a5a18 |
 | TT-SAL/taskdeck#87 | H7, "device: the open items that can lose data": builder O's items 0 to 6 and 9 (the resubmit durable, the set-aside folder shown, local-only edits held during a create, the create's source durable, `old_relay_gone()`, `userconfig.toml` read as TOML, the last sync's time kept), the lead's single e2e copy and the joining note. Rounds 1 and 2: the device job red on e2e timing (the drill's second segment one entry short, then `clock_unconfirmed` after eight days of steps; H7's genesis hash read): the lead's 02c4d8a. Round 3: the device job green; the engine jobs red only from a new seed, 2272887291742555867 (e-6), in code #87 does not touch: merged under H12 | 3acd2a4 |
 | TT-SAL/taskdeck#86 | H6, "device: the recovery tool online and the recovery-key change": builder B3's `RecoveryLink`, the tool's top-up, fence and reinstate, the revoked device's login, the recovery-key change and its desktop row. Round 1 and its re-run: the device job red on H5's backups e2e wait, the desk at 01:27 local before §15.2's 03:00, where a day's step had ended (the lead's fix eaa5185 in this pull request; the lead's experiment moved the day loop to 01:00 UTC and reproduced the failure with the old helper); round 2 green | baf4fa2 |

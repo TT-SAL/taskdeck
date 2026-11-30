@@ -721,6 +721,9 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   segment (its layout hung on the beats and the month boundaries); the backups tests' first submit
   of a batch retries the clock guard (`submit_settled`, b2-6); H7's genesis test reads both boards
   again until their state hashes agree at one head.
+- **s3-2 (the lead):** a nightly day recorded while the clock ran ahead is due again, and
+  `backup_stale` fires for a last good nightly more than 25 hours in the future; S3's e2e
+  reproduction kept as `tests/e2e/backup_clock.rs`.
 
 ## Open questions for the owner
 

@@ -90,6 +90,7 @@ fn nightly_schedule_dev_bkp_002() {
     assert!(!nightly_due(Some(day(2026, 11, 29)), at(today, 2)), "yesterday's, before 03:00: not yet");
     assert!(nightly_due(Some(day(2026, 11, 29)), at(today, 3)), "yesterday's, at 03:00");
     assert!(nightly_due(Some(day(2026, 11, 28)), at(today, 0)), "off for a day: at the first chance");
+    assert!(nightly_due(Some(day(2027, 6, 18)), at(today, 0)), "written while the clock ran ahead: due now (s3-2)");
     assert!(!nightly_due(Some(day(2026, 12, 1)), at(today, 12)), "a clock moved back writes no second file");
 }
 
