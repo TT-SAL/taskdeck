@@ -150,6 +150,12 @@ Filled from the builders' reports, beside what the earlier stages left (`device/
   unpaired ("Join a board", opens Pair, all API levels) and "Devices: health" ("Open Health", all API
   levels); the Pair row: on `done` "Paired." and the screen closes, Cancel hidden once the join is
   persisted.
+- **From H3 (builder D):** `device.md`'s "Stage `desktop`. Requires:" paragraph (about line 1971) adds:
+  "calls `notify_resume` on a network change and on waking from sleep (§17.9), at most once per 5 s,
+  and on window focus while the session is not live, at most once per 10 s". §18.3 (the pairing
+  sheet): "each under its caption, "Address" and "Code" (the Join form's words), the address never
+  wrapped; a Code with the address's shape (34 base32 characters) is answered with "That is the
+  second half of the address"".
 
 ## Token ledger
 
@@ -191,6 +197,25 @@ Left as they are (plan §7), unless the line says otherwise.
   changes the mode in place).
 - **a-6.** Cancel hidden after the join is persisted is reported by the E2E step, not asserted (the
   window can be shorter than one poll).
+- **D-1 (H3).** The root package's cross-target checks stop at `ring`'s C build script here (no
+  mingw, no Apple SDK); `resume_watch`'s platform modules were checked alone in a scratch crate for
+  `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`. CI's Windows and macOS jobs are the compile
+  check.
+- **D-2.** r-4's gating is `deck_sync::pairing_offers_new` (testable without a window); the headless
+  flow `pair_again_without_a_reopen` shows the facade takes a second pairing; the unit test is the one
+  that fails without the fix.
+- **D-3.** `Win32_System_Power` added beside `Networking_Connectivity` for the resume from sleep (the
+  same crate; `Cargo.lock` unchanged).
+- **D-4.** The cursor and focus events still draw twice per event, outside the cap
+  (`initialization.rs`): the render loop is DOCUMENTATION.md §14.1's, untouched.
+- **D-5.** At the 200 × 200 minimum window the shrunk address is a few points high (one line).
+- **D-6.** Windows' `NetworkStatusChanged` also fires on a loss (debounced; one early `Connect` at
+  most).
+- **D-7 (decided by the lead, H3).** An older build that rewrites `userconfig.toml` keeps the new
+  `frame_cap_mode` key (toml_edit keeps unknown keys), so a fixed rate chosen there later reads as
+  auto in the new build; and a deliberate "uncapped" of today's build (`frame_cap_fps = 0`, the old
+  default's value) reads as auto after the cutover, as the owner asked. Neither is a plan §3.5 item;
+  the owner picks Uncapped again in Settings if wanted.
 - **a-7.** If a job forced in forced idle cannot reach the relay through `adb reverse`, the cause is
   the emulator's Doze firewall; the step would then leave idle before running the job.
 
