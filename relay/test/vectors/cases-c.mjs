@@ -26,6 +26,11 @@ const T1 = F('alice', 3), T2 = F('bob', 1), T3 = F('rec', 8);
 const withTail = (frames, o = {}) => ({ home_gen: 2, first_seq: 5, chain_before: X, last_seq: 4 + frames.length, chain_last: { $chain_from: { before: X, first: 5, frames } }, entries: SET, ...o });
 const seeding = (r) => step(r, { ...err(409, 'relay/seeding'), rows_written: 0 });
 export const seedF = [
+  sd('the create secret keeps at most 8 admin nonces, whatever the signers', ['RELAY-LOGIN-005', 'RELAY-ADMIN-001'], [
+    range(10, (i) => at(NOW + i, nonce(CREATE, `x${String(i + 1).padStart(2, '0')}`, i === 0 ? { save: { first: 'nonce' } } : {}))),
+    at(NOW + 20, step(req('admin-nonce', CREATE, { body: { $dev: 'alice' } }), { status: 200, storage: { count: { nonces: 8 } } })),
+    at(NOW + 21, op('seed', CREATE, { signer: 'x01', nonce: '$saved.first', args: noTail() }, { ...err(401, 'relay/no_nonce'), rows_written: 0 })),
+  ], { targets: LOCAL }),
   sd('a seed without a tail opens the board at the old relay\'s head', ['RELAY-SEED-001', 'RELAY-SEED-002', 'RELAY-OBJ-001', 'RELAY-OBJ-002', 'RELAY-ROWS-001', 'RELAY-SEQ-002', 'RELAY-READ-002', 'RELAY-DOOR-003'], [
     seed(noTail(), { status: 200, x_td_relay: 'object', json: { door: { $door: true }, token: { $token: { key: 'alice' } }, next_seq: 101, state: 'open' }, rows_written: 5,
       storage: {

@@ -12,7 +12,7 @@ export const LIMITS = Object.freeze({
   maxAppendBody: 4194373, maxSocketMessage: 4194378,
   deadlineBaseMs: 10000, deadlineBytesPerSecond: 65536,
   pageEntries: 256, pageBytes: 1048576, maxLimit: 256,
-  nonceLifetimeMs: 120000, maxNonces: 64,
+  nonceLifetimeMs: 120000, noncesPerDevice: 4, noncesCreate: 8,
   ticketLifetimeMs: 600000, maxTickets: 4, maxTries: 5,
   slotA: 84, slotBMin: 155, slotBMax: 278, slotC: 100, slotDMin: 76, slotDMax: 16076,
   minBlob: 67, maxBlob: 67108864, partBytes: 1048576, maxParts: 64,
@@ -665,10 +665,12 @@ export const SQL = Object.freeze({
   logPage: 'SELECT seq, at, frame FROM log WHERE seq > ? AND seq >= ? ORDER BY seq LIMIT ?',
   logDeleteRange: 'DELETE FROM log WHERE seq >= ? AND seq < ?',
   logDeleteCounted: 'DELETE FROM log WHERE seq >= ? AND seq < ? RETURNING seq',
-  nonceFor: 'SELECT nonce, at FROM nonces WHERE purpose = ? AND dev = ?',
+  nonceFor: 'SELECT nonce, at FROM nonces WHERE (purpose & 15) = ? AND dev = ?',
   nonceExpire: 'DELETE FROM nonces WHERE at < ?',
-  nonceCount: 'SELECT COUNT(*) AS n FROM nonces',
-  nonceTrim: 'DELETE FROM nonces WHERE nonce IN (SELECT nonce FROM nonces ORDER BY at, nonce LIMIT ?)',
+  nonceCount: 'SELECT COUNT(*) AS n FROM nonces WHERE purpose = ? AND dev = ?',
+  nonceTrim: 'DELETE FROM nonces WHERE nonce IN (SELECT nonce FROM nonces WHERE purpose = ? AND dev = ? ORDER BY at, nonce LIMIT ?)',
+  nonceCountAll: 'SELECT COUNT(*) AS n FROM nonces WHERE purpose = ?',
+  nonceTrimAll: 'DELETE FROM nonces WHERE nonce IN (SELECT nonce FROM nonces WHERE purpose = ? ORDER BY at, nonce LIMIT ?)',
   nonceInsert: 'INSERT INTO nonces (nonce, purpose, dev, at) VALUES (?, ?, ?, ?)',
   nonceDelete: 'DELETE FROM nonces WHERE nonce = ?',
   ticketAll: 'SELECT tid, creator, expires, a FROM tickets',
@@ -994,12 +996,23 @@ export class BoardCore {
 
   // ----- nonces (§10.3, §12.1)
 
-  issueNonce(purpose, dev, now) {
+  // `purpose` is 1 (login) or 2 (admin); the stored purpose adds 16 times the pool of the
+  // credential that asked: 0 a token, 1 the door, 2 the create secret (RELAY-LOGIN-005). A new
+  // nonce evicts only the oldest of its own pool, so what the door asks for never displaces
+  // what a token asked for.
+  issueNonce(purpose, dev, cred, now) {
     this.run(SQL.nonceExpire, now - 120000);
-    const n = this.one(SQL.nonceCount).n;
-    if (n >= 64) this.run(SQL.nonceTrim, n - 63);
+    const pool = cred.cred === 'token' ? 0 : cred.cred === 'door' ? 1 : 2;
+    const stored = purpose + 16 * pool;
+    if (pool === 2) {
+      const n = this.one(SQL.nonceCountAll, stored).n;
+      if (n >= LIMITS.noncesCreate) this.run(SQL.nonceTrimAll, stored, n - LIMITS.noncesCreate + 1);
+    } else {
+      const n = this.one(SQL.nonceCount, stored, dev).n;
+      if (n >= LIMITS.noncesPerDevice) this.run(SQL.nonceTrim, stored, dev, n - LIMITS.noncesPerDevice + 1);
+    }
     const nonce = this.random(32);
-    this.run(SQL.nonceInsert, nonce, purpose, dev, now);
+    this.run(SQL.nonceInsert, nonce, stored, dev, now);
     return nonce;
   }
   // The unexpired nonce row of this purpose and device, compared in constant time.
@@ -1377,7 +1390,7 @@ const HANDLERS = {
       if (!d || d.role !== 1) fail('relay/unauthorized');
       if (d.state !== 1) fail('relay/revoked');
       if (d.gen >= MAXGEN) fail('relay/gen_exhausted');
-      const nonce = c.issueNonce(1, dev, now);
+      const nonce = c.issueNonce(1, dev, req.cred, now);
       return json(200, { nonce: hex(nonce), gen: d.gen + 1, expires: now + 120000 });
     });
   },
@@ -1622,7 +1635,7 @@ const HANDLERS = {
           if (row.state !== 1) fail('relay/revoked');
         }
       }
-      const nonce = c.issueNonce(2, signer, now);
+      const nonce = c.issueNonce(2, signer, cred, now);
       return json(200, { nonce: hex(nonce), expires: now + 120000 });
     });
   },

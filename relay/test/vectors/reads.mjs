@@ -1,7 +1,7 @@
 // "Rows read, at most" of relay.md §16.1, as formulas. The platform counts every
 // row a statement touches, the rows a write changes included (measured under
 // `wrangler dev`), so these are bounds on that count.
-//   n   rows in `nonces` when the request arrives (at most 64)
+//   n   rows in `nonces` when the request arrives (at most 272)
 //   D   rows in `devices`     B   rows in `blobs`     t   tickets (at most 4)
 //   RT  rows in `read_tokens`
 const A = (n = 1) => 8 + 2 * n; // every admin request before its own checks: the token's row three
@@ -9,7 +9,8 @@ const A = (n = 1) => 8 + 2 * n; // every admin request before its own checks: th
 export const READS = {
   create: 3,
   createRepeat: 4,
-  nonce: (n) => 3 + 3 * n,
+  nonce: (n) => 4 + 3 * n,
+  trim: 8, // what deleting the oldest nonce of a full pool touches besides (RELAY-LOGIN-005)
   login: (n) => 8 + 2 * n,
   hello: 3,
   read: (k) => 4 + k,

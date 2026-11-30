@@ -318,7 +318,7 @@ const nonceFor = (key, cred = DOOR, more) => step(req('login-nonce', cred, { bod
 const tryLogin = (body, expect, cred = DOOR) => step(req('login', cred, { body: { $login: body } }), expect);
 export const loginF = [
   l('a device logs in with the door', ['RELAY-LOGIN-001', 'RELAY-LOGIN-003', 'RELAY-LOGIN-004', 'RELAY-LOGIN-006', 'SEAL-SIG-001', 'SEAL-ENC-005', 'RELAY-GEN-001'], [
-    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, x_td_relay: 'object', json: { nonce: '$any', gen: 2, expires: { $time: 120000 } }, rows_written: 1, rows_read_max: 66, storage: { nonces: [{ purpose: 1, dev: { $dev: 'alice' }, at: { $time: 0 } }] } }),
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, x_td_relay: 'object', json: { nonce: '$any', gen: 2, expires: { $time: 120000 } }, rows_written: 1, rows_read_max: 66, storage: { nonces: [{ purpose: 17, dev: { $dev: 'alice' }, at: { $time: 0 } }] } }),
     tryLogin({ dev: 'alice', gen: 2 }, { status: 200, x_td_relay: 'object', json: { token: { $token: { key: 'alice', gen: 2 } }, gen: 2, push: '$push' }, rows_written: 2, storage: { count: { nonces: 0 }, devices: { alice: { gen: 2 } } } }),
     step(req('hello', T('alice', 2)), { status: 200 }),
   ]),
@@ -366,14 +366,35 @@ export const loginF = [
     at(NOW + 120001, nonceFor('alice', DOOR, { save: { m: 'nonce' } })),
     at(NOW + 240001, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.m' }, { status: 200 })),
   ], { targets: LOCAL }),
-  l('at most 64 nonces are kept: expired ones go first, then the oldest', ['RELAY-LOGIN-005', 'RELAY-TOKEN-005'], [
-    range(64, (i) => at(NOW + i, nonceFor('alice', DOOR, i === 0 ? { save: { first: 'nonce' } } : i === 1 ? { save: { second: 'nonce' } } : {}))),
-    at(NOW + 64, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 2, storage: { count: { nonces: 64 } } })),
-    at(NOW + 65, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.first' }, err(401, 'relay/no_nonce'))),
-    at(NOW + 66, step(req('admin-nonce', T('alice'), { body: { $dev: 'alice' } }), { status: 200, rows_written: 2, storage: { count: { nonces: 64 } } })),
-    at(NOW + 67, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.second' }, err(401, 'relay/no_nonce'))),
-    at(NOW + 120010, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 9, storage: { count: { nonces: 57 } } })),
-    at(NOW + 240066, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 58, storage: { count: { nonces: 1 } } })),
+  l('nonces are kept in pools: 4 per credential, purpose and device, and only the oldest of the pool goes', ['RELAY-LOGIN-005', 'RELAY-LOGIN-001', 'RELAY-TOKEN-005'], [
+    addDevice('bob', 2),
+    nonceFor('alice', T('alice'), { save: { ta: 'nonce' } }),
+    nonceFor('bob', T('bob'), { save: { tb: 'nonce' } }),
+    range(10, (i) => at(NOW + i, nonceFor('alice', DOOR, i === 0 ? { save: { first: 'nonce' } } : i === 4 ? { save: { fifth: 'nonce' } } : i === 9 ? { save: { last: 'nonce' } } : {}))),
+    range(10, (i) => at(NOW + 20 + i, nonceFor('bob', DOOR))),
+    // 1 + 4 for alice, 1 + 4 for bob: the door's own pool is the only one that was trimmed
+    at(NOW + 40, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 2, storage: { count: { nonces: 10 } } })),
+    at(NOW + 41, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.first' }, err(401, 'relay/no_nonce'))),
+    // a nonce asked for with the door logs in with a token and the other way round
+    at(NOW + 42, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.last' }, { status: 200 }, T('alice'))),
+    at(NOW + 43, tryLogin({ dev: 'bob', gen: 2, nonce: '$saved.tb' }, { status: 200 }, DOOR)),
+    // admin nonces are a pool of their own, per signer
+    range(6, (i) => at(NOW + 50 + i, step(req('admin-nonce', T('alice', 2), { body: { $dev: 'alice' } }), { status: 200 }))),
+    at(NOW + 60, step(req('login-nonce', T('alice', 2), { body: { $dev: 'alice' } }), { status: 200, storage: { count: { nonces: 13 } } })),
+    // the token's nonce of the first request is still there, whatever the door asked for
+    at(NOW + 61, tryLogin({ dev: 'alice', gen: 3, nonce: '$saved.ta' }, { status: 200 }, T('alice'))),
+    // expired rows go first
+    at(NOW + 240100, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { count: { nonces: 1 } } })),
+  ], { targets: LOCAL }),
+  l('a flood of door nonces for a device never makes a login with its token fail', ['RELAY-LOGIN-005', 'RELAY-LOGIN-001'], [
+    addDevice('bob', 2),
+    nonceFor('alice', T('alice'), { save: { ta: 'nonce' } }),
+    nonceFor('bob', T('bob'), { save: { tb: 'nonce' } }),
+    range(100, (i) => at(NOW + i, nonceFor(i % 2 ? 'alice' : 'bob', DOOR))),
+    at(NOW + 101, step(req('login-nonce', DOOR, { body: { $dev: 'carol' } }), err(401, 'relay/unauthorized'))),
+    at(NOW + 102, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.ta' }, { status: 200 }, T('alice'))),
+    at(NOW + 103, tryLogin({ dev: 'bob', gen: 2, nonce: '$saved.tb' }, { status: 200 }, T('bob'))),
+    at(NOW + 104, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { count: { nonces: 8 } } })),
   ], { targets: LOCAL }),
 ];
 

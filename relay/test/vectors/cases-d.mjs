@@ -38,9 +38,10 @@ export const rows = [
     m(req('login', T('alice', 2), { body: { $login: { dev: 'alice', gen: 9 } } }), 1, READS.login(1) + 1, err(409, 'relay/bad_gen')),
     nonceStep(T('alice', 2), 'alice', READS.nonce(0) + 1),
     nonceStep(DOOR, 'rec', READS.nonce(1)),
-    ...range(6, (i) => nonceStep(T('alice', 2), 'alice', READS.nonce(2 + i) + 1)),
-    m(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), 1, READS.nonce(8)),
-    m(req('login', DOOR, { body: { $login: { dev: 'alice', gen: 3 } } }), 2, READS.login(9)),
+    // the fifth nonce of one pool, purpose and device deletes the oldest of them (RELAY-LOGIN-005)
+    ...range(6, (i) => m(req('admin-nonce', T('alice', 2), { body: { $dev: 'alice' } }), i < 3 ? 1 : 2, READS.nonce(2 + Math.min(i, 3)) + 1 + (i < 3 ? 0 : READS.trim))),
+    m(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), 1, READS.nonce(5)),
+    m(req('login', DOOR, { body: { $login: { dev: 'alice', gen: 3 } } }), 2, READS.login(6)),
   ]),
   rw('hello and read write nothing', [
     append(T('alice'), range(6, (i) => F('alice', 2 + i)), range(6, (i) => N(3 + i))),

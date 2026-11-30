@@ -429,7 +429,7 @@ CREATE TABLE IF NOT EXISTS tickets (
 
 CREATE TABLE IF NOT EXISTS nonces (
   nonce   BLOB    PRIMARY KEY NOT NULL,   -- 32
-  purpose INTEGER NOT NULL,               -- 1 login, 2 admin
+  purpose INTEGER NOT NULL,               -- 1 login, 2 admin, plus 16 × the pool of the asking credential (§10.3)
   dev     BLOB    NOT NULL,               -- 16: the device that will log in, or the admin signer
   at      INTEGER NOT NULL                -- relay clock at issue
 ) WITHOUT ROWID;
@@ -708,7 +708,7 @@ Login gives a device a token, on the board's relay or on a new relay after a re-
 
 Checks: a devices row for `dev` with `role = 1` (else `401 relay/unauthorized`); `state = 1` (else `403 relay/revoked`); `gen < 2^32 − 1` (else `409 relay/gen_exhausted`).
 
-Effects, in one transaction: delete every `nonces` row with `at < now − 120,000`; if 64 or more rows remain, delete the one with the smallest `(at, nonce)` until 63 remain; insert `(nonce, purpose 1, dev, now)` with a fresh 32-byte `nonce` from `crypto.getRandomValues`.
+Effects, in one transaction: delete every `nonces` row with `at < now − 120,000`; let the **pool** of the request be the credential that made it (0 a token, 1 the door, 2 the create secret) and `purpose' = purpose + 16 × pool`; if the table holds 4 or more rows with this `purpose'` and this `dev` (for the create secret: 8 or more rows with this `purpose'`, whatever the `dev`), delete those with the smallest `(at, nonce)` until 3 (7) remain; insert `(nonce, purpose', dev, now)` with `purpose` 1 and a fresh 32-byte `nonce` from `crypto.getRandomValues`. A later request names a nonce by `purpose` and `dev` alone, whatever pool it was issued in: a `login` and an admin request look for `purpose' mod 16 = purpose`. A nonce a door request asked for therefore never displaces one a token asked for, and each device has its own rows, so no request can make the login of a device with its token fail by asking for nonces (a flood with the door can still make the door's own nonces of that device fail, and a flood by a device's own token its own).
 
 Response (200):
 
@@ -745,7 +745,7 @@ Response (200):
 - **RELAY-LOGIN-002** (relay) The relay MUST delete a login nonce when a `login` names it, whether or not the login then succeeds.
 - **RELAY-LOGIN-003** (relay) The relay MUST verify the login signature over exactly the bytes of `seal.md` §16.1 with `origin` equal to its configured `RELAY_ORIGIN`, and MUST accept only `gen` equal to the stored generation plus one.
 - **RELAY-LOGIN-004** (relay) A successful login MUST set the device's stored generation to the signed one, so that every token with a lower generation is refused from then on, and MUST close the device's sockets with a lower generation.
-- **RELAY-LOGIN-005** (relay) The relay MUST keep at most 64 `nonces` rows, removing expired rows and then the oldest as §10.3 states when it issues a nonce.
+- **RELAY-LOGIN-005** (relay) The relay MUST keep nonces in pools by the credential that asked for them (token, door, create secret), at most 4 live rows per pool, purpose and device (at most 8 per purpose for the create secret), and when it issues a nonce MUST remove expired rows and then only the oldest row of the issuing request's own pool, purpose and device, as §10.3 states; no request may remove a row of another pool.
 - **RELAY-LOGIN-006** (relay) A successful `login` MUST carry in `wraps` the `first_epoch` and wraps stored on the device's row, unchanged and in their stored order, whenever the row stores them, and MUST omit the field otherwise.
 
 ### 10.4 `hello`
@@ -1367,7 +1367,7 @@ A device sends at most 5,000 requests per UTC day of its own clock: HTTPS reques
 
 | What | Cap | Enforced by |
 |---|---|---|
-| nonces | 64 rows; each 120,000 ms | RELAY-LOGIN-005, RELAY-ADMIN-001 |
+| nonces | 4 rows per pool, purpose and device, 8 per purpose for the create secret; each 120,000 ms | RELAY-LOGIN-005, RELAY-ADMIN-001 |
 | tickets | 4; each 600,000 ms | RELAY-PAIR-005, RELAY-PAIR-001 |
 | incomplete blobs | 3 | RELAY-BLOB-001 |
 | blob bytes declared | 805,306,368 | RELAY-BLOB-001 |
@@ -1433,14 +1433,14 @@ A client learns whether this relay pushes from `push` in `caps` (§10.9), in the
 
 ### 16.1 Rows written and read
 
-Rows written are exact. Rows read are upper bounds on the platform's counter, which counts every row a statement touches, the rows a write changes included, and depends on the query plan (measured by stage `relay` under `wrangler dev`). `f` is the number of frames stored, `a` the number of distinct authors among them (in a bound on rows read: among the frames of the request), `x` the number of rows a lazy cleanup deletes, `r` the `read_tokens` rows whose `state` changes, `d` the `log` rows deleted, `P` the parts of a deleted blob, `k` the entries returned, `e` the entries of a seed. `n`, `D`, `B`, `t` and `RT` are the rows in `nonces` (at most 64), `devices`, `blobs`, `tickets` (at most 4) and `read_tokens` when the request arrives. `A = 8 + 2n` is what every admin request reads before its own checks: the token's row three times, the board row twice, the signer's row twice, the nonces twice, and the nonce it deletes.
+Rows written are exact. Rows read are upper bounds on the platform's counter, which counts every row a statement touches, the rows a write changes included, and depends on the query plan (measured by stage `relay` under `wrangler dev`). `f` is the number of frames stored, `a` the number of distinct authors among them (in a bound on rows read: among the frames of the request), `x` the number of rows a lazy cleanup deletes, `r` the `read_tokens` rows whose `state` changes, `d` the `log` rows deleted, `P` the parts of a deleted blob, `k` the entries returned, `e` the entries of a seed. `n`, `D`, `B`, `t` and `RT` are the rows in `nonces` (at most 272: 4 per pool, purpose and device for at most 16 devices and the recovery identity, and 8 for the create secret), `devices`, `blobs`, `tickets` (at most 4) and `read_tokens` when the request arrives. `A = 8 + 2n` is what every admin request reads before its own checks: the token's row three times, the board row twice, the signer's row twice, the nonces twice, and the nonce it deletes.
 
 | Operation | Rows written | Rows read, at most |
 |---|---|---|
 | any gate refusal; `caps`; `door` | 0 (no object call) | 0 |
 | `create` | 5 (board, 2 devices, log row and its index) | 3 |
 | `create` repeat | 1 | 4 |
-| `login-nonce`, `admin-nonce` | 1 + `x` | 3 + 3`n` |
+| `login-nonce`, `admin-nonce` | 1 + `x` (`x` is 1 when the pool of the request was full, RELAY-LOGIN-005) | 4 + 3`n`; 12 + 3`n` when it was full |
 | `login` (success) | 2 (nonce, device) | 8 + 2`n` |
 | `login` (refused after the nonce was found) | 1 | 8 + 2`n` |
 | `hello`; socket upgrade; socket hello | 0 | 3 |
@@ -1658,7 +1658,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | page | 256 entries and 1,048,576 bytes of frames (at least one entry) | | RELAY-READ-001 |
 | `limit` | 1 to 256 | entries | RELAY-ENC-002 |
 | login and admin nonce lifetime | 120,000 | ms | RELAY-LOGIN-001, RELAY-ADMIN-001 |
-| nonces stored | 64 | rows | RELAY-LOGIN-005 |
+| nonces stored | 4 per pool, purpose and device; 8 per purpose for the create secret | rows | RELAY-LOGIN-005 |
 | ticket lifetime | 600,000 | ms | RELAY-PAIR-001 |
 | tickets per board | 4 | tickets | RELAY-PAIR-005 |
 | slot-B tries | 5 (the fifth burns) | posts | RELAY-PAIR-003 |
