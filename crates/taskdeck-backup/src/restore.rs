@@ -352,6 +352,14 @@ impl Restore {
         }
     }
 
+    /// The membership epoch of the start file, which the sheet's keys verified
+    /// (0 if its membership cannot be read, which no verified file has): the
+    /// highest read epoch the recovery tool will sign a token for before it has
+    /// read the log (device.md §15.8 step 1, H17).
+    pub fn membership_epoch(&self) -> u32 {
+        taskdeck_seal::Membership::from_canonical_bytes(&self.start_membership).map_or(0, |m| m.epoch())
+    }
+
     /// The start file's backup-read token (device.md §15.8 step 1).
     pub fn read_token(&self) -> Option<&str> {
         self.read_token.as_deref()

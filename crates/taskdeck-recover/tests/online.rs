@@ -26,6 +26,8 @@ struct Fake {
     tamper: Option<u64>,
     appends: Vec<Result<AppendAnswer, DeviceError>>,
     calls: Vec<&'static str>,
+    /// The epoch cap each `read_token` was given.
+    caps: Vec<u32>,
 }
 
 fn fake(fx: &Fx) -> Fake {
@@ -37,11 +39,13 @@ fn fake(fx: &Fx) -> Fake {
         tamper: None,
         appends: Vec::new(),
         calls: Vec::new(),
+        caps: Vec::new(),
     }
 }
 
 impl Relay for Fake {
-    fn read_token(&mut self, _: Option<&str>) -> Result<(), DeviceError> {
+    fn read_token(&mut self, _: Option<&str>, epoch_cap: u32) -> Result<(), DeviceError> {
+        self.caps.push(epoch_cap);
         self.calls.push("read_token");
         Ok(())
     }
@@ -97,7 +101,17 @@ fn a_top_up_recomputes_the_chain_dev_bkp_012() {
     let b = fx.seq() - 10;
     let mut r = restore_at(&fx, b);
     let mut relay = fake(&fx);
+    // H17 (review finding L3): the mint is capped at the restore's membership epoch, as the
+    // replay of the start file reads it.
+    let epoch_at = |r: &Restore| {
+        let m = r.replay(&keys).expect("replays").membership_bytes;
+        taskdeck_seal::Membership::from_canonical_bytes(&m).expect("a membership").epoch()
+    };
+    let at_b = epoch_at(&r);
+    assert!(at_b >= 1);
     online::top_up(&mut relay, &mut r).expect("topped up");
+    assert_eq!(relay.caps, vec![at_b]);
+    assert_eq!(r.membership_epoch(), at_b);
     assert_eq!(r.head(), fx.head());
     assert_eq!(r.replay(&keys).expect("replays").state_hash, fx.state_hash_at(fx.seq()));
 
@@ -146,6 +160,12 @@ fn an_unsequenced_reinstatement_is_undone_once_and_ends_dev_bkp_016() {
         ["reinstate", "append", "revoke", "read_token", "read", "reinstate", "append", "revoke"],
         "undo, read to the head, start again once, undo again"
     );
+    // The token minted after an undo is capped at the epoch the replay shows, not the start file's.
+    let head_epoch = {
+        let m = r.replay(&keys).expect("replays").membership_bytes;
+        taskdeck_seal::Membership::from_canonical_bytes(&m).expect("a membership").epoch()
+    };
+    assert_eq!(relay.caps, vec![r.membership_epoch(), head_epoch]);
 
     // A `gap` is re-sealed once; a second `gap` leads to the undo as well.
     let mut r = restore_at(&fx, fx.seq());

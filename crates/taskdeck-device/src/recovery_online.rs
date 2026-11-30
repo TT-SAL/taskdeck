@@ -252,9 +252,11 @@ impl<'k> RecoveryLink<'k> {
     /// Gets a read token (device.md §15.8 step 1): the backup's, when the
     /// relay takes it on `hello`; else one minted for `dev_R` at epoch 1,
     /// then once more at the `read_epoch` of a `409 relay/stale_epoch`
-    /// refusal, never above it (no device's token is revoked). A second
-    /// refusal is `device/recovery_token`.
-    pub fn read_token(&mut self, backup_token: Option<&str>) -> Result<(), super::DeviceError> {
+    /// refusal, never above it (no device's token is revoked) and never above
+    /// `epoch_cap`, the membership epoch of the verified restore: a relay
+    /// that names a higher epoch gets nothing signed (H17, review finding
+    /// L3). A second refusal is `device/recovery_token`.
+    pub fn read_token(&mut self, backup_token: Option<&str>, epoch_cap: u32) -> Result<(), super::DeviceError> {
         self.token = None;
         if let Some(t) = backup_token.filter(|t| !t.is_empty()) {
             if !wire::is_token(t) {
@@ -266,24 +268,9 @@ impl<'k> RecoveryLink<'k> {
                 return Ok(());
             }
         }
-        let refused = |d: DeviceError| DeviceError { code: TOKEN, status: d.status, message: Some(d.code.to_string()) };
-        match self.mint(1)? {
-            Ok(t) => {
-                self.token = Some(t);
-                Ok(())
-            }
-            Err((d, Some(read_epoch))) if d.code == "relay/stale_epoch" => {
-                let epoch = u32::try_from(read_epoch).map_err(|_| e(BAD_ANSWER))?;
-                match self.mint(epoch)? {
-                    Ok(t) => {
-                        self.token = Some(t);
-                        Ok(())
-                    }
-                    Err((d, _)) => Err(refused(d)),
-                }
-            }
-            Err((d, _)) => Err(refused(d)),
-        }
+        let token = mint_for(&mut |epoch| self.mint(epoch), epoch_cap)?;
+        self.token = Some(token);
+        Ok(())
     }
 
     /// Reads the entries after `after` (device.md §15.8): one page of at
@@ -390,6 +377,38 @@ pub fn home_gen(membership: &[u8]) -> Option<u32> {
     crate::adapt::home_gen_of(membership)
 }
 
+/// The two mints of step 1 (`mint` signs and sends one `mint_read_token`): at
+/// epoch 1, then, on a `relay/stale_epoch` refusal, once at its `read_epoch`
+/// when that is no higher than `epoch_cap`. A refusal naming a higher epoch
+/// is `device/recovery_token` and nothing is signed for it: a relay could
+/// otherwise push the board's `read_epoch` up to 2^32 - 1 through the tool's
+/// signature (H17, review finding L3).
+#[allow(clippy::type_complexity)]
+fn mint_for(
+    mint: &mut dyn FnMut(u32) -> Result<Result<Zeroizing<String>, (DeviceError, Option<u64>)>, DeviceError>,
+    epoch_cap: u32,
+) -> Result<Zeroizing<String>, DeviceError> {
+    let refused = |d: DeviceError| DeviceError { code: TOKEN, status: d.status, message: Some(d.code.to_string()) };
+    match mint(1)? {
+        Ok(t) => Ok(t),
+        Err((d, Some(read_epoch))) if d.code == "relay/stale_epoch" => {
+            let epoch = u32::try_from(read_epoch).map_err(|_| e(BAD_ANSWER))?;
+            if epoch > epoch_cap {
+                return Err(DeviceError {
+                    code: TOKEN,
+                    status: d.status,
+                    message: Some("the relay's read epoch is above this backup's".to_string()),
+                });
+            }
+            match mint(epoch)? {
+                Ok(t) => Ok(t),
+                Err((d, _)) => Err(refused(d)),
+            }
+        }
+        Err((d, _)) => Err(refused(d)),
+    }
+}
+
 /// The wall clock of the tool's budget day (§10.8).
 fn wall_ms() -> i64 {
     std::time::SystemTime::now()
@@ -425,6 +444,44 @@ mod tests {
         assert_eq!((l.host.as_str(), l.board, l.door), ("relay.example", board, door));
         assert_eq!(l.dev_r, keys.public().dev(&BoardId(board)).0);
         assert!(RecoveryLink::new("not an address", &keys, crate::TrustRoots::Bundled).is_err());
+    }
+
+    /// H17 (review finding L3): the relay answers the first mint with `relay/stale_epoch` and a
+    /// `read_epoch` of 2^32 - 1. The tool signs one mint (epoch 1) and nothing above the restore's
+    /// own membership epoch; an epoch within it is minted once, as before.
+    #[test]
+    fn a_read_epoch_above_the_restores_is_never_signed() {
+        let stale = |read_epoch: u64| {
+            Err((DeviceError { code: "relay/stale_epoch", status: Some(409), message: None }, Some(read_epoch)))
+        };
+        let token = || Zeroizing::new("t".to_string());
+        // The attack: the relay names the top of the range.
+        let mut asked = Vec::new();
+        let got = mint_for(
+            &mut |epoch| {
+                asked.push(epoch);
+                Ok(if epoch == 1 { stale(4_294_967_295) } else { Ok(token()) })
+            },
+            3,
+        );
+        assert_eq!(got.err().map(|d| d.code), Some(TOKEN));
+        assert_eq!(asked, vec![1], "nothing was signed at the epoch the relay named");
+        // One above the cap is refused too; the cap itself and below are minted, once.
+        let mut asked = Vec::new();
+        assert!(mint_for(&mut |epoch| { asked.push(epoch); Ok(if epoch == 1 { stale(4) } else { Ok(token()) }) }, 3).is_err());
+        assert_eq!(asked, vec![1]);
+        for within in [2u64, 3] {
+            let mut asked = Vec::new();
+            let got = mint_for(&mut |epoch| { asked.push(epoch); Ok(if epoch == 1 { stale(within) } else { Ok(token()) }) }, 3);
+            assert!(got.is_ok());
+            assert_eq!(asked, vec![1, within as u32]);
+        }
+        // A second refusal is the same error as before.
+        let got = mint_for(&mut |_| Ok(stale(2)), 3);
+        assert_eq!(got.err().map(|d| d.code), Some(TOKEN));
+        // A read_epoch that is not a u32 is a bad answer.
+        let got = mint_for(&mut |_| Ok(stale(1 << 40)), u32::MAX);
+        assert_eq!(got.err().map(|d| d.code), Some(BAD_ANSWER));
     }
 
     /// The relay's codes map to themselves; anything else is a bad answer.
