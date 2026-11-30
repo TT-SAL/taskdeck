@@ -420,6 +420,7 @@ pub fn confirm_sheet(flow: &mut CreateFlow, typed: Zeroizing<String>) -> Result<
 /// pasted), this device's name; progress shows in `status().pairing`.
 pub fn join(device: &Device, address: &str, code: Zeroizing<String>, device_name: &str) -> Result<(), DeviceError> {
     let code = Zeroizing::new(code.trim().to_string());
+    refuse_address_as_code(&code)?;
     device.join(address.trim(), code, &crate::deck::device_name_from(device_name))
 }
 
@@ -427,7 +428,36 @@ pub fn join(device: &Device, address: &str, code: Zeroizing<String>, device_name
 /// identity; its unsent edits are resubmitted after the join.
 pub fn re_pair(device: &Device, address: &str, code: Zeroizing<String>, device_name: &str) -> Result<(), DeviceError> {
     let code = Zeroizing::new(code.trim().to_string());
+    refuse_address_as_code(&code)?;
     device.re_pair(address.trim(), code, &crate::deck::device_name_from(device_name))
+}
+
+/// The code when the text typed into Code has the address's shape.
+pub const CODE_IS_ADDRESS: &str = "desktop/code_is_address";
+
+/// The address's second half typed into Code (rehearsal r-5): `B` of
+/// relay.md §5.4 is 34 base32 characters, the code 18 (seal.md §17.2), so a
+/// Code of 34 letters and digits once its hyphens and spaces are dropped (a
+/// `host/` before them too) gets its own words, not the code's check error.
+fn refuse_address_as_code(code: &str) -> Result<(), DeviceError> {
+    if code_has_address_shape(code) {
+        return Err(error(CODE_IS_ADDRESS, "That is the second half of the address. The code is the shorter line, under “Code”."));
+    }
+    Ok(())
+}
+
+/// Whether `code` reads as relay.md §5.4's `B` (34 base32 characters).
+pub fn code_has_address_shape(code: &str) -> bool {
+    let tail = code.rsplit('/').next().unwrap_or(code);
+    let mut n = 0usize;
+    for c in tail.chars() {
+        match c {
+            '-' | ' ' => {}
+            c if c.is_ascii_alphanumeric() => n += 1,
+            _ => return false,
+        }
+    }
+    n == 34
 }
 
 /// The six digits the other device shows, typed in.
@@ -558,6 +588,25 @@ pub fn pairing_line(state: &PairState) -> String {
         PairState::Joining => "Joining the board…".into(),
         PairState::Done => "Done.".into(),
         PairState::Aborted { code } => format!("The pairing stopped ({code})."),
+    }
+}
+
+/// Whether the SYNC section offers a new pairing ("Pair a device", the Join
+/// form, "Pair this machine again") for `state`: when none is live. A pairing
+/// that ended stays `Done` or `Aborted` until the next `pair_start` or `join`
+/// (device.md §18.3), and both accept a new attempt then, so an ended one
+/// offers the same as `Idle` (rehearsal r-4). Cancel shows only when this is
+/// false, so it never does nothing.
+pub fn pairing_offers_new(state: &PairState) -> bool {
+    matches!(state, PairState::Idle | PairState::Done | PairState::Aborted { .. })
+}
+
+/// The last pairing's line, kept as a note under what is offered next.
+pub fn ended_pairing_note(state: &PairState) -> Option<String> {
+    match state {
+        PairState::Done => Some("The last pairing finished.".into()),
+        PairState::Aborted { .. } => Some(pairing_line(state)),
+        _ => None,
     }
 }
 
@@ -1010,6 +1059,43 @@ mod tests {
         assert_eq!(notice_line(&gone, &devices, &name), "A change made here could not be applied: rename “Plants” — it was deleted on another device");
         let skipped = NoticeRecord::Notice(Notice::Skipped { seq: 4, author: 3, item: 7, sid: 1, reason: SkipReason::Gone, other: None });
         assert_eq!(notice_line(&skipped, &devices, &name), "Reflow left a block of “Plants” alone: it was gone");
+    }
+
+    /// r-4: an ended pairing offers a new one, a live one only Cancel.
+    #[test]
+    fn an_ended_pairing_offers_a_new_one() {
+        for state in [PairState::Idle, PairState::Done, PairState::Aborted { code: "pair/expired" }] {
+            assert!(pairing_offers_new(&state), "{state:?}");
+        }
+        let live = [
+            PairState::ShowingCode,
+            PairState::ShowSas { digits: "123456".into() },
+            PairState::Registering,
+            PairState::AskSas,
+            PairState::Accepted,
+            PairState::Joining,
+        ];
+        for state in live {
+            assert!(!pairing_offers_new(&state), "{state:?}");
+            assert_eq!(ended_pairing_note(&state), None);
+        }
+        assert_eq!(ended_pairing_note(&PairState::Idle), None);
+        assert_eq!(ended_pairing_note(&PairState::Aborted { code: "pair/expired" }).as_deref(), Some("The pairing stopped (pair/expired)."));
+    }
+
+    /// r-5: the address's second half typed into Code is named as such.
+    #[test]
+    fn the_address_typed_as_a_code_is_named() {
+        let b = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-AB";
+        assert!(code_has_address_shape(b));
+        assert!(code_has_address_shape(&b.replace('-', "")));
+        assert!(code_has_address_shape(&format!("relay.example.org/{b}")));
+        assert!(!code_has_address_shape("ABCD-EFGH-JKMN-PQRS-TV"), "a code's own shape");
+        assert!(!code_has_address_shape(""));
+        let e = refuse_address_as_code(b).expect_err("refused");
+        assert_eq!(e.code, CODE_IS_ADDRESS);
+        assert!(e.message.as_deref().is_some_and(|m| m.starts_with("That is the second half of the address")));
+        assert!(refuse_address_as_code("ABCD-EFGH-JKMN-PQRS-TV").is_ok());
     }
 
     #[test]
