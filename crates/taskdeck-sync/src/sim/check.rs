@@ -858,6 +858,9 @@ pub(crate) struct Facts<'a> {
     /// Every restore tail a device owed and did not send (`Answer::Owed`).
     pub owed: &'a [RestoreTry],
     pub deletions: &'a [(usize, super::world::Deletion, u64, u64)],
+    /// A retired device's exported unsent command and the entry its replacing
+    /// device resubmitted it as (§24.5; old entry id, new entry id).
+    pub resubmitted: &'a BTreeMap<[u8; 16], [u8; 16]>,
     pub t_f: u64,
 }
 
@@ -1364,6 +1367,16 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
         // Never lost silently, as invariant 2 states it (task D6).
         let quiet = if n == 0 { quiet(eid) } else { Err(String::new()) };
         let Err(why) = quiet else { continue };
+        // Its device was retired after a `ReplaceReady` that named it, its unsent command was
+        // exported and resubmitted by the replacing device (§24.5 steps 1 and 3), and the
+        // reference log holds that command once (Q2, option 1; on branch hard-e-question).
+        if n == 0
+            && x.retired
+            && x.retired_at.is_some()
+            && f.resubmitted.get(eid).is_some_and(|new| accepted_once(new) == 1)
+        {
+            continue;
+        }
         // Its device retired while cut off, as invariant 2 states it (task D7).
         let retired = if n == 0 { retired_cut_off(eid, &BTreeSet::from([*dev])) } else { Err(String::new()) };
         let Err(retired) = retired else { continue };

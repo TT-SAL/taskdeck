@@ -72,7 +72,7 @@ export async function startStandby({ tokenKey, createSecret, origin, dataDir, li
     res.end(reply.body);
   };
   const handle = async (req, res) => {
-    const headers = {};
+    const headers = Object.create(null); // RELAY-GATE-011: a header named `constructor` is only a header
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       const name = req.rawHeaders[i].toLowerCase();
       (headers[name] || (headers[name] = [])).push(req.rawHeaders[i + 1]);

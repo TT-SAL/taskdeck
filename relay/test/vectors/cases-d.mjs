@@ -38,9 +38,10 @@ export const rows = [
     m(req('login', T('alice', 2), { body: { $login: { dev: 'alice', gen: 9 } } }), 1, READS.login(1) + 1, err(409, 'relay/bad_gen')),
     nonceStep(T('alice', 2), 'alice', READS.nonce(0) + 1),
     nonceStep(DOOR, 'rec', READS.nonce(1)),
-    ...range(6, (i) => nonceStep(T('alice', 2), 'alice', READS.nonce(2 + i) + 1)),
-    m(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), 1, READS.nonce(8)),
-    m(req('login', DOOR, { body: { $login: { dev: 'alice', gen: 3 } } }), 2, READS.login(9)),
+    // the fifth nonce of one pool, purpose and device deletes the oldest of them (RELAY-LOGIN-005)
+    ...range(6, (i) => m(req('admin-nonce', T('alice', 2), { body: { $dev: 'alice' } }), i < 3 ? 1 : 2, READS.nonce(2 + Math.min(i, 3)) + 1 + (i < 3 ? 0 : READS.trim))),
+    m(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), 1, READS.nonce(5)),
+    m(req('login', DOOR, { body: { $login: { dev: 'alice', gen: 3 } } }), 2, READS.login(6)),
   ]),
   rw('hello and read write nothing', [
     append(T('alice'), range(6, (i) => F('alice', 2 + i)), range(6, (i) => N(3 + i))),
@@ -88,7 +89,7 @@ export const rows = [
   ]),
   rw('register: frame mode, its repeat, seq mode', [
     adm('register', 'alice', T('alice'), { dev: 'carol', sign_pk: 'carol', frame_hash: H(F('alice', 2)) }, 5, READS.register(D3, true), { extra: F('alice', 2) }),
-    adm('register', 'alice', T('alice'), { dev: 'carol', sign_pk: 'carol', frame_hash: H(F('alice', 2)) }, 2, READS.registerRepeat(D3 + 1), { extra: F('alice', 2) }),
+    adm('register', 'alice', T('alice'), { dev: 'carol', sign_pk: 'carol', frame_hash: H(F('alice', 2)) }, 1, READS.registerRepeat(D3 + 1), { extra: F('alice', 2) }),
     adm('register', 'alice', T('alice'), { dev: 'dave', sign_pk: 'dave', frame_hash: H(F('alice', 2)) }, 2, READS.register(D3 + 1, false), { extra: { $u64: 3 } }),
     adm('register', 'alice', T('alice'), { dev: 'x01', sign_pk: 'x01', frame_hash: H(F('alice', 9)) }, 1, READS.adminRefused(D3 + 2), { extra: { $u64: 3 } }, err(400, 'relay/frame_mismatch')),
   ]),
@@ -121,7 +122,7 @@ export const rows = [
   rw('recovery_register and its repeat', [
     append(DOOR, [F('rec', 2)], [N(3)]),
     adm('recovery_register', 'rec', DOOR, { dev: 'rec2', sign_pk: 'rec2', frame_hash: H(F('rec', 2)) }, 3, READS.recovery(D3), { extra: { $u64: 3 } }),
-    adm('recovery_register', 'alice', T('alice'), { dev: 'rec2', sign_pk: 'rec2', frame_hash: H(F('rec', 2)) }, 1, READS.recoveryRepeat(D3 + 1), { extra: { $u64: 3 } }),
+    adm('recovery_register', 'rec2', DOOR, { dev: 'rec2', sign_pk: 'rec2', frame_hash: H(F('rec', 2)) }, 1, READS.recoveryRepeat(D3 + 1), { extra: { $u64: 3 } }),
   ]),
   rw('seed and its tail', [
     adm('seed', 'alice', CREATE, { home_gen: 2, first_seq: 5, chain_before: { $fill: { len: 32, seed: 'x' } }, last_seq: 6,

@@ -12,7 +12,7 @@ export const LIMITS = Object.freeze({
   maxAppendBody: 4194373, maxSocketMessage: 4194378,
   deadlineBaseMs: 10000, deadlineBytesPerSecond: 65536,
   pageEntries: 256, pageBytes: 1048576, maxLimit: 256,
-  nonceLifetimeMs: 120000, maxNonces: 64,
+  nonceLifetimeMs: 120000, noncesPerDevice: 4, noncesCreate: 8,
   ticketLifetimeMs: 600000, maxTickets: 4, maxTries: 5,
   slotA: 84, slotBMin: 155, slotBMax: 278, slotC: 100, slotDMin: 76, slotDMax: 16076,
   minBlob: 67, maxBlob: 67108864, partBytes: 1048576, maxParts: 64,
@@ -23,7 +23,7 @@ export const LIMITS = Object.freeze({
   restoreFrames: 64, restoreBytes: 1048576, seedTailFrames: 256, seedTailBytes: 1048576,
   seedEntries: 320, maxCurrentDevices: 16, maxWraps: 256, maxDevices: 256, maxRecovery: 64,
   tokenChars: 96, doorBytes: 5, addressChars: 34, maxHost: 255, maxGen: 4294967295,
-  maxAttachment: 2048, dayShare: 0.02, importShare: 0.2,
+  maxAttachment: 2048, dayShare: 0.02, importShare: 0.2, socketsPerDevice: 4, helloMs: 10000,
 });
 
 export const ERRORS = Object.freeze({
@@ -71,6 +71,7 @@ const MAX = Number.MAX_SAFE_INTEGER;
 const MAXGEN = 4294967295;
 const DAY = 86400000;
 const APPEND_BYTES = 16777216; // RELAY-BUDGET-004: frame bytes per role-1 author per UTC day
+const BOARD_BYTES = 33554432; // RELAY-BUDGET-005: frame bytes of all role-1 authors together per UTC day
 const MIB = 1048576;
 const te = new TextEncoder();
 const EMPTY = new Uint8Array(0);
@@ -376,7 +377,7 @@ const OPS = new Map([
   ['purge', { creds: [T1], cap: 132, fixed: 132, signer: 1 }],
   ['mint_read_token', { creds: [T1, DOOR], cap: 140, fixed: 140, signer: 0 }],
   ['revoke_read_token', { creds: [T1, DOOR], cap: 136, fixed: 136, signer: 0 }],
-  ['recovery_register', { creds: [T1, DOOR], cap: 208, fixed: 208, signer: 0 }],
+  ['recovery_register', { creds: [T1, DOOR], cap: 208, fixed: 208, signer: 2 }],
 ]);
 
 const PARAM = {
@@ -652,6 +653,7 @@ export const SQL = Object.freeze({
   devInsert: 'INSERT INTO devices (dev, sign_pk, role, state, gen, last_ctr, last_seq, app_day, app_count, added_at, wraps) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, NULL)',
   devGen: 'UPDATE devices SET gen = ? WHERE dev = ?',
   devCounters: 'UPDATE devices SET last_ctr = ?, last_seq = ?, app_day = ?, app_count = ?, app_bytes = ? WHERE dev = ?',
+  devDayBytes: 'SELECT COALESCE(SUM(app_bytes), 0) AS n FROM devices WHERE role = 1 AND app_day = ?',
   devColumns: 'PRAGMA table_info(devices)',
   devAddBytes: 'ALTER TABLE devices ADD COLUMN app_bytes INTEGER NOT NULL DEFAULT 0',
   devRevoke: 'UPDATE devices SET state = 2, gen = ?, wraps = NULL WHERE dev = ?',
@@ -665,10 +667,12 @@ export const SQL = Object.freeze({
   logPage: 'SELECT seq, at, frame FROM log WHERE seq > ? AND seq >= ? ORDER BY seq LIMIT ?',
   logDeleteRange: 'DELETE FROM log WHERE seq >= ? AND seq < ?',
   logDeleteCounted: 'DELETE FROM log WHERE seq >= ? AND seq < ? RETURNING seq',
-  nonceFor: 'SELECT nonce, at FROM nonces WHERE purpose = ? AND dev = ?',
+  nonceFor: 'SELECT nonce, at FROM nonces WHERE (purpose & 15) = ? AND dev = ?',
   nonceExpire: 'DELETE FROM nonces WHERE at < ?',
-  nonceCount: 'SELECT COUNT(*) AS n FROM nonces',
-  nonceTrim: 'DELETE FROM nonces WHERE nonce IN (SELECT nonce FROM nonces ORDER BY at, nonce LIMIT ?)',
+  nonceCount: 'SELECT COUNT(*) AS n FROM nonces WHERE purpose = ? AND dev = ?',
+  nonceTrim: 'DELETE FROM nonces WHERE nonce IN (SELECT nonce FROM nonces WHERE purpose = ? AND dev = ? ORDER BY at, nonce LIMIT ?)',
+  nonceCountAll: 'SELECT COUNT(*) AS n FROM nonces WHERE purpose = ?',
+  nonceTrimAll: 'DELETE FROM nonces WHERE nonce IN (SELECT nonce FROM nonces WHERE purpose = ? ORDER BY at, nonce LIMIT ?)',
   nonceInsert: 'INSERT INTO nonces (nonce, purpose, dev, at) VALUES (?, ?, ?, ?)',
   nonceDelete: 'DELETE FROM nonces WHERE nonce = ?',
   ticketAll: 'SELECT tid, creator, expires, a FROM tickets',
@@ -994,12 +998,23 @@ export class BoardCore {
 
   // ----- nonces (§10.3, §12.1)
 
-  issueNonce(purpose, dev, now) {
+  // `purpose` is 1 (login) or 2 (admin); the stored purpose adds 16 times the pool of the
+  // credential that asked: 0 a token, 1 the door, 2 the create secret (RELAY-LOGIN-005). A new
+  // nonce evicts only the oldest of its own pool, so what the door asks for never displaces
+  // what a token asked for.
+  issueNonce(purpose, dev, cred, now) {
     this.run(SQL.nonceExpire, now - 120000);
-    const n = this.one(SQL.nonceCount).n;
-    if (n >= 64) this.run(SQL.nonceTrim, n - 63);
+    const pool = cred.cred === 'token' ? 0 : cred.cred === 'door' ? 1 : 2;
+    const stored = purpose + 16 * pool;
+    if (pool === 2) {
+      const n = this.one(SQL.nonceCountAll, stored).n;
+      if (n >= LIMITS.noncesCreate) this.run(SQL.nonceTrimAll, stored, n - LIMITS.noncesCreate + 1);
+    } else {
+      const n = this.one(SQL.nonceCount, stored, dev).n;
+      if (n >= LIMITS.noncesPerDevice) this.run(SQL.nonceTrim, stored, dev, n - LIMITS.noncesPerDevice + 1);
+    }
     const nonce = this.random(32);
-    this.run(SQL.nonceInsert, nonce, purpose, dev, now);
+    this.run(SQL.nonceInsert, nonce, stored, dev, now);
     return nonce;
   }
   // The unexpired nonce row of this purpose and device, compared in constant time.
@@ -1046,7 +1061,7 @@ export class BoardCore {
     return a;
   }
   // T1 to T4 of §9.4 for one frame, writing nothing: t = 0 means "store it".
-  decide(board, f, a, day) {
+  decide(board, f, a, day, used) {
     if (!a || a.row.state !== 1 || !ctEqual(a.row.sign_pk, f.pk)) return refused('relay/revoked');
     if (f.ctr <= a.last_ctr) {
       const row = this.one(SQL.logByCtr, f.dev, f.ctr);
@@ -1058,17 +1073,19 @@ export class BoardCore {
     if (a.row.role === 1) { // RELAY-BUDGET-001 (frames) and RELAY-BUDGET-004 (bytes)
       const today = a.app_day === day;
       if ((today ? a.app_count : 0) >= 3000 || (today ? a.app_bytes : 0) + f.frame.length > APPEND_BYTES) return refused('relay/budget');
+      if (used.n + f.frame.length > BOARD_BYTES) return refused('relay/budget'); // RELAY-BUDGET-005
     }
     return { t: 0 };
   }
   // T5 of §9.4: the log row at head + 1; the author row is written by flush().
-  store(f, a, head, now, day, budget) {
+  store(f, a, head, now, day, budget, used) {
     const seq = head.seq + 1, at = Math.max(now, head.at), chain = chainStep(head.chain, seq, f.hash);
     this.run(SQL.logInsert, seq, f.dev, f.ctr, f.hash, chain, at, f.frame);
     a.last_ctr = f.ctr; a.last_seq = seq; a.dirty = true;
     if (budget && a.row.role === 1) {
       const today = a.app_day === day;
       a.app_count = (today ? a.app_count : 0) + 1; a.app_bytes = (today ? a.app_bytes : 0) + f.frame.length; a.app_day = day;
+      used.n += f.frame.length;
     }
     return { seq, chain, at, frame: f.frame };
   }
@@ -1080,11 +1097,12 @@ export class BoardCore {
     const results = [], stored = [], authors = new Map(), day = Math.floor(now / DAY);
     if (own) authors.set(hex(own.dev), { row: own, last_ctr: own.last_ctr, last_seq: own.last_seq, app_day: own.app_day, app_count: own.app_count, app_bytes: own.app_bytes, dirty: false });
     let head = this.head(board), stopped = false;
+    const used = { n: pre.ok.length ? this.one(SQL.devDayBytes, day).n : 0 }; // RELAY-BUDGET-005
     for (const f of pre.ok) {
       const a = this.author(authors, f);
-      const r = this.decide(board, f, a, day);
+      const r = this.decide(board, f, a, day, used);
       if (r.t === 0) {
-        const row = this.store(f, a, head, now, day, true);
+        const row = this.store(f, a, head, now, day, true, used);
         head = row;
         stored.push(row);
         results.push({ t: 0, seq: row.seq, chain: row.chain });
@@ -1116,11 +1134,12 @@ export class BoardCore {
     if (pre.stop) fail(pre.stop.code);
     const f = pre.ok[0], authors = new Map(), day = Math.floor(now / DAY);
     const a = this.author(authors, f);
-    const r = this.decide(board, f, a, day);
+    const used = { n: this.one(SQL.devDayBytes, day).n };
+    const r = this.decide(board, f, a, day, used);
     if (r.t === 1) return { dup: true, seq: r.seq, chain: r.chain, a };
     if (r.t === 2 || r.t === 3) fail(r.t === 2 ? 'relay/conflict' : 'relay/gap', { last_ctr: a.last_ctr, last_seq: a.last_seq });
     if (r.t === 4) fail(r.code, r.code === 'relay/budget' ? { until: (day + 1) * DAY } : undefined);
-    return { dup: false, f, a, authors, day };
+    return { dup: false, f, a, authors, day, used };
   }
   // The tails of §12.7 and §12.9: every frame has a registered author, a strict
   // signature and its author's next counter, or nothing is written.
@@ -1213,6 +1232,18 @@ export class BoardCore {
     for (const s of this.sockets.list(dev)) {
       const a = this.sockets.attachment(s);
       if (a && when(a)) this.close(s, code, 'credential');
+    }
+  }
+  // RELAY-SOCK-013: at an upgrade, a socket that has said no hello for 10,000 ms is closed, and so is
+  // the oldest such socket of the device while it has 4 sockets. Done here, with no timer (RELAY-SHAPE-007).
+  makeRoom(dev, now) {
+    const d = hex(dev), all = this.sockets.list().map((s) => ({ s, a: this.sockets.attachment(s) || {} }));
+    let mine = all.filter((x) => x.a.dev === d).length;
+    for (const x of all.filter((y) => y.a.ready !== true).sort((p, q) => (p.a.at || 0) - (q.a.at || 0))) {
+      const own = x.a.dev === d;
+      if ((x.a.at || 0) >= now - LIMITS.helloMs && !(own && mine >= LIMITS.socketsPerDevice)) continue;
+      this.close(x.s, 4004, 'protocol');
+      if (own) mine--;
     }
   }
   ready(dev) {
@@ -1377,7 +1408,7 @@ const HANDLERS = {
       if (!d || d.role !== 1) fail('relay/unauthorized');
       if (d.state !== 1) fail('relay/revoked');
       if (d.gen >= MAXGEN) fail('relay/gen_exhausted');
-      const nonce = c.issueNonce(1, dev, now);
+      const nonce = c.issueNonce(1, dev, req.cred, now);
       return json(200, { nonce: hex(nonce), gen: d.gen + 1, expires: now + 120000 });
     });
   },
@@ -1434,10 +1465,11 @@ const HANDLERS = {
   },
 
   // §11.1
-  socket(c, req) {
+  socket(c, req, now) {
     c.credRow(req.cred, false);
     c.need(c.boardRow(), req.cred, 1, 2);
-    const { response } = c.sockets.accept(req.cred.dev, { dev: hex(req.cred.dev), gen: req.cred.gen, features: 0, ready: false });
+    c.makeRoom(req.cred.dev, now);
+    const { response } = c.sockets.accept(req.cred.dev, { dev: hex(req.cred.dev), gen: req.cred.gen, features: 0, ready: false, at: now });
     return { socket: true, reply: response };
   },
 
@@ -1622,7 +1654,7 @@ const HANDLERS = {
           if (row.state !== 1) fail('relay/revoked');
         }
       }
-      const nonce = c.issueNonce(2, signer, now);
+      const nonce = c.issueNonce(2, signer, cred, now);
       return json(200, { nonce: hex(nonce), expires: now + 120000 });
     });
   },
@@ -1727,6 +1759,9 @@ const ADMIN = {
     const devs = c.all(SQL.devAll);
     const same = devs.find((d) => ctEqual(d.dev, dev));
     const repeat = !!same && same.role === 1 && same.state === 1 && ctEqual(same.sign_pk, pk);
+    // RELAY-REG-005: a repeat is the retry of a registration whose answer was lost, so it holds only
+    // for a device that has not logged in and was added within the lifetime of a pairing ticket.
+    if (repeat && (same.gen !== 1 || now > c.one(SQL.devGet, dev).added_at + LIMITS.ticketLifetimeMs)) fail('relay/target');
     if (!repeat) {
       if (same || devs.some((d) => ctEqual(d.sign_pk, pk))) fail('relay/duplicate_key');
       const r1 = devs.filter((d) => d.role === 1);
@@ -1738,7 +1773,7 @@ const ADMIN = {
       if (repeat) { // the frame is already stored, or this is not a repeat
         if (mine || pre.stop) fail('relay/duplicate_key');
         const f = pre.ok[0];
-        const r = c.decide(board, f, c.author(new Map(), f), Math.floor(now / DAY));
+        const r = c.decide(board, f, c.author(new Map(), f), Math.floor(now / DAY), { n: 0 }); // only its dup outcome is used
         if (r.t !== 1) fail('relay/duplicate_key');
         ({ seq, chain } = r);
       } else {
@@ -1751,14 +1786,10 @@ const ADMIN = {
       if (!row || row.seq < board.purge_floor || !ctEqual(row.hash, hash)) fail(repeat ? 'relay/duplicate_key' : 'relay/frame_mismatch');
       ({ seq, chain } = row);
     }
-    if (repeat) {
-      if (same.gen >= MAXGEN) fail('relay/gen_exhausted');
-      c.run(SQL.devGen, same.gen + 1, dev);
-      return { json: { seq, chain: hex(chain), token: c.token(1, dev, same.gen + 1) } };
-    }
+    if (repeat) return { json: { seq, chain: hex(chain), token: c.token(1, dev, 1) } }; // the token the lost answer carried
     let stored = [];
     if (carry) {
-      const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true);
+      const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true, carry.used);
       c.flush(carry.authors);
       stored = [row];
       ({ seq, chain } = row);
@@ -1803,7 +1834,7 @@ const ADMIN = {
       const carry = c.carried(board, pre, now);
       if (carry.dup) out = { seq: carry.seq, chain: hex(carry.chain) };
       else {
-        const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true);
+        const row = c.store(carry.f, carry.a, c.head(board), now, carry.day, true, carry.used);
         c.flush(carry.authors);
         stored = [row];
         out = { seq: row.seq, chain: hex(row.chain) };

@@ -4,6 +4,8 @@ import { ALL, CORE, CREATE, DOOR, DUP, F, KEYS, LOCAL, N, NOW, REF, RT, T, addDe
 
 const TK = '7461736b6465636b2d72656c61792d746573742d6b65792d30303030303030a1';
 const big = (author, ctr) => F(author, ctr, { body_len: 262032 }); // a frame of exactly 262,144 bytes
+// Header names that are members of Object.prototype, as own keys (`__proto__` computed, so that it is not the prototype).
+const PROTO = { constructor: 'x', ['__proto__']: 'y', toString: 'z', hasOwnProperty: 'w', valueOf: 'v' };
 const raw = (method, path, cred, extra = {}) => ({ board: 'main', raw: { method, path }, cred, ...extra });
 
 // ---------- relay-gate.json (§5, §6)
@@ -35,6 +37,12 @@ export const gate = [
     // What it leaves alone is refused as on the standby.
     ['/v1/b/{board}/c%61ps', '/v1//b/{board}/caps', '/v1/b/{board}/caps%3Fx=1', '/v1/b/{board}/caps;x', '/V1/b/{board}/caps', '/v1/b/{board}/caps/'].map((path) => step(raw('GET', path, DOOR), gateErr(404, 'relay/not_found'))),
   ], { targets: ['worker'], boards: { main: {}, other: { create: false } } }),
+  // The front keeps the headers it receives where no name is inherited from Object.prototype.
+  g('a header named like a member of Object.prototype is an ordinary header', ['RELAY-GATE-011', 'RELAY-GATE-004'], [
+    step(req('caps', DOOR, { headers: PROTO }), { status: 200, x_td_relay: 'gate', object_called: false }),
+    step(req('hello', T('alice'), { headers: PROTO }), { status: 200, x_td_relay: 'object' }),
+    step(req('hello', T('alice'), { headers: { ...PROTO, 'Content-Length': '5' }, body: { $hex: '0102030405' } }), gateErr(400, 'relay/unexpected_body')),
+  ]),
   g('a query that is not allowed', ['RELAY-ENC-002', 'RELAY-GATE-003'], [
     step(raw('GET', '/v1/b/{board}/caps?x=1', T('alice')), gateErr(400, 'relay/bad_query')),
     step(raw('GET', '/v1/b/{board}/hello?', T('alice')), gateErr(400, 'relay/bad_query')),
@@ -318,7 +326,7 @@ const nonceFor = (key, cred = DOOR, more) => step(req('login-nonce', cred, { bod
 const tryLogin = (body, expect, cred = DOOR) => step(req('login', cred, { body: { $login: body } }), expect);
 export const loginF = [
   l('a device logs in with the door', ['RELAY-LOGIN-001', 'RELAY-LOGIN-003', 'RELAY-LOGIN-004', 'RELAY-LOGIN-006', 'SEAL-SIG-001', 'SEAL-ENC-005', 'RELAY-GEN-001'], [
-    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, x_td_relay: 'object', json: { nonce: '$any', gen: 2, expires: { $time: 120000 } }, rows_written: 1, rows_read_max: 66, storage: { nonces: [{ purpose: 1, dev: { $dev: 'alice' }, at: { $time: 0 } }] } }),
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, x_td_relay: 'object', json: { nonce: '$any', gen: 2, expires: { $time: 120000 } }, rows_written: 1, rows_read_max: 66, storage: { nonces: [{ purpose: 17, dev: { $dev: 'alice' }, at: { $time: 0 } }] } }),
     tryLogin({ dev: 'alice', gen: 2 }, { status: 200, x_td_relay: 'object', json: { token: { $token: { key: 'alice', gen: 2 } }, gen: 2, push: '$push' }, rows_written: 2, storage: { count: { nonces: 0 }, devices: { alice: { gen: 2 } } } }),
     step(req('hello', T('alice', 2)), { status: 200 }),
   ]),
@@ -366,14 +374,35 @@ export const loginF = [
     at(NOW + 120001, nonceFor('alice', DOOR, { save: { m: 'nonce' } })),
     at(NOW + 240001, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.m' }, { status: 200 })),
   ], { targets: LOCAL }),
-  l('at most 64 nonces are kept: expired ones go first, then the oldest', ['RELAY-LOGIN-005', 'RELAY-TOKEN-005'], [
-    range(64, (i) => at(NOW + i, nonceFor('alice', DOOR, i === 0 ? { save: { first: 'nonce' } } : i === 1 ? { save: { second: 'nonce' } } : {}))),
-    at(NOW + 64, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 2, storage: { count: { nonces: 64 } } })),
-    at(NOW + 65, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.first' }, err(401, 'relay/no_nonce'))),
-    at(NOW + 66, step(req('admin-nonce', T('alice'), { body: { $dev: 'alice' } }), { status: 200, rows_written: 2, storage: { count: { nonces: 64 } } })),
-    at(NOW + 67, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.second' }, err(401, 'relay/no_nonce'))),
-    at(NOW + 120010, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 9, storage: { count: { nonces: 57 } } })),
-    at(NOW + 240066, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 58, storage: { count: { nonces: 1 } } })),
+  l('nonces are kept in pools: 4 per credential, purpose and device, and only the oldest of the pool goes', ['RELAY-LOGIN-005', 'RELAY-LOGIN-001', 'RELAY-TOKEN-005'], [
+    addDevice('bob', 2),
+    nonceFor('alice', T('alice'), { save: { ta: 'nonce' } }),
+    nonceFor('bob', T('bob'), { save: { tb: 'nonce' } }),
+    range(10, (i) => at(NOW + i, nonceFor('alice', DOOR, i === 0 ? { save: { first: 'nonce' } } : i === 4 ? { save: { fifth: 'nonce' } } : i === 9 ? { save: { last: 'nonce' } } : {}))),
+    range(10, (i) => at(NOW + 20 + i, nonceFor('bob', DOOR))),
+    // 1 + 4 for alice, 1 + 4 for bob: the door's own pool is the only one that was trimmed
+    at(NOW + 40, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, rows_written: 2, storage: { count: { nonces: 10 } } })),
+    at(NOW + 41, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.first' }, err(401, 'relay/no_nonce'))),
+    // a nonce asked for with the door logs in with a token and the other way round
+    at(NOW + 42, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.last' }, { status: 200 }, T('alice'))),
+    at(NOW + 43, tryLogin({ dev: 'bob', gen: 2, nonce: '$saved.tb' }, { status: 200 }, DOOR)),
+    // admin nonces are a pool of their own, per signer
+    range(6, (i) => at(NOW + 50 + i, step(req('admin-nonce', T('alice', 2), { body: { $dev: 'alice' } }), { status: 200 }))),
+    at(NOW + 60, step(req('login-nonce', T('alice', 2), { body: { $dev: 'alice' } }), { status: 200, storage: { count: { nonces: 13 } } })),
+    // the token's nonce of the first request is still there, whatever the door asked for
+    at(NOW + 61, tryLogin({ dev: 'alice', gen: 3, nonce: '$saved.ta' }, { status: 200 }, T('alice'))),
+    // expired rows go first
+    at(NOW + 240100, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { count: { nonces: 1 } } })),
+  ], { targets: LOCAL }),
+  l('a flood of door nonces for a device never makes a login with its token fail', ['RELAY-LOGIN-005', 'RELAY-LOGIN-001'], [
+    addDevice('bob', 2),
+    nonceFor('alice', T('alice'), { save: { ta: 'nonce' } }),
+    nonceFor('bob', T('bob'), { save: { tb: 'nonce' } }),
+    range(100, (i) => at(NOW + i, nonceFor(i % 2 ? 'alice' : 'bob', DOOR))),
+    at(NOW + 101, step(req('login-nonce', DOOR, { body: { $dev: 'carol' } }), err(401, 'relay/unauthorized'))),
+    at(NOW + 102, tryLogin({ dev: 'alice', gen: 2, nonce: '$saved.ta' }, { status: 200 }, T('alice'))),
+    at(NOW + 103, tryLogin({ dev: 'bob', gen: 2, nonce: '$saved.tb' }, { status: 200 }, T('bob'))),
+    at(NOW + 104, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { count: { nonces: 8 } } })),
   ], { targets: LOCAL }),
 ];
 
@@ -382,14 +411,14 @@ const ap = (name, clauses, steps, o) => kase('append', name, clauses, steps, { s
 const one = (cred, frame, code, status) => append(cred, [frame], [REF(status, code)], status, { rows_written: 0 });
 export const appendF = [
   ap('new frames are stored at the head, three rows for one frame', ['RELAY-SEQ-001', 'RELAY-SEQ-007', 'RELAY-SEQ-010', 'RELAY-SEQ-011', 'RELAY-STORE-003', 'RELAY-STORE-004', 'RELAY-ROWS-001', 'SEAL-FRAME-001', 'SEAL-FRAME-002', 'SEAL-CHAIN-001'], [
-    append(T('alice'), [F('alice', 2)], [N(3)], 200, { rows_written: 3, rows_read_max: 8, storage: { log: [1, 2, 3], devices: { alice: { last_ctr: 2, last_seq: 3, app_count: 2 } } } }),
-    append(T('alice'), [F('alice', 3), F('alice', 4), F('alice', 5, { body_len: 3000 })], [N(4), N(5), N(6)], 200, { rows_written: 7, rows_read_max: 12 }),
+    append(T('alice'), [F('alice', 2)], [N(3)], 200, { rows_written: 3, rows_read_max: 11, storage: { log: [1, 2, 3], devices: { alice: { last_ctr: 2, last_seq: 3, app_count: 2 } } } }),
+    append(T('alice'), [F('alice', 3), F('alice', 4), F('alice', 5, { body_len: 3000 })], [N(4), N(5), N(6)], 200, { rows_written: 7, rows_read_max: 15 }),
     append(T('bob'), [F('bob', 1)], [N(7)], 200, { rows_written: 3 }),
     step(req('read', T('bob'), { query: 'after=2' }), { status: 200, page: { head_seq: 7, seqs: [3, 4, 5, 6, 7], frames: [F('alice', 2), F('alice', 3), F('alice', 4), F('alice', 5, { body_len: 3000 }), F('bob', 1)] } }),
   ]),
   ap('a replay is acknowledged again and writes no row', ['RELAY-SEQ-002', 'RELAY-SEQ-005', 'RELAY-SEQ-010', 'RELAY-ROWS-001'], [
     append(T('alice'), [F('alice', 2), F('alice', 3)], [N(3), N(4)]),
-    append(T('alice'), [F('alice', 2), F('alice', 3)], [DUP(3), DUP(4)], 200, { rows_written: 0, rows_read_max: 9 }),
+    append(T('alice'), [F('alice', 2), F('alice', 3)], [DUP(3), DUP(4)], 200, { rows_written: 0, rows_read_max: 12 }),
     append(T('alice'), [F('alice', 3), F('alice', 4)], [DUP(4), N(5)], 200, { rows_written: 3 }),
     append(T('alice'), [F('alice', 1)], [DUP(2)], 200, { rows_written: 0 }),
     append(T('alice'), [F('alice', 4), F('alice', 4), F('alice', 4)], [DUP(5), DUP(5), DUP(5)], 200, { rows_written: 0 }),

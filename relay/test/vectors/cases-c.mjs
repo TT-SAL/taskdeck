@@ -26,6 +26,11 @@ const T1 = F('alice', 3), T2 = F('bob', 1), T3 = F('rec', 8);
 const withTail = (frames, o = {}) => ({ home_gen: 2, first_seq: 5, chain_before: X, last_seq: 4 + frames.length, chain_last: { $chain_from: { before: X, first: 5, frames } }, entries: SET, ...o });
 const seeding = (r) => step(r, { ...err(409, 'relay/seeding'), rows_written: 0 });
 export const seedF = [
+  sd('the create secret keeps at most 8 admin nonces, whatever the signers', ['RELAY-LOGIN-005', 'RELAY-ADMIN-001'], [
+    range(10, (i) => at(NOW + i, nonce(CREATE, `x${String(i + 1).padStart(2, '0')}`, i === 0 ? { save: { first: 'nonce' } } : {}))),
+    at(NOW + 20, step(req('admin-nonce', CREATE, { body: { $dev: 'alice' } }), { status: 200, storage: { count: { nonces: 8 } } })),
+    at(NOW + 21, op('seed', CREATE, { signer: 'x01', nonce: '$saved.first', args: noTail() }, { ...err(401, 'relay/no_nonce'), rows_written: 0 })),
+  ], { targets: LOCAL }),
   sd('a seed without a tail opens the board at the old relay\'s head', ['RELAY-SEED-001', 'RELAY-SEED-002', 'RELAY-OBJ-001', 'RELAY-OBJ-002', 'RELAY-ROWS-001', 'RELAY-SEQ-002', 'RELAY-READ-002', 'RELAY-DOOR-003'], [
     seed(noTail(), { status: 200, x_td_relay: 'object', json: { door: { $door: true }, token: { $token: { key: 'alice' } }, next_seq: 101, state: 'open' }, rows_written: 5,
       storage: {
@@ -242,6 +247,19 @@ export const budgetF = [
     at(U - 1, append(T('alice'), [F('alice', 65)], [REF(429, 'relay/budget')], 429, { rows_written: 0 })),
     at(U, append(T('alice'), [F('alice', 65, BIG)], [N(67)], 200, { rows_written: 3, storage: { devices: { alice: { app_count: 1, app_bytes: 262144, app_day: Math.floor(NOW / DAY) + 1 } } } })),
   ], { targets: LOCAL, state: [{ fill_log: { board: 'main', cred: T('alice'), author: 'alice', from_ctr: 1, count: 63, frame: BIG } }] }),
+  kase('budget', 'a board stores at most 32 MiB of frames of all its authors in a UTC day, and the recovery identity is not counted', ['RELAY-BUDGET-005', 'RELAY-BUDGET-004', 'RELAY-SEQ-011'], [
+    append(T('carol'), [F('carol', 1, BIG), F('carol', 2, BIG), F('carol', 3)], [N(130), REF(429, 'relay/budget'), 'skipped'], 429, { rows_written: 3, storage: { devices: { carol: { app_count: 1, app_bytes: 262144 } } } }),
+    append(T('carol'), [F('carol', 2, BIG)], [REF(429, 'relay/budget')], 429, { rows_written: 0 }),
+    append(T('alice'), [F('alice', 65, BIG)], [REF(429, 'relay/budget')], 429, { rows_written: 0 }),
+    // a small frame still fits in what is left
+    append(T('alice'), [F('alice', 65)], [N(131)], 200, { rows_written: 3 }),
+    append(DOOR, [F('rec', 2, BIG)], [N(132)], 200, { rows_written: 3 }),
+    admin('register', 'alice', T('alice'), { dev: 'dave', sign_pk: 'dave', frame_hash: H(F('alice', 66, BIG)) }, used(429, 'relay/budget', { until: U }), { extra: F('alice', 66, BIG) }),
+    at(U - 1, append(T('carol'), [F('carol', 2, BIG)], [REF(429, 'relay/budget')], 429, { rows_written: 0 })),
+    at(U, append(T('carol'), [F('carol', 2, BIG)], [N(133)], 200, { rows_written: 3, storage: { devices: { carol: { app_count: 1, app_bytes: 262144, app_day: Math.floor(NOW / DAY) + 1 } } } })),
+  ], { targets: LOCAL, state: [addDevice('bob', 2), addDevice('carol', 3, 'bob', 1),
+    { fill_log: { board: 'main', cred: T('alice'), author: 'alice', from_ctr: 2, count: 63, frame: BIG } },
+    { fill_log: { board: 'main', cred: T('bob'), author: 'bob', from_ctr: 2, count: 63, frame: BIG } }] }),
   kase('budget', 'a storage call that throws rolls the request back', ['RELAY-BUDGET-003', 'RELAY-OBJ-006', 'RELAY-OBJ-007'], [
     { storage_fault: 'UPDATE devices' },
     append(T('alice'), [F('alice', 1), F('alice', 2)], undefined, 507, { ...err(507, 'relay/storage_refused'), results: undefined, storage: { log: [1], devices: { alice: { last_ctr: 0, last_seq: 0, app_count: 0 } } } }),
@@ -300,6 +318,25 @@ export const socketF = [
     sexp('a', { messages: [push([9, 10], { head_seq: 10 })] }), sexp('b', { messages: [push([9, 10])] }),
     sexp('a', { silent: true }), sexp('b', { silent: true }),
   ]),
+  so('a socket that says no hello does not pile up: at most 4 per device, and an idle one goes after 10,000 ms', ['RELAY-SOCK-013', 'RELAY-SOCK-011', 'RELAY-SHAPE-007'], [
+    sopen('a1', T('alice')), sopen('a2', T('alice')), sopen('a3', T('alice')), sopen('a4', T('alice')),
+    sopen('a5', T('alice')), sexp('a1', { closed: 4004 }), sexp('a2', { silent: true }),
+    hello('a2', 1, ALICE),
+    // a socket that said hello is never the one that makes room
+    sopen('a6', T('alice')), sexp('a3', { closed: 4004 }),
+    sopen('a7', T('alice')), sexp('a4', { closed: 4004 }), sexp('a2', { silent: true }),
+    sopen('b1', T('bob')), sexp('a5', { silent: true }),
+    // a minute later (the Worker's clock runs on between steps) the next upgrade of the board
+    // closes every socket that has said nothing since
+    at(NOW + 60000, sopen('b2', T('bob'))), sexp('a5', { closed: 4004 }), sexp('a6', { closed: 4004 }), sexp('a7', { closed: 4004 }),
+    sexp('b1', { closed: 4004 }), sexp('a2', { silent: true }),
+    hello('b2', 2),
+  ]),
+  so('an idle socket is closed from 10,001 ms after its upgrade, not before', ['RELAY-SOCK-013'], [
+    sopen('a1', T('alice')),
+    at(NOW + 10000, sopen('b1', T('bob'))), sexp('a1', { silent: true }),
+    at(NOW + 10001, sopen('b2', T('bob'))), sexp('a1', { closed: 4004 }), sexp('b1', { silent: true }),
+  ], { targets: CORE }),
   so('a second process is told to both ends; a reconnect of the same process is silent', ['RELAY-SOCK-003', 'RELAY-SOCK-011'], [
     sopen('a1', T('alice')), hello('a1', 1, ALICE),
     sopen('a2', T('alice')), sexp('a1', { silent: true }),

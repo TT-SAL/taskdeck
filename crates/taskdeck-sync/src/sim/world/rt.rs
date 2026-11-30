@@ -1287,8 +1287,9 @@ impl World<'_> {
                     Ok(login) => {
                         self.idents[id].tokens.insert(Self::sel_index(sel), login.generation);
                         let cred = Cred::Token { dev, generation: login.generation };
-                        match self.relay(sel).socket_open(&cred) {
-                            Ok(sid) => {
+                        match self.relay(sel).socket_open(now, &cred) {
+                            Ok((sid, evicted)) => {
+                                self.route(sel, evicted);
                                 let session = self.idents[id].proc.as_ref().filter(|p| p.no == proc).map(|p| p.session);
                                 let Some(session) = session else {
                                     self.relay(sel).socket_close(sid);

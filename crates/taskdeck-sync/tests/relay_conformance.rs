@@ -1258,9 +1258,11 @@ impl World {
                 return Err(Skip("the gate answers (x_td_relay gate)"));
             }
             let cred = self.cred(&o["cred"], &bn)?;
-            match self.board_mut(&bn).relay.socket_open(&cred) {
-                Ok(id) => {
+            let now = self.clock;
+            match self.board_mut(&bn).relay.socket_open(now, &cred) {
+                Ok((id, evicted)) => {
                     assert_eq!(e["status"].as_u64(), Some(101), "upgrade of {name}");
+                    self.deliver(&bn, evicted);
                     self.sockets.insert(name, Sock { board: bn, id, queue: VecDeque::new(), lost: false });
                 }
                 Err(r) => {
@@ -1824,9 +1826,9 @@ fn read_selection_and_page() {
 #[test]
 fn pushes_go_to_every_ready_socket() {
     let mut f = fixture();
-    let a = f.relay.socket_open(&ALICE).expect("upgrade");
-    let b = f.relay.socket_open(&BOB).expect("upgrade");
-    let quiet = f.relay.socket_open(&BOB).expect("upgrade");
+    let a = f.relay.socket_open(CLOCK, &ALICE).expect("upgrade").0;
+    let b = f.relay.socket_open(CLOCK, &BOB).expect("upgrade").0;
+    let quiet = f.relay.socket_open(CLOCK, &BOB).expect("upgrade").0;
     assert!(matches!(f.relay.socket_hello(CLOCK, a, [1; 16], 0).as_slice(), [o] if matches!(o.msg, SockMsg::Welcome(_))));
     let out = f.relay.socket_hello(CLOCK, b, [2; 16], 0);
     assert!(matches!(out.last().map(|o| &o.msg), Some(SockMsg::Welcome(w)) if w.last_ctr == Some(0) && w.head.seq == 2));
@@ -1856,7 +1858,7 @@ fn pushes_go_to_every_ready_socket() {
 #[test]
 fn rollback_and_injected_frames() {
     let mut f = fixture();
-    let a = f.relay.socket_open(&ALICE).expect("upgrade");
+    let a = f.relay.socket_open(CLOCK, &ALICE).expect("upgrade").0;
     f.relay.socket_hello(CLOCK, a, [1; 16], 0);
     let earlier = f.relay.clone();
     f.relay.append(CLOCK, &ALICE, &[f.a(2, 2)]).result.expect("taken");

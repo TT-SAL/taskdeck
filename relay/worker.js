@@ -29,7 +29,7 @@ function readBody(request, deadlineMs) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const headers = {};
+    const headers = Object.create(null); // RELAY-GATE-011: a header named `constructor` is only a header
     for (const [name, value] of request.headers) (headers[name] || (headers[name] = [])).push(value);
     const g = await gate({ method: request.method, path: url.pathname, query: request.url.includes('?') ? url.search.slice(1) : null, headers }, configOf(env));
     if (g.reply) return respond(g.reply);

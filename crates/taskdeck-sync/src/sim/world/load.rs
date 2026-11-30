@@ -247,6 +247,16 @@ impl World<'_> {
             // a lockout): the user types it again at a later prompt.
             Notification::MoveCodeResult { result: Err(_) } => self.idents[id].asked.retain(|k| !k.starts_with("move ")),
             Notification::Unsent { commands, from_device_no, .. } => self.idents[id].unsent = Some((commands, from_device_no)),
+            // §24.5 step 3: the commands queued are the exported ones in order, less the refused.
+            Notification::ResubmitReport { ticket, refused, .. } => {
+                if let Some((old, new)) = self.resubmits.remove(&ticket) {
+                    let kept: Vec<[u8; 16]> =
+                        old.iter().enumerate().filter(|(i, _)| !refused.iter().any(|r| r.0 as usize == *i)).map(|x| *x.1).collect();
+                    if kept.len() == new.len() {
+                        self.resubmitted.extend(kept.into_iter().zip(new));
+                    }
+                }
+            }
             Notification::ReadyToExit
                 if self.idents[id].proc.as_ref().is_some_and(|p| p.exiting) => {
                     let proc = self.proc_no(id).unwrap_or(0);
@@ -320,13 +330,24 @@ impl World<'_> {
                 }
             }
         if joined && st.session == SessionState::Live {
+            let mut ids = std::mem::take(&mut self.idents[id].resubmit_ids).into_iter();
             for (cmds, from) in std::mem::take(&mut self.idents[id].resubmit) {
+                let old = ids.next().unwrap_or_default();
                 let toy = ToyMachine::new(true);
                 let commands: Vec<ToyCommand> = cmds.iter().filter_map(|c| toy.parse(c).ok()).collect();
                 self.tickets += 1;
                 let ticket = self.tickets;
                 let origin_state = self.idents[id].next_n.to_be_bytes().to_vec();
+                let queued = |w: &Self| -> Vec<[u8; 16]> {
+                    w.idents[id].proc.as_ref().map_or(Vec::new(), |p| p.engine.outbox.iter().map(|r| r.r.entry_id).collect())
+                };
+                let before = queued(self);
+                let parsed = commands.len() == cmds.len();
                 self.deliver(id, Event::Resubmit { ticket, commands, from_device_no: from, origin_state });
+                let new: Vec<[u8; 16]> = queued(self).into_iter().filter(|e| !before.contains(e)).collect();
+                if parsed && old.len() == cmds.len() {
+                    self.resubmits.insert(ticket, (old, new));
+                }
             }
         }
     }
@@ -350,7 +371,10 @@ impl World<'_> {
             self.start_proc(o);
             self.machines[m].awake = awake;
         }
-        if self.idents[o].proc.is_some() {
+        if let Some(p) = self.idents[o].proc.as_ref() {
+            // The entry ids of the `cmd` records the export carries, in its order.
+            self.idents[o].unsent_ids =
+                p.engine.outbox.iter().filter(|r| r.r.kind == crate::Kind::Cmd).map(|r| r.r.entry_id).collect();
             self.deliver(o, Event::User(UserAction::ExportUnsent));
         }
         self.stop_proc(o);
@@ -477,8 +501,13 @@ impl World<'_> {
             // again before it went live) goes ahead of what it exported: the user still holds
             // both exports (§24.5).
             let mut batches = std::mem::take(&mut self.idents[o].resubmit);
-            batches.extend(self.idents[o].unsent.take());
+            let mut ids = std::mem::take(&mut self.idents[o].resubmit_ids);
+            if let Some(u) = self.idents[o].unsent.take() {
+                batches.push(u);
+                ids.push(std::mem::take(&mut self.idents[o].unsent_ids));
+            }
             self.idents[id].resubmit = batches;
+            self.idents[id].resubmit_ids = ids;
             self.idents[id].build = self.idents[o].build;
         }
         if newer {
