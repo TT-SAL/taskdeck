@@ -110,6 +110,9 @@ fn verify(sheet: &Sheet, files: &[PathBuf]) {
 /// paired desktop pins and writes its own; the restore drill.
 #[test]
 fn nightly_files_segments_retention_and_the_restore_drill() {
+    // Built before any clock starts: the standby's clock runs on in real
+    // time, the devices' manual ones do not (the engine's clock guard).
+    crate::harness::recover_bin();
     let mut standby = Standby::start();
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("cloud-folder");
@@ -164,19 +167,21 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
 
     // Two bases (seq 64, and seq 128 seven days of log clock later): the
     // first segment (§15.2: from the oldest base to the newest).
+    resettle(&mut standby, &mut [&mut desk]);
     for i in 0..70 {
         desk.submit(notes(i));
     }
     drive(&mut standby, &mut [&mut desk], 30_000, Duration::from_secs(120), "70 edits", |_, s, b| {
         synced(&s[0], None) && b[0].contains("note 69")
     });
-    drive(&mut standby, &mut [&mut desk], 3_600_000, Duration::from_secs(120), "eight days", {
+    drive(&mut standby, &mut [&mut desk], 1_800_000, Duration::from_secs(120), "eight days", {
         let mut n = 0;
         move |_, s, _| {
             n += 1;
-            n > 8 * 24 && synced(&s[0], None)
+            n > 8 * 48 && synced(&s[0], None)
         }
     });
+    resettle(&mut standby, &mut [&mut desk]);
     for i in 100..170 {
         desk.submit(notes(i));
     }
@@ -245,6 +250,7 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
     // A paired desktop: unpinned until its user confirms the fingerprint
     // on its own screen (§15.5, DEV-BKP-007); then its own files.
     let mut laptop = Ctl::start_in(dir.path(), "laptop");
+    resettle(&mut standby, &mut [&mut desk]);
     align(&mut standby, &mut [&mut desk, &mut laptop]);
     pair(&mut desk, &mut laptop, "laptop");
     align(&mut standby, &mut [&mut desk, &mut laptop]);
@@ -332,8 +338,26 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
     }
 }
 
+/// The clocks aligned with the relay's, then a few short steps until each
+/// device is synced again: its engine has measured the relay's time anew,
+/// so that a skew measured in the middle of a long step (the relay's clock
+/// moved, the device's not yet) no longer blocks composing (`engine.md`
+/// §27.2).
+fn resettle(standby: &mut Standby, devs: &mut [&mut Ctl]) {
+    align(standby, devs);
+    drive(standby, devs, 30_000, Duration::from_secs(60), "synced again", |_, s, _| s.iter().all(|x| synced(x, None)));
+    drive(standby, devs, 30_000, Duration::from_secs(60), "a fresh measurement", {
+        let mut n = 0;
+        move |_, s, _| {
+            n += 1;
+            n > 3 && s.iter().all(|x| synced(x, None))
+        }
+    });
+}
+
 /// One day of clock for the relay and the devices, in steps of six hours.
 fn pass_day(standby: &mut Standby, devs: &mut [&mut Ctl]) {
+    align(standby, devs);
     let mut n = 0;
     drive(standby, devs, DAY / 4, Duration::from_secs(60), "a day", move |_, _, _| {
         n += 1;
@@ -387,6 +411,7 @@ fn purge_prompt_delete_before_and_the_failure_alarm() {
     let tag = tag_of(&desk.status());
     desk.call_ok("set_destinations", json!({"destinations": [{"path": folder, "kind": "folder", "label": "Disk"}]}));
     backup_until(&mut standby, &mut [&mut desk], 0, "a nightly file", |b| !b["last_nightly_day"].is_null());
+    resettle(&mut standby, &mut [&mut desk]);
     for i in 0..150 {
         desk.submit(notes(i));
     }
