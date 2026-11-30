@@ -318,6 +318,25 @@ export const socketF = [
     sexp('a', { messages: [push([9, 10], { head_seq: 10 })] }), sexp('b', { messages: [push([9, 10])] }),
     sexp('a', { silent: true }), sexp('b', { silent: true }),
   ]),
+  so('a socket that says no hello does not pile up: at most 4 per device, and an idle one goes after 10,000 ms', ['RELAY-SOCK-013', 'RELAY-SOCK-011', 'RELAY-SHAPE-007'], [
+    sopen('a1', T('alice')), sopen('a2', T('alice')), sopen('a3', T('alice')), sopen('a4', T('alice')),
+    sopen('a5', T('alice')), sexp('a1', { closed: 4004 }), sexp('a2', { silent: true }),
+    hello('a2', 1, ALICE),
+    // a socket that said hello is never the one that makes room
+    sopen('a6', T('alice')), sexp('a3', { closed: 4004 }),
+    sopen('a7', T('alice')), sexp('a4', { closed: 4004 }), sexp('a2', { silent: true }),
+    sopen('b1', T('bob')), sexp('a5', { silent: true }),
+    // a minute later (the Worker's clock runs on between steps) the next upgrade of the board
+    // closes every socket that has said nothing since
+    at(NOW + 60000, sopen('b2', T('bob'))), sexp('a5', { closed: 4004 }), sexp('a6', { closed: 4004 }), sexp('a7', { closed: 4004 }),
+    sexp('b1', { closed: 4004 }), sexp('a2', { silent: true }),
+    hello('b2', 2),
+  ]),
+  so('an idle socket is closed from 10,001 ms after its upgrade, not before', ['RELAY-SOCK-013'], [
+    sopen('a1', T('alice')),
+    at(NOW + 10000, sopen('b1', T('bob'))), sexp('a1', { silent: true }),
+    at(NOW + 10001, sopen('b2', T('bob'))), sexp('a1', { closed: 4004 }), sexp('b1', { silent: true }),
+  ], { targets: CORE }),
   so('a second process is told to both ends; a reconnect of the same process is silent', ['RELAY-SOCK-003', 'RELAY-SOCK-011'], [
     sopen('a1', T('alice')), hello('a1', 1, ALICE),
     sopen('a2', T('alice')), sexp('a1', { silent: true }),

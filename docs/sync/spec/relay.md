@@ -940,6 +940,9 @@ Answered by the front after the gate, with no object call and no row (`X-TD-Rela
 
 `GET /v1/b/{board}/socket` with `Upgrade: websocket` and a role-1 token. The Worker's gate passes it to the object; the object checks the token row (§8.2) and that the board is `open` or `fenced`, then creates a `WebSocketPair`, calls `ctx.acceptWebSocket(server, [<dev as 32 hex>])`, stores the attachment of §11.2 and answers 101 with the client end. A refused upgrade is an ordinary JSON error response. The standby has no socket (§15.2).
 
+Before it accepts, the object makes room, with no timer (RELAY-SHAPE-007): it closes with 4004 every socket of the board that has not said hello within 10,000 ms of its upgrade (`at` in §11.2), and, while the device has 4 sockets, the oldest of its sockets that has not said hello. A device has at most one socket that said hello (a later hello displaces the others, §11.3), so room can always be made, and the board has at most 64 sockets (16 current devices, 4 each).
+
+- **RELAY-SOCK-013** (relay) At an upgrade the object MUST close with 4004 every socket of the board that has not said hello within 10,000 ms of its own upgrade, and MUST close the oldest socket of the token's device that has not said hello, until that device has at most 3 sockets, before it accepts the new one; it MUST NOT use a timer for this, and MUST NOT close a socket that said hello.
 - **RELAY-SOCK-001** (relay) The object MUST accept a socket only for a role-1 token valid at the object (§8.2) on an `open` or `fenced` board, tagged with the device's `dev` as 32 hex characters.
 
 ### 11.2 Attachments
@@ -953,6 +956,7 @@ Each socket carries a serialised attachment (at most 2,048 bytes), the only per-
 | `session` | 32 hex, or absent before hello | from hello |
 | `features` | integer | from hello; 0 before hello |
 | `ready` | boolean | true once the welcome has been sent |
+| `at` | integer | the relay clock at the upgrade; absent after hello |
 
 ### 11.3 Hello and welcome
 
@@ -1045,7 +1049,7 @@ Between events the object hibernates; the attachment (§11.2) and SQLite are all
 | 4001 | another process of the same device said hello (§11.3) | does not reconnect on its own; `engine.md` decides |
 | 4002 | the same session said hello on a newer socket | nothing: it is already on the new socket |
 | 4003 | the device was revoked, or a login raised its generation | logs in again (or stops, when revoked) |
-| 4004 | protocol violation | reconnects with backoff; a repeat is a bug to report |
+| 4004 | protocol violation, a socket that said no hello within 10,000 ms of its upgrade, or the oldest such socket of a device that opens a fifth (§11.1) | reconnects with backoff; a repeat is a bug to report |
 | 1009 | message too big | as 4004 |
 | 1000, 1001, 1006, 1011, 1012 | platform or network | reconnects with backoff (`device.md`) |
 

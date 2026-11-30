@@ -23,7 +23,7 @@ export const LIMITS = Object.freeze({
   restoreFrames: 64, restoreBytes: 1048576, seedTailFrames: 256, seedTailBytes: 1048576,
   seedEntries: 320, maxCurrentDevices: 16, maxWraps: 256, maxDevices: 256, maxRecovery: 64,
   tokenChars: 96, doorBytes: 5, addressChars: 34, maxHost: 255, maxGen: 4294967295,
-  maxAttachment: 2048, dayShare: 0.02, importShare: 0.2,
+  maxAttachment: 2048, dayShare: 0.02, importShare: 0.2, socketsPerDevice: 4, helloMs: 10000,
 });
 
 export const ERRORS = Object.freeze({
@@ -1234,6 +1234,18 @@ export class BoardCore {
       if (a && when(a)) this.close(s, code, 'credential');
     }
   }
+  // RELAY-SOCK-013: at an upgrade, a socket that has said no hello for 10,000 ms is closed, and so is
+  // the oldest such socket of the device while it has 4 sockets. Done here, with no timer (RELAY-SHAPE-007).
+  makeRoom(dev, now) {
+    const d = hex(dev), all = this.sockets.list().map((s) => ({ s, a: this.sockets.attachment(s) || {} }));
+    let mine = all.filter((x) => x.a.dev === d).length;
+    for (const x of all.filter((y) => y.a.ready !== true).sort((p, q) => (p.a.at || 0) - (q.a.at || 0))) {
+      const own = x.a.dev === d;
+      if ((x.a.at || 0) >= now - LIMITS.helloMs && !(own && mine >= LIMITS.socketsPerDevice)) continue;
+      this.close(x.s, 4004, 'protocol');
+      if (own) mine--;
+    }
+  }
   ready(dev) {
     return this.sockets.list(dev).filter((s) => { const a = this.sockets.attachment(s); return a && a.ready === true; });
   }
@@ -1453,10 +1465,11 @@ const HANDLERS = {
   },
 
   // §11.1
-  socket(c, req) {
+  socket(c, req, now) {
     c.credRow(req.cred, false);
     c.need(c.boardRow(), req.cred, 1, 2);
-    const { response } = c.sockets.accept(req.cred.dev, { dev: hex(req.cred.dev), gen: req.cred.gen, features: 0, ready: false });
+    c.makeRoom(req.cred.dev, now);
+    const { response } = c.sockets.accept(req.cred.dev, { dev: hex(req.cred.dev), gen: req.cred.gen, features: 0, ready: false, at: now });
     return { socket: true, reply: response };
   },
 
