@@ -301,41 +301,30 @@ function instrument(argv, what) {
   });
 }
 
-/** Whether a run of the app's SyncJobService is in `dumpsys jobscheduler`'s "Active jobs" section. */
-function jobActive(dump) {
-  const lines = dump.split('\n');
-  const at = lines.findIndex((l) => /^\s*Active jobs:\s*$/.test(l));
-  if (at < 0) return false;
-  const indent = lines[at].search(/\S/);
-  for (const l of lines.slice(at + 1)) {
-    // The section ends at the next heading indented no deeper than its own.
-    if (l.trim() !== '' && l.search(/\S/) <= indent) break;
-    if (/app\.taskdeck\.phone\/\S*SyncJobService/.test(l)) return true;
-  }
-  return false;
-}
-
 /**
  * The periodic job (job 1, bridge.md §14.2) run by force, as the system runs it in a maintenance
  * window; resolves once it has ended, so that the next `am instrument` (which restarts the app's
  * process) does not cut it short.
  */
 async function runPeriodicJob() {
+  // The job writes its outcome to files/e2e-job.txt when its run ends (debug builds only,
+  // SyncJobService.debugTrace): wait for that file, not for `dumpsys jobscheduler`, so that the
+  // next `am instrument` (which restarts the app's process) never cuts a run short.
+  adb(['shell', 'run-as', APP, 'rm', '-f', 'files/e2e-job.txt'], { allowFail: true });
   const out = adb(['shell', 'cmd', 'jobscheduler', 'run', '-f', APP, '1']);
   if (!/Running job/i.test(out)) throw new Error(`cmd jobscheduler run: ${out.slice(0, 200)}`);
-  const active = () => jobActive(adb(['shell', 'dumpsys', 'jobscheduler'], { allowFail: true }));
-  let seen = false;
-  for (let i = 0; i < 60 && !seen; i++) {
-    seen = active();
-    if (!seen) await sleep(500);
+  for (let i = 0; i < 400; i++) {
+    const trace = adb(['shell', 'run-as', APP, 'cat', 'files/e2e-job.txt'], { allowFail: true });
+    if (/^(background_sync|open):/m.test(trace)) {
+      log(`  the job ended: ${trace.trim().slice(0, 200)}`);
+      // What the scheduler recorded of the run, for the log.
+      const dump = adb(['shell', 'dumpsys', 'jobscheduler', APP], { allowFail: true });
+      for (const l of dump.split('\n').filter((x) => /SyncJobService|stop|reason/i.test(x)).slice(0, 6)) log(`  jobscheduler: ${l.trim().slice(0, 160)}`);
+      return;
+    }
+    await sleep(1000);
   }
-  // Not seen in 30 s: it may have ended before the first look; the phone's step tells.
-  log(seen ? '  the job runs' : '  the job was not seen running (ended already?)');
-  while (seen && active()) await sleep(1000);
-  await sleep(2000);
-  // What the scheduler recorded of the run (its stop reason, if any), for the log.
-  const dump = adb(['shell', 'dumpsys', 'jobscheduler', APP], { allowFail: true });
-  for (const l of dump.split('\n').filter((x) => /SyncJobService|stop|reason|Last|completed/i.test(x)).slice(0, 12)) log(`  jobscheduler: ${l.trim().slice(0, 160)}`);
+  throw new Error('the forced job wrote no outcome in 400 s');
 }
 
 /**
