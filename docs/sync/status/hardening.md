@@ -482,6 +482,14 @@ Each builder fills its own part; the lead fills the pull request rows.
   sent whose answer never came is still exported, because the device cannot tell whether the relay
   stored it (written in SYNC.md §7). Test: `outsider_tests::an_acknowledged_edit_is_never_exported_for_resubmit`
   (on the old code the export carries the acknowledged command and no alarm is raised).
+- **L4 (low): a socket's `second` or `displaced` no longer stops the engine.** `on_second` and
+  `on_displaced` (`engine/sess.rs`) raise `relay_protocol` with `relay/second` or `relay/displaced`,
+  end the session and reconnect at most once an hour (`Sess::displaced`, cleared at the next
+  `Connected`), as for the relay's revocation claim; `identity_clone` and `UseThisCopy` stay for
+  the log's evidence (three conflicts whose frames open as this device's own). The device's socket
+  reader is unchanged: it hands both on as before, and the engine decides. Spec: ENG-SESS-003,
+  §11.1, §11.6, §21.1. Test: `sess_tests::a_second_or_displaced_socket_is_a_relay_claim_with_a_slow_reconnect`
+  (it replaces the test of the old behaviour; on the old code the engine stops with `identity_clone`).
 
 ### H17-P: the supply chain and the release tools (builder P, branch `h17-supply`)
 

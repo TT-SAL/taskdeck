@@ -908,7 +908,7 @@ pub struct Welcome { pub head: Head, pub last_ctr: Option<u64>, pub last_seq: Op
 
 | State | Event | Guard | Effects | Next |
 |---|---|---|---|---|
-| `Offline` | any | a relay target is set, the device is not stopped by `identity_clone` or `Closed` (§11.9), and, while it is revoked (§24.4) or after its last `Connect` ended in a refused login (§11.9), no `Connect` was emitted in the last 3,600,000 ms of `mono_ms` | `Connect { relay }` | `Connecting` |
+| `Offline` | any | a relay target is set, the device is not stopped by `identity_clone` or `Closed` (§11.9), and, while it is revoked (§24.4), after its last `Connect` ended in a refused login (§11.9), or after the relay said another session holds its socket (§11.6), no `Connect` was emitted in the last 3,600,000 ms of `mono_ms` | `Connect { relay }` | `Connecting` |
 | `Connecting` | `Connected { push }` | | `Hello` when `push` is false (over a socket the welcome follows by itself) | `Connecting` |
 | `Connecting` | `Welcome` | the checks of §11.2 pass | the reconcile of §11.3; `Read` when the head is above `L` | `Reconciling` when the head is above `L`; `Live` when `head.seq = L` (the reconcile then completes at once: `q ≤ head.seq = L`, so §11.3 steps 2 and 3 have nothing left to read) |
 | `Connecting` | the evidence stop ends (§21.3 step 5) | | `Hello` | `Connecting` |
@@ -1012,12 +1012,14 @@ The folder lock and the refusal of cloud-synced folders are `device.md`'s (SYNC.
 | Event | Action |
 |---|---|
 | `Second { session }` with `session = meta.prev_session` | the previous process of this device was still connected (a restart after a crash): ignored, once; `prev_session` is cleared |
-| `Second` otherwise | stop with `identity_clone`: another process with this identity is running |
-| `Displaced { session }` | stop with `identity_clone`; no `Connect` until the user chooses `UseThisCopy` (§30.4) |
+| `Second` otherwise | the relay says another session holds this device's socket: alarm `relay_protocol` with `relay/second`; the session ends (`Disconnect`), and the next `Connect` waits as after a refused login (§11.1, at most once per 3,600,000 ms of `mono_ms`); no stop |
+| `Displaced { session }` | as `Second`, with `relay/displaced` |
+
+Both are the relay's word: whoever holds this device's token, or the relay itself, can cause them, so they prove no copy of this device. The stop `identity_clone` comes only from the log's evidence (§11.4: three conflicts in a row whose frames open as this device's own).
 
 At `Start` the runtime passes its new session id in `Loaded`. The `prev_session` that `Loaded`'s `Meta` carries is the id of the previous process, which the engine keeps in memory for the row above; in its next `WriteMeta` the engine writes this process's id there, for the process after it.
 
-- **ENG-SESS-003** (engine) The engine MUST stop with `identity_clone` on a `Displaced`, and on a `Second` whose session is not the previous process's.
+- **ENG-SESS-003** (engine) On a `Displaced`, and on a `Second` whose session is not the previous process's, the engine MUST raise `relay_protocol`, end the session and emit the next `Connect` at most once per 3,600,000 ms of `mono_ms`, and MUST NOT stop with `identity_clone`.
 - **ENG-SESS-004** (engine) After `identity_clone`, the engine MUST NOT emit `Connect` until the user chooses `UseThisCopy`.
 
 ### 11.7 Admin requests
@@ -1571,7 +1573,7 @@ Each `AlarmKind` carries the `Evidence` variant and fills the `AlarmRecord` fiel
 | `Unechoed` | seq, the acknowledged frame hash and chain, what the log holds | evidence stop; repair by re-home |
 | `Withheld` | the relay head or claimed `last_ctr`, this device's cursor, the missing seqs or counters | evidence stop; repair by re-home if it lasts |
 | `ForeignSigner` | seq and counter of a frame under this device's `dev` it did not seal | stop sending; "replace this device" (V1-1) |
-| `IdentityClone` | the other session id, or the three conflicting frames' counters | stop sending; §11.6 |
+| `IdentityClone` | the three conflicting frames' counters (§11.4); since `second` and `displaced` are the relay's word (§11.6), never a session id | stop sending; §11.4 |
 | `StateMismatch`, `SnapshotMismatch`, `ResetMismatch` | the seq, the hashes and the devices of each group | §22 |
 | `SkippedFrame` | seq, code, frame hash | none (§13.1) |
 | `RefusedFrame` | seq, author, code | none |

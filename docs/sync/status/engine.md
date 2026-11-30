@@ -180,6 +180,8 @@ decisions of 2026-11-29)"; its agents E1 and E1a):
   commitment halt (ENG-EPOCH-006); the fake sealer drops them.
 - **H17-S M3 (builder S):** `ExportUnsent` leaves out acknowledged and seen records; `403
   relay/revoked` raises `relay_behind` for an unconfirmed acknowledgement (ENG-EPOCH-007).
+- **H17-S L4 (builder S):** `second` and `displaced` are a relay claim (alarm, hourly reconnect), not
+  `identity_clone` (ENG-SESS-003).
 
 ## Open, and lows
 
