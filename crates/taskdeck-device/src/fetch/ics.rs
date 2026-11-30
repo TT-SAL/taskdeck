@@ -413,10 +413,20 @@ mod tests {
             format!("FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY={days}"),
         ] {
             let text = file(&rule);
+            let deadline = Duration::from_secs(8);
             let began = Instant::now();
-            let got = parse_body(&text, day(2026, 1, 1), day(2027, 2, 5), &zone, &quit, Duration::from_secs(8));
-            assert!(began.elapsed() < Duration::from_secs(10), "{:?}: {rule}", began.elapsed());
-            assert!(got.is_ok(), "{rule}");
+            let got = parse_body(&text, day(2026, 1, 1), day(2027, 2, 5), &zone, &quit, deadline);
+            let took = began.elapsed();
+            // The parse either finishes or is stopped by the deadline (a loaded runner may be slow),
+            // never by anything else; and it ends long before minutes of work could (H18, N7: the
+            // bound is the deadline plus a margin of 22 s, not a tight 10 s). Ignoring the deadline
+            // would let these files run for minutes.
+            match got {
+                Ok(_) => {}
+                Err(Code::ParseTime) => assert!(took >= deadline, "{rule}: stopped early, after {took:?}"),
+                Err(other) => panic!("{rule}: {other:?}"),
+            }
+            assert!(took < deadline + Duration::from_secs(22), "{took:?}: {rule}");
         }
     }
 

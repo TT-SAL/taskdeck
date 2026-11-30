@@ -792,3 +792,5 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   `accept_read_epoch: Option<u32>` (device.md §15.8 step 1, §25): the strict cap stays, and the relay's
   own `read_epoch` above it is signed once when the user passes exactly that value as
   `--accept-read-epoch`. The recovery crate has no status file of its own; its line is here.
+- **2026-11-30, by stage `hardening` (builder H18, N7): `crates/taskdeck-device/src/fetch/ics.rs` (tests).** The hostile-rules timing
+  test accepts a finished parse or a stop by the deadline and bounds the time by the deadline plus 22 s, instead of 10 s for an 8 s deadline.

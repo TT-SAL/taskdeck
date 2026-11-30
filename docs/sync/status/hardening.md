@@ -958,6 +958,14 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   crate at the index), nothing of the hostile name. Shown to be real: with the name check in
   `cooldown.py` disabled, three of its assertions fail.
 
+- **N7 (CI flakes, closes the H17-E2 reviewer's note on L5's timing test).** The test is
+  `fetch::ics::tests::ten_thousand_hostile_rules_parse_within_the_deadline` (in the device crate, not
+  core). It now accepts a parse that finishes or one that the 8 s deadline stops (`ParseTime`, and then
+  only at or after the deadline), refuses any other error, and bounds the time at the deadline plus 22 s
+  (it took 0.25 s a case here), so a slow runner cannot fail it while minutes of work, or a deadline
+  that is ignored, still do. The deadline itself stays pinned by
+  `a_parse_past_its_deadline_or_the_quit_flag_is_parse_time` (100 ms on a file of minutes of work, under 3 s).
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
