@@ -343,6 +343,7 @@ The front builds a new request for the object; nothing the client sent is passed
 In the Worker these travel as the headers `X-TD-Cred`, `X-TD-Role`, `X-TD-Dev` (32 hex) and `X-TD-Gen` (decimal) on a request to `https://object/<route name>` passed to `stub.fetch`; the Worker removes every header whose name starts with `X-TD-` from the client's request before it adds them. On the standby they are arguments of the in-process call. The object is reachable only through its binding, so these fields cannot come from a client.
 
 - **RELAY-GATE-010** (relay) The front MUST pass to the object only the fields of §6.4 and the method, route, path parameters, query values and body, and MUST remove every client-supplied header whose name starts with `X-TD-` before it adds its own.
+- **RELAY-GATE-011** (relay) The front MUST collect the headers it receives in a structure that has no inherited members (a `Map`, or an object with a null prototype), so that a header whose name is a member of `Object.prototype` (such as `constructor`, `__proto__` or `toString`) is read as an ordinary header that no route looks at, and a request carrying one is answered as if it did not.
 
 ## 7. Storage schema
 

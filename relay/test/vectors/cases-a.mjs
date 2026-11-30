@@ -4,6 +4,8 @@ import { ALL, CORE, CREATE, DOOR, DUP, F, KEYS, LOCAL, N, NOW, REF, RT, T, addDe
 
 const TK = '7461736b6465636b2d72656c61792d746573742d6b65792d30303030303030a1';
 const big = (author, ctr) => F(author, ctr, { body_len: 262032 }); // a frame of exactly 262,144 bytes
+// Header names that are members of Object.prototype, as own keys (`__proto__` computed, so that it is not the prototype).
+const PROTO = { constructor: 'x', ['__proto__']: 'y', toString: 'z', hasOwnProperty: 'w', valueOf: 'v' };
 const raw = (method, path, cred, extra = {}) => ({ board: 'main', raw: { method, path }, cred, ...extra });
 
 // ---------- relay-gate.json (§5, §6)
@@ -35,6 +37,12 @@ export const gate = [
     // What it leaves alone is refused as on the standby.
     ['/v1/b/{board}/c%61ps', '/v1//b/{board}/caps', '/v1/b/{board}/caps%3Fx=1', '/v1/b/{board}/caps;x', '/V1/b/{board}/caps', '/v1/b/{board}/caps/'].map((path) => step(raw('GET', path, DOOR), gateErr(404, 'relay/not_found'))),
   ], { targets: ['worker'], boards: { main: {}, other: { create: false } } }),
+  // The front keeps the headers it receives where no name is inherited from Object.prototype.
+  g('a header named like a member of Object.prototype is an ordinary header', ['RELAY-GATE-011', 'RELAY-GATE-004'], [
+    step(req('caps', DOOR, { headers: PROTO }), { status: 200, x_td_relay: 'gate', object_called: false }),
+    step(req('hello', T('alice'), { headers: PROTO }), { status: 200, x_td_relay: 'object' }),
+    step(req('hello', T('alice'), { headers: { ...PROTO, 'Content-Length': '5' }, body: { $hex: '0102030405' } }), gateErr(400, 'relay/unexpected_body')),
+  ]),
   g('a query that is not allowed', ['RELAY-ENC-002', 'RELAY-GATE-003'], [
     step(raw('GET', '/v1/b/{board}/caps?x=1', T('alice')), gateErr(400, 'relay/bad_query')),
     step(raw('GET', '/v1/b/{board}/hello?', T('alice')), gateErr(400, 'relay/bad_query')),
