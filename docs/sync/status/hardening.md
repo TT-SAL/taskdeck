@@ -966,6 +966,13 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   that is ignored, still do. The deadline itself stays pinned by
   `a_parse_past_its_deadline_or_the_quit_flag_is_parse_time` (100 ms on a file of minutes of work, under 3 s).
 
+- **N8 (test, closes the H17-S reviewer's note on M2's adapter branch).** Done, in 60 lines with the
+  existing helpers: `seal_sealer::tests::a_missed_wrap_that_does_not_open_at_its_rotation_is_dropped_by_the_adapter`
+  adds a second device with `AddDevice`, gives it a junk wrap for epoch 2 (kept, as the relay's wrap
+  is, until the rotation records its commitment), then classifies a rotation that revokes it from its
+  own view: accepted, no halt, no root learned, the wrap dropped. With the drop removed from
+  `classify` the test fails.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.

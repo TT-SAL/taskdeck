@@ -794,3 +794,5 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   `--accept-read-epoch`. The recovery crate has no status file of its own; its line is here.
 - **2026-11-30, by stage `hardening` (builder H18, N7): `crates/taskdeck-device/src/fetch/ics.rs` (tests).** The hostile-rules timing
   test accepts a finished parse or a stop by the deadline and bounds the time by the deadline plus 22 s, instead of 10 s for an 8 s deadline.
+- **2026-11-30, by stage `hardening` (builder H18, N8): `crates/taskdeck-device/src/adapt/seal_sealer/tests.rs`.** A unit test of the
+  adapter's missed-wrap branch in `classify` (a second device, revoked by a rotation, holding a wrap that does not open).
