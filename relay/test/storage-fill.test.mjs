@@ -1,24 +1,19 @@
-// Security pass S3 (lose or corrupt the data): one member device, within the
-// relay's only append limit (3,000 new frames per UTC day, RELAY-BUDGET-001),
-// stores 3,000 frames of the 262,144-byte frame cap in one relay day: about
-// 750 MiB a day, so the free plan's 5 GB of Durable Object storage
-// (SYNC.md §6.2) is full in about seven days. Nothing in the relay limits the
-// bytes a device stores, compaction never deletes rows younger than 365 days
-// (§12.8 step 7), and purge deletes at most 5,000 rows a day, so the board
-// (and every other object of the account) stays refused long after the device
-// is revoked. The fix needs a relay redeploy, which the cutover freezes.
-//
-// Run: node --test tests/security/s3/relay-storage-fill.test.mjs
-// Expected to FAIL on the branch it was written on (hard-s23).
+// Security pass S3, finding s3-1: one member device, within the relay's frame
+// budget (3,000 new frames per UTC day, RELAY-BUDGET-001), stored 3,000 frames
+// of the 262,144-byte cap in one relay day (750 MiB), so the free plan's 5 GB of
+// Durable Object storage (SYNC.md §6.2) was full in about 6.4 days, and
+// compaction and purge would take weeks to free it. RELAY-BUDGET-004 stops an
+// author's day at 16 MiB of stored frame bytes: the 5 GB lasts about 298 days.
+// spec: RELAY-BUDGET-004
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { World, CoreTarget, decodeResults } from '../../../relay/test/lib/harness.mjs';
-import { KEYS, NOW, DAY, T, req } from '../../../relay/test/vectors/dsl.mjs';
+import { World, CoreTarget, decodeResults } from './lib/harness.mjs';
+import { KEYS, NOW, DAY, T, req } from './vectors/dsl.mjs';
 
 const FREE_STORAGE = 5e9; // bytes of SQLite-backed Durable Object storage on Workers Free
 const FRAME_CAP = 262144;
 
-test('one device fills the free plan storage in days without leaving the append budget', async () => {
+test('one device stores at most 16 MiB of frames in a relay day, so it cannot fill the free plan storage in 30 days', async () => {
   const target = new CoreTarget();
   const w = new World({ keys: KEYS, clock_ms: NOW, boards: { main: { salt: '5353332d73746f726167652d66696c6c', recovery: 'rec', first: 'alice' } } }, target);
   await w.init();
@@ -34,11 +29,12 @@ test('one device fills the free plan storage in days without leaving the append 
     }
   }
   const db = target.obj(w.board('main').hex).db;
-  const { n, bytes } = db.prepare('SELECT count(*) AS n, sum(length(frame)) AS bytes FROM log').get();
+  const { n, bytes } = db.prepare('SELECT count(*) AS n, sum(length(frame)) AS bytes FROM log WHERE seq > 1').get(); // the Genesis frame at seq 1 is not the device's
   const perDay = Number(bytes);
   const days = FREE_STORAGE / perDay;
   console.log(`one relay day: ${stored} frames of ${FRAME_CAP} bytes stored for one device (then ${refusedAt}); ${n} log rows, ${(perDay / 2 ** 20).toFixed(0)} MiB; 5 GB full in ${days.toFixed(1)} days`);
   await w.stop();
-  // A bound any byte budget would meet: one device cannot fill the account's storage within 30 days.
+  assert.equal(refusedAt, 'relay/budget');
+  assert.ok(perDay <= 16 * 2 ** 20, `one device stored ${perDay} bytes in one relay day`);
   assert.ok(days >= 30, `one device stores ${(perDay / 2 ** 20).toFixed(0)} MiB in one relay day; the 5 GB of the free plan is full in ${days.toFixed(1)} days`);
 });

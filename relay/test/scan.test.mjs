@@ -194,7 +194,7 @@ test('the schema is exactly the tables, columns, keys and index of §7.1, and ru
   assert.deepEqual(objects, ['index log_dev_ctr', 'table blobs', 'table board', 'table devices', 'table log', 'table nonces', 'table parts', 'table read_tokens', 'table tickets']);
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((r) => `${r.name}:${r.type}${r.notnull ? '!' : ''}${r.pk ? '*' : ''}`).join(' ');
   assert.equal(cols('board'), 'one:INTEGER* schema:INTEGER! board_id:BLOB! state:INTEGER! created_at:INTEGER! base_seq:INTEGER! base_chain:BLOB! compact_floor:INTEGER! purge_floor:INTEGER! purge_done:INTEGER! compact_snap:BLOB del_day:INTEGER! del_count:INTEGER! read_epoch:INTEGER! home_gen:INTEGER! fence_host:TEXT fence_door:BLOB seed_signer:BLOB seed_last_seq:INTEGER seed_chain:BLOB');
-  assert.equal(cols('devices'), 'dev:BLOB!* sign_pk:BLOB! role:INTEGER! state:INTEGER! gen:INTEGER! last_ctr:INTEGER! last_seq:INTEGER! app_day:INTEGER! app_count:INTEGER! added_at:INTEGER! wraps:BLOB');
+  assert.equal(cols('devices'), 'dev:BLOB!* sign_pk:BLOB! role:INTEGER! state:INTEGER! gen:INTEGER! last_ctr:INTEGER! last_seq:INTEGER! app_day:INTEGER! app_count:INTEGER! added_at:INTEGER! wraps:BLOB app_bytes:INTEGER!');
   assert.equal(cols('log'), 'seq:INTEGER!* dev:BLOB! ctr:INTEGER! hash:BLOB! chain:BLOB! at:INTEGER! frame:BLOB!');
   assert.equal(cols('blobs'), 'id:BLOB!* slot:INTEGER! purpose:INTEGER! seq:INTEGER! author:BLOB! size:INTEGER! parts:INTEGER! sha256:BLOB! received:INTEGER! complete:INTEGER! at:INTEGER!');
   assert.equal(cols('parts'), 'pk:INTEGER!* data:BLOB!');
@@ -206,6 +206,23 @@ test('the schema is exactly the tables, columns, keys and index of §7.1, and ru
   assert.deepEqual(db.prepare('PRAGMA index_info(log_dev_ctr)').all().map((i) => i.name), ['dev', 'ctr']);
   for (const t of ['devices', 'blobs', 'tickets', 'nonces', 'read_tokens']) assert.match(db.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(t).sql, /WITHOUT ROWID/, t);
   assert.throws(() => db.exec("INSERT INTO board (one, schema, board_id, state, created_at, base_seq, base_chain, compact_floor, purge_floor, purge_done, del_day, del_count, read_epoch, home_gen) VALUES (2, 1, x'00', 1, 0, 0, x'00', 1, 1, 1, 0, 0, 1, 1)"), /CHECK/);
+  db.close();
+});
+
+// spec: RELAY-STORE-008
+// spec: RELAY-BUDGET-004
+test('a board created before the byte budget gains app_bytes, 0 in every devices row, once', () => {
+  const db = new DatabaseSync(':memory:');
+  const old = core.SQL.schema.map((q) => q.replace(',\n  app_bytes INTEGER NOT NULL DEFAULT 0', ''));
+  assert.notDeepEqual(old, core.SQL.schema);
+  for (const q of old) db.exec(q);
+  db.exec("INSERT INTO devices (dev, sign_pk, role, state, gen, last_ctr, last_seq, app_day, app_count, added_at) VALUES (x'01', x'02', 1, 1, 1, 7, 7, 20000, 7, 0)");
+  const c = new core.BoardCore({ storage: core.sqliteStorage(db), config: null, board: null });
+  c.migrate();
+  assert.deepEqual({ ...db.prepare('SELECT app_count, app_bytes FROM devices').get() }, { app_count: 7, app_bytes: 0 });
+  const v = db.prepare('PRAGMA schema_version').get().schema_version;
+  c.migrate();
+  assert.equal(db.prepare('PRAGMA schema_version').get().schema_version, v, 'the second run changed nothing');
   db.close();
 });
 
