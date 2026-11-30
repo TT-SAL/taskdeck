@@ -122,6 +122,11 @@ pub enum Done {
     OpEnded { op: SyncOp, result: Result<(), DeviceError> },
     /// A backup row's call ended (`device.md` §17.11): the line to show.
     Backup { act: BackupAct, result: Result<String, DeviceError> },
+    /// `begin_recovery_change` answered (`device.md` §18.5): the flow holds
+    /// the new recovery sheet, shown once the current one is typed.
+    ChangeBegun(Result<taskdeck_device::RecoveryChangeFlow, DeviceError>),
+    /// `RecoveryChangeFlow::finish` answered: the seq of the accepted entry.
+    KeyChanged(Result<u64, DeviceError>),
 }
 
 /// The backup rows' "auth" calls (`device.md` §17.11, DEV-FACADE-003).
@@ -231,6 +236,8 @@ impl std::fmt::Debug for Done {
             Done::ResetBegun(r) => write!(f, "ResetBegun({:?})", code(r.as_ref().map(|_| ()))),
             Done::OpEnded { op, result } => write!(f, "OpEnded({op:?}, {:?})", code(result.as_ref().copied())),
             Done::Backup { act, result } => write!(f, "Backup({act:?}, {:?})", code(result.as_ref().map(|_| ()))),
+            Done::ChangeBegun(r) => write!(f, "ChangeBegun({:?})", code(r.as_ref().map(|_| ()))),
+            Done::KeyChanged(r) => write!(f, "KeyChanged({:?})", r.as_ref().map_err(|e| e.code)),
         }
     }
 }
@@ -454,6 +461,37 @@ impl SyncFlows {
         drop(create_secret);
         self.spawn(move || Done::ResetBegun(verifier.verify("reset the board's trust").and_then(|()| device.reset_trust(request))));
     }
+
+    /// "Change the recovery key" (§18.5): device authentication (Windows
+    /// Hello, Touch ID), then `begin_recovery_change`.
+    pub fn begin_recovery_change(&self, device: &Device) {
+        let (device, verifier) = (device.clone(), self.verifier.clone());
+        self.spawn(move || Done::ChangeBegun(verifier.verify("change the recovery key").and_then(|()| device.begin_recovery_change())));
+    }
+
+    /// Both sheets checked: `finish` (long: the append, this device's
+    /// classification, `recovery_register`).
+    pub fn finish_recovery_change(&self, flow: taskdeck_device::RecoveryChangeFlow) {
+        self.spawn(move || Done::KeyChanged(flow.finish()));
+    }
+}
+
+/// The current recovery sheet as typed (§18.5): `device/sheet_mismatch`
+/// when it is not the board's current recovery key.
+pub fn confirm_current_sheet(flow: &mut taskdeck_device::RecoveryChangeFlow, typed: Zeroizing<String>) -> Result<(), DeviceError> {
+    flow.confirm_current_sheet(&typed)
+}
+
+/// The new recovery sheet retyped (§18.5, as §18.1 step 6).
+pub fn confirm_new_sheet(flow: &mut taskdeck_device::RecoveryChangeFlow, typed: Zeroizing<String>) -> Result<(), DeviceError> {
+    flow.confirm_sheet(&typed)
+}
+
+/// What the SYNC section says once the recovery key changed.
+pub fn key_changed_line(seq: u64) -> String {
+    format!(
+        "The recovery key was changed (entry {seq}). Keep the new sheet and destroy the old one. Every other desktop that writes backups asks to confirm the new fingerprint."
+    )
 }
 
 /// `wait_op` until the operation ends, or [`OP_TIMEOUT`].
@@ -1029,9 +1067,6 @@ pub fn move_code_line(status: &taskdeck_device::MoveStatus) -> Option<String> {
     }
     Some(line)
 }
-
-/// What is not offered by the facade yet (the recovery key change).
-pub const NOT_YET: &[(&str, &str)] = &[("Recovery key", "changing the recovery key is not available yet")];
 
 /* ─────────────────────────────── backups ─────────────────────────────── */
 
