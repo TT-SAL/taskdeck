@@ -11,3 +11,5 @@ taskdeck-seal = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 flate2 = { workspace = true }
+# The board hash of the state hash (engine.md §18.3).
+sha2 = { workspace = true }

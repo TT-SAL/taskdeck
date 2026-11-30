@@ -3901,6 +3901,7 @@ dependencies = [
  "flate2",
  "serde",
  "serde_json",
+ "sha2",
  "taskdeck-core",
  "taskdeck-seal",
 ]
@@ -3953,6 +3954,8 @@ dependencies = [
  "taskdeck-core",
  "taskdeck-device",
  "taskdeck-seal",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]
