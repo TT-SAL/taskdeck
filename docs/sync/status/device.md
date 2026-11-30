@@ -696,6 +696,15 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   (`bridge.md` §4.1, BRIDGE-PROC-001) and DEV-THREAD-009. Other platforms are unchanged. Spec text
   due at the consolidation: DEV-LOCK-001's Android exception (android notes lead-3).
 
+## Changes by the hardening session
+
+- **#82 (`docs/sync/status/hardening.md` H11, builder O and the lead):** 73c5cc1 (`background_sync`
+  returns `synced` only on a sync confirmed during the run, §10.9), 47f6b7d (e2e: the live-session
+  run ends the desk's naming hold).
+- **H4 (builder B1, the lead):** 0bd6717 (`store::write_legacy_files` writes a restored board as a
+  local-only folder, §25), 123815f (e2e: the live-session run makes its stale head again when the
+  phone caught up by itself).
+
 ## Open questions for the owner
 
 - **Q2 (2026-11-29, item a), closed by the owner's later message of 2026-11-29 (edge cases are left

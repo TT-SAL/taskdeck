@@ -109,11 +109,20 @@ pub(crate) fn replace_plain(
     identity_dir::replace_raw(files, dir, name, bytes)
 }
 
-/// Writes the legacy files of a board (device.md §9.3, §18.7).
+/// Writes a board as a local-only data folder in today's files (device.md
+/// §9.3, §18.7, §25): `read_at_startup.json`, `archived.jsonl`,
+/// `notepad_text.json`, `subscriptions.json`, `colorschemes.json` and
+/// `userconfig.toml`, exactly as `export_legacy` writes them, each by the
+/// replace procedure through `OsFiles`. `dir` must be a directory that does
+/// not exist (it is created, with its missing parents) or is empty, else
+/// `device/export_target`; a failed write is `device/write_failed`. The
+/// recovery tool writes a restored board with it (§15.8 step 3), which a
+/// desktop opens and turns into a new board with "Create board from this
+/// folder" (§18.2).
 pub fn write_legacy_files(
     dir: &std::path::Path,
     board: &taskdeck_core::board::BoardData,
     zone: &dyn taskdeck_core::time::Zone,
 ) -> Result<(), super::DeviceError> {
-    unimplemented!()
+    crate::local::write_legacy_folder(&super::OsFiles, dir, board, zone)
 }

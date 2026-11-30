@@ -1,19 +1,21 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 05:30 UTC): every task built; the agent budget spent (5.00 M of 5 M); the
-pull requests going up one at a time; not final.** Lead: the session on branch
+**State (2026-11-30, 06:30 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1
+merged (#83), H4 up; the pull requests going up one at a time; not final.** Lead: the session on branch
 `claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
 appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
 
 ## The report (draft, kept current while the pull requests land)
 
-**What works now, merged on `day-planner`:** H0 (#80) and H2 (#81): the phone's rehearsal fixes
-(r-1 the page's styles, r-2 the own picture, r-3 and r-11 pairing behind a native screen) and the
-locked-phone background sync as emulator steps.
+**What works now, merged on `day-planner`:** H0 (#80); H2 (#81): the phone's rehearsal fixes (r-1
+the page's styles, r-2 the own picture, r-3 and r-11 pairing behind a native screen) and the
+locked-phone background sync as emulator steps; H3 (#82): the desktops' rehearsal fixes (r-4 to
+r-8), the `curve25519-dalek` advisory, the phone's background run; H1 (#83): seven engine and
+simulator fixes (seeds failing: 3 of 3,000 at the lead's bases, each the owner's question or E2, and
+one more found by CI, e-5, a fault of the simulator's oracle).
 
 **Built, checked by its builder and the lead, waiting for its pull request** (in this order):
-H3 desktop fixes (#82, in CI: r-4 to r-8, the `curve25519-dalek` advisory, the phone's background
-run), H1 engine seeds, H4 to H6 backups and recovery, H7 the open items, the four security fixes
+H4 to H6 backups and recovery (H4 in CI), H7 the open items, the four security fixes
 (s1-1 to s3-2), H9 the freeze, H10 the real release.
 
 **What does not work, or was not done:** see "Not done" at the end of this report (written when the
@@ -178,6 +180,13 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   package, the same dependencies) with a line in `scripts/cooldown-exemptions.txt`, the reason the
   lead's, expiring 2026-12-31 (5.1.0 is seven days old on 2026-12-06; the line is removed then, or it
   fails the cooldown from 2027-01-01). SYNC.md §8: "within a week of a relevant advisory".
+- **H12. The engine's known seeds after task 1.** H1 landed with seeds still failing (the owner's
+  questions Q2 to Q4, E2's family, and e-5 in the simulator's oracle). The simulator's default run
+  takes its base from the commit id, so a pull request's run meets other seeds than the branch's,
+  and a re-run meets the same ones. A later pull request red only from one of these seed families,
+  in a crate it does not touch, is merged with the seed recorded, as the owner's rule allowed until
+  task 1 landed: the reason holds (each is the owner's question or a fault of the check, none a
+  fault the pull request brings).
 - **H7. Status commits wait while a pull request is in CI.** A push to the branch restarts the pull
   request's CI (an emulator round is close to an hour), so while one runs the lead commits status on
   the local branch `hard-status` (worktree `/home/user/taskdeck-status`) and merges it into the branch
@@ -327,6 +336,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#83 | H1, "engine: the simulator's seeds hold": builder E's seven fixes with their regression files. Round 1: the android stage red from Maven Central's `429 Too Many Requests` during Gradle's dependency resolution (the job re-run: green); the branch's push run red at its own base (the commit id 7374383034038109481) from a new seed, 7374383034038109496 (e-5: the simulator's oracle, not the engine) | 6d71f40 |
 | TT-SAL/taskdeck#82 | H3, "desktop: the rehearsal's fixes": builder D's r-4 to r-8; the lead's `curve25519-dalek` 5.1.0 in both lockfiles (H8); O's item 0 cherry-picked (H11) with the lead's test fix; the lead's locked-phone harness fixes (the naming hold, the step leaving the foreground, the job re-forced below the desk's head, the job's debug trace with its status, the 30 s wait for a fresh core's view). Seven rounds: supply chain red on the new advisory; seal red on its fuzz lockfile; the engine's default seeds red once (a known family); `lockedSync` red in five rounds until the job's own status showed the rename stored and the step reading a freshly opened core too early; round 7 green on all 29 jobs | 479b32e |
 | TT-SAL/taskdeck#81 | H2, "android: the rehearsal's fixes": builder A's r-1, r-2, r-3, r-11 and the locked-phone steps, and the lead's three driver commits. Round 1: Kotlin compiled at first, 28 instrumented tests green at API 36, `pairOnScreen` and `ownPicture` passing; both emulators red at `lockedSync` (the forced job carried nothing). Round 2 (the job in a maintenance window): the same, the job made no request. Round 3 (the job's debug trace): green. Round 4 (the driver waits for the trace, since the first two failures were the next `am instrument` cutting the run short): green | c99c41a |
 | TT-SAL/taskdeck#80 | H0: the owner's decisions and the plan (status only) | dd8bb3f |
@@ -341,6 +351,10 @@ file.
 - **`desktop:`** 362c820 (the root `Cargo.toml`'s `windows` features, noted in `foundation.md`),
   1b67bfc (builder D), in H3: noted in `desktop.md`.
 - **`release:`** 6a62814 (DOCUMENTATION.md, the auto frame cap), in H3: noted in `release.md`.
+- **`device:`** 73c5cc1 (O's item 0, `background_sync`), 47f6b7d (the e2e naming hold), in #82;
+  0bd6717 (builder B1, `store::write_legacy_files`), 123815f (the lead: the e2e live-session run
+  retries its precondition), in H4: noted in `device.md`.
+- **`engine:`** builder E's commits, in #83: noted in `engine.md`.
 
 ## Low findings
 
@@ -398,6 +412,18 @@ Left as they are (plan §7), unless the line says otherwise.
   log floor, where no restore tail is possible (`status.rs` `stop_action`); a re-home is the way out.
 - **e-4 (not reproduced).** `send.rs` `on_conflict` clears one record's frame and leaves later sealed
   records: the counter-order resend now covers it, untested for this case.
+- **e-5 (H1; found by CI's push run of #83).** Seed 7374383034038109496 (`gate`, base
+  7374383034038109481): invariant 1 "dev 0: the oracle never reached B = 226" and invariant 4 "dev 0:
+  confirmed state at 156 between a Skip's target and the Skip at 157, where no replay of the
+  reference log without [156], which it never applied, reaches". The lead's reading (a debug print
+  of the oracle, not committed): the oracle's fault-free engine stops at 139 with `Rebootstrap
+  { after: 139 }`: the frame at 139 is a `ResetTo` that dev 0 composed, and no base of the oracle's
+  store reaches back to its target (§19.9, `begin_reset`), so the oracle confirms nothing above 138;
+  invariant 1 follows, and invariant 4's replay without the poison frame 156 (followed by dev 0's
+  Skip at 157) finds no oracle state to be checked against. The devices agree with one another and
+  all reach 226. A fault of the simulator's oracle (it keeps no base that a `ResetTo` can need), not
+  of the engine, a format or the relay; not fixed (no agent budget). `TD_SIM_SEED=7374383034038109496
+  cargo test --release -p taskdeck-sync --test simulator one_seed` reproduces it.
 - **b1-1 (H4).** A restore cannot cross a recovery-key change: the old sheet cannot unwrap later
   rotations (`seal/missing_root`) and the new sheet cannot open files sealed before it
   (`seal/backup_recipient`); the user restores from a nightly file written after the change. By

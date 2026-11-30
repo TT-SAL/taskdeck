@@ -214,18 +214,30 @@ fn background_run_on_a_live_session() {
     let before = phone.status();
     assert_eq!(before["engine"]["session"], json!("live"), "the phone is live: {before}");
 
-    desk.submit(add("While the phone looks away"));
-    // A named edit waits under the naming hold (engine.md §9.3), which `synced` does not see: end it,
-    // then wait for the relay to hold the edit (the desk's head past the phone's).
-    desk.call_ok("release_hold", json!({}));
-    let old = head(&before);
-    let sd = settle(&mut desk, 30_000, "the desk's edit", |s, b| synced(s, None) && b.contains("While the phone looks away") && head(s) > old);
-    assert!(head(&sd) > head(&before), "the desk moved the head");
-    // A second of the phone's clock: no poll is due, the session stays live on the old head.
-    phone.clock_advance(1_000);
-    let s = phone.status();
-    assert_eq!(s["engine"]["session"], json!("live"), "still live: {s}");
-    assert_eq!(head(&s), head(&before), "the phone still shows the old head: {s}");
+    // The phone's live session polls on its own; the case needs it live on an old head. A desk
+    // edit the phone caught by itself before the run proves nothing, so the edit is made again
+    // (at most three times) until the phone shows a head older than the desk's.
+    let mut sd = json!(null);
+    let mut name = String::new();
+    let mut stale = false;
+    for n in 0..3 {
+        name = format!("While the phone looks away {n}");
+        desk.submit(add(&name));
+        // A named edit waits under the naming hold (engine.md §9.3), which `synced` does not see:
+        // end it, then wait for the relay to hold the edit (the desk's head moved).
+        desk.call_ok("release_hold", json!({}));
+        let old = head(&phone.status());
+        let nm = name.clone();
+        sd = settle(&mut desk, 30_000, "the desk's edit", |s, b| synced(s, None) && b.contains(&nm) && head(s) > old);
+        // A second of the phone's clock: no poll is due, the session stays live on the old head.
+        phone.clock_advance(1_000);
+        let s = phone.status();
+        if s["engine"]["session"] == json!("live") && head(&s) < head(&sd) {
+            stale = true;
+            break;
+        }
+    }
+    assert!(stale, "the phone never showed an old head while live: its session caught every edit by itself");
 
     let r = phone
         .try_call("background_sync", json!({"budget_ms": 20_000}), Duration::from_secs(40))
@@ -233,7 +245,7 @@ fn background_run_on_a_live_session() {
     assert_eq!(r["ok"], json!(true), "background_sync: {r}");
     assert_eq!(r["synced"], json!(true), "the run synced: {r}");
     assert_eq!(r["head"], json!(head(&sd)), "at the desk's head: {r}");
-    assert!(text(&phone.board().canonical).contains("While the phone looks away"), "the edit arrived: {r}");
+    assert!(text(&phone.board().canonical).contains(&name), "the edit arrived: {r}");
     assert_eq!(phone.shutdown(), 0);
     assert_eq!(desk.shutdown(), 0);
 }
