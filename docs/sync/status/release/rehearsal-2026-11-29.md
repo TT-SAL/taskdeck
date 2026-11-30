@@ -106,3 +106,25 @@ smallest fix, the effort, the spec text it touches, and the paths. File and line
 - **Fix** (small): No change needed. Optionally, for clarity, show 'Exact alarms: allowed (no permission needed before Android 12)' below API 31. That would change the §13.1 Health row.
 - **Spec:** bridge.md §13.1 Health row: 'exact alarms (..., API 31 and later)'. §15.4 step 7, §15.5 and BRIDGE-REM-003 (no actions below API 31). §13.1: 'Below API 30 the rows that need it are shown with the text ...'.
 - **Paths:** android (none needed)
+
+## desktop-windows-rename, after the owner's answers (2026-11-30, the lead)
+
+- **Seen (the owner):** the rename was started with the ✎ button; the planner's block showed none of
+  the typing, the name "stayed static"; after Enter the new name was in the task list on the left
+  and on the other devices.
+- **Cause** (likely): `src/ui.rs`, the block's naming branch (about lines 6078 to 6101):
+  `text_rect = rect.shrink2(vec2(8.0, 5.0))` and the editor's `field = Rect::from_min_max(
+  pos2(text_rect.left(), text_rect.top() + 15.0), pos2(text_rect.right(), (text_rect.top() +
+  41.0).min(text_rect.bottom())))`. For a block of height h the field's height is min(26, h − 25)
+  points: below about 25 points it is inverted, and `planner_name_editor`'s `max_rect` lays the
+  TextEdit out in nothing, so it draws nowhere while it keeps focus and keystrokes, and Enter commits
+  (`planner_name_field`). The due marker's editor is a fixed 26-point field centred on its line
+  (about line 6033) and has no such case. A block's height comes from its length and the planner's
+  points per minute at that window size, so the PC's window or display scale (not the system) made
+  the difference.
+- **Fix** (small): when `rect.height() <= PLANNER_TWO_LINE_BLOCK`, lay the editor over the block's own
+  row, a fixed-height field like the marker's (for example from `rect.center().y - 13.0` to `+ 13.0`),
+  allowed to overflow a very short block; keep today's two-line placement for taller blocks. A unit
+  test of the field rectangle for short and tall blocks, or a headless frame with a 15-minute block.
+- **Paths:** `desktop` (`src/ui.rs`; a widget's placement, the owner's own bug report).
+

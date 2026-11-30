@@ -68,7 +68,7 @@ in the working paper `docs/sync/status/release/rehearsal-2026-11-29.md`):
 | r-5 | took part of the address for the code | **likely**: the sheet shows the address and the code unlabelled, in the same large font; both are hyphenated groups of four ending in a group of two; the address wraps | label them "Address" and "Code" as the Join form does; never wrap the address (the owner asked for clearer marks) | `desktop` (`ui.rs`'s sheet) | hardening; the runbook explains it now |
 | r-6 | the PC took about 20 s to go online after the network returned | **confirmed**: the desktop never calls `notify_resume()`, which `device.md` §17.9 asks of a desktop on a network change and on waking, so the reconnect waits out the full-jitter backoff | call it from the OS's network-change and wake events (Windows `NetworkInformation.NetworkStatusChanged`, a `windows` crate feature; macOS Network.framework or SCNetworkReachability, and the wake notification) | `desktop`, a shared-file change | hardening |
 | r-7 | the Mac's CPU busy; the owner: "it should by default find the refresh rate of the monitor and set itself at twice that" | **confirmed**, the documented design: the frame cap defaults to uncapped, the surface is not paced by the display (`AutoNoVsync`), and the loop sleeps only when unfocused with the cursor outside for 10 s | **the owner's decision now** (it changes DOCUMENTATION.md §14.1 and §11's default): a default "auto" cap of twice the monitor's refresh rate (winit's `refresh_rate_millihertz`), clamped 15 to 360 | `desktop` | hardening |
-| r-8 | renaming a task on Windows shows no text box (it does on the Mac) | **not found**: one code path on every platform, nothing Windows-only around it | questions to the owner (below); a debug build logging the field's focus would settle it | `desktop` | needs the owner's answers |
+| r-8 | renaming a task on Windows shows no text box (it does on the Mac); started with the ✎ button, the typing invisible in the planner's block, yet Enter saved the new name everywhere (the owner, 2026-11-30) | **likely** (the lead, from the owner's answers): the block's editor is laid out in `Rect::from_min_max(top + 15, min(top + 41, text bottom))` (`src/ui.rs` about line 6097), where the text area is the block less 5 points top and bottom; for a block shorter than about 25 points that rectangle is inverted, so the field gets focus and keystrokes but draws nothing. How tall a block is depends on its length and on the planner's points per minute at that window size, not on the system; the due marker's editor (a fixed 26-point field on its line) has no such case | lay the editor over the block's own row when the block is too short for two lines, a fixed-height field as the marker's (`src/ui.rs`) | `desktop` | hardening |
 | r-9 | the Mac's install "asked for keychain password multiple times" | **confirmed**: `identity` asked three times at the terminal (twice at create, once more to unlock a keychain already unlocked) and once in the window | **done here**: the redundant unlock dropped in the owner's mode; every prompt numbered; the runbook says how many | `release` | done |
 | r-10 | Health had no "Exact alarms:" row | by design: that row exists from Android 12 (API 31); below it exact alarms need no permission | **done here**: the runbook says so | `release` | done |
 | r-11 | (found by D1) adding a device from a phone (API 30 and later) would stop the same way as r-3 | the same cause as r-3 | the same counter | `android` | hardening, with r-3 |
@@ -87,13 +87,12 @@ wanted it written down somewhere"):
   passphrase, a device in someone's hands while unlocked), so one AEAD under that key, as seal
   already uses, is the usual design.
 
-**Questions for the owner (r-8, the rename box on Windows):** which way the rename was started (the
-✎ button, Enter, or a double-click on the block); whether the box flashes and vanishes or never
-appears; whether the task had a block on the day shown, or was in the tray; the PC's display scale
-and keyboard or input method.
+**r-8 answered by the owner (2026-11-30):** the rename was started with the ✎ button; in the planner
+the typing could not be seen at all, and after Enter the new name showed in the task list and on
+the other devices. That points at the block's editor drawing nothing (r-8 above).
 
-**Recommended order for the hardening stage:** r-1 and r-2, r-3 and r-11, r-4, r-5, r-6, r-7 (all small
-or medium); then the engine's seeds (e-1), backups (stage `recovery`, `device` task 11), the open
+**Recommended order for the hardening stage:** r-1 and r-2, r-3 and r-11, r-4, r-5, r-8, r-6, r-7 (all
+small or medium); then the engine's seeds (e-1), backups (stage `recovery`, `device` task 11), the open
 items of `device.md`, `android.md` and `desktop.md`, the security pass; then the rehearsal's steps 40
 and 42 to 44 again on the phone.
 
@@ -448,9 +447,6 @@ Low unless marked; left as they are unless the line says otherwise.
   runner's tool cache, as `relay/ci.sh` does.
 
 ## Open questions for the owner
-
-- **r-8, the rename box on Windows** (the questions are in "The rehearsal of 2026-11-29"): its
-  cause is not found without them.
 
 Flagged, for the owner to keep or reverse:
 - **m3-2:** the lead's reading of BRIDGE-SCREEN-001 ("exactly the actions of §13.1's table") as
