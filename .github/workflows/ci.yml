@@ -187,13 +187,23 @@ jobs:
         run: bash scripts/ci/toolchain.sh
       # scripts/ci/supply-chain.sh installs its pinned tools itself
       # (`bash scripts/dev-setup.sh supply-chain`).
-      - name: cargo deny, cargo audit, the seven-day cooldown
+      - name: cargo deny, cargo audit, the seven-day cooldowns, the crypto-closure record
         shell: bash
         env:
           CI_EVENT: ${{ github.event_name }}
           CI_PR_BASE: ${{ github.event.pull_request.base.sha }}
           CI_BEFORE: ${{ github.event.before }}
         run: bash scripts/ci/supply-chain.sh
+      # A pull request runs its own copy of the gate and its policy above, so it could
+      # exempt itself. On pull requests the base commit's gate and policy also run, on
+      # this pull request's lockfiles as data (scripts/ci/supply-chain-base.sh); a change
+      # to the gate or its policy lands on its own first. Push runs keep the tree's gate.
+      - name: The base commit's gate, on this pull request's lockfiles
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        shell: bash
+        env:
+          CI_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/ci/supply-chain-base.sh
 
   foundation:
     name: Foundation · scripts and gates

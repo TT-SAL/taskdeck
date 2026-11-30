@@ -548,6 +548,25 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
   pull request itself, so the file-write is open there until this pull request merges (the job has no secrets
   and a read-only token).
 
+- **M7 (medium): the supply gate from the base commit.** `scripts/ci/supply-chain-base.sh`, run by a new
+  step of the `supply-chain` job on pull requests only (after the tree's own gate, `!cancelled()`, so the job
+  fails if either run fails): it makes a second copy of the checked-out tree in a separate directory,
+  replaces in it every file of the gate and its policy (`scripts/supply-chain.sh`, `cooldown.sh`,
+  `cooldown.py`, `cooldown-exemptions.txt`, `crypto-closure.py`, `npm-cooldown.py`, `npm-cooldown-exemptions.txt`,
+  `dev-setup.sh` with the tool pins, `scripts/ci/supply-chain.sh`, `deny.toml`, `.cargo/audit.toml`,
+  `supply-chain/`) by its version at `github.event.pull_request.base.sha` (a file the base lacks is
+  removed from the copy), and runs the base's gate there on the pull request's lockfiles, manifests and
+  sources as data; a failure says that a change to the gate or its policy must land on its own first. Push
+  runs keep the tree's gate. This pull request passes the base's gate (run here: the old three-check gate, on
+  this tree's lockfiles, all passed): it changes no lockfile and needs no policy relaxation, and
+  `curve25519-dalek` stays at 5.1.0. Tests: `scripts/tests/test-ci-supply-chain-base.sh` (a scratch repository
+  with a stand-in gate: a pull request that adds its own exemption, or rewrites the gate script, or deletes a
+  policy file, passes its own gate and fails the base's; an exemption landed first passes; a policy file the
+  base lacks is not in the copy; a bad base fails) and `test-ci-workflow.sh` (the step exists, runs on pull
+  requests, gets the base sha). Not covered by a test: the step on GitHub itself (it needs a pull request). Left to
+  the owner: a pull request that edits `ci.yml` or this script still runs its own workflow; CODEOWNERS and
+  branch protection are what close that (SYNC.md section 7, residual 11; question below).
+
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 
 #### The relay (builder E1, branch `h17-relay`)
