@@ -113,6 +113,7 @@ The core is never closed while the process lives: Android ends the process witho
 | `bridge-io` | the bridge, one per process | every request of §6 except those marked "slow", one at a time, in arrival order | Android UI calls |
 | `bridge-slow` | the bridge, one per process | the "slow" requests: `POST /api/place`, `POST /api/background` | Android UI calls other than asking for the location permission through the activity |
 | `lifecycle` | the core host, one per process | `ensureOpen` from the activity, and the platform calls `set_foreground`, `notify_resume` and `set_zone` (§11.4), one at a time in arrival order | Android UI calls |
+| `screen-io` | the native screens, one per process | the screens' calls (§13.1, §13.2), which block (`pair_start` up to 20,000 ms, `device.md` §17.10), one at a time in arrival order, the Pair screen's `callSecret` included, so that `lifecycle` never waits behind a pairing | Android UI calls |
 | `watcher` | the core host, while the core is open | loops on `Native.waitForChange(since, 60000)`; turns counters into pushed events (§5.4), reminder rescheduling (§15.3) and sync-problem notifications (§15.7) | facade writes |
 | job and receiver workers | `SyncJobService`, the receivers (`goAsync`) | `ensureOpen`, `backgroundSync`, reminder firings, actions | — |
 | Rust threads | `taskdeck-device` (`device.md` §4.2) | the runtime; the sync thread calls the key vault (§11.5); the TLS threads call the platform verifier's Android component | calling any other Java method |
@@ -151,7 +152,7 @@ Every message from the page is a JSON object with the field `k` saying which of 
 | `v` | integer | required | `1` | |
 | `k` | string | required | `"req"` | |
 | `id` | integer | required | 1 to 2^53 − 1; not the `id` of another request of this page load still in flight | the request id, echoed in the reply |
-| `method` | string | required | `"GET"` or `"POST"` | |
+| `method` | string | required | `"GET"` or `"POST"`, or `"HEAD"` or `"OPTIONS"` without a body, which pass this step and are answered by §6.6 (`404 bridge/no_route`) | |
 | `path` | string | required | 1 to 2,048 bytes; starts with `/`; ASCII 0x21–0x7E only | the path and query, as the page's `api()` was given it |
 | `body` | string | optional | at most 84,096 bytes of UTF-8 | a JSON body (`api()` was given a string) |
 | `body_b64` | string | optional | at most 8,388,608 characters; base64 (README §5.4) | a binary body (`api()` was given an `ArrayBuffer`) |
@@ -215,7 +216,7 @@ Events replace the long poll: today's `/api/wait` held a request until the board
 
 | `ev` | Sent when | `data` |
 |---|---|---|
-| `hello` | after the load's `ready`, as soon as `CoreHost.ensureOpen` has returned `Open` or `Failed` (§5.8) | `{"mode": "local" \| "synced" \| "key_lost" \| "failed" \| "echo", "code": string (with `failed` only), "api": integer (the SDK level), "flavour": "echo" \| "full", "sync": <sync data> (absent in `echo`)}` |
+| `hello` | after the load's `ready`, as soon as `CoreHost.ensureOpen` has returned `Open` or `Failed` (§5.8) | `{"mode": "local" \| "synced" \| "key_lost" \| "failed" \| "echo", "code": string (with `failed` only), "api": integer (the SDK level), "flavour": "echo" \| "full", "sync": <sync data> (absent in `echo` and with `failed`, after which no `sync` or `notices` event follows)}` |
 | `changed` | `Changes.view` moved | `{"version": <Published::version()>}` |
 | `sync` | `Changes.status` moved, or `Changes.view` moved while `pending_marks()` changed (`android` only) | the sync data below |
 | `notices` | `Changes.notices` moved (`android` only) | the notices data below |
@@ -408,7 +409,7 @@ The body is a JSON object with integer members `blur` and `light`, each 0 to 4,2
 | `body_b64` | decoded length 1 to 6,291,456 bytes, else `400 bridge/picture_too_large` `{"error":"That request is too large."}`; the first three bytes `FF D8 FF`, else `400 bridge/picture_format` `{"error":"That file is not a picture this can read."}` | `set_own_picture(bytes)` | `{"ok": true, "id": <the id set_own_picture returned>}` |
 | neither, or both | — | none | `400 bridge/picture_format` as above |
 
-Facade errors map as §6.5 states; `device/needs_sync` (a phone not yet paired) answers `400 {"error":"Pair this phone with the board first; then it can keep a picture of its own."}`. The own picture is the phone's own Look (SYNC.md §3: "its own Look"); it never syncs. "Use the desk's picture" clears it, and the phone shows the board's shared picture again.
+Facade errors map as §6.5 states; `device/needs_sync` (a phone not yet paired) answers `400 {"error":"Pair this phone with the board first; then it can keep a picture of its own."}`. The own picture is the phone's own Look (SYNC.md §3: "its own Look"); it never syncs. "Use the desk's picture" clears it, and then the page shows no picture (the board's shared picture was removed, `device.md` §14).
 
 #### 6.4.5 `POST /api/place`
 
@@ -684,7 +685,7 @@ Line numbers are the fork base's (§2). The page stays one file with one inline 
 | 6 | `last_synced_ms` is present | `Not synced since <time(last_synced_ms)>` |
 | 7 | otherwise | `Not synced yet` |
 
-followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doomed> will be refused` when `doomed > 0`, and ` · <banners> device change<s> to review` when `banners > 0` (`<s>` is `s` unless the count is 1). `time(ms)` is `toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })` when `ms` falls on today's local date; else `toLocaleDateString(undefined, { weekday: 'short' })` + ' ' + that time when it is less than 6 × 86,400,000 ms before `now`; else `toLocaleDateString(undefined, { day: 'numeric', month: 'short' })`. Before the first `sync` data (in `hello`), the text is `Not synced yet`. `refreshStale()` redraws the line on every `sync` event and on the existing 60-second timer. The line has no control and nothing hides it: "Don't warn" is gone (A-05) and no setting touches it (V3-6; DOCUMENTATION.md:2817). The Tray sheet (`renderTraySheet`, phone.html:5208) gains, as its last element, `el('div', { class: 'section actions' }, [el('button', { text: 'Devices and sync', onclick: () => api('/api/screen', { method: 'POST', body: '{"name":"devices"}' }) })])`.
+followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doomed> will be refused` when `doomed > 0`, and ` · <banners> device change<s> to review` when `banners > 0` (`<s>` is `s` unless the count is 1). `time(ms)` is `toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })` when `ms` falls on today's local date; else `toLocaleDateString(undefined, { weekday: 'short' })` + ' ' + that time when it is before `now` and less than 6 × 86,400,000 ms before it (an instant after `now` and not today, such as the end of a pause, takes the date form); else `toLocaleDateString(undefined, { day: 'numeric', month: 'short' })`. Before the first `sync` data (in `hello`), the text is `Not synced yet`. `refreshStale()` redraws the line on every `sync` event and on the existing 60-second timer. The line has no control and nothing hides it: "Don't warn" is gone (A-05) and no setting touches it (V3-6; DOCUMENTATION.md:2817). The Tray sheet (`renderTraySheet`, phone.html:5208) gains, as its last element, `el('div', { class: 'section actions' }, [el('button', { text: 'Devices and sync', onclick: () => api('/api/screen', { method: 'POST', body: '{"name":"devices"}' }) })])`.
 `syncText(sync, now)` stands alone between `/* td:syncText:begin */` and `/* td:syncText:end */`, using no other name of the page, so that CI runs it in Node 22 (with `TZ=UTC` and `LANG=en_GB.UTF-8`) against the vectors of §19.
 - Result: the masthead always says how fresh the board is.
 
@@ -799,7 +800,7 @@ Applied to every WebView before its first `loadUrl`:
 | `WebViewClient.shouldInterceptRequest` | the asset handler (§7.1), never `null` |
 | `WebViewClient.shouldOverrideUrlLoading` (both forms) | `true`: the WebView never navigates; the initial `loadUrl` of the page is made by the shell and is not asked about |
 | `WebViewClient.onPageStarted` | ends the current page load (§5.6) |
-| `WebViewClient.onReceivedSslError` | `handler.cancel()` |
+| `WebViewClient.onReceivedSslError` | not overridden: the platform's own answer is `handler.cancel()`, and overriding it would name `android.net.http.SslError` (BRIDGE-GEN-008); no TLS load can happen anyway (`blockNetworkLoads`, every request answered by the asset handler) |
 | `WebViewClient.onReceivedHttpAuthRequest` | `handler.cancel()` |
 | `WebViewClient.onReceivedClientCertRequest` | `request.cancel()` |
 | `WebViewClient.onRenderProcessGone` | §9.7, returning `true` |
@@ -850,13 +851,13 @@ A rejected string leaves its element empty; nothing else fails.
 
 1. **Makes frames inert.** For each of `HTMLIFrameElement`, `HTMLFrameElement`, `HTMLObjectElement`, `HTMLEmbedElement` that exists: defines on its prototype the getters `contentWindow` and `contentDocument` as `() => null`, non-configurable; for `HTMLObjectElement` and `HTMLEmbedElement` also `getSVGDocument` as a non-writable function returning `null`.
 2. **Refuses elements.** Replaces `Document.prototype.createElement` and `createElementNS` with non-writable, non-configurable functions that throw `new DOMException('Not allowed.', 'NotSupportedError')` when the lowercased local name is one of `iframe`, `frame`, `frameset`, `object`, `embed`, `portal`, `fencedframe`, `link`, `base`, and otherwise call the original.
-3. **Removes elements.** Starts a `MutationObserver` on `document` (`childList: true, subtree: true`) that removes every added element that is, or contains, an element with a local name of step 2's list or a `meta` with an `http-equiv` attribute. The page itself contains none after S-01 (no `<link rel>` value is allowed: the empty list), so the observer never touches the page's own nodes.
+3. **Removes elements.** Starts a `MutationObserver` on `document` (`childList: true, subtree: true`) that removes every added element whose local name is in step 2's list and every `meta` with an `http-equiv` attribute, whether that element is itself the added node or lies inside an added node, and never the added node that merely contains one (removing the page's `<head>` would take its `<style>` with it). The page holds no element of step 2's list after S-01 (no `<link rel>` value is allowed: the empty list); its own `<head>` holds the policy `<meta>` of §9.4, which the observer removes once the policy has applied (the response header sends the same policy, §9.4).
 4. **Removes channels.** For every own property name of `window` matching `/^(webkit|moz)?RTC/`, and for `fetch`, `XMLHttpRequest`, `WebSocket`, `WebSocketStream`, `WebTransport`, `EventSource`, `Worker`, `SharedWorker`, `ServiceWorker`, `ServiceWorkerContainer`, `PresentationRequest`, `caches`, `indexedDB`, `openDatabase` and `open`: `Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false })` when the property is configurable, else (a non-configurable property) leaves it and records its name in `window.__tdGuardMissed` (an array the harness reads, §10; empty is the pass). For `sendBeacon`, `serviceWorker`, `geolocation`, `vibrate`, `share`, `canShare`, `clipboard`, `credentials`, `mediaDevices`, `bluetooth`, `usb`, `serial`, `hid`, `presentation` and `registerProtocolHandler` on `Navigator.prototype`: defines a getter returning `undefined`, non-configurable.
 5. Leaves `window.TaskDeckBridge`, `crypto`, `trustedTypes`, `requestAnimationFrame`, `Image` and the DOM untouched.
 
 The `echo` flavour's builds (`echoDebug`, `echoTiming`, §12.1, §16) register a second document-start script, `page/clock.js` (§16.4; source `android/app/src/echo/assets/page/clock.js`), after `PAGE_GUARD`; no `full` build carries it.
 
-- **BRIDGE-DOC-001** (android-shell) The shell MUST register `PAGE_GUARD` with `addDocumentStartJavaScript` for the asset origin before the WebView's first `loadUrl`, and `PAGE_GUARD` MUST perform the five steps of §9.6.
+- **BRIDGE-DOC-001** (android-shell) The shell MUST register `PAGE_GUARD` with `addDocumentStartJavaScript` for the asset origin before the WebView's first `loadUrl`, and `PAGE_GUARD` MUST perform the five steps of §9.6; its observer (step 3) MUST remove each offending element and MUST NOT remove an added node that only contains one.
 - **BRIDGE-DOC-002** (android-shell) After `PAGE_GUARD` ran, every `RTC*` constructor MUST be absent from the page's realm, and creating an `iframe`, `frame`, `object`, `embed`, `portal`, `fencedframe`, `link` or `base` element MUST throw.
 
 ### 9.7 Renderer crashes
@@ -977,7 +978,7 @@ Before `open` succeeded, `request` answers `503 bridge/not_open` (§6.5), `call`
 | `data_dir` | string | required | absolute path, 1 to 4,096 bytes | `<Context.getFilesDir()>/taskdeck_data` (`device.md` §5.1) |
 | `api` | integer | required | 26 to 1,000 | `Build.VERSION.SDK_INT`; becomes `Platform::Android { api }` |
 | `build_id` | string | required | 1 to 64 bytes | `BuildConfig.VERSION_NAME` |
-| `device_name` | string | required | `seal.md` §5.5 | `Settings.Global.getString(cr, "device_name")`, else `Build.MODEL`, cut to that limit at a scalar boundary; becomes `default_device_name` |
+| `device_name` | string | required | `seal.md` §5.5 | `Settings.Global.getString(cr, "device_name")`, else `Build.MODEL`, with control characters and unpaired surrogates dropped, cut to that limit at a scalar boundary, and `Android phone` when nothing is left (so `open` never refuses it); becomes `default_device_name` |
 | `trust` | string | required | `"platform"` or `"bundled"` | §12.6; becomes `TrustRoots` |
 | `zone` | object | required | §12.7 | becomes `ZoneSource::Table` |
 
@@ -992,6 +993,7 @@ The administration and platform surface. Only the shell calls it, from native sc
 | Name | Arguments | `value` | Facade (`device.md`) | Auth | Stage |
 |---|---|---|---|---|---|
 | `status` | `{}` | `DeviceStatus` (§11.4.1) | `status()` | — | android |
+| `sync_data`, `notices_data`, `changed_data` | `{}` | §5.4's sync data, its notices data, and `{"version": Published::version()}`, built in Rust for the watcher (without an engine the counts are 0, the flags false and `devices` is `{}`) | `published()` | — | android |
 | `set_foreground` | `{"visible": bool}` | `null` | `set_foreground` | — | android |
 | `notify_resume` | `{}` | `null` | `notify_resume` | — | android |
 | `set_zone` | `{"zone": <§12.7>}` | `null` | `set_zone` | — | android |
@@ -1054,14 +1056,14 @@ The only calls from Rust into Java besides the platform verifier's own (which it
 
 Status bytes: `0` ok; `1` not found (the alias is missing) → `NotFound`; `2` cannot unwrap (`AEADBadTagException`, `KeyPermanentlyInvalidatedException`, `UnrecoverableKeyException`) → `CannotUnwrap`; `3` unavailable (a `KeyStoreException` or `ProviderException` while `UserManager.isUserUnlocked()` is false) → `Unavailable`; `4` failed (anything else, a Java exception left pending, a result of the wrong length) → `Failed`. The key parameters are §12.5's.
 
-**Threading.** `Device::open` calls `load` on its calling thread (`lifecycle`, or a job or receiver worker); `create`, `delete` and any other `load` run on the device's sync thread (`device.md` §12.1). Every trait method first attaches its thread to the JVM with `JavaVM::attach_current_thread_as_daemon` when it is not attached. After each call Rust checks for a pending Java exception, clears it, and maps it to `Failed`.
+**Threading.** `Device::open` calls `load` on its calling thread (`lifecycle`, or a job or receiver worker); `create`, `delete` and any other `load` run on the device's sync thread (`device.md` §12.1). Every trait method first attaches its thread to the JVM with `JavaVM::attach_current_thread` when it is not attached (`jni` 0.22 has no daemon attachment; the attachment lasts until the thread exits, and on Android the JVM is never destroyed, so it is the same in effect). After each call Rust checks for a pending Java exception, clears it, and maps it to `Failed`.
 
 **Secrets.** Rust passes `key` in a new Java `ByteArray` and overwrites it with zeros (`SetByteArrayRegion`) after the call; it copies the result of `unwrap` into `Zeroizing` and overwrites that Java array with zeros. Kotlin overwrites with zeros every `ByteArray` it made that held key bytes (the plaintext given to `Cipher.doFinal`, the result of `doFinal` in `unwrap`) before returning (BRIDGE-GEN-007).
 
 - **BRIDGE-KEY-001** (android) `AndroidKeyStore` MUST implement the three trait methods exactly as the table of §11.5 states, with the alias and associated data given there.
 - **BRIDGE-KEY-002** (android) `AndroidKeyStore` MUST map the key vault's status bytes to `KeyStoreError` as §11.5 states, and MUST map a pending Java exception to `Failed` after clearing it.
 - **BRIDGE-KEY-003** (android-shell) The key vault and `AndroidKeyStore` MUST overwrite with zeros every array that held key bytes, on both sides of the call, before the call returns.
-- **BRIDGE-KEY-005** (android) Every trait method of `AndroidKeyStore` MUST attach its calling thread to the JVM as a daemon thread when it is not attached, before its first JNI call.
+- **BRIDGE-KEY-005** (android) Every trait method of `AndroidKeyStore` MUST attach its calling thread to the JVM when it is not attached, before its first JNI call.
 
 ### 11.6 Panics, exceptions and threading
 
@@ -1139,7 +1141,7 @@ Exactly these, in the manifest (SYNC.md §2.1, with the calendar permissions dro
 |---|---|
 | app, run time | `org.jetbrains.kotlin:kotlin-stdlib`; `androidx.webkit:webkit:1.18.0` and its transitive set (`androidx.core` and the rest, each listed in the verification metadata, V3-16); the platform verifier's Android component (`rustls-platform-verifier-android`, the version `rustls-platform-verifier` 0.7.1 requires), vendored as an AAR under `android/vendor/` with its SHA-256 recorded (SYNC_PLAN.md §3.4) |
 | app, tests | `junit:junit`, `androidx.test:runner`, `androidx.test:rules`, `androidx.test.ext:junit`, `androidx.test.uiautomator:uiautomator`, `androidx.test.espresso:espresso-core`, `androidx.test.espresso:espresso-web` |
-| `taskdeck-android` | `jni` 0.22.4, `serde`, `serde_json`, `base64`, `sha2`, `zeroize`; with `backend-device` (the default feature, §11.1) also `taskdeck-core`, `taskdeck-device`, `chrono` (for `PageFacade::answer_snapshot` and `PageFacade::today`, §21), `rustls-platform-verifier` (for its Android initialiser); all at the workspace's pins |
+| `taskdeck-android` | `jni` 0.22.4, `serde`, `serde_json`, `base64`, `sha2`, `zeroize`; with `backend-device` (the default feature, §11.1) also `taskdeck-core`, `taskdeck-device`, `taskdeck-sync` (the types of `DeviceStatus.engine`, which §11.4.1 serialises field by field), `chrono` (for `PageFacade::answer_snapshot` and `PageFacade::today`, §21), `rustls-platform-verifier` (for its Android initialiser); all at the workspace's pins |
 
 No Firebase, Play services, WorkManager, CameraX, Compose, AppCompat or Material (SYNC.md §2.1). Gradle verifies every artifact, plugins included, against `android/gradle/verification-metadata.xml` (SHA-256), and the wrapper carries `distributionSha256Sum`.
 
@@ -1189,8 +1191,10 @@ The native screens are plain framework views (no AppCompat, no Compose, §12.4) 
 | Screen | Shows | Offers (the `call` used) | Needs |
 |---|---|---|---|
 | Devices | the sync state in full (session, last synced, unreachable since, paused until, queued, the request count when above 4,000), the sync fingerprint (`engine.fingerprint`), this device's key fingerprint, the device list (name, short key fingerprint, status, last seen = the later of `last_beat_ms` and `last_entry_ms`; never an alarm, V2-10) | — | all |
+| Devices: join a board | while the phone is unpaired (no engine and the mode is not `key_lost`): the line "On a desktop that holds the board, choose Pair a device; then join here with the address and the code it shows, and the six digits after." (the shell's `JOIN_LINE`) | Join a board (opens Pair, `PairActivity`) | all |
+| Devices: health | the line "Notifications, exact alarms, battery optimisation and the WebView version." | Open Health (opens `HealthActivity`) | all |
 | Devices: banners | each unacknowledged banner with its author's name and key fingerprint | Acknowledge (`ack_banner`) | all |
-| Devices: alarms | each alarm with its evidence, as text | Dismiss (`dismiss_alarm`) for one that does not stop the engine; the stop's action: `ConfirmRejoin` (`confirm_rejoin`), `RePair` (opens Pair in re-pair mode), `Adopt` (type the fingerprint, `adopt`), `UseThisCopy` (`use_this_copy`); `RestoreTail`, `ReHome`, `ReplaceDevice` show "Do this from a desktop."; `Restart` shows "Close TaskDeck and open it again."; `Wait` shows the stop's kind | `Adopt`, `UseThisCopy`: API 30 and auth |
+| Devices: alarms | each alarm with its evidence, as text | Dismiss (`dismiss_alarm`) for one that does not stop the engine; the stop's action: `ConfirmRejoin` (`confirm_rejoin`), `RePair` (opens Pair in re-pair mode), `Adopt` (type the fingerprint, `adopt`, for the `author` of the alarm the stop names, `StopView.alarm`; with no such author the row says "Do this from a desktop."), `UseThisCopy` (`use_this_copy`); `RestoreTail`, `ReHome`, `ReplaceDevice` show "Do this from a desktop."; `Restart` shows "Close TaskDeck and open it again."; `Wait` shows the stop's kind | `Adopt`, `UseThisCopy`: API 30 and auth |
 | Devices: rejoin | while `status().engine.stops` holds the stop of kind `Rejoin` (`engine.md` §19.7 step 1), the line "This device was away longer than the relay keeps its history. Rebuild it from the newest checked snapshot? Changes not yet sent stay queued and are sent after the rebuild." | Rebuild (`confirm_rejoin`) | all |
 | Devices: the clock | the skew when `clock.warning` | Confirm the clock (`confirm_clock`) | all |
 | Devices: continuity | `ContinuityUnchecked { from }` of `status().warnings`, with its seq | Acknowledge (`ack_continuity`) | all |
@@ -1203,7 +1207,7 @@ The native screens are plain framework views (no AppCompat, no Compose, §12.4) 
 | Devices: reminders | the three leads | Change (`set_reminder_leads`) | all |
 | Devices: a lost key | the old identity (the `identities()` entry with `active`, key lost, `device.md` §12.6) | Forget the old copy (`forget_identity`; the phone then opens as an unpaired phone, `device.md` §17.2) | API 30 and auth |
 | Devices: old copies | every `identities()` entry that is not `active` (board, device id, created) | Forget (`forget_identity`) | API 30 and auth |
-| Pair | the join flow: relay address, code, device name; then the SAS entry; progress from `status().pairing` | Join (`callSecret join`), re-pair (`callSecret re_pair`), digits (`join_sas`), Cancel (`pair_cancel`) | all |
+| Pair | the join flow: relay address, code, device name; then the SAS entry; progress from `status().pairing` | Join (`callSecret join`), re-pair (`callSecret re_pair`), digits (`join_sas`), Cancel (`pair_cancel`); when `status().pairing` is `done`, the text "Paired." and the screen closes; Cancel is hidden once the join is persisted | all |
 | Health | notifications enabled (`NotificationManager.areNotificationsEnabled`), exact alarms (`AlarmManager.canScheduleExactAlarms`, API 31 and later), battery optimisation (`PowerManager.isIgnoringBatteryOptimizations`), the standby bucket (`UsageStatsManager.appStandbyBucket`, API 28 and later), the WebView version | Notification settings; the app's battery settings (`ACTION_APPLICATION_DETAILS_SETTINGS`); on a phone whose `Build.MANUFACTURER` is `samsung` in any case, "Never sleeping apps" (action `com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY`, package `com.samsung.android.lool`, extra `activity_type` = 2, falling back to `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`) | all |
 
 Below API 30 the rows that need it are shown with the text "This needs Android 11 or later. Use a desktop." and no button.
@@ -1248,7 +1252,7 @@ The relay-address field is a plain text field without suggestions that accepts p
 
 ### 14.1 While visible
 
-`MainActivity.onStart`: on `lifecycle`, `set_zone` then `set_foreground(true)` (the device opens its socket, `device.md` §10.9), and registers `ConnectivityManager.registerDefaultNetworkCallback`, whose `onAvailable` calls `notify_resume` (the backoff is bypassed once, SYNC.md §4.9). `MainActivity.onStop`: `set_foreground(false)` (the device closes the socket), unregisters the callback, and schedules the leaving job when `status.engine.queued > 0`. No foreground service exists; no socket is kept in the background (R2 §3, DEV-NET-013).
+The app is in the foreground while any of its activities is started: a count of started activities (`MainActivity`, `PairActivity`, `DevicesActivity`, `HealthActivity`) is kept, and the move from 0 to 1 does what `onStart` does below (`set_zone`, then `set_foreground(true)`, the callback registered) and the move from 1 to 0 what `onStop` does (`set_foreground(false)`, the callback unregistered, then the leaving job); a core opened while the count is above 0 gets the 0-to-1 calls at once. So moving between the app's own screens neither closes the socket nor schedules the leaving job. In the text that follows, `MainActivity.onStart` and `onStop` stand for these two moves. `MainActivity.onStart`: on `lifecycle`, `set_zone` then `set_foreground(true)` (the device opens its socket, `device.md` §10.9), and registers `ConnectivityManager.registerDefaultNetworkCallback`, whose `onAvailable` calls `notify_resume` (the backoff is bypassed once, SYNC.md §4.9). `MainActivity.onStop`: `set_foreground(false)` (the device closes the socket), unregisters the callback, and schedules the leaving job when `status.engine.queued > 0`. No foreground service exists; no socket is kept in the background (R2 §3, DEV-NET-013).
 
 ### 14.2 Jobs
 
@@ -1263,7 +1267,7 @@ What is promised (SYNC.md §4.9): edits leave within a minute of leaving the app
 
 - **BRIDGE-BG-001** (android) The app MUST schedule exactly the two jobs of §14.2 with those parameters, and each run MUST call `background_sync` with the job's budget.
 - **BRIDGE-BG-002** (android) The app MUST NOT start a foreground service, and MUST NOT schedule any alarm other than the reminder chain of §15.
-- **BRIDGE-BG-003** (android) `MainActivity` MUST call `set_foreground(true)` in `onStart` and `set_foreground(false)` in `onStop`, and MUST call `notify_resume` when the default network becomes available while it is started.
+- **BRIDGE-BG-003** (android) The app MUST call `set_foreground(true)` (after `set_zone`) when its count of started activities goes from 0 to 1, and `set_foreground(false)` (before the leaving job is scheduled) when it goes from 1 to 0, and MUST make the 0-to-1 calls when a core is opened while the count is above 0; it MUST call `notify_resume` when the default network becomes available while the count is above 0.
 
 ## 15. Reminders
 
@@ -1312,7 +1316,7 @@ Reminders are computed in the core (`core.md` §14.5, `Published::reminders` wit
 3. `R' = reminders(t − 3,600,000, t + 540,000)`.
 4. Due: every record of `R'` with `fire_ms < t + 540,000` whose key is not notified, and every DP snooze with `fire_ms < t + 540,000` whose key is a record of `R'` (a snooze of a reminder that is gone, because the item was finished or moved elsewhere, posts nothing).
 5. Post the due reminders in ascending `(fire_ms, key)`: at most 9 notifications, then, when more remain, one more with the tag `more`, the title `TaskDeck` and the text `<n> more reminders` (no names).
-6. Add the posted keys to `notified`; remove the fired snoozes.
+6. Add every due key of step 4 to `notified`, those counted in step 5's `<n> more reminders` too (so that they do not stay candidates and fire again at once); remove the fired snoozes.
 7. Reschedule (§15.3) with `now = t`.
 8. `finish()` the pending result no later than 9,000 ms after `onReceive`; step 2's sync is skipped when less than 6,000 ms remain.
 
@@ -1363,7 +1367,7 @@ It holds reminder keys (a kind, an item id, a sid and an instant), times and int
 
 ### 15.7 Sync problems
 
-The watcher posts, on channel `sync` with tag `sync`, the notification `TaskDeck sync stopped` / `Open TaskDeck to see why.` when `sync.halted` or `sync.stopped` turns true, or the number of alarms in `status` grows, while `MainActivity` is not started; it cancels the tag when both are false. A job run checks the same after `background_sync`. The text holds no board text.
+The watcher posts, on channel `sync` with tag `sync`, the notification `TaskDeck sync stopped` / `Open TaskDeck to see why.` when `sync.halted` or `sync.stopped` turns true, or the number of alarms in `status` grows, while `MainActivity` is not started; it cancels the tag when both are false and no alarm was added in that check. `halted` is `engine.halt` not null, `stopped` a non-empty `engine.stops`, the alarms `engine.alarms`'s length, all read from `status`; the last state seen is kept in the shell's preference `sync_seen` (`halted,stopped,alarms`, no board text), so that a job's fresh process compares with it. A job run checks the same after `background_sync`. The text holds no board text.
 
 ## 16. Budgets and the timing harness
 
@@ -1504,7 +1508,7 @@ Example of a case of `routes-echo.json` (illustrative):
 ## 20. Interfaces
 
 **`device.md`.**
-- Provides what `device.md` §24 asks of the bridge: facade writes only from worker threads (BRIDGE-PROC-006, BRIDGE-PROC-007); `wait_for_change` in the watcher (§4.4, §5.4); verbs through `submit_json` with today's reply (BRIDGE-VERB-002); `/api/state` through `answer_snapshot` (§6.4.1); the `look` bytes as `/bg-<id>.jpg` (BRIDGE-ASSET-003); the Keystore wrap and unwrap (§11.5, §12.5); `set_zone` at start and on every zone change (BRIDGE-ZONE-001); `set_foreground` on `onStart` and `onStop` and `notify_resume` on a network change (BRIDGE-BG-003); `background_sync` from the jobs (BRIDGE-BG-001); the platform verifier initialised before `open` and `TrustRoots` per API level (§11.2, §12.6); BIOMETRIC_STRONG before "auth" calls (BRIDGE-AUTH-001, which `device.md` §17.1 names for Android).
+- Provides what `device.md` §24 asks of the bridge: facade writes only from worker threads (BRIDGE-PROC-006, BRIDGE-PROC-007); `wait_for_change` in the watcher (§4.4, §5.4); verbs through `submit_json` with today's reply (BRIDGE-VERB-002); `/api/state` through `answer_snapshot` (§6.4.1); the `look` bytes as `/bg-<id>.jpg` (BRIDGE-ASSET-003); the Keystore wrap and unwrap (§11.5, §12.5); `set_zone` at start and on every zone change (BRIDGE-ZONE-001); `set_foreground` when the count of started activities goes 0 to 1 and 1 to 0, and `notify_resume` on a network change (BRIDGE-BG-003); `background_sync` from the jobs (BRIDGE-BG-001); the platform verifier initialised before `open` and `TrustRoots` per API level (§11.2, §12.6); BIOMETRIC_STRONG before "auth" calls (BRIDGE-AUTH-001, which `device.md` §17.1 names for Android).
 - Requires: `Device::set_own_picture(bytes)` and `clear_own_picture()` (`device.md` §14.3, §17.12, DEV-PIC-005; ruling S29) and `set_look_dials`, each returning `Result<Option<String>, DeviceError>`, the id of the look now shown after it is published; `Published::picture()` and the snapshot's `look` are the own picture's while the phone has one.
 - Requires: `Device::weather_place()`, and the report's source as the third element of `Published::weather()` (`device.md` §17.12, §25; §6.4.2); `set_weather_place` with `home` clears the own place.
 - Requires: a `set_notes` the page sends through `submit_json` becomes the facade's notes draft (`device.md` §17.6, DEV-FACADE-008), so that after a `core/notes_stale` refusal `notes_merge()` offers its text as `mine` until `resolve_notes` or `discard_notes_draft` (A-06).
