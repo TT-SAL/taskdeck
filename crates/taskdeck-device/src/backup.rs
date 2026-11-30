@@ -47,6 +47,9 @@ pub(crate) const FIRST_MS: u64 = 300_000;
 pub(crate) const EVERY_MS: u64 = 600_000;
 /// §15.6: `backup_stale` past 172,800,000 ms without a good nightly file.
 pub(crate) const STALE_MS: i64 = 172_800_000;
+/// A last nightly instant this far ahead of the clock counts as stale too (s3-2): more than the
+/// day a clock moved back may leave (25 hours).
+pub(crate) const FUTURE_MS: i64 = 90_000_000;
 /// §15.6: at most 4 destinations.
 pub(crate) const DESTINATIONS_MAX: usize = 4;
 
@@ -291,12 +294,17 @@ pub(crate) fn off_reason(c: &Conditions) -> Option<&'static str> {
 }
 
 /// §15.2: nightly is due when `last` is before today and either the local
-/// time is 03:00 or later or `last` is before yesterday (or absent).
+/// time is 03:00 or later or `last` is before yesterday (or absent). A `last`
+/// after today was written while the clock ran ahead: it counts as before
+/// today when it is after tomorrow, so the next file brings the day back
+/// (security finding s3-2: else no nightly file until that date comes round);
+/// tomorrow's (a clock moved back by a day) writes no second file.
 pub(crate) fn nightly_due(last: Option<NaiveDate>, local: NaiveDateTime) -> bool {
     let today = local.date();
     match last {
         None => true,
-        Some(l) if l >= today => false,
+        Some(l) if l > today => today.succ_opt().is_some_and(|tomorrow| l > tomorrow),
+        Some(l) if l == today => false,
         Some(l) => local.hour() >= 3 || today.pred_opt().is_none_or(|y| l < y),
     }
 }
@@ -932,7 +940,9 @@ impl Runtime {
             alarms.push(FAILED);
         }
         let now = self.clock.wall_ms();
-        if off_reason.is_none() && r.last_nightly_ms.is_none_or(|t| now.saturating_sub(t) > STALE_MS) {
+        // §15.6: stale when no good nightly file is recent, and when the last one is more than 25 hours
+        // ahead of this clock (written while the clock ran ahead, s3-2), since then nothing proves one.
+        if off_reason.is_none() && r.last_nightly_ms.is_none_or(|t| now.saturating_sub(t) > STALE_MS || t.saturating_sub(now) > FUTURE_MS) {
             alarms.push(STALE);
         }
         let pin_needed = match (&f, pinned(&r, f.as_ref().map(|f| f.fp.as_str()))) {
