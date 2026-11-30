@@ -352,6 +352,7 @@ Residual risks, plainly:
 5. **No paid audit** of our envelope code (§5.1).
 6. **Until M2**, edits apply only while the hub runs, and local copies stay plaintext behind disk encryption. M1 is safer than today (no plaintext HTTP, no tokens in URLs) but not as safe as M2 (V3-5).
 7. **The phone checks no revocation, and its roots arrive with app updates** (H17, review findings H3 and L6): it verifies with the bundled roots of `webpki-roots` at every API level, so no unsourced component is in its TLS path; a certificate for the relay host that was revoked but has not expired is accepted from an on-path attacker for its remaining life, and a root the CAs' programmes withdraw stays trusted on a phone until the next app release. Pinning the relay's certificate or key would close it; it is not done.
+8. **Pairing shows the relay the joining device's name, rules and public key** (H17, review finding L9): slot B is MAC'd, not encrypted (seal.md §17.3), so the relay, or a network attacker with a mis-issued certificate during pairing, reads them while the ticket lasts. The desktop pre-fills `Desktop` and the phone its model name, so the one personal item in the slot is what the user types. No key, board content or code is exposed.
 
 ## 8. Build, distribution and updates
 

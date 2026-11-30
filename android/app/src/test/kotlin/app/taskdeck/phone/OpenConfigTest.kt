@@ -30,6 +30,13 @@ class OpenConfigTest {
     }
 
     @Test
+    fun aPhoneStartsWithItsModelNameAndNothingTheUserTyped() {
+        assertEquals("Pixel 8", OpenConfig.defaultName("Pixel 8"))
+        assertEquals("Android phone", OpenConfig.defaultName(null))
+        assertEquals("Android phone", OpenConfig.defaultName(""))
+    }
+
+    @Test
     fun theDeviceNameFitsSealFiveFive() {
         assertEquals("Pixel 9", OpenConfig.deviceName("Pixel 9"))
         assertEquals("Pixel9", OpenConfig.deviceName("Pixel\u00079\u0085"))

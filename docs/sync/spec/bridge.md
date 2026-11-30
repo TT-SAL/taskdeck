@@ -977,7 +977,7 @@ Before `open` succeeded, `request` answers `503 bridge/not_open` (§6.5), `call`
 | `data_dir` | string | required | absolute path, 1 to 4,096 bytes | `<Context.getFilesDir()>/taskdeck_data` (`device.md` §5.1) |
 | `api` | integer | required | 26 to 1,000 | `Build.VERSION.SDK_INT`; becomes `Platform::Android { api }` |
 | `build_id` | string | required | 1 to 64 bytes | `BuildConfig.VERSION_NAME` |
-| `device_name` | string | required | `seal.md` §5.5 | `Settings.Global.getString(cr, "device_name")`, else `Build.MODEL`, with control characters and unpaired surrogates dropped, cut to that limit at a scalar boundary, and `Android phone` when nothing is left (so `open` never refuses it); becomes `default_device_name` |
+| `device_name` | string | required | `seal.md` §5.5 | `Build.MODEL` (never `Settings.Global` `device_name`, the name the user gave the phone: pairing sends the joining device's name to the relay unencrypted, `seal.md` §17.3), with control characters and unpaired surrogates dropped, cut to that limit at a scalar boundary, and `Android phone` when nothing is left (so `open` never refuses it); becomes `default_device_name` |
 | `trust` | string | required | `"platform"` or `"bundled"` | §12.6; becomes `TrustRoots` |
 | `zone` | object | required | §12.7 | becomes `ZoneSource::Table` |
 

@@ -2,7 +2,6 @@ package app.taskdeck.phone
 
 import android.content.Context
 import android.os.Build
-import android.provider.Settings
 import java.io.File
 import java.time.ZoneId
 
@@ -29,15 +28,21 @@ object OpenConfig {
         } catch (e: Exception) {
             null
         }
-        val raw = Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL ?: ""
         return text(
             dataDir = dataDir(context).absolutePath,
             api = api,
             buildId = versionName?.takeIf { it.isNotEmpty() } ?: "unknown",
-            deviceName = deviceName(raw),
+            deviceName = defaultName(Build.MODEL),
             zone = ZoneBuilder.text(ZoneId.systemDefault().rules, System.currentTimeMillis()),
         )
     }
+
+    /**
+     * The name a phone starts with: its model name, never the name its user gave it (that one,
+     * `Settings.Global` `device_name`, is often a person's: pairing sends the joining device's name
+     * to the relay unencrypted, seal.md §17.3; H17, review finding L9).
+     */
+    fun defaultName(model: String?): String = deviceName(model ?: "")
 
     /**
      * A device name `seal.md` §5.5 accepts: its control characters dropped, cut to 64 bytes of

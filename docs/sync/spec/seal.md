@@ -1134,6 +1134,8 @@ mac_key    = HKDF(salt = board_id, ikm = s, info = ctx("pair-mac"), L = 32)
 
 E registers `tid`. N addresses the ticket by `tid` and proves knowledge of the code by sending `ticket_key`; the relay checks `H(ctx("pair-tid") ‖ ticket_key)[0..16] = tid` in constant time (`relay.md`). The relay learns `ticket_key` but never `s` or `mac_key`.
 
+**What the relay sees of a joining device.** Slot B (§17.6) is MAC'd, not encrypted: the relay (and a network attacker with a mis-issued certificate during pairing) reads the joining device's name, its rules list and its HPKE public key, from the ticket row while it lasts, and no key, board content, SAS or bundle. This is accepted (H17, review finding L9); the format does not change. To keep it small, no shell pre-fills a name that identifies a person: the desktop's default is `Desktop` and the phone's is its model name (`bridge.md` §11.3), and the name the user types is the only personal item in the slot.
+
 - **SEAL-PAIR-001** (seal) `ticket_key`, `tid` and `mac_key` MUST be derived from the decoded code and `board_id` exactly as §17.3 states.
 
 ### 17.4 Slots
