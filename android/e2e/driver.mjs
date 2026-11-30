@@ -36,7 +36,7 @@ export const TIMEOUTS = {
   standby: 20_000,
   create: 120_000, // the desk's board created and live
   pairStart: 30_000,
-  pair: 600_000, // the phone's `pair` step: join, the digits, the confirmation, done
+  pair: 600_000, // the phone's `pairOnScreen` step: join, the digits, the confirmation, done
   digits: 240_000, // the desk shows the six digits
   accepted: 240_000, // the phone has accepted the digits
   deskDone: 300_000, // the desk's pairing reaches done
@@ -44,6 +44,11 @@ export const TIMEOUTS = {
   phoneEditOnDesk: 240_000, // the phone's edit in the desk's board
   deskEdit: 120_000, // the desk's edit sent
   deskEditOnPhone: 300_000, // the phone's `seeDeskEdit` step
+  picture: 300_000, // the phone's `ownPicture` step at API 30 and later
+  syncedBeforeLock: 300_000, // the phone's `syncedBeforeLock` step
+  deskRename: 120_000, // the desk's rename sent
+  job: 420_000, // the periodic job run by force, until it ended (its budget is 300 s)
+  lockedSync: 420_000, // the phone's `lockedSync` step, the network's return included
   harness: 900_000, // ExfiltrationTest at API 30 and later
   revoke: 240_000, // the desk's revoke operation ends
   revoked: 360_000, // the phone's `revoked` step
@@ -296,6 +301,46 @@ function instrument(argv, what) {
   });
 }
 
+/**
+ * The periodic job (job 1, bridge.md §14.2) run by force, as the system runs it in a maintenance
+ * window; resolves once it has ended, so that the next `am instrument` (which restarts the app's
+ * process) does not cut it short.
+ */
+async function runPeriodicJob() {
+  // The job writes its outcome to files/e2e-job.txt when its run ends (debug builds only,
+  // SyncJobService.debugTrace): wait for that file, not for `dumpsys jobscheduler`, so that the
+  // next `am instrument` (which restarts the app's process) never cuts a run short.
+  adb(['shell', 'run-as', APP, 'rm', '-f', 'files/e2e-job.txt'], { allowFail: true });
+  const out = adb(['shell', 'cmd', 'jobscheduler', 'run', '-f', APP, '1']);
+  if (!/Running job/i.test(out)) throw new Error(`cmd jobscheduler run: ${out.slice(0, 200)}`);
+  for (let i = 0; i < 400; i++) {
+    const trace = adb(['shell', 'run-as', APP, 'cat', 'files/e2e-job.txt'], { allowFail: true });
+    if (/^(background_sync|open):/m.test(trace)) {
+      log(`  the job ended: ${trace.trim().slice(0, 200)}`);
+      // What the scheduler recorded of the run, for the log.
+      const dump = adb(['shell', 'dumpsys', 'jobscheduler', APP], { allowFail: true });
+      for (const l of dump.split('\n').filter((x) => /SyncJobService|stop|reason/i.test(x)).slice(0, 6)) log(`  jobscheduler: ${l.trim().slice(0, 160)}`);
+      return;
+    }
+    await sleep(1000);
+  }
+  throw new Error('the forced job wrote no outcome in 400 s');
+}
+
+/**
+ * The phone's network cut and given back (rehearsal steps 44 and 46). The emulator's Wi-Fi and
+ * mobile data go off (`svc`; the images of both API levels have it; airplane mode by `cmd
+ * connectivity` exists only from API 30), and the standby's `adb reverse` is removed: the phone
+ * reaches the host's relay through adb, not through its own network, so only removing the reverse
+ * cuts the relay off.
+ */
+function network(on, port) {
+  adb(['shell', 'svc', 'wifi', on ? 'enable' : 'disable'], { allowFail: true });
+  adb(['shell', 'svc', 'data', on ? 'enable' : 'disable'], { allowFail: true });
+  if (on) adb(['reverse', `tcp:${port}`, `tcp:${port}`]);
+  else adb(['reverse', '--remove', `tcp:${port}`], { allowFail: true });
+}
+
 // ------------------------------------------------------------------------------------ the flow
 
 async function main() {
@@ -324,7 +369,8 @@ async function main() {
     hand('join', [sheet.address, sheet.code]);
 
     await step('the phone pairs', TIMEOUTS.pair, async () => {
-      const phone = phoneStep('pair', { e2e_name: PHONE_NAME });
+      // r-3: through the Pair screen, with MainActivity stopped behind it.
+      const phone = phoneStep('pairOnScreen', { e2e_name: PHONE_NAME });
       phone.catch(() => {});
       const flow = (async () => {
         const s = await step('the desk shows the six digits', TIMEOUTS.digits, () =>
@@ -384,6 +430,55 @@ async function main() {
       await until(() => desk.status(), synced);
     });
     await step("the desk's edit reaches the phone", TIMEOUTS.deskEditOnPhone, () => phoneStep('seeDeskEdit', { e2e_text: fromDesk }));
+
+    if (api >= 30) {
+      // r-2: the phone's own picture through the picker path, on the paired board (the page needs
+      // the API 36 image's WebView; below API 30 there is no page to choose it on).
+      await step("the phone's own picture", TIMEOUTS.picture, () => phoneStep('ownPicture'));
+    }
+
+    // Rehearsal steps 42 to 46 (docs/sync/runbooks/rehearsal.md): background sync with the phone
+    // locked, at both API levels. Between the phone's two steps the app has no activity: what the
+    // second step reads before it opens the app came from the periodic job alone.
+    await step('the phone synced before the lock', TIMEOUTS.syncedBeforeLock, () => phoneStep('syncedBeforeLock'));
+    // The screen off and the device idle (deviceidle exists from API 23, both levels here).
+    adb(['shell', 'input', 'keyevent', 'KEYCODE_SLEEP']);
+    adb(['shell', 'dumpsys', 'deviceidle', 'force-idle']);
+    const renamed = `${fromDesk}-locked`;
+    await step('the desk renames a task while the phone sleeps', TIMEOUTS.deskRename, async () => {
+      const board = JSON.parse(await desk.board());
+      const item = (board.items || []).find((i) => i.name === fromDesk);
+      if (!item) throw new Error(`no ${fromDesk} on the desk's board`);
+      await desk.ok('submit', { intent: { op: 'rename', id: item.id, name: renamed } });
+      await until(() => desk.status(), synced);
+    });
+    // In forced idle the system firewalls the app's network outside a maintenance window, and it
+    // runs jobs in those windows: step the idle state machine into one first (finding a-7).
+    for (let i = 0; i < 12; i++) {
+      const o = adb(['shell', 'dumpsys', 'deviceidle', 'step', 'deep'], { allowFail: true });
+      log(`  deviceidle: ${o.trim().split('\n').pop()}`);
+      if (/IDLE_MAINTENANCE/.test(o)) break;
+    }
+    await step("the app's periodic job run by force", TIMEOUTS.job, runPeriodicJob);
+    // Unlocked, the network cut, then the app opened (by the phone's step).
+    adb(['shell', 'dumpsys', 'deviceidle', 'unforce']);
+    adb(['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP']);
+    adb(['shell', 'wm', 'dismiss-keyguard'], { allowFail: true });
+    network(false, standby.port);
+    try {
+      await step('offline, the app shows what the job carried; online, Synced', TIMEOUTS.lockedSync, async () => {
+        const phone = phoneStep('lockedSync', { e2e_text: renamed });
+        phone.catch(() => {});
+        const flow = (async () => {
+          await until(() => phase(), (p) => p === 'offline', 2000);
+          network(true, standby.port);
+          hand('online', ['yes']);
+        })();
+        await Promise.all([phone, flow]);
+      });
+    } finally {
+      network(true, standby.port);
+    }
 
     if (api >= 30) {
       // BRIDGE-HARN-002: the exfiltration harness once more, with the paired board on the phone.

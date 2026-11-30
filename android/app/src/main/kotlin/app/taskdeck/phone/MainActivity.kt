@@ -20,7 +20,6 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.time.ZoneId
 
 /**
  * The launcher activity (bridge.md §4.2, §5.8, §9): the start-up check (§9.1), then the page in the
@@ -95,14 +94,15 @@ class MainActivity : Activity(), BridgeHost, PageHost {
             createWebView()
         }
         if (CoreHost.state() == CoreState.Closed) openCore()
-        platform(visible = true)
+        // §14.1, BRIDGE-BG-003: in the foreground while any of the app's activities is started.
+        Foreground.started(this)
         registerNetwork()
     }
 
     override fun onStop() {
         started = false
         unregisterNetwork()
-        platform(visible = false)
+        Foreground.stopped(this)
         super.onStop()
     }
 
@@ -111,40 +111,6 @@ class MainActivity : Activity(), BridgeHost, PageHost {
         pendingPick?.onReceiveValue(null)
         pendingPick = null
         super.onDestroy()
-    }
-
-    /**
-     * bridge.md §14.1, §12.7 (BRIDGE-BG-003), on `lifecycle`: at onStart `set_zone`, then
-     * `set_foreground(true)`; at onStop `set_foreground(false)`, then the leaving job of §14.2 when
-     * edits are queued.
-     */
-    private fun platform(visible: Boolean) {
-        val app = applicationContext
-        CoreHost.lifecycle.execute {
-            if (CoreHost.state() != CoreState.Open) return@execute
-            if (visible) {
-                val zone = ZoneBuilder.text(ZoneId.systemDefault().rules, System.currentTimeMillis())
-                Native.call("set_zone", "{\"zone\":$zone}")
-                Native.call("set_foreground", "{\"visible\":true}")
-            } else {
-                Native.call("set_foreground", "{\"visible\":false}")
-                if (queued() > 0) {
-                    try {
-                        Jobs.scheduleLeaving(app)
-                    } catch (e: RuntimeException) {
-                        // The scheduler refused; the periodic job sends the edits later.
-                    }
-                }
-            }
-        }
-    }
-
-    /** `status().engine.queued`, 0 without an engine. */
-    private fun queued(): Long {
-        val r = AdminClient.parse(Native.call("status", "{}"))
-        @Suppress("UNCHECKED_CAST")
-        val engine = ((r as? CallResult.Ok)?.value as? Map<String, Any?>)?.get("engine") as? Map<String, Any?>
-        return engine?.get("queued") as? Long ?: 0
     }
 
     // ------------------------------------------------------------------------------ the network

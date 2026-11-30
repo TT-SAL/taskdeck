@@ -59,6 +59,8 @@ abstract class NativeScreen(private val heading: String, private val secure: Boo
     override fun onStart() {
         super.onStart()
         started = true
+        // §14.1, BRIDGE-BG-003: a screen over the page keeps the app in the foreground (r-3, r-11).
+        Foreground.started(this)
         Watcher.screens += onCounters
         if (CoreHost.state() == CoreState.Open) Watcher.ensureStarted()
         refresh()
@@ -67,6 +69,7 @@ abstract class NativeScreen(private val heading: String, private val secure: Boo
     override fun onStop() {
         started = false
         Watcher.screens -= onCounters
+        Foreground.stopped(this)
         super.onStop()
     }
 
@@ -157,7 +160,10 @@ class PairActivity : NativeScreen("Pair this phone", secure = true) {
     private lateinit var sasBox: LinearLayout
     private lateinit var sas: SasField
     private lateinit var message: TextView
+    private lateinit var cancelButton: Button
     private var nameSet = false
+    /** This screen saw a pairing under way: its `done` is this pairing's, not an earlier one's. */
+    private var underWay = false
     private val rePair: Boolean get() = intent?.getBooleanExtra(EXTRA_RE_PAIR, false) == true
 
     override fun build() {
@@ -183,7 +189,8 @@ class PairActivity : NativeScreen("Pair this phone", secure = true) {
             visibility = View.GONE
         }
         message = line("")
-        for (v in listOf(address, code, name, join, progress, sasBox, button("Cancel") { cancel() }, message)) body.addView(v)
+        cancelButton = button("Cancel") { cancel() }
+        for (v in listOf(address, code, name, join, progress, sasBox, cancelButton, message)) body.addView(v)
     }
 
     private fun join() {
@@ -249,10 +256,28 @@ class PairActivity : NativeScreen("Pair this phone", secure = true) {
         progress.text = DevicesModel.pairing(p)
         sasBox.visibility = if (state == "ask_sas") View.VISIBLE else View.GONE
         join.isEnabled = state == null || state == "idle" || state == "aborted" || state == "done"
+        if (state in UNDER_WAY) underWay = true
+        // Once the join is persisted (a new phone's mode is `synced` from then on, `device.md` §18.3)
+        // nothing is left to cancel: the device only waits for its own `DeviceAdded`.
+        val persisted = !rePair && status["mode"] == "synced" && state in UNDER_WAY
+        cancelButton.visibility = if (persisted || state == "done") View.GONE else View.VISIBLE
+        if (state == "done" && underWay && !isFinishing) {
+            // The pairing this screen followed ended well: say so, and go back to the board.
+            underWay = false
+            progress.text = "Paired."
+            android.widget.Toast.makeText(applicationContext, "Paired.", android.widget.Toast.LENGTH_SHORT).show()
+            body.postDelayed({ if (!isFinishing && !isDestroyed) finish() }, CLOSE_AFTER_MS)
+        }
     }
 
     companion object {
         const val EXTRA_RE_PAIR = "re_pair"
+
+        /** How long "Paired." stays on the screen before it closes. */
+        const val CLOSE_AFTER_MS = 1_500L
+
+        /** The states of a pairing that has started and not ended (N's side, `device.md` §18.3). */
+        private val UNDER_WAY = setOf("joining", "ask_sas", "accepted")
     }
 }
 

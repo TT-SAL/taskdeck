@@ -57,7 +57,11 @@
     for (const record of records) {
       for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (unwanted(node) || node.querySelector(SELECTOR)) node.remove();
+        // The offending elements go, never the node that holds them: the page's own <head> holds the
+        // CSP meta of §9.4, and removing the head would take its <style> with it (r-1). A CSP meta
+        // removed after it was parsed keeps its policy, and the header sends the same policy.
+        if (unwanted(node)) node.remove();
+        else for (const el of node.querySelectorAll(SELECTOR)) el.remove();
       }
     }
   }).observe(document, { childList: true, subtree: true });
