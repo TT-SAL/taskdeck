@@ -27,7 +27,6 @@ object CoreHost {
 
     private val lock = ReentrantLock()
     @Volatile private var state: CoreState = CoreState.Closed
-    @Volatile private var platformDone = false
     /** Tests only: set by [closeForTest] so that no other thread (a job, a receiver) opens the core again. */
     @Volatile private var heldClosed = false
 
@@ -55,10 +54,6 @@ object CoreHost {
             // Step 4.
             state = CoreState.Opening
             val app = context.applicationContext
-            if (!platformDone) {
-                Native.initPlatform(app)
-                platformDone = true
-            }
             OpenConfig.dataDir(app).mkdirs()
             val result = try {
                 JSONObject(Native.open(OpenConfig.build(app)))

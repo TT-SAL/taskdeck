@@ -55,5 +55,21 @@ recovery sheet**, on a relay of yours (type the relay and a **create secret**: o
 `deploy-relay.md` for the create secret and close it afterwards. **Stop** and write in the report
 if anything here is unclear: this is the heavy step.
 
+**The old board stays alive after Reset trust, and after any move of a board.** The old board is only
+fenced: its relay address still works, and a device you thought you had left behind can still log in
+on it and ask for logins, which can use up the old Worker's daily allowance. If the new board is on
+the same Worker as the old one, that pauses the new board too until 00:00 UTC. So:
+
+1. Make the new board on a **separate Worker** (a new relay, `deploy-relay.md`), not on the Worker
+   of the old board.
+2. When every device you keep is paired to the new board and the new sheet is checked, **delete the
+   old board's Worker** (`deploy-relay.md` section G, step 17, with the old Worker's name). Deleting
+   a Worker deletes **every board on it**, so never do this while the new board is on the same
+   Worker: then you must first make the new board on a separate Worker and pair again.
+3. If you cannot delete the old Worker yet, **before** you press Reset trust, revoke the devices
+   that may be in someone's hands from another device (section A) while the old board is still open:
+   once it is fenced, nothing can be revoked on it any more. The last valid device of a board
+   cannot be revoked.
+
 Whatever you did, also: change the passwords and passkeys of accounts that were open on the lost
 device, and shred the old recovery sheet only after the new board's sheet is printed and checked.

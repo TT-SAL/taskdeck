@@ -281,9 +281,133 @@ fn a_tzid_the_file_never_defined_falls_back_to_local_and_says_so_without_quoting
 #[test]
 fn a_rule_anchored_centuries_back_stops_at_the_step_budget_and_reports_it() {
     let limits = Limits { max_rule_steps: 500, ..Limits::default() };
-    let text = wrap(&event("SUMMARY:Ancient\r\nDTSTART:16010101T090000\r\nRRULE:FREQ=DAILY"));
+    // A COUNT has to be counted from the start, so nothing can be skipped.
+    let text = wrap(&event("SUMMARY:Ancient\r\nDTSTART:16010101T090000\r\nRRULE:FREQ=DAILY;COUNT=900000"));
     let parsed = parse(&text, day(2026, 1, 1), day(2026, 12, 31), limits, &ZONE).expect("a calendar");
     assert!(parsed.problems.iter().any(|p| p.contains("further")), "{:?}", parsed.problems);
+}
+
+#[test]
+fn a_rule_without_a_count_starts_its_walk_at_the_window_and_still_finds_every_day() {
+    // H17 (review finding L5): the walk used to start at DTSTART, so a rule from 1601 spent its
+    // budget on four centuries before the window; it now starts one period before the window.
+    let limits = Limits { max_rule_steps: 500, ..Limits::default() };
+    let text = wrap(&event("SUMMARY:Ancient\r\nDTSTART:16010101T090000\r\nRRULE:FREQ=DAILY"));
+    let parsed = parse(&text, day(2026, 1, 1), day(2026, 12, 31), limits, &ZONE).expect("a calendar");
+    assert_eq!(parsed.occurrences.len(), 365);
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+}
+
+/// The days of a rule in 2026, from starts in 1999 to 2026, with and without a COUNT too large to
+/// be reached (which turns the skip-ahead off): the same days either way.
+#[test]
+fn skipping_to_the_window_changes_no_day() {
+    let rules = [
+        "FREQ=DAILY",
+        "FREQ=DAILY;INTERVAL=3",
+        "FREQ=DAILY;INTERVAL=400",
+        "FREQ=WEEKLY;BYDAY=MO,WE,SU",
+        "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SA",
+        "FREQ=WEEKLY;INTERVAL=7",
+        "FREQ=MONTHLY",
+        "FREQ=MONTHLY;INTERVAL=5;BYMONTHDAY=31",
+        "FREQ=MONTHLY;BYDAY=-1FR",
+        "FREQ=MONTHLY;INTERVAL=7;BYDAY=2TU;BYSETPOS=1",
+        "FREQ=YEARLY",
+        "FREQ=YEARLY;INTERVAL=3;BYMONTH=2,7;BYMONTHDAY=29,1",
+        "FREQ=YEARLY;INTERVAL=2;BYMONTH=12;BYDAY=1MO",
+        "FREQ=YEARLY;BYMONTH=1,12;BYMONTHDAY=1,-1",
+    ];
+    for start in ["19990131T090000", "20000229T090000", "20011231T090000", "20250601T090000", "20260315T090000"] {
+        for rule in rules {
+            let with = |tail: &str| {
+                let text = wrap(&event(&format!("SUMMARY:R\r\nDTSTART:{start}\r\nDURATION:PT1H\r\nRRULE:{rule}{tail}")));
+                let parsed = parse(&text, day(2026, 1, 1), day(2026, 12, 31), Limits::default(), &ZONE).expect("a calendar");
+                (parsed.occurrences.iter().map(|o| (o.day, o.start)).collect::<Vec<_>>(), parsed.problems)
+            };
+            let (skipped, problems) = with("");
+            let (counted, counted_problems) = with(";COUNT=1000000");
+            assert_eq!(skipped, counted, "{start} {rule}");
+            assert!(problems.is_empty() && counted_problems.is_empty(), "{start} {rule}: {problems:?}");
+        }
+    }
+}
+
+/// A file of this many VEVENTs with the yearly rule the review describes: a month list, a day list
+/// and an UNTIL before the window.
+fn hostile_file(events: usize, rule: &str) -> String {
+    let mut text = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n");
+    for k in 0..events {
+        text.push_str(&format!(
+            "BEGIN:VEVENT\r\nUID:u{k}\r\nSUMMARY:x\r\nDTSTART:00010101T090000\r\nDTEND:00010101T100000\r\nRRULE:{rule}\r\nEND:VEVENT\r\n"
+        ));
+    }
+    text.push_str("END:VCALENDAR\r\n");
+    text
+}
+
+/// How many times a parse asks its stop callback: one per `STOP_EVERY` steps and events, so the
+/// work it did, counted without a clock (the core reads none).
+fn asks_of(text: &str, from: NaiveDate, until: NaiveDate) -> (usize, Parsed) {
+    let asked = std::cell::Cell::new(0usize);
+    let stop = || {
+        asked.set(asked.get() + 1);
+        false
+    };
+    let parsed = parse_until(text, from, until, Limits::default(), &ZONE, &stop).expect("a calendar");
+    (asked.get(), parsed)
+}
+
+/// H17 (review finding L5): about ten thousand events with yearly (and monthly) rules whose UNTIL
+/// is before the window used to spend the whole step budget on every parse (minutes in a debug
+/// build); now such a rule has no day in the window by its first look. The work is the number of
+/// times the stop callback was asked, one per 64 steps, so the test needs no clock; the device's
+/// timed test is `fetch::ics::tests::ten_thousand_hostile_rules_parse_within_the_deadline`.
+#[test]
+fn ten_thousand_yearly_and_monthly_rules_that_ended_long_ago_cost_next_to_nothing() {
+    for rule in [
+        "FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31;UNTIL=20200101T000000Z",
+        "FREQ=MONTHLY;BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31;UNTIL=20200101T000000Z",
+    ] {
+        let (asks, parsed) = asks_of(&hostile_file(10_000, rule), day(2026, 1, 1), day(2027, 2, 5));
+        // One ask per 64 events, and none for a rule's steps: it has none.
+        assert!(asks <= 10_000 / 64 + 1, "{asks} asks: {rule}");
+        assert!(parsed.occurrences.is_empty());
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    }
+}
+
+/// The same file with rules that do reach the window, from a start in year 1: the walk starts
+/// at the window, so each rule is a few steps, whatever the lists cost per period.
+#[test]
+fn ten_thousand_yearly_rules_from_year_one_that_reach_the_window_start_at_the_window() {
+    let rule = "FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31";
+    let (asks, parsed) = asks_of(&hostile_file(10_000, rule), day(2026, 1, 1), day(2027, 2, 5));
+    // Two periods a rule (the one before the window and the window's year, a year later too).
+    assert!(asks <= 10_000 * 4 / 64 + 400, "{asks} asks");
+    assert!(!parsed.occurrences.is_empty());
+}
+
+/// H17: the stop callback is asked from inside the loops, and a parse it stops returns nothing.
+#[test]
+fn a_parse_the_caller_stops_gives_up_inside_its_loops() {
+    // A COUNT disables the skip-ahead, so each of these walks about 150,000 steps.
+    let rule = "FREQ=DAILY;COUNT=9000000";
+    let text = hostile_file(200, rule);
+    let asked = std::cell::Cell::new(0u32);
+    let stop = || {
+        asked.set(asked.get() + 1);
+        asked.get() >= 3
+    };
+    let got = parse_until(&text, day(2026, 1, 1), day(2027, 2, 5), Limits::default(), &ZONE, &stop);
+    assert_eq!(got, Err(PARSE_STOPPED.to_string()));
+    assert_eq!(asked.get(), 3, "asked no more after it said stop");
+    // A callback that never stops changes nothing.
+    let small = hostile_file(3, "FREQ=DAILY");
+    assert_eq!(
+        parse_until(&small, day(2026, 1, 1), day(2026, 1, 31), Limits::default(), &ZONE, &|| false),
+        parse(&small, day(2026, 1, 1), day(2026, 1, 31), Limits::default(), &ZONE)
+    );
 }
 
 #[test]
@@ -570,7 +694,7 @@ fn zones_of(observances: &[(&str, i64)]) -> Vec<(NaiveDateTime, TimeDelta)> {
     let text = wrap(&format!("BEGIN:VTIMEZONE\r\nTZID:Z\r\n{body}END:VTIMEZONE"));
     let lines: Vec<Line> = unfold(&text, 1000).expect("unfolds").iter().filter_map(|l| split_line(l)).collect();
     let harvest = harvest(lines, &Limits::default()).expect("a calendar");
-    let zones = Zones::build(harvest.zones, 2025, 2027, &Limits::default(), &mut StepBudget::for_file(&Limits::default()), &ZONE);
+    let zones = Zones::build(harvest.zones, 2025, 2027, &Limits::default(), &mut StepBudget::for_file(&Limits::default(), &|| false), &ZONE);
     zones.transitions.get("Z").cloned().unwrap_or_default()
 }
 
@@ -587,7 +711,7 @@ fn transitions_are_found_by_search_as_todays_scan_found_them() {
                      TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0300\r\nEND:STANDARD\r\nEND:VTIMEZONE");
     let lines: Vec<Line> = unfold(&text, 1000).expect("unfolds").iter().filter_map(|l| split_line(l)).collect();
     let harvest = harvest(lines, &Limits::default()).expect("a calendar");
-    let zones = Zones::build(harvest.zones, 2025, 2027, &Limits::default(), &mut StepBudget::for_file(&Limits::default()), &FixedZone(0));
+    let zones = Zones::build(harvest.zones, 2025, 2027, &Limits::default(), &mut StepBudget::for_file(&Limits::default(), &|| false), &FixedZone(0));
     let at = |text: &str| NaiveDateTime::parse_from_str(text, "%Y%m%dT%H%M%S").expect("a time");
     // Before every point: the offset before the earliest observance (+00:00).
     assert_eq!(zones.resolve("Z", at("20251231T120000")), Some(at("20251231T120000")));

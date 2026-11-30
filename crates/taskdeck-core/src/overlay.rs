@@ -16,8 +16,12 @@ use crate::planner;
 
 /// Today's `subscriptions::SUMMARY_MAX_CHARS`.
 const SUMMARY_MAX_CHARS: usize = 200;
-/// Today's `subscriptions::EVENTS_MAX`.
-const EVENTS_MAX: usize = 5_000;
+/// Today's `subscriptions::EVENTS_MAX`: the most events an overlay holds, all
+/// calendars together. Shared between the calendars by `fair_cut` (H17, M5).
+pub const EVENTS_MAX: usize = 5_000;
+/// The start of the line a calendar's status carries when the cap left events
+/// of it out (`Overlay::is_cut`).
+pub const CUT_NOTE: &str = "Not all events are shown: ";
 /// Today's `subscriptions::LOCATION_MAX_CHARS`.
 const LOCATION_MAX_CHARS: usize = 120;
 /// Today's `subscriptions::DESCRIPTION_MAX_CHARS`.
@@ -157,6 +161,54 @@ pub struct Overlay {
     pub covers: Option<Covered>,
 }
 
+/// The events that stay when the calendars together hold more than `cap`, and
+/// how many of each calendar were left out (H17, M5).
+///
+/// Every calendar is given an equal share of the cap; what a small calendar
+/// does not use goes to the larger ones (the same on every device, whatever
+/// order the calendars arrived in). Within a calendar the earliest events stay
+/// (`events` is sorted, so each calendar's first ones are its earliest).
+fn fair_cut(events: Vec<OverlayEvent>, cap: usize) -> (Vec<OverlayEvent>, std::collections::BTreeMap<u64, usize>) {
+    use std::collections::BTreeMap;
+    let mut lost = BTreeMap::new();
+    if events.len() <= cap {
+        return (events, lost);
+    }
+    let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
+    for event in &events {
+        *counts.entry(event.subscription).or_insert(0) += 1;
+    }
+    // The smallest calendars first: each takes what it holds when that is
+    // within an equal share of what is left, and the larger ones divide the rest.
+    let mut order: Vec<(usize, u64)> = counts.iter().map(|(sub, n)| (*n, *sub)).collect();
+    order.sort_unstable();
+    let mut left = cap;
+    let mut waiting = order.len();
+    let mut share: BTreeMap<u64, usize> = BTreeMap::new();
+    for (n, sub) in order {
+        let take = n.min(left / waiting);
+        share.insert(sub, take);
+        left -= take;
+        waiting -= 1;
+    }
+    let mut kept_of: BTreeMap<u64, usize> = BTreeMap::new();
+    let kept: Vec<OverlayEvent> = events
+        .into_iter()
+        .filter(|event| {
+            let kept = kept_of.entry(event.subscription).or_insert(0);
+            let room = share.get(&event.subscription).copied().unwrap_or(0);
+            if *kept < room {
+                *kept += 1;
+                true
+            } else {
+                *lost.entry(event.subscription).or_insert(0) += 1;
+                false
+            }
+        })
+        .collect();
+    (kept, lost)
+}
+
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
@@ -201,7 +253,6 @@ impl Overlay {
                 event.description = event.description.chars().take(DESCRIPTION_MAX_CHARS).collect();
                 event
             })
-            .take(EVENTS_MAX)
             .collect();
         // Sorted so a feed free to list its events in a different order each
         // time does not read as a change. Events that tie on today's key are
@@ -220,16 +271,48 @@ impl Overlay {
                 b.free,
             ))
         });
+        // The cap (H17, M5): each calendar keeps a fair share of it, so a big
+        // feed cannot push the others out; a calendar that lost events says so.
+        let (events, lost) = fair_cut(events, EVENTS_MAX);
         let status = status
             .into_iter()
             .map(|mut status| {
-                if let FetchOutcome::Failed { why } = &mut status.outcome {
-                    *why = why.chars().take(WHY_MAX_CHARS).collect();
+                let cut = lost.get(&status.subscription).copied().unwrap_or(0);
+                match &mut status.outcome {
+                    FetchOutcome::Failed { why } => {
+                        // The reason keeps its bound with the note inside it.
+                        if cut > 0 {
+                            let note = format!(" [{CUT_NOTE}{cut} events of it are left out]");
+                            let room = WHY_MAX_CHARS.saturating_sub(note.chars().count());
+                            *why = why.chars().take(room).chain(note.chars()).collect();
+                        }
+                        *why = why.chars().take(WHY_MAX_CHARS).collect();
+                    }
+                    FetchOutcome::Ok { events: shown, problems, .. } => {
+                        if cut > 0 {
+                            problems.retain(|line| !line.starts_with(CUT_NOTE));
+                            // The count is what is shown, not what the feed held.
+                            *shown = shown.saturating_sub(cut);
+                            problems.push(format!(
+                                "{CUT_NOTE}{cut} events of this calendar are left out, because all calendars together hold more than {EVENTS_MAX}"
+                            ));
+                        }
+                    }
                 }
                 status
             })
             .collect();
         Overlay { events, status, covers: None }
+    }
+
+    /// Whether the cap left events of any calendar out (H17, M5): the overlay
+    /// is then not the whole of what the calendars hold, and nothing may plan
+    /// around it as if it were (`Reflow` refuses: `core/overlay_cut`).
+    pub fn is_cut(&self) -> bool {
+        self.status.iter().any(|status| match &status.outcome {
+            FetchOutcome::Ok { problems, .. } => problems.iter().any(|line| line.starts_with(CUT_NOTE)),
+            FetchOutcome::Failed { why } => why.contains(CUT_NOTE),
+        })
     }
 
     /// A digest of the overlay (today's overlay; core.md §14.6).

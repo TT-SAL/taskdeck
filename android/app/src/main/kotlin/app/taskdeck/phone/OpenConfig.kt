@@ -2,7 +2,6 @@ package app.taskdeck.phone
 
 import android.content.Context
 import android.os.Build
-import android.provider.Settings
 import java.io.File
 import java.time.ZoneId
 
@@ -14,8 +13,12 @@ object OpenConfig {
     /** `<filesDir>/taskdeck_data` (`device.md` §5.1). */
     fun dataDir(context: Context): File = File(context.filesDir, "taskdeck_data")
 
-    /** §12.6: bundled roots on API 26 to 33, the platform's from 34 (BRIDGE-TRUST-001). */
-    fun trust(api: Int): String = if (api < 34) "bundled" else "platform"
+    /**
+     * §12.6: bundled roots on every API level (BRIDGE-TRUST-001). The app carries no platform
+     * verifier component; [api] stays in the signature for the tests that pin this for each level.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun trust(api: Int): String = "bundled"
 
     /** The configuration of this phone now. */
     fun build(context: Context): String {
@@ -25,15 +28,21 @@ object OpenConfig {
         } catch (e: Exception) {
             null
         }
-        val raw = Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL ?: ""
         return text(
             dataDir = dataDir(context).absolutePath,
             api = api,
             buildId = versionName?.takeIf { it.isNotEmpty() } ?: "unknown",
-            deviceName = deviceName(raw),
+            deviceName = defaultName(Build.MODEL),
             zone = ZoneBuilder.text(ZoneId.systemDefault().rules, System.currentTimeMillis()),
         )
     }
+
+    /**
+     * The name a phone starts with: its model name, never the name its user gave it (that one,
+     * `Settings.Global` `device_name`, is often a person's: pairing sends the joining device's name
+     * to the relay unencrypted, seal.md §17.3; H17, review finding L9).
+     */
+    fun defaultName(model: String?): String = deviceName(model ?: "")
 
     /**
      * A device name `seal.md` §5.5 accepts: its control characters dropped, cut to 64 bytes of

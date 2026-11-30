@@ -6,8 +6,19 @@
 //! first allowed address is pinned, and the request connects only to it.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::Instant;
 
 use super::Code;
+
+/// Most name lookups waiting on the operating system's resolver at once. A
+/// lookup cannot be cancelled, so one that outlives its deadline keeps its
+/// helper thread until the resolver answers; past this many, a new lookup is
+/// refused as `Code::Dns` instead of starting another thread (H17, review
+/// finding 28).
+const LOOKUPS_MAX: usize = 8;
+static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
 
 /// How a host is resolved.
 #[derive(Clone, Debug, Default)]
@@ -50,12 +61,16 @@ pub(crate) fn is_literal(host: &str) -> bool {
     false
 }
 
-/// An IPv4-mapped (`::ffff:0:0/96`) or IPv4-compatible (`::/96`, except
-/// `::` and `::1`) IPv6 address as its embedded IPv4 address (§13.1.4).
+/// An IPv4-mapped (`::ffff:0:0/96`), IPv4-translated (SIIT, `::ffff:0:0:0/96`)
+/// or IPv4-compatible (`::/96`, except `::` and `::1`) IPv6 address as its
+/// embedded IPv4 address (§13.1.4). The other forms that embed an IPv4
+/// address (NAT64 `64:ff9b::/96` and `64:ff9b:1::/48`, 6to4 `2002::/16`,
+/// Teredo `2001::/32`) lie wholly in `V6`'s refused ranges, so what they
+/// embed is never looked at.
 pub(crate) fn normalise(ip: IpAddr) -> IpAddr {
     let IpAddr::V6(v6) = ip else { return ip };
     let s = v6.segments();
-    if s[..5] == [0; 5] && s[5] == 0xffff {
+    if (s[..5] == [0; 5] && s[5] == 0xffff) || (s[..4] == [0; 4] && s[4] == 0xffff && s[5] == 0) {
         return IpAddr::V4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
     }
     if s[..6] == [0; 6] && v6 != Ipv6Addr::UNSPECIFIED && v6 != Ipv6Addr::LOCALHOST {
@@ -124,40 +139,77 @@ fn is_loopback(ip: IpAddr) -> bool {
     }
 }
 
+/// `resolve(host, port)` on a helper thread, waited for until `deadline`: the
+/// resolver of the operating system has no timeout of its own, and a name
+/// server that never answers would hold the fetch (and the quit) for as long
+/// as the system's own limit, outside the 20 s of §13.1.2 (H17, review
+/// finding 28). A lookup past the deadline is `Code::Timeout`; its thread ends
+/// when the resolver returns, and at most [`LOOKUPS_MAX`] are ever out.
+fn lookup_by<F>(host: String, port: u16, deadline: Instant, resolve: F) -> Result<Vec<IpAddr>, Code>
+where
+    F: FnOnce(&String, u16) -> std::io::Result<Vec<IpAddr>> + Send + 'static,
+{
+    if LOOKUPS.fetch_add(1, Ordering::SeqCst) >= LOOKUPS_MAX {
+        LOOKUPS.fetch_sub(1, Ordering::SeqCst);
+        return Err(Code::Dns);
+    }
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new().name("td-dns".into()).spawn(move || {
+        let found = resolve(&host, port);
+        LOOKUPS.fetch_sub(1, Ordering::SeqCst);
+        let _ = tx.send(found);
+    });
+    if spawned.is_err() {
+        LOOKUPS.fetch_sub(1, Ordering::SeqCst);
+        return Err(Code::Dns);
+    }
+    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(Ok(found)) if !found.is_empty() => Ok(found),
+        Ok(_) => Err(Code::Dns),
+        Err(_) => Err(Code::Timeout),
+    }
+}
+
 impl Resolver {
     /// The addresses of `host`, in resolver order.
-    fn lookup(&self, host: &str, port: u16) -> Result<Vec<IpAddr>, Code> {
+    fn lookup(&self, host: &str, port: u16, deadline: Instant) -> Result<Vec<IpAddr>, Code> {
         #[cfg(feature = "test-trust")]
         if let Some(v) = self.map.get(&host.to_ascii_lowercase()) {
             return Ok(v.clone());
         }
-        let bare = host.trim_start_matches('[').trim_end_matches(']');
-        let found: Vec<IpAddr> = (bare, port).to_socket_addrs().map_err(|_| Code::Dns)?.map(|a| a.ip()).collect();
-        if found.is_empty() { Err(Code::Dns) } else { Ok(found) }
+        let bare = host.trim_start_matches('[').trim_end_matches(']').to_string();
+        lookup_by(bare, port, deadline, |h, p| (h.as_str(), p).to_socket_addrs().map(|i| i.map(|a| a.ip()).collect()))
     }
 
     /// Steps 1 and 2 of §13.1.2 for one host as written: the literal
     /// check, one resolution, every address checked, the first allowed one
     /// pinned.
-    pub(crate) fn pin(&self, host: &str, port: u16) -> Result<SocketAddr, Code> {
+    pub(crate) fn pin(&self, host: &str, port: u16, deadline: Instant) -> Result<SocketAddr, Code> {
         #[cfg(feature = "test-trust")]
         let loopback_name = is_loopback_name(host);
         #[cfg(not(feature = "test-trust"))]
         let loopback_name = false;
-        self.pin_checked(host, port, is_literal(host), loopback_name)
+        self.pin_checked(host, port, is_literal(host), loopback_name, deadline)
     }
 
     /// [`Resolver::pin`] with the literal check and the loopback name
     /// decided by the caller from the host as written (the `url` crate
     /// normalises `0x7f.1` to `127.0.0.1`, which must stay a literal).
-    pub(crate) fn pin_checked(&self, host: &str, port: u16, literal: bool, loopback_name: bool) -> Result<SocketAddr, Code> {
+    pub(crate) fn pin_checked(
+        &self,
+        host: &str,
+        port: u16,
+        literal: bool,
+        loopback_name: bool,
+        deadline: Instant,
+    ) -> Result<SocketAddr, Code> {
         if literal && !loopback_name {
             return Err(Code::Address);
         }
         let bare = host.trim_start_matches('[').trim_end_matches(']');
         let addrs = match bare.parse::<IpAddr>() {
             Ok(ip) => vec![ip],
-            Err(_) => self.lookup(host, port)?,
+            Err(_) => self.lookup(host, port, deadline)?,
         };
         let allowed = |ip: IpAddr| !refused(ip) || (loopback_name && is_loopback(ip));
         if addrs.iter().any(|ip| !allowed(*ip)) {
@@ -173,6 +225,30 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    fn soon() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(20)
+    }
+
+    /// H17 (review finding 28): a name server that does not answer holds the fetch only until its
+    /// deadline, and the resolver's own thread is left to finish by itself.
+    #[test]
+    fn a_lookup_that_never_answers_stops_at_the_deadline() {
+        let began = Instant::now();
+        let got = lookup_by("slow.example".into(), 443, began + std::time::Duration::from_millis(150), |_, _| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            Ok(vec![ip("8.8.8.8")])
+        });
+        assert_eq!(got, Err(Code::Timeout));
+        assert!(began.elapsed() < std::time::Duration::from_secs(1), "{:?}", began.elapsed());
+        // An answer in time is passed on, an empty or failed one is `Dns`.
+        assert_eq!(lookup_by("fast.example".into(), 443, soon(), |_, _| Ok(vec![ip("8.8.4.4")])), Ok(vec![ip("8.8.4.4")]));
+        assert_eq!(lookup_by("none.example".into(), 443, soon(), |_, _| Ok(Vec::new())), Err(Code::Dns));
+        assert_eq!(
+            lookup_by("bad.example".into(), 443, soon(), |_, _| Err(std::io::Error::other("no"))),
+            Err(Code::Dns)
+        );
     }
 
     /// DEV-ICS-003, §13.1.4 "The host": the literal forms.
@@ -198,6 +274,32 @@ mod tests {
         assert!(refused(ip("::ffff:192.168.1.1")));
         assert!(refused(ip("::7f00:1")));
         assert!(!refused(ip("::ffff:8.8.8.8")));
+    }
+
+    /// H17 (review, unverified low 25): every IPv6 form that embeds an IPv4
+    /// address is refused when that address is, and the SIIT form
+    /// `::ffff:0:a.b.c.d` is read as the IPv4 address it carries.
+    #[test]
+    fn every_form_that_embeds_ipv4_is_checked_as_ipv4() {
+        assert_eq!(normalise(ip("::ffff:0:10.0.0.1")), ip("10.0.0.1"));
+        assert_eq!(normalise(ip("::ffff:0:8.8.8.8")), ip("8.8.8.8"));
+        // Not SIIT: a non-zero fifth group or a zero sixth is another address.
+        assert_eq!(normalise(ip("::1:ffff:0:8.8.8.8")), ip("::1:ffff:0:808:808"));
+        for private in ["10.0.0.1", "127.0.0.1", "169.254.169.254", "192.168.1.1", "100.64.0.1", "172.16.0.1", "0.0.0.0"] {
+            let a = |prefix: &str| ip(&format!("{prefix}{private}"));
+            // mapped, SIIT, compatible
+            for forms in ["::ffff:", "::ffff:0:", "::"] {
+                assert!(refused(a(forms)), "{forms}{private} is refused");
+            }
+        }
+        // The forms the table refuses whole, with a public address inside.
+        for whole in ["64:ff9b::8.8.8.8", "64:ff9b:1::808:808", "64:ff9b:1:0:0:0:808:808", "2002:808:808::1", "2001:0:808:808::1", "2001:0:4136:e378:8000:63bf:f7f7:f7f7"] {
+            assert!(refused(ip(whole)), "{whole} is refused");
+        }
+        // And a public IPv4 in the forms that are read through stays allowed.
+        for public in ["::ffff:8.8.8.8", "::ffff:0:8.8.8.8", "::8.8.8.8"] {
+            assert!(!refused(ip(public)), "{public} is allowed");
+        }
     }
 
     /// DEV-ICS-003: every range of §13.1.4's table, at its edges.
@@ -233,10 +335,10 @@ mod tests {
     #[test]
     fn a_literal_is_refused_unresolved() {
         let r = Resolver::default();
-        assert_eq!(r.pin("10.0.0.1", 443), Err(Code::Address));
-        assert_eq!(r.pin("[fe80::1]", 443), Err(Code::Address));
-        assert_eq!(r.pin("a.localhost", 443), Err(Code::Address));
-        assert_eq!(r.pin("0x7f.1", 443), Err(Code::Address));
+        assert_eq!(r.pin("10.0.0.1", 443, soon()), Err(Code::Address));
+        assert_eq!(r.pin("[fe80::1]", 443, soon()), Err(Code::Address));
+        assert_eq!(r.pin("a.localhost", 443, soon()), Err(Code::Address));
+        assert_eq!(r.pin("0x7f.1", 443, soon()), Err(Code::Address));
     }
 
     /// DEV-ICS-003 with the test resolver: one refused address refuses the
@@ -250,11 +352,11 @@ mod tests {
         r.map.insert("mapped.example".into(), vec![ip("::ffff:169.254.169.254")]);
         r.map.insert("good.example".into(), vec![ip("8.8.4.4"), ip("1.1.1.1")]);
         r.map.insert("loop.example".into(), vec![ip("127.0.0.1")]);
-        assert_eq!(r.pin("mixed.example", 443), Err(Code::Address));
-        assert_eq!(r.pin("mapped.example", 443), Err(Code::Address));
-        assert_eq!(r.pin("loop.example", 443), Err(Code::Address));
-        assert_eq!(r.pin("good.example", 8443), Ok(SocketAddr::new(ip("8.8.4.4"), 8443)));
-        assert_eq!(r.pin("127.0.0.1", 9), Ok(SocketAddr::new(ip("127.0.0.1"), 9)));
-        assert_eq!(r.pin("[::1]", 9), Ok(SocketAddr::new(ip("::1"), 9)));
+        assert_eq!(r.pin("mixed.example", 443, soon()), Err(Code::Address));
+        assert_eq!(r.pin("mapped.example", 443, soon()), Err(Code::Address));
+        assert_eq!(r.pin("loop.example", 443, soon()), Err(Code::Address));
+        assert_eq!(r.pin("good.example", 8443, soon()), Ok(SocketAddr::new(ip("8.8.4.4"), 8443)));
+        assert_eq!(r.pin("127.0.0.1", 9, soon()), Ok(SocketAddr::new(ip("127.0.0.1"), 9)));
+        assert_eq!(r.pin("[::1]", 9, soon()), Ok(SocketAddr::new(ip("::1"), 9)));
     }
 }

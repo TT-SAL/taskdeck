@@ -27,6 +27,9 @@ pub(crate) const ACCEPT: &str = "text/calendar, text/plain;q=0.9, */*;q=0.5";
 pub(crate) const BODY_MAX: u64 = 8_388_608;
 /// The whole fetch, redirects included (DEV-ICS-004).
 pub(crate) const FETCH_TIME: Duration = Duration::from_millis(20_000);
+/// The parse of a fetched body, after the fetch (H17, review finding L5): past
+/// this the feed keeps its earlier events and says `device/ics_parse_time`.
+pub(crate) const PARSE_TIME: Duration = Duration::from_millis(10_000);
 /// At most 3 redirects; a 4th is `device/ics_redirects` (DEV-ICS-001).
 pub(crate) const REDIRECTS_MAX: usize = 3;
 
@@ -212,6 +215,22 @@ pub(crate) fn fetch(
     from: chrono::NaiveDate,
     until: chrono::NaiveDate,
     zone: &dyn Zone,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Got {
+    fetch_within(cfg, url_text, cached, from, until, zone, stop, PARSE_TIME)
+}
+
+/// [`fetch`] with the parse's deadline given.
+#[allow(clippy::too_many_arguments)]
+fn fetch_within(
+    cfg: &Config,
+    url_text: &str,
+    cached: Option<&FeedBody>,
+    from: chrono::NaiveDate,
+    until: chrono::NaiveDate,
+    zone: &dyn Zone,
+    stop: &std::sync::atomic::AtomicBool,
+    parse_time: Duration,
 ) -> Got {
     let deadline = Instant::now() + FETCH_TIME;
     let cached = cached.filter(|c| c.url_hash == url_hash(url_text));
@@ -232,12 +251,32 @@ pub(crate) fn fetch(
         if boom {
             panic!("the test hook's panic");
         }
-        taskdeck_core::ics::parse(&text, from, until, Limits::default(), zone)
+        parse_body(&text, from, until, zone, stop, parse_time)
     });
     match std::panic::catch_unwind(run) {
         Ok(Ok(parsed)) => Got::Parsed { parsed, fresh: fresh.map(|(e, l)| (e, l, bytes)) },
-        Ok(Err(_)) => Got::Failed(Code::Parse),
+        Ok(Err(code)) => Got::Failed(code),
         Err(_) => Got::Failed(Code::Panic),
+    }
+}
+
+/// Step 7's parse, under a deadline and the quit flag (H17, review finding L5):
+/// both are asked from inside the rule loops, and either one stops the parse
+/// as `Code::ParseTime`; a body that is not a calendar is `Code::Parse`.
+pub(crate) fn parse_body(
+    text: &str,
+    from: chrono::NaiveDate,
+    until: chrono::NaiveDate,
+    zone: &dyn Zone,
+    stop: &std::sync::atomic::AtomicBool,
+    parse_time: Duration,
+) -> Result<Parsed, Code> {
+    let parse_deadline = Instant::now() + parse_time;
+    let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed) || Instant::now() >= parse_deadline;
+    match taskdeck_core::ics::parse_until(text, from, until, Limits::default(), zone, &stopped) {
+        Ok(parsed) => Ok(parsed),
+        Err(e) if e == taskdeck_core::ics::PARSE_STOPPED => Err(Code::ParseTime),
+        Err(_) => Err(Code::Parse),
     }
 }
 
@@ -257,7 +296,7 @@ fn fetch_body(
     loop {
         // Step 2: a new resolution and a new pin for every hop.
         let port = t.url.port_or_known_default().ok_or(Code::Insecure)?;
-        let addr = cfg.resolver.pin_checked(&t.host(), port, t.literal, t.loopback)?;
+        let addr = cfg.resolver.pin_checked(&t.host(), port, t.literal, t.loopback, deadline)?;
         if Instant::now() >= deadline {
             return Err(Code::Timeout);
         }
@@ -310,6 +349,76 @@ fn fetch_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// H17 (review finding L5): a parse that outruns its deadline, or meets the quit flag, is
+    /// `ParseTime` and returns in about the deadline, however much work the file holds.
+    #[test]
+    fn a_parse_past_its_deadline_or_the_quit_flag_is_parse_time() {
+        use std::sync::atomic::AtomicBool;
+        use taskdeck_core::time::FixedZone;
+        // 300 events, each a daily rule with a COUNT (which cannot be skipped over): minutes of work.
+        let mut text = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n");
+        for k in 0..300 {
+            text.push_str(&format!(
+                "BEGIN:VEVENT\r\nUID:u{k}\r\nSUMMARY:x\r\nDTSTART:16010101T090000\r\nDTEND:16010101T100000\r\nRRULE:FREQ=DAILY;COUNT=9000000\r\nEND:VEVENT\r\n"
+            ));
+        }
+        text.push_str("END:VCALENDAR\r\n");
+        let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let (from, until) = (day(2026, 1, 1), day(2027, 2, 5));
+        let zone = FixedZone(0);
+        let quit = AtomicBool::new(false);
+        let began = Instant::now();
+        assert!(matches!(parse_body(&text, from, until, &zone, &quit, Duration::from_millis(100)), Err(Code::ParseTime)));
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+        // The quit flag stops it without waiting for the deadline.
+        let quit = AtomicBool::new(true);
+        let began = Instant::now();
+        assert!(matches!(parse_body(&text, from, until, &zone, &quit, Duration::from_secs(600)), Err(Code::ParseTime)));
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+        // A small file parses, and a body that is no calendar is `Parse`.
+        let small = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:x\r\nDTSTART:20260910T090000Z\r\nDTEND:20260910T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let quit = AtomicBool::new(false);
+        let got = parse_body(small, from, until, &zone, &quit, Duration::from_secs(10));
+        assert_eq!(got.map(|p| p.occurrences.len()).ok(), Some(1));
+        assert!(matches!(parse_body("not a calendar", from, until, &zone, &quit, Duration::from_secs(10)), Err(Code::Parse)));
+    }
+
+    /// H17 (review finding L5), the report's file: about ten thousand VEVENTs with yearly rules,
+    /// BYMONTH and BYMONTHDAY lists and an UNTIL before the window, and a monthly variant. Each
+    /// parse must end within the deadline whatever the rules cost (in a debug build, as CI runs it).
+    #[test]
+    fn ten_thousand_hostile_rules_parse_within_the_deadline() {
+        use std::sync::atomic::AtomicBool;
+        use taskdeck_core::time::FixedZone;
+        let months = "BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12";
+        let days: String = (1..=31).map(|d| d.to_string()).collect::<Vec<_>>().join(",");
+        let file = |rule: &str| {
+            let mut text = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n");
+            for k in 0..10_000 {
+                text.push_str(&format!(
+                    "BEGIN:VEVENT\r\nUID:u{k}\r\nSUMMARY:x\r\nDTSTART:00010101T090000\r\nDTEND:00010101T100000\r\nRRULE:{rule}\r\nEND:VEVENT\r\n"
+                ));
+            }
+            text.push_str("END:VCALENDAR\r\n");
+            text
+        };
+        let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let zone = FixedZone(0);
+        let quit = AtomicBool::new(false);
+        for rule in [
+            format!("FREQ=YEARLY;{months};BYMONTHDAY={days};UNTIL=20200101T000000Z"),
+            format!("FREQ=MONTHLY;BYMONTHDAY={days};UNTIL=20200101T000000Z"),
+            format!("FREQ=YEARLY;{months};BYMONTHDAY={days}"),
+            format!("FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY={days}"),
+        ] {
+            let text = file(&rule);
+            let began = Instant::now();
+            let got = parse_body(&text, day(2026, 1, 1), day(2027, 2, 5), &zone, &quit, Duration::from_secs(8));
+            assert!(began.elapsed() < Duration::from_secs(10), "{:?}: {rule}", began.elapsed());
+            assert!(got.is_ok(), "{rule}");
+        }
+    }
 
     #[test]
     fn feed_body_round_trip() {
@@ -366,12 +475,12 @@ mod tests {
         let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
         let z = taskdeck_core::time::TableZone { initial: 0, transitions: Vec::new() };
         for u in ["https://10.0.0.1/a.ics", "https://0x7f.1/a.ics", "https://[fe80::1]/a.ics", "https://a.localhost/x"] {
-            match fetch(&cfg, u, None, day, day, &z) {
+            match fetch(&cfg, u, None, day, day, &z, &std::sync::atomic::AtomicBool::new(false)) {
                 Got::Failed(c) => assert_eq!(c, Code::Address, "{u}"),
                 Got::Parsed { .. } => panic!("{u} was fetched"),
             }
         }
-        match fetch(&cfg, "http://cal.example/a.ics", None, day, day, &z) {
+        match fetch(&cfg, "http://cal.example/a.ics", None, day, day, &z, &std::sync::atomic::AtomicBool::new(false)) {
             Got::Failed(c) => assert_eq!(c, Code::Insecure),
             Got::Parsed { .. } => panic!("fetched"),
         }

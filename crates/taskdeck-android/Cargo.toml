@@ -26,7 +26,6 @@ backend-device = [
     "dep:taskdeck-device",
     "dep:taskdeck-sync",
     "dep:chrono",
-    "dep:rustls-platform-verifier",
 ]
 # Test-only trust (device.md §11, DEV-TRUST-001; plan §3.4): a relay on
 # loopback for the end-to-end tests. Only the Gradle `fullDebug` variant enables
@@ -48,8 +47,6 @@ taskdeck-device = { workspace = true, optional = true }
 taskdeck-sync = { workspace = true, optional = true }
 # For `PageFacade::answer_snapshot` and `PageFacade::today` (bridge.md §12.4, §21).
 chrono = { workspace = true, optional = true }
-# Its Android initialiser (bridge.md §11.2).
-rustls-platform-verifier = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

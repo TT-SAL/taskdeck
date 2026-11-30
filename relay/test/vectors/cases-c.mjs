@@ -127,15 +127,23 @@ const restore = (signer, cred, first, frames, before, expect, o = {}) =>
 const R1 = F('alice', 2), R2 = F('rec', 2), R3 = F('bob', 1);
 export const restoreF = [
   rs('frames are restored at the head when every one is signed by a registered author', ['RELAY-RESTORE-001', 'RELAY-RESTORE-002', 'RELAY-ROWS-001', 'RELAY-BUDGET-001', 'RELAY-SOCK-008'], [
-    restore('alice', T('alice'), 3, [R1, R2, R3], { $chain: 2 }, { status: 200, x_td_relay: 'object', json: { head: { seq: 5, chain: { $chain: 5 } } }, rows_written: 10,
+    restore('alice', T('alice'), 3, [R1, R2, R3], { $chain: 2 }, { status: 200, x_td_relay: 'object', json: { head: { seq: 5, chain: { $chain: 5 } } }, rows_written: 11,
       storage: { log: [1, 2, 3, 4, 5], devices: { alice: { last_ctr: 2, last_seq: 3, app_count: 1 }, rec: { last_ctr: 2, last_seq: 4 }, bob: { last_ctr: 1, last_seq: 5, app_count: 0, state: 1 } } } }),
     step(req('read', T('bob'), { query: 'after=2' }), { status: 200, page: { head_seq: 5, seqs: [3, 4, 5], frames: [R1, R2, R3] } }),
-    restore('rec', DOOR, 6, [F('rec', 3)], { $chain: 5 }, { status: 200, json: { head: { seq: 6, chain: { $chain: 6 } } }, rows_written: 4 }),
+    restore('rec', DOOR, 6, [F('rec', 3)], { $chain: 5 }, { status: 200, json: { head: { seq: 6, chain: { $chain: 6 } } }, rows_written: 5 }),
     admin('revoke', 'alice', T('alice'), { dev: 'bob' }, { status: 200 }),
     restore('alice', T('alice'), 7, [F('bob', 2)], { $chain: 6 }, { status: 200, json: { head: { seq: 7, chain: { $chain: 7 } } }, storage: { devices: { bob: { state: 2, gen: 2, last_ctr: 2, last_seq: 7, sign_pk: { $key: 'bob' } } } } }),
     append(T('alice'), [F('alice', 3)], [N(8)]),
     admin('register', 'alice', T('alice'), { dev: 'carol', sign_pk: 'carol', frame_hash: H(F('alice', 3)) }, { status: 200, json: { seq: 8, chain: { $chain: 8 }, token: { $token: { key: 'carol' } } }, rows_written: 2 }, { extra: { $u64: 8 } }),
   ]),
+  rs('the frames of restore_tail have a budget of their own: 64 MiB of frames a board and UTC day', ['RELAY-BUDGET-007', 'RELAY-RESTORE-001'], [
+    // 64 requests of four frames of the 262,144-byte cap: the whole budget, from one member
+    range(64, (k) => restore('alice', T('alice'), 3 + 4 * k, range(4, (j) => F('alice', 2 + 4 * k + j, { body_len: 262144 - 48 - 64 })), { $chain: 2 + 4 * k }, { status: 200 })),
+    restore('alice', T('alice'), 259, [F('alice', 258)], { $chain: 258 }, used(429, 'relay/budget', { until: NEXT_DAY })),
+    step(req('hello', T('alice')), { status: 200, json: { head: '$any', last_ctr: 257, last_seq: 258, appends_left: 2999, relay_now: '$any', floor: 1, purge_floor: 1, state: 'open', door: '$any', push: '$push' } }),
+    at(NEXT_DAY - 1, restore('alice', T('alice'), 259, [F('alice', 258)], { $chain: 258 }, used(429, 'relay/budget', { until: NEXT_DAY }))),
+    at(NEXT_DAY, restore('alice', T('alice'), 259, [F('alice', 258)], { $chain: 258 }, { status: 200, storage: { board: { restore_day: Math.floor(NOW / DAY) + 1, restore_frames: 1, restore_bytes: 670 } } })),
+  ], { targets: LOCAL }),
   rs('what restore_tail refuses, with the frame\'s index', ['RELAY-RESTORE-001', 'RELAY-RESTORE-002', 'RELAY-ENC-006', 'RELAY-OBJ-009'], [
     restore('alice', T('alice'), 5, [R1], { $chain: 2 }, used(409, 'relay/not_next', { head: { seq: 2, chain: { $chain: 2 } } })),
     restore('alice', T('alice'), 2, [R1], { $chain: 1 }, used(409, 'relay/not_next', { head: { seq: 2, chain: { $chain: 2 } } })),
@@ -247,6 +255,28 @@ export const budgetF = [
     at(U - 1, append(T('alice'), [F('alice', 65)], [REF(429, 'relay/budget')], 429, { rows_written: 0 })),
     at(U, append(T('alice'), [F('alice', 65, BIG)], [N(67)], 200, { rows_written: 3, storage: { devices: { alice: { app_count: 1, app_bytes: 262144, app_day: Math.floor(NOW / DAY) + 1 } } } })),
   ], { targets: LOCAL, state: [{ fill_log: { board: 'main', cred: T('alice'), author: 'alice', from_ctr: 1, count: 63, frame: BIG } }] }),
+  kase('budget', 'the door asks at most 256 login nonces and 256 admin nonces a UTC day for the whole board, each counted apart', ['RELAY-BUDGET-006', 'RELAY-LOGIN-005'], [
+    range(255, () => step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200 })),
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { board: { nonce_day: Math.floor(NOW / DAY), nonce_login: 256, nonce_admin: 0 } } }),
+    // the 257th, for the same device or another: refused before any write
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 }),
+    step(req('login-nonce', DOOR, { body: { $dev: 'bob' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 }),
+    // a device with a token, and the recovery identity's admin nonces, are not held up by it
+    step(req('login-nonce', T('alice'), { body: { $dev: 'alice' } }), { status: 200, rows_written: 1 }),
+    range(256, () => step(req('admin-nonce', DOOR, { body: { $dev: 'rec' } }), { status: 200 })),
+    step(req('admin-nonce', DOOR, { body: { $dev: 'rec' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 }),
+    step(req('admin-nonce', T('alice'), { body: { $dev: 'alice' } }), { status: 200, rows_written: 1 }),
+    step(req('admin-nonce', CREATE, { body: { $dev: 'alice' } }), err(409, 'relay/exists')),
+    at(U - 1, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 })),
+    at(U, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { board: { nonce_day: Math.floor(NOW / DAY) + 1, nonce_login: 1, nonce_admin: 0 } } })),
+  ], { targets: LOCAL, state: [addDevice('bob', 2)] }),
+  kase('budget', 'the door\'s nonce budget counts on a fenced board and never blocks the login that reads the Fence', ['RELAY-BUDGET-006', 'RELAY-FENCE-001'], [
+    admin('fence', 'alice', T('alice'), { host: 'new.relay.test', door: '0102030405', home_gen: 2 }, { status: 200, x_td_relay: 'object', json: { seq: 2, chain: { $chain: 2 } } }, { extra: F('alice', 1) }),
+    range(256, () => step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200 })),
+    step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { ...err(429, 'relay/budget', 'object', { until: U }), rows_written: 0 }),
+    step(req('admin-nonce', DOOR, { body: { $dev: 'rec' } }), { ...err(403, 'relay/fenced'), rows_written: 0 }),
+    at(U, step(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), { status: 200, storage: { board: { state: 2, nonce_login: 1 } } })),
+  ], { targets: LOCAL }),
   kase('budget', 'a board stores at most 32 MiB of frames of all its authors in a UTC day, and the recovery identity is not counted', ['RELAY-BUDGET-005', 'RELAY-BUDGET-004', 'RELAY-SEQ-011'], [
     append(T('carol'), [F('carol', 1, BIG), F('carol', 2, BIG), F('carol', 3)], [N(130), REF(429, 'relay/budget'), 'skipped'], 429, { rows_written: 3, storage: { devices: { carol: { app_count: 1, app_bytes: 262144 } } } }),
     append(T('carol'), [F('carol', 2, BIG)], [REF(429, 'relay/budget')], 429, { rows_written: 0 }),

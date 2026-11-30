@@ -436,6 +436,9 @@ impl ModelRelay {
             compact_snap: None,
             del_day: 0,
             del_count: 0,
+            restore_day: 0,
+            restore_frames: 0,
+            restore_bytes: 0,
             read_epoch: 1,
             home_gen: *home_gen,
             fence_host: None,
@@ -572,8 +575,21 @@ impl ModelRelay {
         if *chain_before != head.chain {
             return fail("relay/chain_mismatch");
         }
+        // RELAY-BUDGET-007: the frames of a restore have a budget of their own, by board and UTC day.
+        let day = now.div_euclid(DAY);
+        let today = b.restore_day == day;
+        let n = (if today { b.restore_frames } else { 0 }) + frames.len() as u64;
+        let bytes = (if today { b.restore_bytes } else { 0 }) + frames.iter().map(|f| f.len() as u64).sum::<u64>();
+        if n > util::RESTORE_FRAMES || bytes > util::RESTORE_BYTES {
+            let mut r = refuse("relay/budget");
+            r.until = Some((day + 1) * DAY);
+            return Err(Box::new((r, None)));
+        }
         let check = |i: usize, f: &[u8]| (util::h(&[f]) != hashes[i]).then_some("relay/frame_mismatch");
         let (h, stored) = self.tail(now, frames, check, |_| Ok(())).map_err(|e| Box::new((e, None)))?;
+        if let Some(x) = self.board.as_mut() {
+            (x.restore_day, x.restore_frames, x.restore_bytes) = (day, n, bytes);
+        }
         let out = self.push(now, &stored);
         Ok(Done { ok: AdminOk { head: Some(Head { seq: h.seq, chain: h.chain }), ..ok0() }, token_gen: None, out })
     }

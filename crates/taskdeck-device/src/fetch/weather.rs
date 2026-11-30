@@ -55,7 +55,7 @@ pub(crate) fn once(cfg: &Config, lat: i32, lon: i32) -> Result<Report, Code> {
         let (h, p) = o.rsplit_once(':').ok_or(Code::Connect)?;
         (scheme, host, port) = ("http", h.to_string(), p.parse().map_err(|_| Code::Connect)?);
     }
-    let addr = cfg.resolver.pin(&host, port)?;
+    let addr = cfg.resolver.pin(&host, port, deadline)?;
     let url = format!("{scheme}://{host}:{port}{}", path(lat, lon));
     let g = Get { url: &url, addr, user_agent: USER_AGENT, accept: None, headers: Vec::new(), limit: BODY_MAX, deadline };
     let a = get(cfg.tls.as_ref(), &g)?;

@@ -112,6 +112,11 @@ fn fail(code: &'static str) -> CompileError {
         "core/url_host" => (400, "That address has no host in it."),
         "core/url_duplicate" => (400, "That calendar is already subscribed to."),
         "core/calendar_gone" => (410, "That calendar is no longer subscribed to."),
+        // H17 (M5): `Reflow` on an overlay whose events the cap cut (`Overlay::is_cut`).
+        "core/overlay_cut" => (
+            409,
+            "Some calendar events are left out because the calendars hold too many, so Reflow cannot see all your meetings. Trim a calendar first.",
+        ),
         "core/cap_items" => (400, "That is as many items as a board can hold."),
         "core/cap_blocks" => (400, "That is as many blocks as a board can hold."),
         "core/cap_archive" => (400, "The archive is full."),
@@ -599,6 +604,11 @@ impl<'a, Z: Zone + ?Sized> Rows<'_, 'a, Z> {
 
             Intent::Reflow { day, from } => {
                 let day = self.day(*day)?;
+                // H17 (M5): the overlay is not the whole of what the calendars hold, so
+                // Reflow would plan blocks over meetings it cannot see.
+                if self.cx.overlay.is_cut() {
+                    return Err(fail("core/overlay_cut"));
+                }
                 let f = match from {
                     Some(from) => (*from).clamp(0, 1440),
                     None => match time::now_marker(day, self.cx.now, self.cx.zone) {

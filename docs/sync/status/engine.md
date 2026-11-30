@@ -557,3 +557,7 @@ tail of a move), which are sent again; harmless.
 - To change by the lead in the next spec pull request (no owner question): a page from a relay
   that an accepted `Fence` moved the board away from is not taken above that `Fence`, and the
   relay's head counts as the `Fence`'s seq (§12.3, §28.3; found with `gate` 2154's test).
+- **2026-11-30, by stage `hardening` (builder E1, H17): `crates/taskdeck-sync/src/sim/relay/` and
+  `tests/relay_conformance.rs`.** The model relay counts the frames of `restore_tail` in the board row
+  (RELAY-BUDGET-007, `429 relay/budget` beyond 16,384 frames or 64 MiB a UTC day). It still models no
+  nonces, so the door's nonce budgets (RELAY-BUDGET-006) are checked by the JavaScript suite only.

@@ -343,3 +343,5 @@ None.
 - `release`: the fuzz targets are `crates/taskdeck-core/fuzz` (`command_apply`, `board_bytes`,
   `intent_compile`, `ics_parse`, `snapshot`); run them nightly, and bring the fuzz lockfile under the
   supply-chain gate (D12).
+
+- **H17 (builder E2, 2026-11-30), changes from the second outsider review in this stage's paths:** `Overlay::sealed` shares the 5,000-event cap between the calendars and marks a calendar that lost events (`Overlay::is_cut`); Reflow refuses on a cut overlay (`core/overlay_cut`, `CORE-OVL-001`, `CORE-OVL-002`) (finding M5); `ics::parse_until` with a stop callback, a walk that starts at the window and a charge by dates (L5), so the step-budget tests give their year-1 rules a COUNT. Tests: `overlay::tests`, `tests/compile.rs`, `ics::tests`. Details: `hardening.md`, H17-E, builder E2.

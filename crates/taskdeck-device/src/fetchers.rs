@@ -227,6 +227,17 @@ pub(crate) fn without_repeated_location(summary: &str, location: &str) -> String
 /// One round, as today's `fetch_all` (subscriptions.rs:593-639): every
 /// subscription in turn; a failure keeps its previous events.
 fn round(cfg: &Config, clock: &Clock, stop: &AtomicBool, job: CalJob) -> RoundDone {
+    round_with(clock, stop, job, |s, from, until, zone| ics::fetch(cfg, &s.url, s.cached.as_ref(), from, until, zone, stop))
+}
+
+/// [`round`] with the fetch of one subscription given (its tests give the
+/// answers).
+fn round_with(
+    clock: &Clock,
+    stop: &AtomicBool,
+    job: CalJob,
+    mut fetch: impl FnMut(&SubJob, chrono::NaiveDate, chrono::NaiveDate, &dyn taskdeck_core::time::Zone) -> Got,
+) -> RoundDone {
     let zone = job.zone.zone();
     let today = at_of(clock.wall_ms(), zone).date_naive();
     let from = today.checked_sub_signed(chrono::TimeDelta::days(WINDOW_BACK_DAYS)).unwrap_or(today);
@@ -246,7 +257,11 @@ fn round(cfg: &Config, clock: &Clock, stop: &AtomicBool, job: CalJob) -> RoundDo
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let got = ics::fetch(cfg, &s.url, s.cached.as_ref(), from, until, zone);
+        let got = fetch(&s, from, until, zone);
+        // A parse the quit flag stopped is not a result: nothing of it is recorded.
+        if stop.load(Ordering::Relaxed) && matches!(got, Got::Failed(Code::ParseTime)) {
+            break;
+        }
         let wall = clock.wall_ms();
         let url_hash = ics::url_hash(&s.url);
         let at = at_of(wall, zone);
@@ -753,6 +768,96 @@ mod tests {
         assert_eq!(without_repeated_location("MS-C1350, Luento - L01 - U4 NORDEA - U142", "U4 NORDEA - U142"), "MS-C1350, Luento - L01");
         assert_eq!(without_repeated_location("U142", "U142"), "U142");
         assert_eq!(without_repeated_location("Lunch", ""), "Lunch");
+    }
+
+    fn test_clock() -> Clock {
+        #[cfg(feature = "test-trust")]
+        return Clock::new(None);
+        #[cfg(not(feature = "test-trust"))]
+        Clock::new()
+    }
+
+    fn job(subs: &[u64], previous: Overlay) -> CalJob {
+        CalJob {
+            subs: subs.iter().map(|id| SubJob { id: *id, url: format!("https://cal{id}.example/a.ics"), cached: None }).collect(),
+            keep: Vec::new(),
+            previous,
+            zone: Arc::new(DeviceZone::Table(taskdeck_core::time::TableZone::new(0, Vec::new()).expect("a zone"))),
+        }
+    }
+
+    fn occurrences(count: usize, name: &str) -> taskdeck_core::ics::Parsed {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 10).unwrap();
+        taskdeck_core::ics::Parsed {
+            occurrences: (0..count)
+                .map(|k| taskdeck_core::ics::Occurrence {
+                    day: day + chrono::TimeDelta::days((k / 20) as i64),
+                    start: (k % 20) as i32 * 60,
+                    end: (k % 20) as i32 * 60 + 30,
+                    all_day: false,
+                    free: false,
+                    name: format!("{name}{k}"),
+                    location: String::new(),
+                    description: String::new(),
+                })
+                .collect(),
+            name: None,
+            problems: Vec::new(),
+        }
+    }
+
+    /// H17 (review finding M5): a feed with thousands of occurrences, subscribed before the
+    /// others, used to fill the overlay's cap and push them out while its own status read `Ok`
+    /// with the count before the cut.
+    #[test]
+    fn a_big_feed_does_not_push_the_later_calendars_out_and_says_what_it_lost() {
+        let clock = test_clock();
+        let got = |s: &SubJob, _: chrono::NaiveDate, _: chrono::NaiveDate, _: &dyn taskdeck_core::time::Zone| Got::Parsed {
+            parsed: match s.id {
+                1 => occurrences(7_000, "big"),
+                2 => occurrences(30, "mine"),
+                _ => occurrences(5, "other"),
+            },
+            fresh: None,
+        };
+        let done = round_with(&clock, &AtomicBool::new(false), job(&[1, 2, 3], Overlay::default()), got);
+        let per = |id: u64| done.overlay.events.iter().filter(|e| e.subscription == id).count();
+        assert_eq!((per(2), per(3)), (30, 5), "the later calendars are all there");
+        assert_eq!(per(1), taskdeck_core::overlay::EVENTS_MAX - 35);
+        assert!(done.overlay.is_cut(), "so Reflow will not plan over what is hidden");
+        match done.overlay.status_for(1).map(|s| &s.outcome) {
+            Some(FetchOutcome::Ok { events, problems, .. }) => {
+                assert_eq!(*events, per(1), "the count is what is shown");
+                assert!(problems.iter().any(|p| p.starts_with(taskdeck_core::overlay::CUT_NOTE)), "{problems:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        for id in [2, 3] {
+            assert!(matches!(done.overlay.status_for(id).map(|s| &s.outcome), Some(FetchOutcome::Ok { problems, .. }) if problems.is_empty()));
+        }
+    }
+
+    /// H17 (review finding L5): a feed whose parse ran out of time keeps its earlier events and
+    /// has a status line; one the quit flag stopped records nothing.
+    #[test]
+    fn a_parse_that_ran_out_of_time_keeps_the_earlier_events_and_says_so() {
+        let clock = test_clock();
+        let first = round_with(&clock, &AtomicBool::new(false), job(&[1], Overlay::default()), |_, _, _, _| Got::Parsed {
+            parsed: occurrences(4, "kept"),
+            fresh: None,
+        });
+        let timed_out = |_: &SubJob, _: chrono::NaiveDate, _: chrono::NaiveDate, _: &dyn taskdeck_core::time::Zone| Got::Failed(Code::ParseTime);
+        let second = round_with(&clock, &AtomicBool::new(false), job(&[1], first.overlay.clone()), timed_out);
+        assert_eq!(second.overlay.events, first.overlay.events, "the earlier events stay");
+        match second.overlay.status_for(1).map(|s| &s.outcome) {
+            Some(FetchOutcome::Failed { why }) => assert_eq!(why, "that calendar took too long to read; its earlier events are kept"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(second.subs[0].code, Some(Code::ParseTime));
+        // A stop of the quit flag mid-parse records nothing.
+        let quit = AtomicBool::new(true);
+        let third = round_with(&clock, &quit, job(&[1], first.overlay.clone()), timed_out);
+        assert!(third.subs.is_empty());
     }
 
     #[test]

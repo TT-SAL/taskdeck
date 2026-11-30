@@ -10,7 +10,8 @@
 //! - a device revoked by another reinstated by the tool: it logs in,
 //!   receives its wraps, reads what it missed, and its edit arrives once;
 //! - after a purge, a top-up of the old backup stops with
-//!   `device/recovery_truncated` and writes nothing;
+//!   `device/recovery_token` (the relay's read epoch is above the backup's, H17)
+//!   and writes nothing;
 //! - the old board fenced after a restore to a new board, its devices
 //!   offered re-pair.
 
@@ -161,7 +162,7 @@ fn recovery_key_change_seen_on_the_other_desktop() {
 /// laptop, revoked by the desk, reinstated by the tool (it logs in at its
 /// next `Connect`, receives its wraps, reads what it missed, and its edit
 /// arrives once); after a purge the old file's top-up stops with
-/// `device/recovery_truncated` and writes nothing.
+/// `device/recovery_token` (its epoch is below the relay's read epoch) and writes nothing.
 #[test]
 fn top_up_reinstate_and_a_truncated_top_up() {
     crate::harness::recover_bin();
@@ -238,7 +239,11 @@ fn top_up_reinstate_and_a_truncated_top_up() {
     });
     assert_eq!(text(&desk.board().canonical).matches("Laptop back again").count(), 1, "the edit arrives once");
 
-    // A purge, then the old file's top-up: truncated, nothing written (DEV-BKP-013).
+    // A purge, then the old file's top-up, nothing written. The purge named the board's current
+    // epoch as the relay's `read_epoch`, which is above the old file's membership epoch (the
+    // reinstatement rotated it), so the tool signs no mint for it (H17, review finding L3,
+    // `device/recovery_token`); the truncated page of DEV-BKP-013 is the unit test's
+    // (`taskdeck-recover` tests/online.rs).
     let ticket = desk.call_ok("purge", json!({}))["ticket"].as_u64().expect("a ticket");
     let mut done = false;
     for _ in 0..60 {
@@ -255,7 +260,8 @@ fn top_up_reinstate_and_a_truncated_top_up() {
     let out2 = dir.path().join("after-the-purge");
     let r = tool("top-up", &sheet, &sheet.address, &["--out".into(), s(&out2)], &old);
     assert!(!r.ok, "{}", r.stdout);
-    assert!(r.stderr.contains("device/recovery_truncated"), "{}", r.stderr);
+    assert!(r.stderr.contains("device/recovery_token"), "{}", r.stderr);
+    assert!(r.stderr.contains("read epoch is above this backup's"), "{}", r.stderr);
     assert!(!r.stderr.contains("device/recovery_chain"));
     assert!(!out2.exists(), "nothing written");
     for d in [&mut desk, &mut laptop] {

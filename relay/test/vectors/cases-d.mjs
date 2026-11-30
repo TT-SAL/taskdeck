@@ -13,7 +13,7 @@ const H = (x) => ({ $hash: x });
 const rw = (name, steps, o) => kase('rows', name, ['RELAY-ROWS-001'], steps, { targets: ROWS, state: [addDevice('bob', 2)], ...o });
 // One step with its exact rows written and its bound on rows read.
 const m = (request, written, read, expect = { status: 200 }) => step(request, { ...expect, rows_written: written, rows_read_max: read });
-const nonceStep = (cred, signer, read) => m(req('admin-nonce', cred, { body: { $dev: signer } }), 1, read);
+const nonceStep = (cred, signer, read) => m(req('admin-nonce', cred, { body: { $dev: signer } }), cred.door ? 2 : 1, read + (cred.door ? 1 : 0)); // a door nonce also counts in the board row (RELAY-BUDGET-006)
 const adm = (name, signer, cred, args, written, read, o = {}, expect = { status: 200 }) => [
   step(req('admin-nonce', cred, { body: { $dev: signer } })),
   m(req('admin', cred, { params: { op: name }, body: { $admin: { op: name, signer, args, ...(o.extra ? { extra: o.extra } : {}), ...(o.admin || {}) } } }), written, read, expect),
@@ -32,7 +32,7 @@ export const rows = [
     m(req('create', CREATE, { body: { $create: { board: 'main' } } }), 1, READS.createRepeat),
   ], { state: [], boards: { main: { create: false } } }),
   rw('the nonces and login', [
-    m(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), 1, READS.nonce(0)),
+    m(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), 2, READS.nonce(0) + 1),
     m(req('login', DOOR, { body: { $login: { dev: 'alice', gen: 2 } } }), 2, READS.login(1)),
     m(req('login-nonce', T('alice', 2), { body: { $dev: 'alice' } }), 1, READS.nonce(0) + 1),
     m(req('login', T('alice', 2), { body: { $login: { dev: 'alice', gen: 9 } } }), 1, READS.login(1) + 1, err(409, 'relay/bad_gen')),
@@ -40,7 +40,7 @@ export const rows = [
     nonceStep(DOOR, 'rec', READS.nonce(1)),
     // the fifth nonce of one pool, purpose and device deletes the oldest of them (RELAY-LOGIN-005)
     ...range(6, (i) => m(req('admin-nonce', T('alice', 2), { body: { $dev: 'alice' } }), i < 3 ? 1 : 2, READS.nonce(2 + Math.min(i, 3)) + 1 + (i < 3 ? 0 : READS.trim))),
-    m(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), 1, READS.nonce(5)),
+    m(req('login-nonce', DOOR, { body: { $dev: 'alice' } }), 2, READS.nonce(5) + 1),
     m(req('login', DOOR, { body: { $login: { dev: 'alice', gen: 3 } } }), 2, READS.login(6)),
   ]),
   rw('hello and read write nothing', [
@@ -107,8 +107,8 @@ export const rows = [
   rw('fence with its frame', [
     adm('fence', 'alice', T('alice'), { host: 'new.relay.test', door: '0102030405', home_gen: 2 }, 5, READS.fence(true), { extra: F('alice', 2) }),
   ]),
-  rw('restore_tail: 1 + 2f + a', [
-    adm('restore_tail', 'alice', T('alice'), { first_seq: 3, hashes: [H(F('alice', 2)), H(F('rec', 2)), H(F('alice', 3))] }, 9, READS.restore(3, 2),
+  rw('restore_tail: 2 + 2f + a (the board row counts the budget)', [
+    adm('restore_tail', 'alice', T('alice'), { first_seq: 3, hashes: [H(F('alice', 2)), H(F('rec', 2)), H(F('alice', 3))] }, 10, READS.restore(3, 2),
       { extra: { $cat: [{ $chain: 2 }, { $frames: [F('alice', 2), F('rec', 2), F('alice', 3)] }] } }),
   ]),
   rw('purge: 2 + r + d and the blobs it deletes', [
