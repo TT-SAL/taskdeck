@@ -1,9 +1,9 @@
 From 004b014f815bcaeb6367ed0d14adbeee9856948e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 30 Nov 2026 06:15:24 +0000
-Subject: [PATCH 5/5] =?UTF-8?q?spec:=20README=20=C2=A78.1=20names=20the=20?=
- =?UTF-8?q?simulator's=20seed=20e-5=20among=20the=20open=20items=20that=20?=
- =?UTF-8?q?need=20no=20format=20change?=
+Subject: [PATCH 05/19] =?UTF-8?q?spec:=20README=20=C2=A78.1=20names=20the?=
+ =?UTF-8?q?=20simulator's=20seed=20e-5=20among=20the=20open=20items=20that?=
+ =?UTF-8?q?=20need=20no=20format=20change?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

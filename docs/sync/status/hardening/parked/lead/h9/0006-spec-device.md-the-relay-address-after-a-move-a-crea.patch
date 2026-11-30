@@ -1,0 +1,64 @@
+From 608007014cab25f52de4395d791774732d94da45 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 07:02:40 +0000
+Subject: [PATCH 06/19] spec: device.md: the relay address after a move, a
+ create source's modes and rules, devicectl's banner and alarm ids and
+ identity rows (device fit f7-2, f6-11, f6-2, f5-1, f5-11)
+
+Spec text due at the consolidation from stage device, written as the code does it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ docs/sync/spec/CHANGES.md |  1 +
+ docs/sync/spec/device.md  | 11 +++++++----
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/docs/sync/spec/CHANGES.md b/docs/sync/spec/CHANGES.md
+index 99f50b0..5aa6d28 100644
+--- a/docs/sync/spec/CHANGES.md
++++ b/docs/sync/spec/CHANGES.md
+@@ -45,3 +45,4 @@ Every change to a spec in this folder after stage `foundation` merges gets one r
+ | 2026-11-30 | all | none | none | none | README §8.1 "Frozen at the cutover": the formats, the wire protocol and the relay's storage frozen by stage `hardening` (task 6, the owner's decision of 2026-11-30); after it a change keeps reading what the frozen versions wrote and needs no new board, re-pair or relay deployment, or it is the owner's decision. | all |
+ | 2026-11-30 | engine | none | ENG-SEND-001 and ENG-SEND-004 (§10.2 step 3: resends in counter order; a Skip sealed under a crash halt, ENG-HALT-006, ahead of earlier records), ENG-SESS-002 (§11.2 step 3: a welcome whose `last_seq` is above its head is `relay_behind`), §21.3 step 5 (the stop ends only once the relay's `last_seq` is at most its head; ENG-EVID-005 reads it), §28.3 stage 3 (the seed's base is one above which the device holds every frame; `C_S` from the chain index or a base at `S`) | none | Stage `hardening`'s spec text due from task 1 (builder E, H1; the list in `docs/sync/status/hardening.md`), written by the lead as the code does it: 853c872 (ENG-SEND-004 contradicted ENG-HALT-006, which lets a halted device seal its Skip ahead of earlier unsealed records; without counter-order resends that device met `gap` to the end), 0a9351d, fedacdc and 45d25d6. | engine |
+ | 2026-11-30 | device | none | §11.2 item 1 (the inverted trees `-i taskdeck-device`, `-i taskdeck-seal`, `-i taskdeck-sync` beside the plain one; DEV-TRUST-003 reads it) | none | Release finding m1-1, spec text due at the consolidation (stage `hardening`, task 6): `cargo tree -e features` misses a dependency's feature that the root package turns on through its own `[features]`; `scripts/release/feature-check.sh` has run the inverted trees since stage `release`, and the text now says what it does. Stricter, nothing loosened. | device, release |
++| 2026-11-30 | device | none | §17.8 (`relay_address` from `Meta.relay` as last persisted), §18.1 step 1 (which mode each create source starts from, `device/wrong_mode`) and step 2 (a genesis board of rules other than 1 refused with `engine/bad_genesis` before any request), §19.2 (`ack_banner`'s `banner_id`, `dismiss_alarm`'s `alarm_id`; rows for `ops`, `identities`, `forget_identity`) | none | Spec text due at the consolidation from stage `device` (`docs/sync/status/device/fit.md` f7-2, f6-11, f6-2, f5-1, f5-11), written by stage `hardening`'s lead (task 6) as the code does it. | device |
+diff --git a/docs/sync/spec/device.md b/docs/sync/spec/device.md
+index 5d1f9f9..df8ed5c 100644
+--- a/docs/sync/spec/device.md
++++ b/docs/sync/spec/device.md
+@@ -1463,7 +1463,7 @@ While `status().engine.stops` holds the stop of kind `Rejoin` (`engine.md` §19.
+ 
+ ### 17.8 Sync status, devices and operations
+ 
+-`status()` (read) returns `DeviceStatus`: the engine's `Status` (`engine.md` §30.1: session, last synced, unreachable since, paused until, queued, doomed, head, fingerprint, clock, halt, stops, alarms, banners, devices with their last beat and last entry as "last seen", rules with each newer version's blockers, the recovery-key change, a move, operations, unread counts, warnings), plus the device's own: the mode, the relay address, whether a socket is open, today's request count, the overlay's per-subscription statuses, the weather's age, the picture status, the backup status (§15.6), the pairing state (§18.3), and `device_name`.
++`status()` (read) returns `DeviceStatus`: the engine's `Status` (`engine.md` §30.1: session, last synced, unreachable since, paused until, queued, doomed, head, fingerprint, clock, halt, stops, alarms, banners, devices with their last beat and last entry as "last seen", rules with each newer version's blockers, the recovery-key change, a move, operations, unread counts, warnings), plus the device's own: the mode, the relay address (that of `Meta.relay` as last persisted, so that after a move, a followed move code or a followed address it names the new relay, and the address pairing hands out is the same), whether a socket is open, today's request count, the overlay's per-subscription statuses, the weather's age, the picture status, the backup status (§15.6), the pairing state (§18.3), and `device_name`.
+ 
+ **What blocks a rules upgrade** is `status().engine.rules.versions[i].blockers` (ENG-RULES-001); **last seen** is `status().engine.devices[i].last_beat_ms` and `last_entry_ms`, never an alarm (V2-10).
+ 
+@@ -1555,8 +1555,8 @@ The recovery sheet's data exists only inside a `CreateFlow` or `RecoveryChangeFl
+ 
+ `begin_create(CreateRequest { relay_host, create_secret, source, device_name })`, with `source` one of `Empty` (`BoardData::empty()`), `ThisFolder` (the plain files of this data folder), `Folder(path)` (another folder's plain files) or `CurrentBoard` (reset trust, §18.6). In order; each failure leaves the data folder as it was:
+ 
+-1. **Checks.** A desktop; mode `LocalOnly` or `KeyLost` (or `Synced` for `CurrentBoard`); a key store; the lock `Held`; the cloud check (§5.3); `relay_host`, after the normalisation of `relay.md` §5.4 step 4 (letters to lowercase, a trailing `:443` removed), a host of `seal.md` §5.4 (at most 255 bytes, `:port` included), else `relay/address`; the normalised host is the one stored and used; a leading `https://` is removed first, and any other `scheme://` is `device/insecure_url` (with `test-trust`, §11.1 item 1 allows `http://` for a loopback host); `create_secret` 64 lowercase hex characters, held zeroizing, else `device/create_secret`, before any request.
+-2. **Genesis board.** `ThisFolder` or `Folder`: the source's `.lock` is free (DEV-LOCK-004), its files are read, and `legacy::import` runs (`core.md` §15); a failure is `device/legacy_unreadable` with the report. `CurrentBoard`: the engine's confirmed board bytes, unchanged.
++1. **Checks.** A desktop; mode `LocalOnly` or `KeyLost` for every source but `CurrentBoard`, and `Synced` only, for `CurrentBoard` (it needs the engine's confirmed board), else `device/wrong_mode`; a key store; the lock `Held`; the cloud check (§5.3); `relay_host`, after the normalisation of `relay.md` §5.4 step 4 (letters to lowercase, a trailing `:443` removed), a host of `seal.md` §5.4 (at most 255 bytes, `:port` included), else `relay/address`; the normalised host is the one stored and used; a leading `https://` is removed first, and any other `scheme://` is `device/insecure_url` (with `test-trust`, §11.1 item 1 allows `http://` for a loopback host); `create_secret` 64 lowercase hex characters, held zeroizing, else `device/create_secret`, before any request.
++2. **Genesis board.** `ThisFolder` or `Folder`: the source's `.lock` is free (DEV-LOCK-004), its files are read, and `legacy::import` runs (`core.md` §15); a failure is `device/legacy_unreadable` with the report. `CurrentBoard`: the engine's confirmed board bytes, unchanged. A genesis board whose rules version is not 1 (`seal.md` §12.2 fixes rules 1 at seq 1) is refused with `engine/bad_genesis` here, before any request, as the engine would refuse it at `Start` (ENG-BOOT-004).
+ 3. **Door.** `GET /v1/b/<board>/door` needs the board id, so the keys come first: draw the recovery seed (`RecoverySeed::generate`), the salt, this device's keys, `L_d`, and `R_1`; compute `board_id` (`seal.md` §6.2) and `dev_R`; then ask the relay for the door with the create secret (`relay.md` §10.9). The relay address is `relay_host` and Crockford of `board_id ‖ door`.
+ 4. **Genesis frame.** When the genesis board is not `BoardData::empty()`, seal its genesis snapshot at `S = 1` (`seal.md` §20, purpose 3) with `seal_genesis_snapshot`: the body in the genesis form of `seal.md` §20.4 (the genesis board, `M_1`, the state hash below, a zero chain and no history), under `K_snap,1`, written by the first device; keep its sealed bytes; they are never sealed again. Build seq 1 with the sealer adapter: the `Genesis` item (`seal.md` §12.2) naming the first device, epoch 1 with its wraps and commitment, rules version 1, the state hash of the genesis board and `M_1`, and the genesis snapshot's blob id when there is one; signed by the recovery identity with `ctr = 1`.
+ 5. **Sheet.** `sheet()` returns `SheetData` (§17.10). The desktop prints it twice through the OS print dialog from memory, or shows it full screen with capture excluded (SYNC.md §5.5, V3-15).
+@@ -1700,7 +1700,10 @@ Request: `{"id": u53, "cmd": string, ...arguments}`. Answer: `{"id": u53, "ok":
+ | `resolve_notes` | `text` | `resolve_notes` | `Submitted` (§17.4) |
+ | `discard_notes_draft` | | `discard_notes_draft` | |
+ | `notices`, `dismiss_notice` | `seq`, `index` (dismiss) | | `{"notices": […]}`, each a `NoticeView` (`notices`) |
+-| `ack_banner`, `dismiss_alarm` | `id` | | |
++| `ack_banner`, `dismiss_alarm` | `banner_id` `[seq, item]`, a `Banner.id` (`ack_banner`); `alarm_id` (`dismiss_alarm`): the request's own `id` is not theirs | | |
++| `ops` | | `ops()` | `{"ops": [{"ticket", "kind", "stage", "started_ms"}, …]}` |
++| `identities` | | `identities()` | `{"identities": [{"board": hex16, "dev": hex16, "key_store", "created_ms", "active"}, …]}` |
++| `forget_identity` | `board` hex16, `dev` hex16 | `forget_identity(board, dev)` | |
+ | `confirm_clock`, `confirm_rejoin`, `use_this_copy`, `ack_continuity`, `ack_restored_copy`, `ack_based_on_unchecked` | | | |
+ | `adopt` | `dev` hex16, `fp` | | ticket |
+ | `skip`, `restore_to` | `seq` | | ticket |
+-- 
+2.43.0
+

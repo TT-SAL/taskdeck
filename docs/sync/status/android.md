@@ -216,6 +216,8 @@ its own, the owner's rule of 2026-11-29 for that stage:
   `BackupStatus` fields by default.
 - **H5 (the lead, 8b3dbfd):** `android/ci.sh` runs a Gradle run again, at most twice, when Maven
   Central answered `429 Too Many Requests` (#83 and #84 each lost a round of the stage job to it).
+- **H7 (builder O, 24a8953):** `E2eSteps.lockedSync` wants "Not synced since" again, the job's
+  sync time now kept across processes (a-1; decision H6 ends).
 
 ## Token ledger
 

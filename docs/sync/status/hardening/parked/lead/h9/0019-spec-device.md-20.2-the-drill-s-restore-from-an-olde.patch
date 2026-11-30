@@ -1,0 +1,32 @@
+From 07d5040625be33edc62d8e9edcbe4e6ccedabb6b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 07:10:09 +0000
+Subject: [PATCH 19/19] =?UTF-8?q?spec:=20device.md=20=C2=A720.2:=20the=20d?=
+ =?UTF-8?q?rill's=20restore=20from=20an=20older=20nightly=20file=20through?=
+ =?UTF-8?q?=20the=20segments?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ docs/sync/spec/device.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/docs/sync/spec/device.md b/docs/sync/spec/device.md
+index 3032ac2..f24f47c 100644
+--- a/docs/sync/spec/device.md
++++ b/docs/sync/spec/device.md
+@@ -1784,7 +1784,7 @@ Each of V2's fifteen scenarios (`engine.md` §32) is a test; the numbers are V2'
+ | S14 compaction | desk, laptop, phone | 400 days of manual clock with daily activity, the phone away 380 days | the phone rejoins after `confirm_rejoin`, with `continuity_unchecked` |
+ | S15 deletions | desk, laptop | `purge`, then `delete_backups_before` | every log and base truncated, the relay purged, backups deleted only after the call |
+ 
+-Besides these: pairing both ways (desktop as E, phone as N; and the phone as E at `android:30`), revocation with replacement, restore to a point, move board with the move code, reset trust, the recovery-key change with the current sheet, nightly backups and segments with retention over 400 days of manual clock, the recovery tool's top-up and fence against the standby, and "Export legacy" read back by `import_check`. The restore drill (`tests/e2e/backups.rs`) restores the newest nightly file and its segments with `taskdeck-recover restore` into a scratch folder, compares the state hash the tool prints with the backed-up board's, and opens the folder with `import_check` (whose `genesis_sha256` differs from the board's state hash, since the legacy files carry no `notes_rev`).
++Besides these: pairing both ways (desktop as E, phone as N; and the phone as E at `android:30`), revocation with replacement, restore to a point, move board with the move code, reset trust, the recovery-key change with the current sheet, nightly backups and segments with retention over 400 days of manual clock, the recovery tool's top-up and fence against the standby, and "Export legacy" read back by `import_check`. The restore drill (`tests/e2e/backups.rs`) restores the newest nightly file and its segments with `taskdeck-recover restore` into a scratch folder, compares the state hash the tool prints with the backed-up board's (and restores an older nightly file chained through the segments to the last segment's seq), and opens the folder with `import_check` (whose `genesis_sha256` differs from the board's state hash, since the legacy files carry no `notes_rev`).
+ 
+ ### 20.3 The hostile relay must always raise an alarm
+ 
+-- 
+2.43.0
+

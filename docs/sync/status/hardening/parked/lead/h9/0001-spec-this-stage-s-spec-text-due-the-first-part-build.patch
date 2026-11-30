@@ -1,8 +1,8 @@
 From f74c31aadd9eeb5efcb66f52015501c31edf5ed8 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 30 Nov 2026 04:35:32 +0000
-Subject: [PATCH 1/5] spec: this stage's spec text due, the first part (builder
- F, stopped at the budget)
+Subject: [PATCH 01/19] spec: this stage's spec text due, the first part
+ (builder F, stopped at the budget)
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

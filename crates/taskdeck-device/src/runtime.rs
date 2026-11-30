@@ -270,6 +270,8 @@ pub(crate) enum Call {
     /// §18.1 steps 9 and 10: the token, the activation, the set-aside of
     /// §18.2 when `set_aside`, the reopen.
     CreateActivate { token: RelayToken, set_aside: bool, reply: Sender<Result<(), DeviceError>> },
+    /// A create flow from this folder ended in this process (§18.1, fit f6-9).
+    CreateFlowEnded,
     Pair(crate::pairing::PairCall),
     /// An operation (§17.7, §17.8): its ticket, or the engine's refusal.
     Op { op: taskdeck_sync::Operation, secret: Option<crate::ops::MoveSecret>, reply: Sender<Result<u64, DeviceError>> },
@@ -293,6 +295,8 @@ pub(crate) enum SettingsChange {
     ReminderLeads(taskdeck_core::reminders::ReminderDefaults),
     /// `set_look_dials` (§14.2, §16): `look`, each dial at most 100.
     Look(u8, u8),
+    /// `ack_set_aside` (§18.2, §18.4): `set_aside` removed.
+    AckSetAside,
 }
 
 /// Where a submit's answer goes.
@@ -431,6 +435,12 @@ pub(crate) struct Runtime {
     /// A re-pair's unsent commands, until resubmitted (§18.4).
     pub(crate) repair: Option<crate::ops::RePair>,
     pub(crate) repair_ticket: Option<u64>,
+    /// The next `handle` call's writes are made as one (§18.4: a
+    /// resubmit's records durable together or not at all).
+    pub(crate) coalesce: bool,
+    /// A create from this folder took its import and has not ended: local
+    /// submits are refused (`device/create_in_progress`, fit f6-9).
+    pub(crate) create_hold: bool,
     /// The picture calls waiting behind the running one (§17.12).
     pub(crate) picture_queue: VecDeque<crate::picture::PictureCall>,
     pub(crate) picture_job: Option<crate::picture::PictureJob>,
@@ -513,6 +523,8 @@ impl Runtime {
             foreground: s.desktop,
             repair: None,
             repair_ticket: None,
+            coalesce: false,
+            create_hold: false,
             picture_queue: VecDeque::new(),
             picture_job: None,
             fetch: crate::fetchers::Fetchers::new(s.fetch),
@@ -586,6 +598,7 @@ impl Runtime {
         self.draft = None;
         self.feed(Event::Start(loaded));
         self.restore_draft(draft);
+        self.resume_resubmit();
         // Tickets are unique across restarts: an operation or a pairing
         // record the engine resumes keeps the ticket it was given
         // (ENG-OPS-003), so new tickets start above it and above the clock.
@@ -707,33 +720,74 @@ impl Runtime {
         self.perform(fx);
     }
 
-    /// The effects of one `handle` call (§8.2), in emission order.
-    fn perform(&mut self, effects: Vec<Effect>) {
+    /// Writes `ops` and answers each of `ids` (§8.2).
+    fn persist(&mut self, ids: &[u64], ops: &[PersistOp]) {
+        let Some(s) = self.synced.as_mut() else { return };
+        let history = s.engine.sealer().history();
+        // The relay address follows `Meta.relay` once it is durable: a move
+        // (`engine.md` §28.3 stage 5) or a followed move code changes it
+        // (finding f7-2).
+        let meta_relay = ops.iter().rev().find_map(|o| match o {
+            PersistOp::WriteMeta(m) => Some(m.relay.clone()),
+            _ => None,
+        });
+        match s.store.persist(ops, &history) {
+            Ok(()) => {
+                if let Some(r) = meta_relay {
+                    let board = s.board;
+                    self.relay_address = Some(crate::net::wire::address_text(&r.host, &board, &r.door));
+                    s.relay = Some(r);
+                    self.dirty.status = true;
+                }
+                for id in ids {
+                    self.local.push_back(Event::Persisted { id: *id });
+                }
+            }
+            Err(_) => {
+                for id in ids {
+                    self.local.push_back(Event::PersistFailed { id: *id });
+                }
+            }
+        }
+    }
+
+    /// The effects of one `handle` call (§8.2), in emission order. Under
+    /// `coalesce`, every write of the call is made at the first one's place,
+    /// as one, adjacent outbox operations in one append (§18.4).
+    fn perform(&mut self, mut effects: Vec<Effect>) {
+        if std::mem::take(&mut self.coalesce) {
+            let mut ids = Vec::new();
+            let mut all: Vec<PersistOp> = Vec::new();
+            let mut first = None;
+            let mut rest = Vec::with_capacity(effects.len());
+            for fx in effects {
+                match fx {
+                    Effect::Persist { id, ops } => {
+                        first.get_or_insert(rest.len());
+                        ids.push(id);
+                        for op in ops {
+                            match (all.last_mut(), op) {
+                                (Some(PersistOp::Outbox(a)), PersistOp::Outbox(b)) => a.extend(b),
+                                (_, op) => all.push(op),
+                            }
+                        }
+                    }
+                    other => rest.push(other),
+                }
+            }
+            if let Some(at) = first {
+                let after = rest.split_off(at);
+                self.perform(rest);
+                self.persist(&ids, &all);
+                self.perform(after);
+                return;
+            }
+            effects = rest;
+        }
         for fx in effects {
             let Some(s) = self.synced.as_mut() else { return };
             match fx {
-                Effect::Persist { id, ops } => {
-                    let history = s.engine.sealer().history();
-                    // The relay address follows `Meta.relay` once it is durable: a move
-                    // (`engine.md` §28.3 stage 5) or a followed move code changes it
-                    // (finding f7-2).
-                    let meta_relay = ops.iter().rev().find_map(|o| match o {
-                        PersistOp::WriteMeta(m) => Some(m.relay.clone()),
-                        _ => None,
-                    });
-                    match s.store.persist(&ops, &history) {
-                        Ok(()) => {
-                            if let Some(r) = meta_relay {
-                                let board = s.board;
-                                self.relay_address = Some(crate::net::wire::address_text(&r.host, &board, &r.door));
-                                s.relay = Some(r);
-                                self.dirty.status = true;
-                            }
-                            self.local.push_back(Event::Persisted { id })
-                        }
-                        Err(_) => self.local.push_back(Event::PersistFailed { id }),
-                    }
-                }
+                Effect::Persist { id, ops } => self.persist(&[id], &ops),
                 Effect::ReadLog { req, from, to } => {
                     let result = s.store.read_log(from, to);
                     self.local.push_back(Event::LocalRead { req, result });
@@ -892,6 +946,9 @@ impl Runtime {
             }
             Call::GenesisBoard { source, reply } => {
                 let r = crate::create::genesis_board(self, &source);
+                if r.is_ok() && matches!(source, crate::create::SourceArg::ThisFolder) {
+                    self.create_hold = true;
+                }
                 self.deferred.push(later(reply, r));
             }
             Call::ExportLegacy { board, target, reply } => {
@@ -902,6 +959,7 @@ impl Runtime {
                 let r = crate::create::save_token(self, token);
                 self.deferred.push(later(reply, r));
             }
+            Call::CreateFlowEnded => self.create_hold = false,
             Call::CreateActivate { token, set_aside, reply } => {
                 let r = crate::create::activate(self, token, set_aside);
                 self.deferred.push(later(reply, r));
@@ -990,6 +1048,15 @@ impl Runtime {
 
     /// `submit` in local-only mode (§9.3): the reply after the writes.
     fn submit_local(&mut self, intent: &Intent, from_draft: bool, reply: Responder) {
+        // fit f6-9: what a create from this folder sets aside at its end is
+        // the import it took; an edit made meanwhile would be in neither the
+        // new board nor shown. Refused until the flow ends or is abandoned,
+        // and while an interrupted create waits for `resume_create`.
+        if self.create_hold || store::read_pending(&*self.files, &self.data_dir).map_or(true, |p| p.is_some()) {
+            let e = err("device/create_in_progress");
+            self.deferred.push(Box::new(move || reply(Err(e))));
+            return;
+        }
         let wall = self.clock.wall_ms();
         let Some(p) = self.plain.as_mut() else { return };
         let overlay_before = p.overlay.digest();
@@ -1042,6 +1109,12 @@ impl Runtime {
                 } else {
                     settings.other.insert("look".into(), json!({"blur": blur, "light": light}));
                 }
+            }
+            SettingsChange::AckSetAside => {
+                if settings.set_aside.is_none() {
+                    return Ok(());
+                }
+                settings.set_aside = None;
             }
             SettingsChange::ReminderLeads(l) => {
                 let clamp = |m: u32| m.min(1_440);
@@ -1139,11 +1212,34 @@ impl Runtime {
         self.dirty.status = true;
     }
 
+    /// The time of the last sync outlives the process (android finding a-1):
+    /// the engine keeps `last_synced_ms` in its session only, so the device
+    /// keeps it in `device.tdk` (written when it moved by a minute or more,
+    /// so that a 30,000 ms poll does not write each time) and serves the
+    /// stored one in `status()` until the engine has a newer one.
+    fn keep_last_synced(&mut self, status: &mut Option<taskdeck_sync::Status>) {
+        const STEP_MS: i64 = 60_000;
+        let (Some(s), Some(st)) = (self.synced.as_mut(), status.as_mut()) else { return };
+        let stored = s.store.settings().last_synced_ms.and_then(|t| i64::try_from(t).ok());
+        match (st.last_synced_ms, stored) {
+            (Some(t), stored) if stored.is_none_or(|k| t >= k.saturating_add(STEP_MS)) => {
+                if let Ok(v) = u64::try_from(t) {
+                    let mut settings = s.store.settings().clone();
+                    settings.last_synced_ms = Some(v);
+                    let _ = s.store.write_settings(settings);
+                }
+            }
+            (None, Some(k)) => st.last_synced_ms = Some(k),
+            _ => {}
+        }
+    }
+
     /// Publishes a new view when the turn changed what it shows, and raises
     /// the counters (DEV-THREAD-007, DEV-NOTIFY-001). Returns whether it
     /// published.
     pub(crate) fn publish(&mut self) -> bool {
-        let status = self.synced.as_ref().map(|s| s.engine.status());
+        let mut status = self.synced.as_ref().map(|s| s.engine.status());
+        self.keep_last_synced(&mut status);
         if let Some(s) = self.synced.as_ref()
             && s.engine.view_version() != self.last_vv {
                 self.dirty.view = true;
@@ -1182,6 +1278,7 @@ impl Runtime {
                 };
                 crate::draft::settings_into(&mut p, s.store.settings());
                 p.device_name = s.store.settings().device_name.clone();
+                p.set_aside.clone_from(&s.store.settings().set_aside);
                 p.picture.clone_from(&s.own_picture);
                 p.overlay = if d.overlay || old.mode != Mode::Synced { Arc::new(s.overlay.clone()) } else { old.overlay.clone() };
                 p.purge_preview = s.engine.purge_preview();
@@ -1302,6 +1399,7 @@ fn refuse(c: Call, e: DeviceError) {
         Call::GenesisBoard { reply, .. } => {
             let _ = reply.send(Err(e));
         }
+        Call::CreateFlowEnded => {}
         Call::ExportLegacy { reply, .. } => {
             let _ = reply.send(Err(e));
         }

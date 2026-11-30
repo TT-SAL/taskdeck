@@ -709,6 +709,14 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
 - **H6 (builder B3):** f7772ea (`RecoveryLink` over the transport, a revoked device's login at every
   `Connect`, the recovery-key change), 927f506 (the login's missed roots; e2e of the change, top-up,
   reinstate, the truncated top-up, fence), 03826d4, 25e2302 (spec).
+- **H7 (builder O, the lead):** 850ec20 (a re-pair's resubmit durable, resumed at `open` exactly once),
+  a60ca2e (the set-aside folder named in `status()` until `ack_set_aside`), 9649bf2
+  (`device/create_in_progress`), 8ae1716 (a create's source durable), 755ecbb (`old_relay_gone()`),
+  26e05b9 and 083982a (`userconfig.toml` read as TOML), 92037d4 (the last sync's time kept in
+  `device.tdk`), f7b0a1c (spec); the lead's single copy of the live-session e2e test.
+- **#86 (the lead, eaa5185):** e2e: `backup_until` steps the clocks past 03:00 and asks `backup_now`
+  again (a day's step that ended before §15.2's 03:00 left the wait at 01:27); `wire.rs` gains
+  `try_drive` and `try_drive_on`.
 
 ## Open questions for the owner
 

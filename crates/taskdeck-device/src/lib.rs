@@ -540,7 +540,15 @@ impl Device {
             pairing: p.pairing.clone(),
             device_name: p.device_name.clone(),
             reminder_leads: p.leads,
+            set_aside: p.set_aside.clone(),
         }
+    }
+
+    /// The user has seen where their local board was kept (device.md §18.2,
+    /// §18.4): `status().set_aside` is `None` from now on, across restarts.
+    pub fn ack_set_aside(&self) -> Result<(), DeviceError> {
+        let change = runtime::SettingsChange::AckSetAside;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Settings { change, reply })?
     }
 
     // ---------- notes (§17.6)
@@ -683,6 +691,15 @@ impl Device {
     pub fn rules_override(&self, version: u32) -> Result<u64, DeviceError> {
         self.desktop_only()?;
         self.op(taskdeck_sync::Operation::RulesOverride { version }, None)
+    }
+
+    /// The user says the relay the board is moving away from is gone
+    /// (device.md §17.8, `engine.md` §28.3 stage 2, ENG-MOVE-011): a move
+    /// waiting in stage 2 for that relay goes on without it; nothing
+    /// otherwise.
+    pub fn old_relay_gone(&self) -> Result<(), DeviceError> {
+        self.desktop_only()?;
+        self.user(taskdeck_sync::UserAction::OldRelayGone)
     }
 
     /// Moves the board to another relay; the result is a ticket (device.md §17.8).
@@ -1161,6 +1178,8 @@ pub struct Published {
     pub(crate) dials: taskdeck_core::snapshot::Dials,
     /// `device.tdk`'s `reminders` (§16).
     pub(crate) leads: taskdeck_core::reminders::ReminderDefaults,
+    /// `device.tdk`'s `set_aside` (§16, §18.2, §18.4).
+    pub(crate) set_aside: Option<String>,
     /// `device.tdk`'s `weather_source` and `own_place` (§16).
     pub(crate) weather_place: (WeatherSource, Option<taskdeck_core::board::Home>),
     pub(crate) draft: Option<Draft>,
@@ -1199,6 +1218,7 @@ impl Published {
             notices: Vec::new(),
             dials: taskdeck_core::snapshot::Dials { blur: 11, light: 39 },
             leads: taskdeck_core::reminders::ReminderDefaults::default(),
+            set_aside: None,
             weather_place: (WeatherSource::Home, None),
             draft: None,
             merge: None,
@@ -1429,6 +1449,10 @@ pub struct DeviceStatus {
     /// `device.tdk`'s (or `device.json`'s) `reminders` (§16): the leads
     /// `set_reminder_leads` stored, the defaults when unset.
     pub reminder_leads: taskdeck_core::reminders::ReminderDefaults,
+    /// The folder of the data folder that a join or a "Create board from
+    /// this folder" moved the local board into (`local-<stamp>` or
+    /// `pre-sync-<stamp>`), until `ack_set_aside` (§18.2, §18.4).
+    pub set_aside: Option<String>,
 }
 
 /// The state of the shared picture (device.md §17.8, §14.2).
@@ -1860,6 +1884,31 @@ pub use adapt::{CoreMachine, SealSealer};
 /// The fetchers' test hooks (device.md §11.1 item 8).
 #[cfg(feature = "test-trust")]
 pub use fetch::{TestHooks, set_test_hooks};
+/// devicectl's `--abort-at <point>`: the process aborts when it reaches
+/// that named point, as a power cut would stop it there.
+#[cfg(feature = "test-trust")]
+static ABORT_AT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Sets the point of `--abort-at` for this process.
+#[cfg(feature = "test-trust")]
+pub fn set_abort_at(point: Option<String>) {
+    if let Ok(mut g) = ABORT_AT.lock() {
+        *g = point;
+    }
+}
+
+/// Aborts the process at `point` when `--abort-at` names it (test-trust
+/// builds only; nothing otherwise).
+#[inline]
+pub(crate) fn crash_point(point: &str) {
+    #[cfg(feature = "test-trust")]
+    if ABORT_AT.lock().is_ok_and(|g| g.as_deref() == Some(point)) {
+        std::process::abort();
+    }
+    #[cfg(not(feature = "test-trust"))]
+    let _ = point;
+}
+
 /// The marker every build with `test-trust` contains (device.md §11.1 item 7, DEV-TRUST-002).
 #[cfg(feature = "test-trust")]
 pub const TEST_TRUST_MARKER: &str = "taskdeck-test-trust-enabled-6f1c2a";
