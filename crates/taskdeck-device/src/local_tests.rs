@@ -1006,3 +1006,24 @@ fn write_legacy_files_writes_a_local_only_folder_that_imports_back() {
     crate::store::write_legacy_files(&empty, &board, &z).expect("written");
     assert_eq!(names(&empty).len(), 6);
 }
+
+/// fit f6-9 (§18.1, §18.2): a "Create board from this folder" holds local
+/// submits from its import until the flow ends (tests/e2e/genesis.rs drives
+/// the flow against a relay); a flow that fails after its import (here: no
+/// relay answers the door) lifts the hold at once, so the folder is never
+/// left refusing edits.
+#[test]
+fn a_create_from_this_folder_that_fails_lifts_its_hold() {
+    let (_t, data) = copy_of("legacy-main/small");
+    let (d, _) = open_device(&data, berlin());
+    let palette = Intent::SetPalette { colors: [[0; 4]; 6] };
+    let r = d.begin_create(crate::CreateRequest {
+        relay_host: "https://relay.invalid".into(),
+        create_secret: zeroize::Zeroizing::new("ab".repeat(32)),
+        source: crate::CreateSource::ThisFolder,
+        device_name: "desk".into(),
+    });
+    assert!(r.is_err(), "no relay answers");
+    d.submit(palette).expect("a submit after the failed flow");
+    d.shutdown().expect("shutdown");
+}

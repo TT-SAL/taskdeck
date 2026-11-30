@@ -48,6 +48,11 @@ fn a_board_created_from_this_folder_pairs() {
     let mut desk = Ctl::start(opts);
     assert_eq!(desk.status()["mode"], json!("local_only"));
     desk.create(standby.url(), standby.create_secret(), Source::This, "desk");
+    // fit f6-9: the import is taken; an edit now would change the files set
+    // aside at the end, in neither board: refused until the flow ends.
+    let refused = desk.call("submit", json!({"intent": {"op": "add", "name": "During the create"}}));
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert_eq!(refused["error"], json!("device/create_in_progress"), "{refused}");
     let sheet = desk.sheet();
     desk.confirm_sheet(&sheet.sheet);
     let address = desk.finish_create();

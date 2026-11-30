@@ -270,6 +270,8 @@ pub(crate) enum Call {
     /// §18.1 steps 9 and 10: the token, the activation, the set-aside of
     /// §18.2 when `set_aside`, the reopen.
     CreateActivate { token: RelayToken, set_aside: bool, reply: Sender<Result<(), DeviceError>> },
+    /// A create flow from this folder ended in this process (§18.1, fit f6-9).
+    CreateFlowEnded,
     Pair(crate::pairing::PairCall),
     /// An operation (§17.7, §17.8): its ticket, or the engine's refusal.
     Op { op: taskdeck_sync::Operation, secret: Option<crate::ops::MoveSecret>, reply: Sender<Result<u64, DeviceError>> },
@@ -436,6 +438,9 @@ pub(crate) struct Runtime {
     /// The next `handle` call's writes are made as one (§18.4: a
     /// resubmit's records durable together or not at all).
     pub(crate) coalesce: bool,
+    /// A create from this folder took its import and has not ended: local
+    /// submits are refused (`device/create_in_progress`, fit f6-9).
+    pub(crate) create_hold: bool,
     /// The picture calls waiting behind the running one (§17.12).
     pub(crate) picture_queue: VecDeque<crate::picture::PictureCall>,
     pub(crate) picture_job: Option<crate::picture::PictureJob>,
@@ -519,6 +524,7 @@ impl Runtime {
             repair: None,
             repair_ticket: None,
             coalesce: false,
+            create_hold: false,
             picture_queue: VecDeque::new(),
             picture_job: None,
             fetch: crate::fetchers::Fetchers::new(s.fetch),
@@ -940,6 +946,9 @@ impl Runtime {
             }
             Call::GenesisBoard { source, reply } => {
                 let r = crate::create::genesis_board(self, &source);
+                if r.is_ok() && matches!(source, crate::create::SourceArg::ThisFolder) {
+                    self.create_hold = true;
+                }
                 self.deferred.push(later(reply, r));
             }
             Call::ExportLegacy { board, target, reply } => {
@@ -950,6 +959,7 @@ impl Runtime {
                 let r = crate::create::save_token(self, token);
                 self.deferred.push(later(reply, r));
             }
+            Call::CreateFlowEnded => self.create_hold = false,
             Call::CreateActivate { token, set_aside, reply } => {
                 let r = crate::create::activate(self, token, set_aside);
                 self.deferred.push(later(reply, r));
@@ -1038,6 +1048,15 @@ impl Runtime {
 
     /// `submit` in local-only mode (§9.3): the reply after the writes.
     fn submit_local(&mut self, intent: &Intent, from_draft: bool, reply: Responder) {
+        // fit f6-9: what a create from this folder sets aside at its end is
+        // the import it took; an edit made meanwhile would be in neither the
+        // new board nor shown. Refused until the flow ends or is abandoned,
+        // and while an interrupted create waits for `resume_create`.
+        if self.create_hold || store::read_pending(&*self.files, &self.data_dir).map_or(true, |p| p.is_some()) {
+            let e = err("device/create_in_progress");
+            self.deferred.push(Box::new(move || reply(Err(e))));
+            return;
+        }
         let wall = self.clock.wall_ms();
         let Some(p) = self.plain.as_mut() else { return };
         let overlay_before = p.overlay.digest();
@@ -1357,6 +1376,7 @@ fn refuse(c: Call, e: DeviceError) {
         Call::GenesisBoard { reply, .. } => {
             let _ = reply.send(Err(e));
         }
+        Call::CreateFlowEnded => {}
         Call::ExportLegacy { reply, .. } => {
             let _ = reply.send(Err(e));
         }

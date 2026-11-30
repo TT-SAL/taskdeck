@@ -57,6 +57,7 @@ pub(crate) struct Flow {
     /// The sealed genesis snapshot, for a genesis board that is not empty.
     genesis_blob: Option<GenesisBlob>,
     source: Kind,
+    _hold: Option<CreateHold>,
     /// The import report of a folder source (§18.1 step 2).
     report: Option<taskdeck_core::legacy::ImportReport>,
 }
@@ -69,6 +70,21 @@ pub(crate) enum Kind {
     ThisFolder,
     Folder,
     CurrentBoard,
+}
+
+/// Held by a flow from this folder from its import on: its drop, finished
+/// or not, lifts the hold on local submits (fit f6-9); a pending create
+/// keeps its own (`pending.tds`).
+pub(crate) struct CreateHold(Arc<crate::Inner>);
+
+impl Drop for CreateHold {
+    fn drop(&mut self) {
+        if let Ok(g) = self.0.tx.lock()
+            && let Some(t) = g.as_ref()
+        {
+            let _ = t.send(crate::runtime::Msg::Call(Call::CreateFlowEnded));
+        }
+    }
 }
 
 /// The source of step 2 that the sync thread reads (`Call::GenesisBoard`).
@@ -186,10 +202,12 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
     // device's file layer), or the engine's confirmed board unchanged.
     let sm = CoreMachine::new();
     let empty = sm.canonical_bytes(&BoardData::empty());
+    let mut hold = None;
     let (genesis, report) = match request.source {
         CreateSource::Empty => (empty.clone(), None),
         CreateSource::ThisFolder => {
             let (b, r) = ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::ThisFolder, reply })??;
+            hold = Some(CreateHold(inner.clone()));
             (b, Some(r))
         }
         CreateSource::Folder(p) => {
@@ -279,6 +297,7 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
         recovery: rp,
         genesis_blob,
         source: kind,
+        _hold: hold,
         report,
     })
 }
