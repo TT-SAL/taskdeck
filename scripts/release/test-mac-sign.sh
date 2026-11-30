@@ -3,6 +3,8 @@
 # of the macOS zip, with throwaway identities in temporary keychains:
 #
 #   bash scripts/release/test-mac-sign.sh <TaskDeck-Rehearsal-macos.zip>
+#   bash scripts/release/test-mac-sign.sh <zip> <app name> <bundle identifier>
+#       (a release's build: TaskDeck-macos.zip TaskDeck app.taskdeck.desktop)
 #
 # Run by release.yml's macos job after the bundle is zipped; CI only
 # (mac-sign.sh's test mode needs CI=true). It checks `identity` and `sign`,
@@ -20,7 +22,9 @@
 # once).
 set -euo pipefail
 
-[ "$#" -eq 1 ] || { echo "usage: bash scripts/release/test-mac-sign.sh <zip>" >&2; exit 2; }
+[ "$#" -eq 1 ] || [ "$#" -eq 3 ] || { echo "usage: bash scripts/release/test-mac-sign.sh <zip> [<app name> <bundle identifier>]" >&2; exit 2; }
+APP_NAME="${2:-TaskDeck Rehearsal}"
+APP_ID="${3:-app.taskdeck.desktop.rehearsal}"
 [ "$(uname -s)" = Darwin ] || { echo "test-mac-sign: macOS only" >&2; exit 2; }
 [ "${CI:-}" = true ] || { echo "test-mac-sign: CI only (CI=true)" >&2; exit 2; }
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
@@ -92,15 +96,15 @@ echo "ok: refused"
 
 step "sign the copy"
 bash "$script" sign "$work/copy.zip" --sha256 "$sum" --into "$into"
-app="$into/TaskDeck Rehearsal.app"
+app="$into/$APP_NAME.app"
 codesign --verify --strict --verbose=2 "$app"
 codesign -d --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|CodeDirectory|Authority|TeamIdentifier|Signature)'
 codesign -d -r- "$app" 2>&1 | grep '^designated'
-codesign --verify --strict -R "=identifier \"app.taskdeck.desktop.rehearsal\" and certificate leaf = H\"$sha1\"" "$app"
+codesign --verify --strict -R "=identifier \"$APP_ID\" and certificate leaf = H\"$sha1\"" "$app"
 spctl --assess --type execute -vv "$app" 2>&1 || echo "(spctl rejects it, as it does any app not signed by an Apple-issued certificate)"
 
 step "the signed binary runs (hardened runtime)"
-data="$HOME/Library/Application Support/TaskDeck Rehearsal"
+data="$HOME/Library/Application Support/$APP_NAME"
 "$app/Contents/MacOS/TaskDeck" --data-folder
 (cd "$root" && "$app/Contents/MacOS/TaskDeck" --import-check fixtures/legacy-main/small)
 [ ! -e "$data" ] || fail "the runs created $data"
@@ -109,15 +113,15 @@ step "sign again: the same app is replaced"
 bash "$script" sign "$work/copy.zip" --into "$into"
 
 step "sign refuses to replace another app of the same name"
-mkdir -p "$work/other/TaskDeck Rehearsal.app/Contents"
-cat >"$work/other/TaskDeck Rehearsal.app/Contents/Info.plist" <<'EOF'
+mkdir -p "$work/other/$APP_NAME.app/Contents"
+cat >"$work/other/$APP_NAME.app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.other</string></dict></plist>
 EOF
 if bash "$script" sign "$work/copy.zip" --into "$work/other" >"$work/out.txt" 2>&1; then fail "sign replaced another app"; fi
 grep -q 'left untouched' "$work/out.txt" || fail "the refusal: $(cat "$work/out.txt")"
-grep -q com.example.other "$work/other/TaskDeck Rehearsal.app/Contents/Info.plist" || fail "the other app was touched"
+grep -q com.example.other "$work/other/$APP_NAME.app/Contents/Info.plist" || fail "the other app was touched"
 echo "ok: refused, left untouched"
 
 step "status"
