@@ -1534,7 +1534,7 @@ The recovery sheet's data exists only inside a `CreateFlow` or `RecoveryChangeFl
 | `backup_destinations()` | D | the destinations | — | — | read | desktops |
 | `set_backup_destinations(list)` | D | `()` | `device/destination_invalid` | auth | short | desktops |
 | `backup_status()` | D | the status of §15.6 | — | — | read | desktops |
-| `backup_now()` | D | `()`: evaluates the schedule now, writing what is due | — | — | short | desktops |
+| `backup_now()` | D | `()`: asks the backup thread to evaluate the schedule now, and returns before anything is written (`backup_status()` shows what the evaluation wrote) | — | — | short | desktops |
 | `pin_recovery_fingerprint(typed)` | D | `()` | `device/fingerprint_mismatch` | auth | short | desktops |
 | `delete_backups_before(before_ms)` | D | the number of files deleted | — | auth | long: at most 60,000 ms | desktops |
 
@@ -1784,7 +1784,7 @@ Each of V2's fifteen scenarios (`engine.md` §32) is a test; the numbers are V2'
 | S14 compaction | desk, laptop, phone | 400 days of manual clock with daily activity, the phone away 380 days | the phone rejoins after `confirm_rejoin`, with `continuity_unchecked` |
 | S15 deletions | desk, laptop | `purge`, then `delete_backups_before` | every log and base truncated, the relay purged, backups deleted only after the call |
 
-Besides these: pairing both ways (desktop as E, phone as N; and the phone as E at `android:30`), revocation with replacement, restore to a point, move board with the move code, reset trust, the recovery-key change with the current sheet, nightly backups and segments with retention over 400 days of manual clock, the recovery tool's top-up and fence against the standby, and "Export legacy" read back by `import_check`.
+Besides these: pairing both ways (desktop as E, phone as N; and the phone as E at `android:30`), revocation with replacement, restore to a point, move board with the move code, reset trust, the recovery-key change with the current sheet, nightly backups and segments with retention over 400 days of manual clock, the recovery tool's top-up and fence against the standby, and "Export legacy" read back by `import_check`. The restore drill (`tests/e2e/backups.rs`) restores the newest nightly file and its segments with `taskdeck-recover restore` into a scratch folder, compares the state hash the tool prints with the backed-up board's, and opens the folder with `import_check` (whose `genesis_sha256` differs from the board's state hash, since the legacy files carry no `notes_rev`).
 
 ### 20.3 The hostile relay must always raise an alarm
 
