@@ -56,6 +56,9 @@ rustls-platform-verifier = { workspace = true }
 # `TrustRoots::Bundled` (device.md §10.1, DEV-NET-002; bridge.md §12.6).
 webpki-roots = { workspace = true }
 url = { workspace = true }
+# `userconfig.toml` read as TOML, as today's desktop reads it (fit f4-1;
+# device.md §9.2): parsing only, the version the desktop already locks.
+toml = { version = "0.9.5", default-features = false, features = ["std", "parse", "serde"] }
 
 # DPAPI and the replace step of the file layer (device.md §12.3, §7.1;
 # DEV-GEN-001: CryptProtectData, CryptUnprotectData, LocalFree, MoveFileExW).
