@@ -125,6 +125,14 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   yet" offline until the time of the last sync survives a restart (brief O, item 9), because the
   owner's rehearsal step 44 reads that line; the step still proves the rename came from the
   background job alone.
+- **H9. Task 4 trimmed for the budget:** builder O takes items 0 to 6 and 9 of its brief; items 7
+  (reset trust on the same relay end to end; the engine's own tests cover it, f7-5) and 8 (the
+  compaction duty's e2e test, the harness clock) are not done this stage. Item 0 is the device's
+  `background_sync` returning `synced` on a state from before its run (below, the locked-phone step).
+- **H10. Integration fixes by the lead:** B2's two new `BackupStatus` fields broke an initializer in
+  `taskdeck-android`'s tests (1b71271 on `hard-s23`; it goes into H5's pull request); `src/deck_sync.rs`
+  (D's and B2's tests side by side) and the device's module list (B3's `recovery_change`, R's
+  `release_key`) merged by hand.
 - **H8. A security fix of a locked crate inside the cooldown.** RUSTSEC-2026-0620 (published
   2026-11-29, `curve25519-dalek` 5.0.0's AVX-512 backend) failed `cargo deny` and `cargo audit` on
   every pull request that marks all areas (first on TT-SAL/taskdeck#82). TaskDeck never enables that
@@ -195,6 +203,23 @@ Filled from the builders' reports, beside what the earlier stages left (`device/
   wrapped; a Code with the address's shape (34 base32 characters) is answered with "That is the
   second half of the address"".
 
+- **From H6 (builder B3):** §15.8 step 5: the tool shows the `Fence`'s move code
+  (`taskdeck_seal::move_code`), without which the old board's devices cannot follow it (`engine.md`
+  §28.3, §28.7). §18.5: "the test backup is sealed to the new key" cannot be read back
+  (`read_backup` step 10 wants the projection's current recovery key, the old one until the K entry):
+  built as a fresh root wrapped to the new key and unwrapped with the retyped seed. §18.5 and §21: the
+  codes `device/recovery_change_refused` and `device/recovery_change_timeout` (600,000 ms without this
+  device's classification). §10.3 and §10.5's `Connect` row: `MissedRoots` after every login whose
+  answer carries wraps (a re-login on `token_stale` inside a request too; `engine.md` §24.4 already
+  says "after each login"). §15.8 step 2, DEV-BKP-013: `top-up` stops with its code and writes
+  nothing (`restore` gives the backup as it is), the same for `device/recovery_chain` and
+  `device/recovery_token`. §15.8 steps 5 and 9: the tool's entries take `at_ms` from the relay's
+  `relay_now` of the last page read. Step 10's "classifies the entry at s Accept": the replay's
+  accepted control entries hold seq `s` with `DeviceReinstated{dev}`. §19.2: `finish_recovery_change`
+  takes `clock_step_ms`; `confirm_sheet` acts on an open `RecoveryChangeFlow`. The tool's commands
+  (`top-up`, `fence --new-address`, `reinstate --device`) and output get a table in §15.8, with the
+  retry rule (repeatable requests retried with §10.7's waits, signed admin operations sent once) and
+  the tool's own §10.8 budget.
 - **From H5 (builder B2):** §15.6: whether an `offline` destination (a USB stick, often absent) may
   be set while absent (the code applies the text: it must exist when set). §17.11: `backup_now` starts
   the work on the backup thread and returns before the file is written. §15.1 condition 6: "or can
@@ -234,13 +259,16 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 | W2 (wf_e76abb60-0a9): B1 alone, `opus` at `high`, beside W1's E (cache writes 0.32 M) | 1 | 0.38 M | 0.47 M | 0.47 M | 1.90 M |
 | W3 (wf_208b790b-91a): B2 alone, `opus` at `high`, beside E then R (cache writes 0.39 M) | 1 | 0.44 M | 0.53 M | 0.53 M | 2.43 M |
 | W4 (wf_87830642-3f1): R alone, `opus` at `medium`, beside B2 and B3 (cache writes 0.26 M; ended before its report) | 1 | 0.32 M | 0.38 M | 0.38 M | 2.81 M |
-| W6 (wf_41301fe3-0f9): S1 alone, `opus` at `high`, beside B3 (cache writes 0.13 M) | 1 | 0.13 M | 0.15 M | 0.15 M | **2.96 M** |
+| W6 (wf_41301fe3-0f9): S1 alone, `opus` at `high`, beside B3 (cache writes 0.13 M) | 1 | 0.13 M | 0.15 M | 0.15 M | 2.96 M |
+| W5 (wf_c633766f-ea5): B3 alone, `opus` at `high`, beside R then S1 (cache writes 0.39 M) | 1 | 0.44 M | 0.53 M | 0.53 M | **3.49 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
-| wf_c633766f-ea5 | W5: B3 (brief `b3-online.md`, worktree `taskdeck-b3` on B2's commits) | running | |
+| wf_651b4441-63a | W8: S2 then S3 (worktree `taskdeck-s23`: every branch merged), beside O | running | |
+| wf_645c2a7b-b38 | W7: O (brief `o-open-items.md`, worktree `taskdeck-o` on B3's commits), first item 0 (below) | running | |
+| wf_c633766f-ea5 | W5: B3 (brief `b3-online.md`, worktree `taskdeck-b3` on B2's commits) | done (39 min, 174 tool uses) | f7772ea (device: `RecoveryLink` over the transport, one path for the tool and the desktop's change; a revoked device logs in at every `Connect`; the recovery-key change, `src/recovery_change.rs`), 962fb91 and 75c005e (recovery: the tool's `top-up --out`, `fence --new-address`, `reinstate --device`, over a `Relay` trait with scripted-relay tests of the chain check, the truncated page and the undo), 927f506 (device: the login's missed roots after every login; the change's sheet test as a wrap to the new key; e2e of the change, top-up, reinstate, truncated top-up, fence), d101561 (recovery: `fence` prints the move code for the old board's devices), 8866685 (desktop: "Change the recovery key" behind device authentication, the current sheet typed, the new one printed and retyped, capture excluded), 25e2302 (spec: `device.md` §25 `RecoveryLink<'k>`, `recovery_online::home_gen`; §4.1 the tool's `test-trust` feature), 03826d4. Its checks: the device crate's 138 and 148 tests, clippy clean, the recovery crates (the new `online` 3 of 3, failing without the truncated check), the root package's 198, headless 10 (`change_the_recovery_key_from_the_sync_section`), `tests/e2e/ci.sh` 33 of 34 (the known `first_sync` flake; it passed alone), every row of `recovery.gate`; `spec-coverage recovery` 32 of 36 |
 | wf_41301fe3-0f9 | W6: S1, aim "get code onto a device" (worktree `taskdeck-s1`: the branch, B1 and B2, R) | done (4 min, 33 tool uses) | one finding, **s1-1 (medium)**: the owner's tag check (`release-mode.sh verify-tag`, run from the checked-out tag) runs code from the tag it checks, so anyone with push access but without the release key can push an unsigned tag whose own script prints every line the runbook asks for, and `release.yml` (which also runs that script at the tag's commit) builds, attests and publishes it; the owner's later runbook steps would then hand that checkout's scripts the APK key's passphrase, the signing keychain's password and the Cloudflare token. Reproduction `tests/security/s1/repro-tag-self-verify.sh` (3de7eb8 on `hard-s1`, throwaway keys and origin): 3 reproduced, the trusted copy of the script refuses the same tag. Fix: verify with typed commands and an `allowed_signers` copy kept outside the repository before any checkout; a tag ruleset for `v*` as defence in depth; the runbooks say what the attestation proves. Covered and sound: `release.yml`'s permissions, pins and artifact flow; `release-mode.sh` run honestly; `assets.sh`; Gradle's verification and wrapper; Cargo sources; Android's exported components, `PendingIntent`s, backup and cleartext; the WebView's settings, origin, bridge and policy; the fetchers' body caps |
 | wf_87830642-3f1 | W4: R (brief `r-release.md`, worktree `taskdeck-r`), beside B2 and B3 | ended early (21 min, 138 tool uses): its last message waited for two background runs instead of reporting | 089f1b7 (device: the release key's fingerprint on the sheet, from the build), 56195eb (desktop: the headless create flow checks the sheet's release key), 1dd59f9 (scripts: dev-setup installs the fuzz toolchain and cargo-fuzz), 3d14219 (release: the real release on a signed `v*` tag, and `nightly.yml`), b5e880b (release: release mode names `day-planner`'s `allowed_signers` in its refusals), 37ccd03 (release: the cutover runbook, verifying a release in the install runbooks). No report: the lead ran its "Done means" in its worktree (`scripts/tests/run.sh`: all 23 suites passed) and reviews it at integration (H10) |
 | wf_208b790b-91a | W3: B2 (brief `b2-backups.md`, worktree `taskdeck-b2` on B1's commits) | done (42 min, 163 tool uses) | 7afae5c (device: `src/backup.rs`, the backup thread of §15.1 to §15.7 reading the log and bases through `store::StoreReader`, never blocking the sync thread, stopped by `shutdown`; the backup-read token through `Job::MintReadToken`, kept zeroizing; the pinned fingerprint and `pin_needed`; the purge prompt; the facade's backup calls; devicectl's backup commands and `import-check`; e2e `tests/e2e/backups.rs` and the harness's `recover.rs`), a757e2d (spec: `BackupStatus` gains `purge_before_ms` and `segment_gap`, `device.tdk`'s backup two optional fields, devicectl's forms), b4bedb3 (desktop: the Backups rows of Settings → SYNC, a typed folder path), 83d49ab (device: the e2e test measures the relay's skew again; `ci.sh` builds `taskdeck-recover` first). Its checks: the device crate's 134 and 144 tests, clippy clean, `tests/e2e/ci.sh` 31 passed (fourth run; two earlier runs met `engine/clock_unconfirmed` in the new test, fixed, and one `first_sync` flake, b2-1), the recovery crates, the root package's 198 and headless 9. **The drill end to end:** nightly files and segments verified by `taskdeck-recover verify`, retention over 45 days exactly §15.6's set, an offline stick, foreign files untouched, a paired laptop pinning and writing its own tag, `restore` printing the desk's state hash, a restore chained through segments from an older nightly, the purge's deletion by `written_ms`, `backup_failed` raised and cleared |
