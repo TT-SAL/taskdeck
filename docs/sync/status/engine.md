@@ -566,3 +566,4 @@ tail of a move), which are sent again; harmless.
   alarm and sends the same request again after `until` (§21.3 step 4, ENG-EVID-004). Tests in
   `relay_tests.rs`: `a_restore_tail_refused_for_its_budget_waits_for_until_and_raises_no_alarm` and
   three beside it.
+- **2026-11-30, by stage `hardening` (builder H18, N11): `docs/sync/spec/engine.md` §24.5.** One sentence: an acknowledged record the relay truly lost is not exported or resubmitted after `403 relay/revoked`; the alarm is its trace.

@@ -984,6 +984,11 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   `scripts/ci/changes.sh`, `scripts/ci/toolchain.sh` and `scripts/ci/rust-dist-pins.txt` to the files
   a pull request still changes under its own rules.
 
+- **N11 (docs, closes the H17-S reviewer's note on M3).** `engine.md` §24.5 step 1 says that after a
+  `403 relay/revoked` an acknowledged record that the relay truly lost is neither exported nor
+  resubmitted, that the `relay_behind` alarm is its trace, and that the user enters the edit again.
+  CHANGES.md has a row; no rule changed.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
