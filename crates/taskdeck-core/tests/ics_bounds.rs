@@ -139,7 +139,7 @@ proptest! {
         // A weekly walk from year 1 over 64 BYDAY values runs out of steps
         // (100,000 weeks) before the window, and says so.
         let text = fill(
-            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:00010101\r\nRRULE:FREQ=WEEKLY;BYDAY=",
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:00010101\r\nRRULE:FREQ=WEEKLY;COUNT=900000000;BYDAY=",
             &sixty_four_mondays(),
             "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
         );
@@ -483,7 +483,8 @@ fn every_kind_of_problem_at_once_is_one_line_each_and_quotes_nothing_of_the_file
     let events = [
         "SUMMARY:Private one",
         "SUMMARY:Private two\r\nDTSTART:20261001T090000\r\nRRULE:FREQ=HOURLY",
-        "SUMMARY:Private three\r\nDTSTART:16010101T090000\r\nRRULE:FREQ=DAILY",
+        // A COUNT is counted from the start, so the walk cannot skip to the window (H17, L5).
+        "SUMMARY:Private three\r\nDTSTART:16010101T090000\r\nRRULE:FREQ=DAILY;COUNT=900000",
         "SUMMARY:Private four\r\nDTSTART;TZID=Private/Zone:20261001T090000",
         "SUMMARY:Private five\r\nDTSTART:20261001T090000\r\nDURATION:PT9223372036854775807M",
         "UID:p\r\nSUMMARY:Private six\r\nDTSTART:20261001T090000\r\nRDATE:20261002T090000,20261003T090000,20261004T090000\r\n\
@@ -604,7 +605,9 @@ proptest! {
         // its full 100,000 steps took about 31 s in release. One budget of
         // 200 × 100,000 steps for the whole file: the first 200 events spend
         // it, and every rule cut short is one line with a count.
-        let text = events(20_000, "DTSTART:00010101T090000\r\nRRULE:FREQ=DAILY");
+        // With a COUNT, which is counted from the start, so the walk cannot skip to the window
+        // (H17, L5: a rule without one starts at the window and is not what this bounds).
+        let text = events(20_000, "DTSTART:00010101T090000\r\nRRULE:FREQ=DAILY;COUNT=900000000");
         prop_assert!(text.len() < 2 * 1024 * 1024, "{}", text.len());
         let parsed = read(&text);
         prop_assert!(parsed.occurrences.is_empty(), "{:?}", parsed.occurrences.len());
@@ -621,7 +624,8 @@ proptest! {
         // full 100,000 steps (51,200,000 together). The budget stops them at
         // 20,000,000; what they found stands: no point of theirs reaches the
         // zone's window, so the zone is its observances' starts, +01:00.
-        let observances: String = (0..512).map(|i| observance("00010101", i, "FREQ=DAILY")).collect();
+        // (A COUNT keeps the walk from skipping to the window, H17, L5.)
+        let observances: String = (0..512).map(|i| observance("00010101", i, "FREQ=DAILY;COUNT=900000000")).collect();
         let parsed = read(&zoned(&observances));
         prop_assert_eq!(start_of_meet(&parsed), 8 * 60);
         prop_assert!(!has(&parsed, "time zone"), "{:?}", parsed.problems);
@@ -656,7 +660,8 @@ fn the_budget_is_spent_in_file_order_and_noted_once() {
     // October). The budget runs out after some 250 of 400 events.
     let limits = Limits { max_rule_steps: 100, ..Limits::default() };
     let budget = BUDGET_FACTOR * limits.max_rule_steps;
-    let text = events(400, "DTSTART:20260716T090000\r\nRRULE:FREQ=DAILY;UNTIL=20261003T090000");
+    // The COUNT is never reached; it keeps the walk from skipping to the window (H17, L5).
+    let text = events(400, "DTSTART:20260716T090000\r\nRRULE:FREQ=DAILY;UNTIL=20261003T090000;COUNT=900000");
     let parsed = read_with(&text, limits);
 
     let mut per_event = std::collections::BTreeMap::<String, usize>::new();
