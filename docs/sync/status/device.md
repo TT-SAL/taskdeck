@@ -787,3 +787,8 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   <transcript dir>/journal.jsonl`
 
 - **H17 (builder E2, 2026-11-30), changes from the second outsider review in this stage's paths:** the Android build verifies with the bundled roots and links no platform verifier (H3); the feed parse runs under a 10 s deadline and the quit flag (`device/ics_parse_time`, L5), the name lookup under the fetch's deadline (low 28), the address guard reads the SIIT form (low 25), the calendars round is split for its tests (M5); `RecoveryLink::read_token` takes an epoch cap (L3), and the recovery e2e expects `device/recovery_token` for an old backup of a board whose epoch moved on. Details: `hardening.md`, H17-E, builder E2.
+- **2026-11-30, by stage `hardening` (builder H18, N2): `crates/taskdeck-device/src/recovery_online.rs`,
+  `crates/taskdeck-recover` and `tests/e2e/recovery.rs`.** `RecoveryLink::read_token` takes
+  `accept_read_epoch: Option<u32>` (device.md §15.8 step 1, §25): the strict cap stays, and the relay's
+  own `read_epoch` above it is signed once when the user passes exactly that value as
+  `--accept-read-epoch`. The recovery crate has no status file of its own; its line is here.

@@ -37,10 +37,12 @@ const USAGE: &str = "usage:
   taskdeck-recover check-sheet --address <relay address>
   taskdeck-recover verify      --address <relay address> <file>...
   taskdeck-recover restore     --address <relay address> --out <new or empty folder> --start <nightly file> [<segment file>...]
-  taskdeck-recover top-up      --address <relay address> --out <new or empty folder> --start <nightly file> [<segment file>...]
-  taskdeck-recover fence       --address <old relay address> --new-address <new relay address> --start <nightly file> [<segment file>...]
-  taskdeck-recover reinstate   --address <relay address> --device <dev id hex> --start <nightly file> [<segment file>...]
-The recovery sheet's 56 characters are read from standard input.";
+  taskdeck-recover top-up      --address <relay address> --out <new or empty folder> --start <nightly file> [<segment file>...] [--accept-read-epoch <n>]
+  taskdeck-recover fence       --address <old relay address> --new-address <new relay address> --start <nightly file> [<segment file>...] [--accept-read-epoch <n>]
+  taskdeck-recover reinstate   --address <relay address> --device <dev id hex> --start <nightly file> [<segment file>...] [--accept-read-epoch <n>]
+The recovery sheet's 56 characters are read from standard input.
+--accept-read-epoch <n>: only after top-up, fence or reinstate refused with the relay's read epoch n,
+and only if devices were revoked or reinstated since the backup was taken.";
 
 struct Args {
     command: String,
@@ -49,6 +51,7 @@ struct Args {
     start: Option<PathBuf>,
     new_address: Option<String>,
     device: Option<String>,
+    accept_read_epoch: Option<u32>,
     files: Vec<PathBuf>,
 }
 
@@ -61,6 +64,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         start: None,
         new_address: None,
         device: None,
+        accept_read_epoch: None,
         files: Vec::new(),
     };
     while let Some(x) = it.next() {
@@ -70,6 +74,15 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--start" => a.start = Some(PathBuf::from(it.next().ok_or("--start needs a value")?)),
             "--new-address" => a.new_address = Some(it.next().ok_or("--new-address needs a value")?),
             "--device" => a.device = Some(it.next().ok_or("--device needs a value")?),
+            "--accept-read-epoch" => {
+                let v = it.next().ok_or("--accept-read-epoch needs a value")?;
+                a.accept_read_epoch = Some(
+                    v.parse::<u32>()
+                        .ok()
+                        .filter(|n| *n >= 1)
+                        .ok_or("--accept-read-epoch needs a number from 1 to 4294967295")?,
+                );
+            }
             s if s.starts_with("--") => return Err(format!("unknown option {s}")),
             _ => a.files.push(PathBuf::from(x)),
         }
@@ -178,7 +191,7 @@ fn run(a: Args) -> Result<(), ToolError> {
             let (k, mut p) = load(&a, &addr)?;
             let mut link = link(addr_text, &k)?;
             let from = p.restore.head().seq;
-            online::top_up(&mut link, &mut p.restore)?;
+            online::top_up(&mut link, &mut p.restore, a.accept_read_epoch)?;
             println!("topped up from seq {from} to the relay head {}", p.restore.head().seq);
             let r = replay_to_folder(&out, p, &k)?;
             report(&r, &out);
@@ -196,7 +209,7 @@ fn run(a: Args) -> Result<(), ToolError> {
             }
             let (k, mut p) = load(&a, &addr)?;
             let mut link = link(addr_text, &k)?;
-            let now = online::top_up(&mut link, &mut p.restore)?;
+            let now = online::top_up(&mut link, &mut p.restore, a.accept_read_epoch)?;
             let f = online::fence(&mut link, &mut p.restore, &k, &new.host, new.door, now)?;
             println!(
                 "the old board is fenced at seq {} (home_gen {}), pointing at {}",
@@ -216,7 +229,7 @@ fn run(a: Args) -> Result<(), ToolError> {
             let dev = parse_dev(dev_text)?;
             let (k, mut p) = load(&a, &addr)?;
             let mut link = link(addr_text, &k)?;
-            let now = online::top_up(&mut link, &mut p.restore)?;
+            let now = online::top_up(&mut link, &mut p.restore, a.accept_read_epoch)?;
             let r = online::reinstate(&mut link, &mut p.restore, &k, dev, now)?;
             println!(
                 "device {} reinstated by the entry at seq {} ({} undo before it)",
@@ -316,5 +329,25 @@ fn main() -> ExitCode {
             eprintln!("taskdeck-recover: {e}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_args;
+
+    fn args(v: &[&str]) -> Result<super::Args, String> {
+        parse_args(v.iter().map(|s| (*s).to_string()))
+    }
+
+    /// H18 (Q14): the override is one number from 1 to 4294967295, given once to the online commands.
+    #[test]
+    fn the_read_epoch_override_is_one_number() {
+        assert_eq!(args(&["top-up", "--accept-read-epoch", "7"]).unwrap().accept_read_epoch, Some(7));
+        assert_eq!(args(&["top-up"]).unwrap().accept_read_epoch, None);
+        for bad in ["0", "-1", "x", "4294967296", ""] {
+            assert!(args(&["top-up", "--accept-read-epoch", bad]).is_err(), "{bad}");
+        }
+        assert!(args(&["top-up", "--accept-read-epoch"]).is_err());
     }
 }

@@ -913,6 +913,19 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   `until` (no alarm, no request before `until`, the restore completes), the same without `until`
   (waits for midnight), a repair refused `429`, and a restart while waiting.
 
+- **N2 (recovery tool, the owner's Q14 as recommended; closes the H17-E2 reviewer's note).** The strict
+  cap stays the default. The refusal's message now names the relay's `read_epoch` and says to run
+  again with `--accept-read-epoch <n>` only if devices were revoked or reinstated since the backup.
+  With the flag the tool signs one mint at exactly the relay's value, never another value or above it.
+  The flag is on `top-up`, `fence` and `reinstate` (the later tokens of a reinstatement stay capped by
+  the replay). `RecoveryLink::read_token` and `online::top_up` take the new parameter (device.md §15.8
+  and §25, CHANGES.md). Tests: `an_accepted_read_epoch_is_signed_only_when_it_is_the_relays_value`
+  (`recovery_online.rs`: refused without the flag, signed with the matching flag, refused when it
+  differs), `the_accepted_read_epoch_reaches_the_first_token_only` and `the_read_epoch_override_is_one_number`
+  (the tool), and the e2e `top_up_reinstate_and_a_truncated_top_up` against the real Worker (refused,
+  refused with a wrong value, a token signed with the relay's value). Runbook: `lost-device.md` section
+  E (no top-up step existed in the runbooks; the paragraph is new there).
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
