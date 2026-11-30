@@ -50,12 +50,16 @@ pub(crate) fn is_literal(host: &str) -> bool {
     false
 }
 
-/// An IPv4-mapped (`::ffff:0:0/96`) or IPv4-compatible (`::/96`, except
-/// `::` and `::1`) IPv6 address as its embedded IPv4 address (§13.1.4).
+/// An IPv4-mapped (`::ffff:0:0/96`), IPv4-translated (SIIT, `::ffff:0:0:0/96`)
+/// or IPv4-compatible (`::/96`, except `::` and `::1`) IPv6 address as its
+/// embedded IPv4 address (§13.1.4). The other forms that embed an IPv4
+/// address (NAT64 `64:ff9b::/96` and `64:ff9b:1::/48`, 6to4 `2002::/16`,
+/// Teredo `2001::/32`) lie wholly in `V6`'s refused ranges, so what they
+/// embed is never looked at.
 pub(crate) fn normalise(ip: IpAddr) -> IpAddr {
     let IpAddr::V6(v6) = ip else { return ip };
     let s = v6.segments();
-    if s[..5] == [0; 5] && s[5] == 0xffff {
+    if (s[..5] == [0; 5] && s[5] == 0xffff) || (s[..4] == [0; 4] && s[4] == 0xffff && s[5] == 0) {
         return IpAddr::V4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
     }
     if s[..6] == [0; 6] && v6 != Ipv6Addr::UNSPECIFIED && v6 != Ipv6Addr::LOCALHOST {
@@ -198,6 +202,32 @@ mod tests {
         assert!(refused(ip("::ffff:192.168.1.1")));
         assert!(refused(ip("::7f00:1")));
         assert!(!refused(ip("::ffff:8.8.8.8")));
+    }
+
+    /// H17 (review, unverified low 25): every IPv6 form that embeds an IPv4
+    /// address is refused when that address is, and the SIIT form
+    /// `::ffff:0:a.b.c.d` is read as the IPv4 address it carries.
+    #[test]
+    fn every_form_that_embeds_ipv4_is_checked_as_ipv4() {
+        assert_eq!(normalise(ip("::ffff:0:10.0.0.1")), ip("10.0.0.1"));
+        assert_eq!(normalise(ip("::ffff:0:8.8.8.8")), ip("8.8.8.8"));
+        // Not SIIT: a non-zero fifth group or a zero sixth is another address.
+        assert_eq!(normalise(ip("::1:ffff:0:8.8.8.8")), ip("::1:ffff:0:808:808"));
+        for private in ["10.0.0.1", "127.0.0.1", "169.254.169.254", "192.168.1.1", "100.64.0.1", "172.16.0.1", "0.0.0.0"] {
+            let a = |prefix: &str| ip(&format!("{prefix}{private}"));
+            // mapped, SIIT, compatible
+            for forms in ["::ffff:", "::ffff:0:", "::"] {
+                assert!(refused(a(forms)), "{forms}{private} is refused");
+            }
+        }
+        // The forms the table refuses whole, with a public address inside.
+        for whole in ["64:ff9b::8.8.8.8", "64:ff9b:1::808:808", "64:ff9b:1:0:0:0:808:808", "2002:808:808::1", "2001:0:808:808::1", "2001:0:4136:e378:8000:63bf:f7f7:f7f7"] {
+            assert!(refused(ip(whole)), "{whole} is refused");
+        }
+        // And a public IPv4 in the forms that are read through stays allowed.
+        for public in ["::ffff:8.8.8.8", "::ffff:0:8.8.8.8", "::8.8.8.8"] {
+            assert!(!refused(ip(public)), "{public} is allowed");
+        }
     }
 
     /// DEV-ICS-003: every range of §13.1.4's table, at its edges.

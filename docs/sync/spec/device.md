@@ -999,7 +999,7 @@ The sync thread adopts the new overlay as today (`adopt_overlay`: events digest 
 
 **The host.** A host that is an IP literal is refused (`device/ics_address`): a bracketed IPv6 literal; a host whose last dot-separated label consists only of decimal digits, or of `0x` or `0X` followed by hexadecimal digits (so `127.1`, `2130706433`, `0x7f.1` are literals); and the names `localhost` and every name ending in `.localhost`.
 
-**The addresses.** The host is resolved with the operating system's resolver; when any resolved address is refused, the whole fetch is refused (so a name cannot mix an allowed address with a private one). Each IPv6 address is first normalised: an IPv4-mapped address (`::ffff:0:0/96`) or an IPv4-compatible address (`::/96`, except `::` and `::1`) is replaced by its embedded IPv4 address, which is then checked as IPv4. Then these are refused:
+**The addresses.** The host is resolved with the operating system's resolver; when any resolved address is refused, the whole fetch is refused (so a name cannot mix an allowed address with a private one). Each IPv6 address is first normalised: an IPv4-mapped address (`::ffff:0:0/96`), an IPv4-translated (SIIT) address (`::ffff:0:0:0/96`) or an IPv4-compatible address (`::/96`, except `::` and `::1`) is replaced by its embedded IPv4 address, which is then checked as IPv4. Then these are refused:
 
 | Family | Refused ranges |
 |---|---|
@@ -1010,7 +1010,7 @@ The connection goes to the first allowed address in resolver order, and TLS uses
 
 - **DEV-ICS-001** (device) An ICS fetch MUST follow the eight steps of §13.1.2 in order, with at most 3 redirects, each followed by hand and checked again by steps 1 and 2.
 - **DEV-ICS-002** (device) An ICS request MUST NOT carry a `Referer` header, a cookie, or any query, path or credential of a previous URL.
-- **DEV-ICS-003** (device) The fetcher MUST refuse a host that is an IP literal by §13.1.4, MUST refuse the fetch when any resolved address, after normalising mapped and compatible forms, lies in a range of §13.1.4, and MUST connect only to the address it checked.
+- **DEV-ICS-003** (device) The fetcher MUST refuse a host that is an IP literal by §13.1.4, MUST refuse the fetch when any resolved address, after normalising mapped, translated and compatible forms, lies in a range of §13.1.4, and MUST connect only to the address it checked.
 - **DEV-ICS-004** (device) An ICS fetch MUST end within 20,000 ms and MUST refuse a body above 8,388,608 bytes, reading at most 8,388,609 bytes.
 - **DEV-ICS-005** (device) After a `304`, the fetcher MUST re-expand the cached body for the current window (V2-22), and MUST send `If-None-Match` and `If-Modified-Since` only with a cached body of the same URL hash.
 - **DEV-ICS-006** (device) Every `FetchOutcome::Failed` text MUST be the fixed text of §13.1.2 for its code, and MUST NOT contain the URL or any part of it.
