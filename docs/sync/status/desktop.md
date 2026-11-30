@@ -170,6 +170,8 @@ their own, the owner's rule of 2026-11-29 for that stage:
 - **H7 (builder O, the lead):** d19218b (the Local board row names the set-aside folder until Got
   it), 5867c24 (an edit refused with `device/create_in_progress` says why), 379b9aa (The old relay is
   gone, on a move waiting in stage 2); the lead: the joining note says only "Joined." now.
+- **s2-1 (builder X2):** `src/secret_field.rs`: one field for every SYNC secret (no undo copies, no
+  clipboard; paste only for the create secret), with its two lib tests.
 
 ## Token ledger
 

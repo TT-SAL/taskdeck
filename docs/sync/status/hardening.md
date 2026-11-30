@@ -1,7 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 08:35 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1,
-H4, H5 and H6 merged (#83 to #86), H7 up; the pull requests going up one at a time; not final.** Lead: the session on branch
+**State (2026-11-30, 10:00 UTC): every task built; the agent budget spent (5.00 M of 5 M); H1
+and H4 to H7 merged (#83 to #87), s2-1's fix up; the pull requests going up one at a time; not
+final.** Lead: the session on branch
 `claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
 appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
 
@@ -12,11 +13,14 @@ the page's styles, r-2 the own picture, r-3 and r-11 pairing behind a native scr
 locked-phone background sync as emulator steps; H3 (#82): the desktops' rehearsal fixes (r-4 to
 r-8), the `curve25519-dalek` advisory, the phone's background run; H1 (#83): seven engine and
 simulator fixes (seeds failing: 3 of 3,000 at the lead's bases, each the owner's question or E2, and
-one more found by CI, e-5, a fault of the simulator's oracle).
+one more found by CI, e-5, a fault of the simulator's oracle); H4 (#84): `taskdeck-backup` and
+`taskdeck-recover` offline; H5 (#85): backups from any awake desktop and the desktop's Backups rows;
+H6 (#86): the recovery tool online and the recovery-key change; H7 (#87): the open items that can
+lose or hide data.
 
-**Built, checked by its builder and the lead, waiting for its pull request** (in this order):
-H7 the open items (in CI), H7 the open items, the four security fixes
-(s1-1 to s3-2), H9 the freeze, H10 the real release.
+**Built, checked by its builder and the lead, waiting for its pull request** (in this order): the
+fixes of s2-1 (in CI), s3-1 and s3-2; H9 the spec text and the freeze; H10 the real release, nightly
+and the cutover runbook; s1-1's fix.
 
 **What does not work, or was not done:** see "Not done" at the end of this report (written when the
 pull requests have landed).
@@ -231,6 +235,28 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   and still unresolved at it, by a device that held the frame; (2) keep the strict reading.
   **Recommended: 1.** Not changed (an invariant's reading is the owner's).
 
+- **Q5 (task 6): three MUSTs the code does not keep as written.** The earlier stages built each
+  deliberately and asked for the text at the consolidation, but writing it would narrow a MUST,
+  which only the owner may do (plan §3.5):
+  1. DEV-NET-013 (device t1-4): on Android no relay request outside the foreground except in a
+     background run; the device also sends a flow's own requests (a pairing's, a create's, a
+     move's, the recovery link's) started by a call of the visible app, when the app then leaves
+     the foreground.
+  2. BRIDGE-GEN-006 (android j1-5): no pairing code or relay door "in any reply"; §11.4 and §11.3
+     return them to the native screens through `call`, which the page cannot reach.
+  3. DEV-LOCK-001 (android lead-3): the data folder's lock is not an OS lock on Android
+     (`File::try_lock` is unsupported there); one process holds the folder (BRIDGE-PROC-001).
+  Options: (1) each clause names its exception as the code does it; (2) the code changes (flows
+  held outside the foreground; another way for the screens; a lock through `libc`, which needs
+  `unsafe` in a crate that forbids it). **Recommended: 1** for all three. Not done: none needs a
+  format change. (The lead read BRIDGE-KEY-005 the other way: `jni` 0.22 has no daemon attachment
+  and on Android the two are the same in effect, so the clause lost "as a daemon"; reverse it if
+  you read it otherwise.)
+- **Q6 (task 6, device t1-5): the request budget's one `Hello` per 900,000 ms.** §10.8 lets one
+  `Hello` through every 900,000 ms after the 5,000 requests of a day; the device does so, but the
+  engine's own pause wins in practice. Options: (1) keep it, for the runtime's own status refresh;
+  (2) drop it. **Recommended: 1** (as built, nothing to change).
+
 ## Spec text due (for H9)
 
 Filled from the builders' reports, beside what the earlier stages left (`device/fit.md`,
@@ -340,6 +366,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#87 | H7, "device: the open items that can lose data": builder O's items 0 to 6 and 9 (the resubmit durable, the set-aside folder shown, local-only edits held during a create, the create's source durable, `old_relay_gone()`, `userconfig.toml` read as TOML, the last sync's time kept), the lead's single e2e copy and the joining note. Rounds 1 and 2: the device job red on e2e timing (the drill's second segment one entry short, then `clock_unconfirmed` after eight days of steps; H7's genesis hash read): the lead's 02c4d8a. Round 3: the device job green; the engine jobs red only from a new seed, 2272887291742555867 (e-6), in code #87 does not touch: merged under H12 | 3acd2a4 |
 | TT-SAL/taskdeck#86 | H6, "device: the recovery tool online and the recovery-key change": builder B3's `RecoveryLink`, the tool's top-up, fence and reinstate, the revoked device's login, the recovery-key change and its desktop row. Round 1 and its re-run: the device job red on H5's backups e2e wait, the desk at 01:27 local before §15.2's 03:00, where a day's step had ended (the lead's fix eaa5185 in this pull request; the lead's experiment moved the day loop to 01:00 UTC and reproduced the failure with the old helper); round 2 green | baf4fa2 |
 | TT-SAL/taskdeck#85 | H5, "device: backups from any awake desktop": builder B2's backup thread, its spec text and the desktop's Backups rows; the lead's android test fix (4dde914). Round 1: green on every job (the branch's push run cancelled, H13) | e572e43 |
 | TT-SAL/taskdeck#84 | H4, "recovery: backups and the recovery tool": builder B1's `taskdeck-backup` and `taskdeck-recover` offline, the device's `store::write_legacy_files`, and the lead's e2e retry of the live-session background run. Round 1: the android stage red from Maven Central's 429 during Gradle's resolution, again (the job re-run: green; H5 gives `android/ci.sh` a bounded retry); the branch's push run cancelled (H13) | 5b5c5f6 |
@@ -365,6 +392,8 @@ file.
 - **`android:`** 4dde914 (B2's `BackupStatus` fields in the android test) and 8b3dbfd (`android/ci.sh`'s
   Gradle run again on Maven's 429), in H5; **`desktop:`** b4bedb3 (builder B2), in H5; **`device:`**
   7afae5c and 83d49ab (builder B2), in H5: each noted in its stage's file.
+- **The lead's e2e fixes:** eaa5185 (`backup_until`, in #86) and 02c4d8a (the drill, the clock guard,
+  the genesis re-read, in #87): noted in `device.md`.
 - **H6:** builder B3's `device:` (f7772ea, 927f506, 03826d4) and `desktop:` (8866685) commits;
   **H7:** builder O's `device:`, `desktop:` and `android:` (24a8953) commits and the lead's two: each
   noted in its stage's file.
@@ -460,7 +489,11 @@ Left as they are (plan §7), unless the line says otherwise.
   cause). Brief O's item 8 (one clock the test drives for the standby and the devices) would remove
   it. On #86's CI, `purge_prompt_delete_before_and_the_failure_alarm` waited 90 s for a nightly file
   that was not due before 03:00 local (§15.2), the day's step having ended at 01:27: #86's eaa5185
-  steps the clocks past 03:00 and asks `backup_now` again.
+  steps the clocks past 03:00 and asks `backup_now` again. #87's two rounds met two more: the drill's
+  second segment one entry short of its base (191), and `engine/clock_unconfirmed` on a submit after
+  eight days of steps: 02c4d8a (the drill passes days until the newest base has its segment; a
+  refused submit is settled and sent again, at most five times). The root cause, one clock for the
+  standby and the devices, is O's item 8, not done.
 - **e-1 (H1).** The 1,000-seed step is not in `crates/taskdeck-sync/ci.sh`: three seeds of 3,000 still
   fail (Q2, Q3, E2).
 - **e-2 (H1; the E2 family, left open by the owner on 2026-11-28).** Seed 522: device 1 fenced the old
@@ -486,6 +519,11 @@ Left as they are (plan §7), unless the line says otherwise.
   all reach 226. A fault of the simulator's oracle (it keeps no base that a `ResetTo` can need), not
   of the engine, a format or the relay; not fixed (no agent budget). `TD_SIM_SEED=7374383034038109496
   cargo test --release -p taskdeck-sync --test simulator one_seed` reproduces it.
+- **e-6 (found by #87's CI).** Seed 2272887291742555867 (`gate`, base 2272887291742555848): invariant 3,
+  16 violations ("dev 4: enqueued entry … is accepted 0 times and not held or refused (in its outbox:
+  true): no relay acknowledged it"), and invariant 6 (an outbox record still queued at the end). The run
+  had a rollback, a fork (`fork` alarms at 97 and 98), injected frames and `relay_protocol` alarms near
+  its end. Not diagnosed (no agent budget); #87 does not touch the engine, so it merged under H12.
 - **b1-1 (H4).** A restore cannot cross a recovery-key change: the old sheet cannot unwrap later
   rotations (`seal/missing_root`) and the new sheet cannot open files sealed before it
   (`seal/backup_recipient`); the user restores from a nightly file written after the change. By
