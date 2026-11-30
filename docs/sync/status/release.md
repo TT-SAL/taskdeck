@@ -482,3 +482,7 @@ that mark every area; the hardening stage, or the engine's session, settles them
   `docs/sync/runbooks/lost-device.md` section D.** After Reset trust or a move the old board stays alive
   on its Worker: the runbook now says to put the new board on a separate Worker and delete the old one
   (never while the new board shares it), or to revoke devices before Reset trust.
+- **2026-11-30, by stage `hardening` (second outsider review, unverified lows 1 and 31, builder E1, H17):
+  `relay/deploy.sh`, `docs/sync/runbooks/deploy-relay.md` step 13.** A list of secrets that wrangler could
+  not return no longer reads as "no TOKEN_KEY": the script stops and changes no secret, in deploy,
+  `--open` and `--close`. Its test is `relay/test/deploy.test.mjs` (stage relay's CI).

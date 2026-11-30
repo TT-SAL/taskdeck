@@ -351,6 +351,7 @@ Residual risks, plainly:
 4. **Quota DoS** by anyone who learns the hostname.
 5. **No paid audit** of our envelope code (§5.1).
 6. **Until M2**, edits apply only while the hub runs, and local copies stay plaintext behind disk encryption. M1 is safer than today (no plaintext HTTP, no tokens in URLs) but not as safe as M2 (V3-5).
+7. **A create secret just closed** may be accepted for the moments the platform takes to retire the Worker isolates of the version before `--close`. It only makes or moves a board and reads nothing; the Worker keeps no copy of it beyond its own isolate's configuration (relay.md §3.3), which the platform replaces with the version.
 
 ## 8. Build, distribution and updates
 

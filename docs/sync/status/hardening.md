@@ -502,6 +502,17 @@ repository), what changed, the test.
   `restore_result` turns any refusal it does not know, a `429` too, into a `relay/protocol` alarm and
   drops the tail; a restore of more than 16,384 frames in a UTC day would meet it (a rollback of days
   of a busy board is a few thousand frames, so not in normal use). Not changed here (stage `engine`'s).
+- **Unverified lows 1 and 31: `relay/deploy.sh` read a failed `wrangler secret list` as "no TOKEN_KEY".**
+  `has_secret` hid wrangler's errors (`2>/dev/null | grep -q`), so a redeploy whose list failed (network,
+  an expired login) wrote a new TOKEN_KEY, a new relay for every device. Now `list_secrets` requires
+  wrangler's exit status 0 and a JSON array in its answer; otherwise the script says why (wrangler's last
+  lines), changes no secret and exits 1, in the deploy (after the code upload, which is only the same
+  code again; it says so), in `--open` and in `--close` (which now also reads the list, and says
+  "nothing to delete" when the create secret is absent). Test: `relay/test/deploy.test.mjs`, a fake
+  `wrangler` on the PATH (a failing list and a garbage list for each mode: no secret written or
+  deleted; a readable list keeps TOKEN_KEY, writes it once when truly absent); it runs in the relay
+  stage's `bash relay/test/run.sh core` and fails on the old script. `deploy-relay.md` step 13 says
+  what the owner sees and does.
 
 #### The content paths and the phone (builder E2, branch `h17-device`)
 
