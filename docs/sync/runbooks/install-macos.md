@@ -25,8 +25,10 @@ cd ~/taskdeck-rehearsal
 2. Make the identity. **Read this first:** `security` asks for a **new password for the signing
    keychain**, twice (not your login password: a long, new one, kept in your password manager; never
    in the report). Then macOS opens a **window** asking to let `codesign` use the key: type that
-   keychain's password and click **Allow**, never **Always Allow**. It should not need your **login
-   password**; if it asks for it, that is for a trust setting for code signing only. Run:
+   keychain's password and click **Allow**, never **Always Allow**. That is all: three times the same
+   new password (twice at the terminal, once in the window); the script numbers them "1 of 2" and
+   "2 of 2". It should not need your **login password**; if it asks for it, that is for a trust
+   setting for code signing only. Run:
 
 ```sh
 bash scripts/release/mac-sign.sh identity
@@ -66,7 +68,8 @@ You should see the same 64 letters and digits as on the page. **Stop** if they d
 7. Sign and install it. Put the page's value in place of `PASTE_THE_SHA256_HERE` (the script checks
    it again). Close the app first if it is running (an update). `security` asks for the **signing
    keychain's password**; then the macOS window "codesign wants to sign using key" asks again:
-   type it and click **Allow**, never **Always Allow**:
+   type it and click **Allow**, never **Always Allow**. Twice in all, the same password, numbered
+   "1 of 2" and "2 of 2":
 
 ```sh
 bash scripts/release/mac-sign.sh sign ~/Downloads/taskdeck-macos/TaskDeck-Rehearsal-macos.zip --sha256 PASTE_THE_SHA256_HERE
