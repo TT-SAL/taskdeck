@@ -960,3 +960,49 @@ fn export_legacy_writes_todays_files_that_import_back_dev_export_001() {
     assert_eq!(back.expect("imports").palette, [[0; 4]; 6]);
     assert!(d.shutdown().is_ok());
 }
+
+/// `store::write_legacy_files` (§25; the recovery tool's writer, §15.8
+/// step 3): a board written into a new folder (with a missing parent) is
+/// the six files of `export_legacy`, which import back to the same items,
+/// rows, notes, subscriptions, palette and home place and pass
+/// `import_check`; a non-empty folder is refused with `device/export_target`
+/// and left as it was; an empty one is accepted.
+#[test]
+fn write_legacy_files_writes_a_local_only_folder_that_imports_back() {
+    let (t, data) = copy_of("boards/small");
+    let (back, report) = import(&read_folder(&OsFiles, &data).expect("read"));
+    let board = back.unwrap_or_else(|| panic!("{:?}", report.failure));
+    assert!(!board.items.is_empty() && !board.archive.is_empty());
+    let z = berlin();
+
+    let out = t.path().join("restored").join("folder");
+    crate::store::write_legacy_files(&out, &board, &z).expect("written");
+    assert_eq!(
+        names(&out),
+        ["archived.jsonl", "colorschemes.json", "notepad_text.json", "read_at_startup.json", "subscriptions.json", "userconfig.toml"]
+    );
+    let (again, _) = import(&read_folder(&OsFiles, &out).expect("read"));
+    let again = again.expect("imports");
+    assert_eq!(items_bytes(&again, &z).expect("i"), items_bytes(&board, &z).expect("i"), "the same items");
+    assert_eq!(archive_bytes(&again, &z).expect("a"), archive_bytes(&board, &z).expect("a"), "the same rows");
+    assert_eq!(again.notes, board.notes);
+    assert_eq!(again.subscriptions, board.subscriptions);
+    assert_eq!(again.palette, board.palette);
+    assert_eq!(again.home, board.home);
+    let check = crate::import_check(&out).expect("import_check");
+    assert_eq!(check.report.archive_rows, report.archive_rows);
+
+    // A folder with a file in it is refused and left alone.
+    let full = t.path().join("full");
+    std::fs::create_dir(&full).expect("mkdir");
+    std::fs::write(full.join("x"), b"x").expect("write");
+    let code = crate::store::write_legacy_files(&full, &board, &z).map_err(|e| e.code);
+    assert_eq!(code, Err("device/export_target"));
+    assert_eq!(names(&full), ["x"]);
+
+    // An empty one is accepted.
+    let empty = t.path().join("empty");
+    std::fs::create_dir(&empty).expect("mkdir");
+    crate::store::write_legacy_files(&empty, &board, &z).expect("written");
+    assert_eq!(names(&empty).len(), 6);
+}

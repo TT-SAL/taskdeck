@@ -900,17 +900,37 @@ pub(crate) fn export_legacy(
     if resolved.starts_with(&data) || target.starts_with(data_dir) {
         return Err(bad());
     }
+    write_legacy_folder(files, target, board, zone)
+}
+
+/// The six files of today's build for `board` (§9.3, §18.7) in `target`, a
+/// directory that does not exist (created, with its missing parents) or is
+/// empty, else `device/export_target`; each file by the replace procedure;
+/// a failed write is `device/write_failed`. `export_legacy` after its own
+/// checks, and `store::write_legacy_files` (§25), the recovery tool's
+/// writer of a restored board (§15.8 step 3).
+pub(crate) fn write_legacy_folder(
+    files: &dyn FileLayer,
+    target: &Path,
+    board: &BoardData,
+    zone: &dyn Zone,
+) -> Result<(), DeviceError> {
+    let bad = || err("device/export_target");
+    if target.as_os_str().is_empty() {
+        return Err(bad());
+    }
     if files.exists(target) {
         match files.list(target) {
             Ok(entries) if entries.is_empty() => {}
             _ => return Err(bad()),
         }
     } else {
-        let mut missing: Vec<&Path> = target.ancestors().take_while(|p| !files.exists(p)).collect();
+        let mut missing: Vec<&Path> =
+            target.ancestors().take_while(|p| !p.as_os_str().is_empty() && !files.exists(p)).collect();
         missing.reverse();
         for dir in missing {
             files.create_dir(dir).map_err(|_| write_failed())?;
-            if let Some(parent) = dir.parent() {
+            if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
                 files.sync_dir(parent).map_err(|_| write_failed())?;
             }
         }
