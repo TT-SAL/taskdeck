@@ -866,7 +866,8 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `phone_server_port` | u16 | `7373` | `phone::PORT_MIN` (1024) or above; anything else falls back to the default |
 | `phone_bind_address` | string | `"127.0.0.1"` | an IP address (trimmed) to listen on alone; anything that is not one falls back to this machine alone (§21.7). The default is what `tailscale serve` proxies to, which is the recommended setup and the only one that gets HTTPS (and so the installed app); `100.x.y.z` serves the tailnet over plain HTTP on the raw port, `0.0.0.0` every interface. **Do not set the tailnet address while `tailscale serve` is configured** — the proxy's upstream is loopback, and it answers 502. File only — not on the settings sheet — and read at start: a change takes effect at the next start |
 | `phone_token` | string | `""` → minted | the key in the phone's link; `main` mints one on the first start and keeps it. **A credential**: anyone holding the link can edit the calendar |
-| `frame_cap_fps` | u32 | `0` (uncapped) | `0` = the uncapped loop of §14.1, else clamped `FRAME_CAP_MIN..=MAX` (`15..=360`) |
+| `frame_cap_mode` | string | `"auto"` | `"auto"` = twice the refresh rate of the window's display, clamped `15..=360`, `120` when the display does not say (§14.1); `"fixed"` = `frame_cap_fps`; `"uncapped"` = the uncapped loop of §14.1. Missing (a file from before the key existed): `frame_cap_fps = 0` or none reads as `"auto"`, any other number as `"fixed"` at it |
+| `frame_cap_fps` | u32 | `0` | The fixed cap when `frame_cap_mode = "fixed"`, clamped `FRAME_CAP_MIN..=MAX` (`15..=360`); written `0` for the other two modes |
 | `server_url` | string | `""` | a `taskdeck-server` to keep the board on, `http://host:port`; empty means the board lives here (§22) |
 | `server_token` | string | `""` | that server's `phone_token`. **A credential** |
 
@@ -1027,7 +1028,7 @@ press/drag handling.
 | `phone_server` / `phone_error` / `phone_retry_until` | The phone view's server (§21.2): running, why not, and until when a restart keeps retrying the bind. `phone_pulse` is the change counter the page watches, published from `phone_changed`. |
 | `phone_addresses` / `phone_addresses_checked` | The addresses the settings sheet shows links for (`phone::addresses_for`), re-asked of the kernel every `PHONE_ADDRESS_TTL` rather than every frame. |
 | `phone_port_input` / `server_url_input` / `server_token_input` / `frame_cap_input` | The settings sheet's editable copies of a setting, applied — and written to the file — when the field settles, not per keystroke. The server fields take effect at the next start (§22.3). |
-| `frame_cap_fps` | The optional frame cap (§14.1); `FRAME_CAP_UNCAPPED` by default. |
+| `frame_cap_fps` | The frame cap (§14.1): a number, `FRAME_CAP_AUTO` (the default: twice the display's refresh rate, read again when the window moves or its scale changes) or `FRAME_CAP_UNCAPPED`. |
 
 When any modal flag is set, `hovered_calendar_cell` is cleared at the end of `ui()` so the
 calendar doesn't show a hover state behind a modal. `any_modal_open` is `planner_flag ||
@@ -1055,7 +1056,8 @@ changes in these areas.**
 
 `present_mode = AutoNoVsync` (`AppState` in `initialization.rs`) together with an unconditional
 `window.request_redraw()` after every `RedrawRequested` while awake means the app renders as fast
-as the GPU allows, with no frame cap, whenever it is focused/active.
+as the GPU allows, up to the frame cap (by default twice the display's refresh rate, below), whenever
+it is focused/active.
 
 This is **wanted**, for two reasons:
 
@@ -1076,14 +1078,19 @@ Related: `RendererOptions { predictable_texture_filtering: true }` and the `Auto
 mode were chosen so the app behaves consistently across different GPUs. If the render loop is ever
 revisited, revisit these together — but the loop itself is correct for this project's goals.
 
-**The optional cap does not change any of this.** `frame_cap_fps` (§11; Settings → Window → Frame
-rate) is `0` — uncapped — by default, and uncapped is the design. Set, it paces only the
+**The cap does not change any of this.** By default (the owner's decision of the 2026-11-29
+rehearsal) it is "auto": twice the refresh rate of the display the window is on
+(`MonitorHandle::refresh_rate_millihertz`, read again on `WindowEvent::Moved` and
+`ScaleFactorChanged`), clamped `15..=360`, 120 when the display does not say — so a 60 Hz screen
+draws at 120 fps and a 144 Hz one at 288. Settings → Window → Frame rate (`frame_cap_mode` and
+`frame_cap_fps`, §11) offers it beside a fixed number and uncapped. A cap paces only the
 self-chasing loop: `App::schedule_next_frame` defers the `request_redraw` that follows a frame until
 the frame's share of a second has passed (`ControlFlow::WaitUntil`, answered in `new_events`).
 Frames still arrive continuously, only slower, so the `dt`-driven animations are untouched, and
 input still draws immediately — the `CursorMoved` and friends arms call `handle_redraw` themselves
-and are not gated. It exists for the one case §14.1's reasoning does not cover: a laptop on
-battery, where a calendar drawn two hundred times a second is a fan.
+and are not gated. The uncapped loop is still one setting away; the default is capped because the
+"secondary monitor, mostly idle" case above does not hold on a laptop with one screen, where the
+window is nearly always focused or under the cursor and a calendar drawn flat out is a fan.
 
 ### 14.2 Single-file `ui.rs` / large `TaskApp`
 
