@@ -188,6 +188,14 @@ Filled from the builders' reports, beside what the earlier stages left (`device/
   wrapped; a Code with the address's shape (34 base32 characters) is answered with "That is the
   second half of the address"".
 
+- **From H5 (builder B2):** §15.6: whether an `offline` destination (a USB stick, often absent) may
+  be set while absent (the code applies the text: it must exist when set). §17.11: `backup_now` starts
+  the work on the backup thread and returns before the file is written. §15.1 condition 6: "or can
+  mint now" read as "a token is held (for any epoch), or no mint for the current epoch has failed in
+  this evaluation"; after a failed mint an older epoch's token is used. §20's restore drill: the state
+  hash that `taskdeck-recover restore` prints is the one equal to the backed-up board's (the legacy
+  folder carries no `notes_rev`, so `import_check`'s `genesis_sha256` differs); `import_check` only
+  opens the folder with the same content. §19.2: `backup_destinations` beyond the table.
 - **From H1 (builder E):** `engine.md` §11.2 step 3 and ENG-SESS-002: a welcome whose `last_seq` is
   above `head.seq` is evidence `relay_behind`; §21.3 step 5 and ENG-EVID-005 then want `last_seq` ≤
   head before the stop ends (§11.1's table assumes `q ≤ head.seq`). §10.2 step 3, ENG-SEND-001 and
@@ -217,12 +225,15 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 |---|---|---|---|---|---|
 | W1 (wf_b2d9d864-7f4): E 0.89 M (`high`) ∥ A 0.31 M (`medium`), then D 0.24 M (`medium`) (cache writes 1.15 M) | 3 | 0.88 M | 1.43 M | 1.43 M | 1.43 M |
 | W2 (wf_e76abb60-0a9): B1 alone, `opus` at `high`, beside W1's E (cache writes 0.32 M) | 1 | 0.38 M | 0.47 M | 0.47 M | 1.90 M |
+| W3 (wf_208b790b-91a): B2 alone, `opus` at `high`, beside E then R (cache writes 0.39 M) | 1 | 0.44 M | 0.53 M | 0.53 M | **2.43 M** |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
-| wf_208b790b-91a | W3: B2 (brief `b2-backups.md`, worktree `taskdeck-b2` on B1's commits) | running | |
+| wf_c633766f-ea5 | W5: B3 (brief `b3-online.md`, worktree `taskdeck-b3` on B2's commits) | running | |
+| wf_87830642-3f1 | W4: R (brief `r-release.md`, worktree `taskdeck-r`), beside B2 and B3 | running | |
+| wf_208b790b-91a | W3: B2 (brief `b2-backups.md`, worktree `taskdeck-b2` on B1's commits) | done (42 min, 163 tool uses) | 7afae5c (device: `src/backup.rs`, the backup thread of §15.1 to §15.7 reading the log and bases through `store::StoreReader`, never blocking the sync thread, stopped by `shutdown`; the backup-read token through `Job::MintReadToken`, kept zeroizing; the pinned fingerprint and `pin_needed`; the purge prompt; the facade's backup calls; devicectl's backup commands and `import-check`; e2e `tests/e2e/backups.rs` and the harness's `recover.rs`), a757e2d (spec: `BackupStatus` gains `purge_before_ms` and `segment_gap`, `device.tdk`'s backup two optional fields, devicectl's forms), b4bedb3 (desktop: the Backups rows of Settings → SYNC, a typed folder path), 83d49ab (device: the e2e test measures the relay's skew again; `ci.sh` builds `taskdeck-recover` first). Its checks: the device crate's 134 and 144 tests, clippy clean, `tests/e2e/ci.sh` 31 passed (fourth run; two earlier runs met `engine/clock_unconfirmed` in the new test, fixed, and one `first_sync` flake, b2-1), the recovery crates, the root package's 198 and headless 9. **The drill end to end:** nightly files and segments verified by `taskdeck-recover verify`, retention over 45 days exactly §15.6's set, an offline stick, foreign files untouched, a paired laptop pinning and writing its own tag, `restore` printing the desk's state hash, a restore chained through segments from an older nightly, the purge's deletion by `written_ms`, `backup_failed` raised and cleared |
 | wf_e76abb60-0a9 | W2: B1 (brief `b1-recovery.md`, worktree `taskdeck-b1`) | done (27 min, 127 tool uses) | 0bd6717 (device: `store::write_legacy_files` writes a restored board as a local-only folder), 4d12729 (spec: its line in `device.md` §25 and `CHANGES.md`), e960385 (recovery: `Cargo.lock`, `sha2` for the backup crate, `zeroize` and `tempfile` for the tool: all already locked), f401976 (recovery: `taskdeck-backup`'s `write`, `names`, `meta`, `retention`, `restore`; `taskdeck-recover`'s `address`, `sheet`, `verify`, `restore_to_folder`, `ops` and the commands `check-sheet`, `verify`, `restore`; tests `restore` 9, `forged` 8, `drill` 2, `ops` 2, `sheet` 4). Its checks: the two crates' 30 tests, `stage.sh recovery` passed, clippy clean, the device crate's 122 and 132 tests; `spec-coverage recovery` 30 of 36 (the 6 left are the online steps and the device's). Findings b1-1 to b1-5; Q1 |
 | wf_b2d9d864-7f4 | W1: E ∥ A, then D | done (100 min, 426 tool uses) | A: 5d683d4, e4c1f16 (H2, merged #81). D: 362c820, 1b67bfc, 6a62814 (H3). **E (H1):** 203003b and b146041 (the simulated user: a sleeping identity's process started for its export, L14; the exports not yet resubmitted carried across a re-pair), 804bcb4 (an acknowledgement is put in the next `Persist` whatever it holds, §10.4), 0a9351d (a welcome whose `last_seq` is above its head is `RelayBehind`, §11.2 step 3), 853c872 (resends in counter order, a Skip sealed under a halt first, §10.2, ENG-HALT-006: without it a device appended every 10 ms and met `gap` to the end), fedacdc and 45d25d6 (a move's seed from a base whose frames above it the device holds; `C_S` from the base, §28.3 stage 3); each with a test that fails without it and regression files 15121885314429973672, 2026113481, 2026113558, 14940337513401812398, 2026113319, 179, 15121885314429973459. The older seeds of e-1 and `engine.md` (5629730191618204898, 11128315989682063640, 3996381313176633862, 17731659848299532453, 2626537340951043349, 3996381313176634032, 3996381313176634077, 2626537340951043333) and 512 pass now. **1,000 seeds at each of the lead's three bases: 2, 1 and 0 fail** (before: 3, 3, 3): 15121885314429973714 (Q2, its fix ready), 15121885314429973668 (Q3), 522 (E2, below). Q4 is an older seed. Unit tests 261, regressions, conformance, clippy, wasm pass. The 1,000-seed CI step not added (they do not all pass) |
 
@@ -262,6 +273,15 @@ Left as they are (plan §7), unless the line says otherwise.
   changes the mode in place).
 - **a-6.** Cancel hidden after the join is persisted is reported by the E2E step, not asserted (the
   window can be shorter than one poll).
+- **b2-1 (H5).** `tests/e2e/first_sync.rs:222` failed once on "the same state hash" in a full run and
+  passed 3 of 3 alone: likely the test reads the two boards separately after `converged`.
+- **b2-2.** The root package's `cargo clippy --all-targets -- -D warnings` fails on `build.rs:1`
+  (`single_component_path_imports`), as before; not a CI step.
+- **b2-3.** The app has no folder picker (Export legacy says why: no new dependency): a destination
+  is a typed path.
+- **b2-4.** `shutdown` cancels the backup job between files, not inside one: a very large write could
+  take it past 10,000 ms.
+- **b2-5.** A panic on the backup thread drops its answer, so that attempt is not marked failed.
 - **e-1 (H1).** The 1,000-seed step is not in `crates/taskdeck-sync/ci.sh`: three seeds of 3,000 still
   fail (Q2, Q3, E2).
 - **e-2 (H1; the E2 family, left open by the owner on 2026-11-28).** Seed 522: device 1 fenced the old
