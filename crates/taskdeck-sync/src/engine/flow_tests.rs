@@ -963,3 +963,79 @@ fn a_base_written_before_a_skip_is_written_again_without_the_target() {
         assert_eq!(n.e.state.as_ref().and_then(|s| s.keys.get(&1)).map(|v| v.0), None);
     }
 }
+
+/// Withholding (`gate` 15121885314429973672, 2026113481 and others): the relay
+/// acknowledges A's entry at `q` and then shows A a head one below it. The
+/// `RelayBehind` stop's `WriteMeta` is the next `Persist`, and §10.4 puts the
+/// acknowledgement in it (an evidence stop persists no page); a restart then
+/// still holds the acknowledgement, so a welcome that shows the stale head again
+/// does not end the stop, and A does not sit `Reconciling` towards a `last_seq`
+/// the relay never serves. The relay showing its real head ends the stop.
+// spec: ENG-RESULT-001 ENG-EVID-005 ENG-SESS-002
+#[test]
+fn an_acknowledgement_is_persisted_with_the_evidence_stops_write() {
+    let (mut a, f1) = creator(41);
+    let mut hub = Hub::with_genesis(&a, &f1);
+    a.set(1, 1, 10);
+    hub.settle(&mut [&mut a]);
+    let stale = hub.head(a.e.sealer());
+    a.set(2, 2, 20);
+    let (req, frames) = loop {
+        match a.fx.pop_front() {
+            Some(Effect::Append { req, frames }) => break (req, frames),
+            Some(_) => {}
+            None => panic!("the premise: A appends its edit"),
+        }
+    };
+    let results = hub.append(a.e.sealer(), frames);
+    let q = hub.log.len() as u64;
+    assert_eq!(q, stale.seq + 1, "the premise: the relay sequenced the edit above the stale head");
+    a.feed(Event::AppendResults { req, results });
+    let rid = loop {
+        match a.fx.pop_front() {
+            Some(Effect::Read { req, .. }) => break req,
+            Some(_) => {}
+            None => panic!("the premise: A reads"),
+        }
+    };
+    // The page shows the head before the acknowledged seq: RelayBehind.
+    let mut page = hub.page(&a, stale.seq, 64);
+    page.entries.clear();
+    page.head = stale;
+    page.more = false;
+    a.feed(Event::Page { req: Some(rid), page });
+    assert_eq!(a.e.status().stops.len(), 1, "the premise: the evidence stop");
+    let durable_ack = |a: &Node| {
+        let mut live: std::collections::BTreeMap<[u8; 16], Option<(u64, crate::Hash32)>> = Default::default();
+        for op in &a.store.outbox {
+            match op {
+                OutboxOp::Put(r) => {
+                    live.insert(r.entry_id, r.ack);
+                }
+                OutboxOp::Drop(id) => {
+                    live.remove(id);
+                }
+            }
+        }
+        live.values().any(|x| x.is_some_and(|x| x.0 == q))
+    };
+    assert!(durable_ack(&a), "the acknowledgement at {q} is durable with the stop's write");
+
+    // A restart, and a welcome with the stale head (its `last_seq` is the edit's).
+    a.restart(42);
+    a.fx.clear();
+    a.feed(Event::Connected { push: true });
+    let mut w = hub.welcome(&a);
+    w.head = stale;
+    a.feed(Event::Welcome(w));
+    let st = a.e.status();
+    assert_eq!(st.stops.len(), 1, "the stop holds while the relay shows less than it acknowledged: {:?}", st.session);
+
+    // The relay shows its head: the stop ends and A catches up and goes live.
+    a.fx.clear();
+    a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    a.tick(1_000);
+    hub.settle(&mut [&mut a]);
+    let st = a.e.status();
+    assert!(st.stops.is_empty() && st.session == SessionState::Live && st.head.seq == q, "{st:?}");
+}

@@ -435,9 +435,16 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
 
     /// Emits one `Persist` and returns its id; 0 when nothing was emitted
     /// (ENG-PERSIST-003: none after a failed write).
-    pub(crate) fn persist(&mut self, ops: Vec<PersistOp>) -> u64 {
+    pub(crate) fn persist(&mut self, mut ops: Vec<PersistOp>) -> u64 {
         if self.dead || ops.is_empty() {
             return 0;
+        }
+        // §10.4: an acknowledgement is `Put` in the next `Persist` the engine emits, whatever
+        // it holds, after every other op; not only in a page's (an evidence stop persists no
+        // page, and an acknowledgement lost at a restart would end a `RelayBehind` stop that
+        // it alone holds).
+        if let Some(acks) = self.take_ack_puts() {
+            ops.push(acks);
         }
         let id = self.id();
         let mut marker = None;
