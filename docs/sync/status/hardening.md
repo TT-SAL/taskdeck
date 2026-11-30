@@ -444,7 +444,158 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
 
 ### H17-P: the supply chain and the release tools (builder P, branch `h17-supply`)
 
-Not yet filled: builder P writes here what changed, for which finding, and the test that shows it.
+- **H2 (high): the phone's signing tools.** `scripts/release/apk-sign.sh tools` no longer runs
+  `sdkmanager` (which trusts a SHA-1 from the manifest it fetches over TLS): it downloads Google's
+  build-tools 37.0.0 archive for the system (`build-tools_r37_linux.zip`, `build-tools_r37_macosx.zip`,
+  from `dl.google.com`) and checks its SHA-256, pinned in the script (computed from the archive after
+  its SHA-1 matched the one in Google's `repository2-3.xml`); the owner accepts Google's licence at
+  a prompt. The pinned SHA-256 of each file `sign` runs (`apksigner`, `lib/apksigner.jar`,
+  `zipalign`, `aapt2` and the libraries `zipalign` loads, `source.properties`) is checked before
+  every signing, so a changed, missing or symlinked file stops the script before the keystore
+  password is asked. After signing, `scripts/release/ApkCompare.java` (run by the owner's JDK, not a
+  build-tools program) compares the signed APK with the unsigned input: the same entry names, the
+  same bytes in every entry outside `META-INF/MANIFEST.MF` and `META-INF/*.SF|RSA|EC|DSA`, no
+  doubled name; a difference deletes the output and fails. Test:
+  `scripts/tests/test-release-apk-sign.sh` (run by `scripts/tests/run.sh`, the foundation job),
+  with a fake build-tools folder whose apksigner alters, adds or removes an entry (each refused,
+  output deleted), whose files are changed, deleted or replaced by a link (each refused with no
+  build-tools program run), and an archive that is not the pinned one (`tools` installs nothing);
+  35 of its 52 cases fail on the old script. `test-apk-sign.sh` (real tools, release.yml's android
+  job) passes against the pinned archive's files here. The runbook
+  `docs/sync/runbooks/install-android.md` says what the owner now sees. Not covered by a test: the
+  macOS pins (taken from the macOS archive, which cannot run here) and the download from Google
+  (run once here by hand). Residual: `scripts/dev-setup.sh` still installs build-tools through
+  `sdkmanager` for CI builds (a throwaway runner; the signing happens only on the owner's machine,
+  with the pinned files).
+
+- **H5 (high): the release compiler.** `scripts/ci/rust-dist-pins.txt` pins the `xz_hash` and the gzip
+  hash of every Rust archive that CI and the release jobs install: `rustc`, `cargo`, `clippy-preview`,
+  `rustfmt-preview` and `rust-std` for the four hosts (Linux, Windows MSVC, Apple silicon, Intel Mac)
+  and `rust-std` for the five targets of `rust-toolchain.toml`, for 1.97.0, and `rustc`, `cargo`
+  and `rust-std` of the fuzz nightly (`nightly-2026-11-20`). They were written by
+  `scripts/ci/rust-dist-pins.sh`, which fetches the distribution manifest from `static.rust-lang.org`
+  and checks it against its `.sha256` file (1.97.0: `3804d266...`). After rustup installs, `scripts/ci/toolchain.sh`
+  reads `<toolchain>/lib/rustlib/multirust-channel-manifest.toml` (the manifest rustup
+  verified the archives against, read by `scripts/ci/dist-manifest.awk`, POSIX awk) and fails unless every
+  installed component and target has a pin and the same hashes; `toolchain.sh --verify [channel]`
+  checks without installing, and runs in `build-desktop.sh` just before a release compile and in
+  `dev-setup.sh` after the fuzz nightly installs. Every CI and release job already calls
+  `toolchain.sh`. Tests: `scripts/tests/test-ci-toolchain.sh` (a fake sysroot made of the pins:
+  a changed `xz_hash` or gzip hash of `rustc`, an installed target without a pin, a component missing
+  from the manifest, no stored manifest, a channel without pins, another channel's hashes; the old
+  script passes none of them) and `test-release-features.sh` (a release build with a changed hash
+  stops before `cargo` runs). Run here: the whole `toolchain.sh` against a fresh `RUSTUP_HOME` (9 components and
+  targets match); `--verify` on this container's own toolchain fails closed on an extra
+  `rust-std-x86_64-pc-windows-gnu` that no job installs. Not run: the Windows and macOS runners'
+  shells (the script uses POSIX awk, `cygpath` when present and bash 3.2 syntax; no job there
+  has been run). Reviewer finding H5-order, fixed: the first version ran `rustc --version` before the
+  check and asked `rustc --print sysroot` for the directory, so a trojaned toolchain could print a
+  decoy directory or rewrite its own manifest and pass. Now the check runs right after the
+  `rustup toolchain install`, `component add` and `target add` steps, before any `rustc` or `cargo`,
+  and the directory comes from `rustup which --toolchain <channel> rustc` (two levels up, through
+  `cygpath` where present); `--verify` runs no compiler either. Tests: `test-ci-toolchain.sh` (a fake
+  `rustc` that answers `--print sysroot` with the genuine directory, one that repairs the stored
+  manifest when run, and a log that must stay empty: the install and `--verify` both fail with no
+  compiler run; 15 cases fail on the old order) and `test-release-features.sh` (the stand-in `rustc`
+  records any run; a release build with a wrong hash stops with none). Run here: the whole script
+  against a fresh `RUSTUP_HOME` (the pins check prints before `rustc --version`). The check proves
+  what rustup installed, not what runs later (SYNC.md §7 residual 7). SYNC.md §8 (the pinned container and the hash-compared rebuild did not exist) and
+  `docs/sync/spec/README.md` (the requirement map) now say what exists; SYNC.md §7 residual 7:
+  no second build, and the C compilers, linkers and SDKs come from the runner images.
+
+- **M6 (medium): npm packages.** `scripts/npm-cooldown.py` (step 5 of the gate, for every
+  `package-lock.json` the repository tracks, today `scripts/wrangler/package-lock.json`): every package version
+  must have been published at least seven days before the reference time, the earlier of now and the
+  commit date of HEAD (a commit date set in the future cannot age a version), from `registry.npmjs.org`'s
+  `time`; the lockfile's `integrity` must be the registry's `dist.integrity`, `resolved` must be
+  the npm registry; a package or time the registry does not give is a violation and a registry that cannot be read
+  exits 2 (fail closed); exemptions in `scripts/npm-cooldown-exemptions.txt` (the format of the crates'
+  file; empty, all 133 locked versions are old enough today); another lockfile format that is tracked fails.
+  The runbook `deploy-relay.md` now says `npm ci --ignore-scripts` (esbuild, workerd and fsevents have
+  install scripts; wrangler 4.166.0 runs and bundles the Worker without them: `relay/deploy.sh --dry-run` with
+  the copy that `dev-setup.sh` installs that way, here) and what to do when it fails. SYNC.md section 7
+  residual 9 says what stays: wrangler sees `TOKEN_KEY` and `CREATE_SECRET` while it uploads them. `relay/deploy.sh`
+  is untouched. Tests: `scripts/tests/test-npm-cooldown.sh` (38 cases; offline, with made-up registry answers).
+- **M9 (medium): accepted, no code.** SYNC.md section 7 residual 10: the Windows x86_64 build links `ring`'s
+  prebuilt NASM objects, which nothing regenerates or checks.
+
+- **H4 and M8 (high, medium): a review record for the crypto-closure crates, in place of the cargo-vet
+  that never existed.** `supply-chain/crypto-closure.txt` lists 45 crates (the seal's signatures, key
+  agreement, HPKE, AEAD, KDF, MAC, hashes and randomness with their crypto dependencies, and the TLS
+  stack: rustls, ring, the verifiers, the root stores, `ureq`, `cc`), derived from `Cargo.lock`.
+  `supply-chain/reviews.txt` has one line for each (crate, version) that the root lockfile or a fuzz
+  workspace's pins: 48 `baseline` lines (adopted on 2026-11-30, when the rule began, without a source
+  review; only that date is accepted for the kind) and one `delta` line for `curve25519-dalek` 5.1.0
+  with its note `supply-chain/notes/curve25519-dalek-5.0.0-to-5.1.0.md`. `scripts/crypto-closure.py`
+  (step 4 of `scripts/supply-chain.sh`) fails when a pinned version of a listed crate has no line, when a
+  cooldown exemption names a listed crate and its exact version has no `source` or `delta` line, and
+  when the record is malformed (bad kind or date, a missing or empty note file, a doubled line).
+  The dalek review: the whole 5.0.0 to 5.1.0 difference read (2,854 lines; `src/` 2,015); no new
+  `unsafe`, I/O or network, `build.rs` byte-identical, no changed constant (the two new ones, the
+  basepoint times 2^128 and its table of odd multiples, were recomputed with independent integer
+  arithmetic for both the u64 and the u32 limb layouts: equal), the squaring is the old loop moved out
+  unchanged, the AVX-512 fix is in a backend TaskDeck does not compile; the lockfile is unchanged and
+  5.1.0 stays. Tests: `scripts/tests/test-crypto-closure.sh` (54 cases: a new version without a line,
+  a fuzz lockfile without one, an exemption without a delta review, the shipped record, and the
+  shipped dalek exemption failing once its delta line is removed or replaced by a baseline line; it
+  fails on the old tree, which has no record at all). SYNC.md section 7 residual 8 says the baseline
+  is unreviewed and that cargo-vet was not adopted.
+
+- **Low 32, and a hole found while doing M7: the fuzz lockfiles, and crate names in the cooldown.**
+  `scripts/supply-chain.sh` now runs deny, audit and the cooldown on every `Cargo.lock` below the root
+  as well (`crates/taskdeck-core/fuzz`, `crates/taskdeck-seal/fuzz`: `cargo-deny --manifest-path ...
+  --config <deny.toml with unused-ignored-advisory allowed>`, `cargo-audit -f <lock>`, `cooldown.sh
+  --lockfile <lock>`, whose base is that file at the base commit, or empty when the base has none),
+  and `changes.sh` marks the `supply` area for a change to any `Cargo.lock`, `supply-chain/` or the new
+  scripts (a fuzz lockfile change did not run the supply job before). Found on the way: a package
+  name in a lockfile went unchecked into the configuration file that `cooldown.py` hands to curl, so
+  a lockfile of a pull request could add an `output` option and make curl write a file on the runner
+  (reproduced on the old script: a crafted name created a file of the attacker's choosing); a name outside
+  `[A-Za-z0-9_-]` is now a violation and never reaches curl. This matters most for M7: the gate
+  now reads a pull request's lockfiles inside a copy of the gate. Tests: `test-cooldown.sh` (a crate name that
+  writes a file fails on the old script, passes now; a fuzz lockfile is compared with its own file at the
+  base), `test-supply-chain.sh` (the fuzz workspaces' deny, audit and cooldown run and fail the run),
+  `test-ci-changes.sh`. One loose end: the old cooldown script is what runs in the base-commit gate of this
+  pull request itself, so the file-write is open there until this pull request merges (the job has no secrets
+  and a read-only token).
+
+- **M7 (medium): the supply gate from the base commit.** `scripts/ci/supply-chain-base.sh`, run by a new
+  step of the `supply-chain` job on pull requests only (after the tree's own gate, `!cancelled()`, so the job
+  fails if either run fails): it makes a second copy of the checked-out tree in a separate directory,
+  replaces in it every file of the gate and its policy (`scripts/supply-chain.sh`, `cooldown.sh`,
+  `cooldown.py`, `cooldown-exemptions.txt`, `crypto-closure.py`, `npm-cooldown.py`, `npm-cooldown-exemptions.txt`,
+  `dev-setup.sh` with the tool pins, `scripts/ci/supply-chain.sh`, `deny.toml`, `.cargo/audit.toml`,
+  `supply-chain/`) by its version at `github.event.pull_request.base.sha` (a file the base lacks is
+  removed from the copy), and runs the base's gate there on the pull request's lockfiles, manifests and
+  sources as data; a failure says that a change to the gate or its policy must land on its own first. Push
+  runs keep the tree's gate. This pull request passes the base's gate (run here: the old three-check gate, on
+  this tree's lockfiles, all passed): it changes no lockfile and needs no policy relaxation, and
+  `curve25519-dalek` stays at 5.1.0. Tests: `scripts/tests/test-ci-supply-chain-base.sh` (a scratch repository
+  with a stand-in gate: a pull request that adds its own exemption, or rewrites the gate script, or deletes a
+  policy file, passes its own gate and fails the base's; an exemption landed first passes; a policy file the
+  base lacks is not in the copy; a bad base fails) and `test-ci-workflow.sh` (the step exists, runs on pull
+  requests, gets the base sha). Not covered by a test: the step on GitHub itself (it needs a pull request). Left to
+  the owner: a pull request that edits `ci.yml` or this script still runs its own workflow; CODEOWNERS and
+  branch protection are what close that (SYNC.md section 7, residual 11; question below).
+
+- **Low 34: fork pull requests and release-named artifacts.** The seven owner-facing uploads of `release.yml`
+  (`taskdeck-windows` and the rest) and the two of `ci.yml`'s android job (`taskdeck-release-unsigned`,
+  `taskdeck-rehearsal`) carry `if: github.event_name != 'pull_request' || the head repository is this one`; the builds
+  and checks still run for a fork. Test: `scripts/tests/test-workflow-fork-uploads.sh` (fails on the old files).
+
+**Questions for the owner (builder P).**
+1. Who may change `.github/workflows/` and `scripts/ci/`? A pull request that edits `ci.yml` or
+   `scripts/ci/supply-chain-base.sh` runs its own copy, so the base-commit gate (M7) does not protect those two
+   files; a CODEOWNERS file for the gate, its policy, the workflows and `supply-chain/`, with branch protection
+   that requires the owner's review of it, would. It needs the owner's GitHub name and a repository setting, so it is not done.
+2. The review record is a baseline without a source review (SYNC.md section 7, residual 8). Does the owner want a
+   source review of the highest-risk versions (`hpke`, `ed25519-dalek`, `chacha20poly1305`, `ring`, `rustls-webpki`)
+   next, as `source` lines, or is the rule from now on enough?
+3. `scripts/dev-setup.sh` still installs the build-tools for CI's Android build through `sdkmanager` (a throwaway
+   runner; nothing is signed there). Pinning them too is a small change if the owner wants it.
+4. The Windows and macOS runners' shells could not be run here: `toolchain.sh --verify` and the new pins are
+   reasoned for them (POSIX awk, `cygpath` when present, bash 3.2 syntax) and run on Linux only. The first pull
+   request run will show.
 
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 

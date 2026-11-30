@@ -572,6 +572,9 @@ tool_fuzz_toolchain_install() {
     rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal --no-self-update \
         || die "fuzz-toolchain: rustup could not install $FUZZ_TOOLCHAIN"
     [[ "$(tool_fuzz_toolchain_check)" == ok ]] || die "fuzz-toolchain: $FUZZ_TOOLCHAIN is not listed after its install"
+    # Every installed component against the SHA-256 pins of scripts/ci/rust-dist-pins.txt.
+    bash "$SCRIPTS_DIR/ci/toolchain.sh" --verify "$FUZZ_TOOLCHAIN" \
+        || die "fuzz-toolchain: $FUZZ_TOOLCHAIN is not the pinned toolchain"
     say "installed the fuzz toolchain $FUZZ_TOOLCHAIN ($(rustup run "$FUZZ_TOOLCHAIN" rustc --version))"
 }
 tool_fuzz_toolchain_version() { echo "$FUZZ_TOOLCHAIN"; }

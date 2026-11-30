@@ -115,8 +115,9 @@ classify() {
             | scripts/check-release-panic.sh | crates/panic-probe/*) mark root ;;
     esac
     case "$p" in
-        Cargo.lock | Cargo.toml | */Cargo.toml | deny.toml | .cargo/audit.toml \
-            | scripts/supply-chain.sh | scripts/cooldown*) mark supply ;;
+        Cargo.lock | Cargo.toml | */Cargo.toml | */Cargo.lock | deny.toml | .cargo/audit.toml \
+            | scripts/supply-chain.sh | scripts/cooldown* | scripts/crypto-closure.py \
+            | scripts/npm-cooldown* | supply-chain/*) mark supply ;;
     esac
     case "$p" in
         # build.rs too: the foundation job's check-build-date.sh checks it.

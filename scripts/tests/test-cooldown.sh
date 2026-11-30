@@ -194,6 +194,46 @@ expect "--base HEAD with HEAD's lockfile looks up nothing" 0 run_cool --base HEA
 output_has "nothing new since HEAD" "0 crates.io package(s) checked"
 expect "an unknown base revision is an error" 2 run_cool --base no-such-rev-xyz --lockfile "$TMP/head.lock" --index-dir "$TMP/idx-empty"
 
+# --- a fuzz workspace's lockfile is compared with its own file at the base ------
+# (finding 32 of the second outsider review: the fuzz lockfiles had no gate.) A scratch
+# repository: Cargo.lock and crates/a/fuzz/Cargo.lock committed, then the fuzz lockfile
+# gains a young crate; and a second fuzz lockfile that the base does not have at all.
+R="$TMP/gitrepo"
+mkdir -p "$R/crates/a/fuzz" "$R/crates/b/fuzz"
+pkg oldie 0.1.0 | lock "$R/Cargo.lock"
+pkg oldie 0.1.0 | lock "$R/crates/a/fuzz/Cargo.lock"
+git -C "$R" init -q . && git -C "$R" add -A \
+    && git -C "$R" -c user.name=t -c user.email=t@example.invalid commit -q -m base
+{ pkg oldie 0.1.0; pkg alpha 1.1.0; } | lock "$R/crates/a/fuzz/Cargo.lock"
+{ pkg alpha 1.1.0; } | lock "$R/crates/b/fuzz/Cargo.lock"
+d="$TMP/idx-fuzz"
+index_put "$d" alpha <<<"$(index_line alpha 1.1.0 2026-11-18T12:00:00Z)"
+expect "a young crate in a fuzz lockfile fails against that file at the base" 1 \
+    run_cool --repo "$R" --base HEAD --lockfile "$R/crates/a/fuzz/Cargo.lock" --index-dir "$d"
+output_has "  and is named" "VIOLATION: alpha 1.1.0: published 2026-11-18T12:00:00Z"
+expect "a fuzz lockfile that the base does not have is all new" 1 \
+    run_cool --repo "$R" --base HEAD --lockfile "$R/crates/b/fuzz/Cargo.lock" --index-dir "$d"
+output_has "  its crate is checked" "1 crates.io package(s) checked"
+expect "the main lockfile is still compared with the main one" 0 \
+    run_cool --repo "$R" --base HEAD --lockfile "$R/Cargo.lock" --index-dir "$d"
+
+# --- a crate name from a lockfile never reaches curl's configuration -----------
+# The lockfile of a pull request is data. A name with a quote and a newline would add
+# an `output` option to the configuration curl reads and make it write a file.
+evil="$TMP/evil.lock"
+victim="$TMP/pwned-by-a-crate-name"
+python3 -I - "$evil" "$victim" "$REG" <<'PYEOF'
+import sys
+path, victim, reg = sys.argv[1:]
+name = 'ab"\noutput = "%s"\nurl = "https://index.crates.io/ab' % victim
+esc = name.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+with open(path, "w") as f:
+    f.write('version = 4\n\n[[package]]\nname = "%s"\nversion = "1.0.0"\nsource = "%s"\nchecksum = "%s"\n' % (esc, reg, "0" * 64))
+PYEOF
+expect "a crate name with a quote and a newline is a violation" 1 run_cool --base-lockfile "$BASE" --lockfile "$evil"
+output_has "  that is named, not looked up" "not a crates.io crate name; not looked up"
+if [[ -e "$victim" ]]; then FAILS=$((FAILS + 1)); echo "FAIL  the crate name made curl write a file"; else PASSES=$((PASSES + 1)); echo "ok    and no file was written"; fi
+
 # --- bad input -----------------------------------------------------------------
 expect "--now without an offset is an error" 2 bash "$COOL" --now 2026-11-21T12:00:00 --exemptions "$NO_EXEMPTIONS" --all --lockfile "$BASE" --index-dir "$TMP/idx-empty"
 expect "a missing lockfile is an error, not a violation" 2 run_cool --all --lockfile "$TMP/no-such.lock" --index-dir "$TMP/idx-empty"

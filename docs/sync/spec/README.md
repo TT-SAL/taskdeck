@@ -605,7 +605,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §7 | row 1 updates: Release tags are signed after a diff review | stage: release |
 | §7 | row 1 updates: Release builds are cache-free and secret-free | stage: release |
 | §7 | row 1 updates: Artifacts pass strict attestation checks | stage: release |
-| §7 | row 1 updates: Release artifacts are rebuilt reproducibly | stage: release |
+| §7 | row 1 updates: The release compiler is pinned by the SHA-256 of every archive and checked after installation (a second build is not built: residual 7) | stage: foundation, stage: release |
 | §7 | row 1 updates: The APK is signed offline, so Android accepts updates only from the same certificate | stage: release |
 | §7 | row 2 dependencies: Builds and tests use --locked | stage: foundation |
 | §7 | row 2 dependencies: cargo-deny and cargo-audit run on lockfile changes | stage: foundation |
@@ -698,7 +698,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §7 | row 15 loss: A rehearsed re-home | stage: release |
 | §7 | residual 1: A compromised device's damage is limited by banners, snapshot checks, the recovery override and restore-to-seq | ENG-BANNER-001, ENG-SNAP-005, SEAL-MEM-026, ENG-RESET-002 |
 | §7 | residual 6: Until M2, edits apply only while the hub runs and local copies stay plaintext behind disk encryption | plan §2: Milestones |
-| §7 | row 2 dependencies, cargo-vet: cargo-vet coverage of the seal and core crates | stage: backlog |
+| §7 | row 2 dependencies, review record: every pinned version of a crypto-closure crate has a line in supply-chain/reviews.txt, and a cooldown exemption for one needs a source or delta review (cargo-vet is not adopted; the baseline is unreviewed: residual 8) | stage: foundation |
 | §7 | row 7 push: Push ships only if its gate passes (Phase 9) | stage: backlog |
 | §8 | development isolation: No cargo, rust-analyzer, Gradle, Android Studio or npm runs in an OS account that holds TaskDeck keys | plan §2: Development machine |
 | §8 | development isolation: Develop in cloud sessions, a VM or a separate standard account, against a development board | plan §2: Development machine |
@@ -716,8 +716,8 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §8 | CI: Every artifact is built with actions/attest-build-provenance, with immutable releases | stage: release |
 | §8 | CI: Tools come from cargo install --locked --version or from verified binaries | stage: foundation |
 | §8 | verify: Verify every artifact with gh attestation verify and the signer-workflow, source-ref, source-digest and deny-self-hosted-runners flags | stage: release |
-| §8 | verify: libtaskdeck.so and taskdeck-recover are built reproducibly with a pinned container, --remap-path-prefix and SOURCE_DATE_EPOCH | stage: android, stage: recovery, stage: release |
-| §8 | verify: One of them is rebuilt locally per release and compared by hash | stage: release |
+| §8 | verify: The compiler is pinned by version and by the SHA-256 of every archive CI and the release builds install, compared with rustup's stored manifest after installation; builds take SOURCE_DATE_EPOCH | stage: foundation, stage: release |
+| §8 | verify: There is no pinned build container and no second build compared by hash; accepted residual 7 of SYNC.md §7 | stage: release |
 | §8 | Windows: Verify, then unzip to %LOCALAPPDATA%\Programs\TaskDeck, never into OneDrive | stage: release |
 | §8 | macOS: scripts/mac-bundle.sh signs with the self-signed "TaskDeck Local" identity, kept in its own keychain, locked outside releases and never granted "Always Allow" | stage: release |
 | §8 | macOS: Clear the quarantine attribute and move the app to ~/Applications | stage: release |
@@ -740,7 +740,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §8 | supply chain: reqwest is replaced with ureq 3, dropping tokio and hyper | DEV-GEN-011 |
 | §8 | supply chain: Dependencies are updated monthly, or within a week of a relevant advisory | stage: release |
 | §8 | supply chain: A renewal register tracks the signing keys, the Cloudflare account, the sheets and the drill dates | stage: release |
-| §8 | CI, vet: The vet step of the Linux suite | stage: backlog |
+| §8 | CI, review record: The crypto-closure review record is checked on every push and pull request (there is no vet step) | stage: foundation |
 | §9 | step 1 drain: Drain the phone page and client desktops, then quit TaskDeck and any taskdeck-server | plan §2: Migration source |
 | §9 | step 2 back up: Back up every taskdeck_data folder as a dated zip onto two disks, never to be deleted | stage: release |
 | §9 | step 3 choose: Choose one board, the server's if in use or else the Windows desktop's; folders are never merged by copying | plan §2: Migration source |

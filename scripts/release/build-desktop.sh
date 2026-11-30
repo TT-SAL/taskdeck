@@ -22,5 +22,8 @@ esac
 args=()
 while IFS= read -r a; do args+=("$a"); done < <(release_args "$1")
 cd "$here/../.."
+# The compiler is the pinned one (H5): rustc, cargo and every installed target against
+# the archive hashes of scripts/ci/rust-dist-pins.txt, just before it compiles the release.
+bash scripts/ci/toolchain.sh --verify
 echo "build-desktop: cargo build --release --locked ${args[*]} --bin $bin"
 exec cargo build --release --locked "${args[@]}" --bin "$bin"

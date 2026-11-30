@@ -27,17 +27,23 @@ You should see `version "17` or a higher number. If it says there is no Java, in
 (Temurin 21 from `adoptium.net`), open a new Terminal window, and run it again. **Stop** if it still
 fails.
 
-3. Install Android's signing tools (a few minutes, a download of about 150 MB):
+3. Install Android's signing tools (a few minutes, a download of about 65 MB on Linux and 80 MB on
+   the Mac):
 
 ```sh
 bash scripts/release/apk-sign.sh tools
 ```
 
-You should see `JDK` and a number, `SHA-256 matches the pinned`, then `sdkmanager shows Google's
-licences: read them and answer y to accept (n stops here)`. It then asks `Review licenses that have
-not been accepted (y/N)?`: type `y` and press Return. For each licence it asks `Accept? (y/N)`:
-type `y` and press Return (about nine times). At the end you should see `tools ready:` and a
-folder. If you run this again later it says the tools are already there; that is fine.
+You should see `JDK` and a number, then Google's licence address and `type y and press Return to
+accept`: read it, type `y` and press Return. Then `downloading` the build-tools archive from
+`dl.google.com`, `SHA-256 matches the pinned` and a line of 64 letters and digits, `every pinned
+file inside matches`, and at the end `tools ready:` and a folder. **Stop** if it says the SHA-256 is
+not the pinned one: nothing is installed; write the message in the report. If you run this again
+later it says the tools match the pinned SHA-256s; that is fine. (The archive's SHA-256 and the
+SHA-256 of each file the signing runs are written in the script itself; every `sign` checks the
+files again before it asks for the key's password, and `sign` also compares the signed APK with the
+unsigned one. An older folder made by Android's `sdkmanager` is accepted if its files match, and
+replaced by the pinned archive if they do not.)
 
 ## Once: the release key
 
@@ -95,10 +101,14 @@ bash scripts/release/apk-sign.sh sign ~/Downloads/taskdeck-android-unsigned/Task
 ```
 
 You should see, in order: `SHA-256 matches`, `package app.taskdeck.phone`, `unsigned`, `aligned`,
-the password prompt, `signed and verified: the signer is` and your key's SHA-256 from step 4
-(the same line), `signed APK:` and a path ending in `TaskDeck-signed.apk`, and `its SHA-256:`. A file `TaskDeck-signed.apk.idsig` beside it is harmless; ignore it.
+the password prompt, `the signed APK holds the unsigned APK's entries, byte for byte`, `signed and
+verified: the signer is` and your key's SHA-256 from step 4 (the same line), `signed APK:` and a path ending in `TaskDeck-signed.apk`, and `its SHA-256:`. A file `TaskDeck-signed.apk.idsig` beside it is harmless; ignore it.
 **Stop** if you see anything else; if it says `not the build the run lists; nothing signed`, you
-downloaded another build than the page lists.
+downloaded another build than the page lists. If it says a build-tools file has a SHA-256 that is
+not the pinned one, it stopped **before** the password prompt: do not type the password anywhere;
+remove the folder it names and run step 3 again, and write the message in the report. If it says
+the signed APK is not the unsigned APK plus its signature, it deleted the output: do not install
+anything; write the message in the report.
 
 ## A release
 
