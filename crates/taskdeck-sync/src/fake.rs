@@ -2635,7 +2635,13 @@ impl FakeSealer {
                         }
                         self.missed.remove(epoch);
                     }
-                    None => *halt = Some(Halt::Commitment),
+                    // A wrap in the rotation itself is the log's: the commitment halt.
+                    None if own.is_some() => *halt = Some(Halt::Commitment),
+                    // A missed wrap came from the relay (ENG-EPOCH-006): dropped, no halt; the
+                    // entries of that epoch then pause at `seal/missing_root` (§24.4).
+                    None => {
+                        self.missed.remove(epoch);
+                    }
                 }
             }
             // An own rotation: its pending root goes in the same call (ENG-SEALER-009).
@@ -3074,24 +3080,29 @@ impl Sealer for FakeSealer {
         first_epoch: u32,
         wraps: &[[u8; 96]],
     ) -> Result<bool, SealerError> {
+        // All or nothing (§6.1 `take_missed_wraps`): on `seal/commitment` no wrap is kept.
         self.missed.clear();
+        let mut missed = BTreeMap::new();
         let mut e = first_epoch;
         for x in wraps {
-            self.missed.insert(e, *x);
+            missed.insert(e, *x);
             e = e.saturating_add(1);
         }
-        let mut learned = false;
-        let open: Vec<(u32, [u8; 96])> = self.missed.iter().map(|(e, x)| (*e, *x)).collect();
-        for (e, x) in open {
-            if self.roots.contains_key(&e) {
+        let mut learn = Vec::new();
+        for (e, x) in &missed {
+            if self.roots.contains_key(e) {
                 continue;
             }
-            let Some(commit) = m.commitment_of(e) else { continue };
+            let Some(commit) = m.commitment_of(*e) else { continue };
             let root =
-                unwrap(&x, &self.dev, &self.hpke_pk, e, commit, &m.board_id).ok_or(SealerError { code: code::COMMITMENT })?;
+                unwrap(x, &self.dev, &self.hpke_pk, *e, commit, &m.board_id).ok_or(SealerError { code: code::COMMITMENT })?;
+            learn.push((*e, root));
+        }
+        self.missed = missed;
+        let learned = !learn.is_empty();
+        for (e, root) in learn {
             self.roots.insert(e, root);
             self.missed.remove(&e);
-            learned = true;
         }
         Ok(learned)
     }

@@ -84,22 +84,46 @@ fn an_evidence_stop_holds_sending_and_reading_and_ends_with_a_hello() {
     assert_eq!(appends(&n), 1, "the queued edit leaves once the session is Live");
 }
 
+// The second outsider review, L4: a bare `second` or `displaced` (anyone with this device's
+// token, or the relay, can cause one) used to stop the engine with `identity_clone` until the
+// user chose `UseThisCopy`. It is the relay's claim now: an alarm, the session ends, and the
+// next `Connect` waits an hour; no stop.
 // spec: ENG-SESS-003 ENG-SESS-004
 #[test]
-fn a_second_holder_of_the_identity_stops_the_engine_until_the_user_chooses() {
+fn a_second_or_displaced_socket_is_a_relay_claim_with_a_slow_reconnect() {
     let mut n = live();
     // The previous process of this device was still connected: ignored, once.
     n.e.prev_session = Some([4; 16]);
     n.feed(Event::Second { session: [4; 16] });
     assert!(n.e.status().stops.is_empty());
+    assert!(n.e.status().alarms.is_empty());
     n.fx.clear();
     n.feed(Event::Displaced { session: [5; 16] });
     let st = n.e.status();
-    assert_eq!(st.stops[0].kind, StopKind::IdentityClone);
-    assert_eq!(st.stops[0].action, StopAction::UseThisCopy);
+    assert!(st.stops.is_empty(), "no identity_clone on the relay's word");
+    assert!(st.alarms.iter().any(|a| a.kind == AlarmKind::RelayProtocol && a.code.as_deref() == Some("relay/displaced")));
     assert_eq!(st.session, SessionState::Offline);
     assert!(n.fx.iter().any(|f| matches!(f, Effect::Disconnect)));
-    // No Connect until the user chooses this copy.
+    // No Connect within the hour after the last one; one after it, with no user action.
+    n.fx.clear();
+    n.mono += 60_000;
+    n.wall += 60_000;
+    n.feed(Event::Tick);
+    assert!(!n.fx.iter().any(|f| matches!(f, Effect::Connect { .. })));
+    n.mono += 3_600_000;
+    n.wall += 3_600_000;
+    n.feed(Event::Tick);
+    assert!(n.fx.iter().any(|f| matches!(f, Effect::Connect { .. })));
+    // A second process that is not the previous one: the same.
+    let mut n = live();
+    n.feed(Event::Second { session: [6; 16] });
+    assert!(n.e.status().stops.is_empty());
+    assert!(n.e.status().alarms.iter().any(|a| a.code.as_deref() == Some("relay/second")));
+    assert_eq!(n.e.status().session, SessionState::Offline);
+    // `identity_clone` and `UseThisCopy` stay for the log's evidence (§11.4).
+    n.e.identity_clone(None, vec![7, 8, 9]);
+    assert_eq!(n.e.status().stops[0].kind, StopKind::IdentityClone);
+    assert_eq!(n.e.status().stops[0].action, StopAction::UseThisCopy);
     n.fx.clear();
     n.mono += 8_000_000;
     n.wall += 8_000_000;
@@ -107,10 +131,6 @@ fn a_second_holder_of_the_identity_stops_the_engine_until_the_user_chooses() {
     assert!(!n.fx.iter().any(|f| matches!(f, Effect::Connect { .. })));
     n.feed(Event::User(UserAction::UseThisCopy));
     assert!(n.fx.iter().any(|f| matches!(f, Effect::Connect { .. })));
-    // A second process that is not the previous one stops the engine as well.
-    let mut n = live();
-    n.feed(Event::Second { session: [6; 16] });
-    assert_eq!(n.e.status().stops[0].kind, StopKind::IdentityClone);
 }
 
 // spec: ENG-RESULT-002 ENG-RESULT-003 ENG-SEND-003

@@ -46,6 +46,9 @@ pub(crate) struct Sess {
     pub connect_mono: Option<u64>,
     pub refused_login: bool,
     pub no_board: bool,
+    /// The relay said another session holds this device's socket (§11.6): a claim, so a slow
+    /// reconnect, no stop (ENG-SESS-003).
+    pub displaced: bool,
     pub recon: Option<Recon>,
     /// The relay's `last_ctr` for this device once a reconcile verified it (§10.3).
     pub w: Option<u64>,
@@ -83,6 +86,7 @@ impl Default for Sess {
             connect_mono: None,
             refused_login: false,
             no_board: false,
+            displaced: false,
             recon: None,
             w: None,
             need_hello: false,
@@ -137,7 +141,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if self.sess.seeding_until.is_some_and(|t| self.mono < t) {
             return false;
         }
-        if self.revoked() || self.sess.refused_login || self.sess.no_board {
+        if self.revoked() || self.sess.refused_login || self.sess.no_board || self.sess.displaced {
             // ENG-EPOCH-004, §11.9: at most once per 3,600,000 ms.
             if self.sess.connect_mono.is_some_and(|t| self.mono.saturating_sub(t) < lim::SLOW_CONNECT_MS) {
                 return false;
@@ -274,6 +278,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.sess.logged_in = true;
         self.sess.refused_login = false;
         self.sess.no_board = false;
+        self.sess.displaced = false;
         if !push {
             self.say_hello();
         } else {
@@ -487,6 +492,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             self.touch_meta();
         }
         self.sess.w = Some(r);
+        // §11.4 (ENG-RECON-010): the conflicts this reconcile was asked for are settled now.
+        self.settle_claims();
     }
 
     /// A record matched, by `entry_id`, an own frame sequenced at a counter of the restored range.
@@ -597,11 +604,26 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             self.prev_session = None;
             return;
         }
-        self.identity_clone(Some(session), Vec::new());
+        self.socket_claim("relay/second");
     }
 
-    pub(crate) fn on_displaced(&mut self, session: [u8; 16]) {
-        self.identity_clone(Some(session), Vec::new());
+    pub(crate) fn on_displaced(&mut self, _session: [u8; 16]) {
+        self.socket_claim("relay/displaced");
+    }
+
+    /// §11.6 (ENG-SESS-003): `second` or `displaced` is the relay's word that another session
+    /// holds this device's socket; anyone with this device's token, or the relay itself, can
+    /// cause it, so it proves no copy of this device. An alarm `relay_protocol` naming it, the
+    /// session ends, and the next `Connect` waits as after a refused login (§11.1); no
+    /// `identity_clone`, which only the log's evidence raises (§11.4).
+    fn socket_claim(&mut self, code: &'static str) {
+        self.alarm(AlarmKind::RelayProtocol, None, None, Some(code), Evidence::Request { request: "socket".to_owned() });
+        self.sess.displaced = true;
+        self.status_dirty = true;
+        if self.sess.state != SessionState::Offline {
+            self.fx(Effect::Disconnect);
+            self.on_disconnected(false, None);
+        }
     }
 
     /// ENG-SESS-003, ENG-SESS-004: stop with `identity_clone`; no `Connect` until `UseThisCopy`.
@@ -636,7 +658,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 self.sess.fenced = true;
                 self.status_dirty = true;
             }
-            (403, "relay/revoked") => self.set_revoked(false),
+            (403, "relay/revoked") => self.relay_revoked(),
             (429, "relay/budget") => {
                 let until = refusal.until.unwrap_or_else(|| next_utc_midnight(self.wall));
                 self.sess.pause_append_until = Some(until);
