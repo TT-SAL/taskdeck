@@ -283,6 +283,11 @@ only: `mac-sign.sh` says so on Linux) and lost-device; install-android 5, 7, 8, 
 backup, the download, `adb`, the phone). `deploy.sh` ran only with `--dry-run`; `wrangler login`
 never ran; the throwaway key and its folder were deleted.
 
+## Changes by the hardening session
+
+- **H3 (`docs/sync/status/hardening.md`, builder D, 6a62814):** DOCUMENTATION.md §11, §13, §14.1: the
+  "auto" frame cap, twice the display (the owner's decision of 2026-11-30, rehearsal r-7).
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 1 M the owner is told where the stage is; at 1.5 M it stops.

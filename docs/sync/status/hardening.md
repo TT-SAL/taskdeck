@@ -188,17 +188,25 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 |---|---|---|---|
 | wf_208b790b-91a | W3: B2 (brief `b2-backups.md`, worktree `taskdeck-b2` on B1's commits) | running | |
 | wf_e76abb60-0a9 | W2: B1 (brief `b1-recovery.md`, worktree `taskdeck-b1`) | done (27 min, 127 tool uses) | 0bd6717 (device: `store::write_legacy_files` writes a restored board as a local-only folder), 4d12729 (spec: its line in `device.md` §25 and `CHANGES.md`), e960385 (recovery: `Cargo.lock`, `sha2` for the backup crate, `zeroize` and `tempfile` for the tool: all already locked), f401976 (recovery: `taskdeck-backup`'s `write`, `names`, `meta`, `retention`, `restore`; `taskdeck-recover`'s `address`, `sheet`, `verify`, `restore_to_folder`, `ops` and the commands `check-sheet`, `verify`, `restore`; tests `restore` 9, `forged` 8, `drill` 2, `ops` 2, `sheet` 4). Its checks: the two crates' 30 tests, `stage.sh recovery` passed, clippy clean, the device crate's 122 and 132 tests; `spec-coverage recovery` 30 of 36 (the 6 left are the online steps and the device's). Findings b1-1 to b1-5; Q1 |
-| wf_b2d9d864-7f4 | W1: E ∥ A, then D | A, D done; E running | A: 5d683d4, e4c1f16 (H2). D: 362c820, 1b67bfc, 6a62814 (H3) |
+| wf_b2d9d864-7f4 | W1: E ∥ A, then D | A, D done; E running | A: 5d683d4, e4c1f16 (H2, merged #81). D: 362c820, 1b67bfc, 6a62814 (H3) |
 
 ## Pull requests
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#81 | H2, "android: the rehearsal's fixes": builder A's r-1, r-2, r-3, r-11 and the locked-phone steps, and the lead's three driver commits. Round 1: Kotlin compiled at first, 28 instrumented tests green at API 36, `pairOnScreen` and `ownPicture` passing; both emulators red at `lockedSync` (the forced job carried nothing). Round 2 (the job in a maintenance window): the same, the job made no request. Round 3 (the job's debug trace): green. Round 4 (the driver waits for the trace, since the first two failures were the next `am instrument` cutting the run short): green | c99c41a |
+| TT-SAL/taskdeck#80 | H0: the owner's decisions and the plan (status only) | dd8bb3f |
 
 ## Changes in other stages' paths (this session)
 
 Each a commit of its own, its subject naming the area, noted in one line in that stage's status
 file.
+
+- **`android:`** 5d683d4, e4c1f16 (builder A), 58e5a27, 508bd23, 2aa9c0a (the lead), in #81: noted in
+  `android.md`.
+- **`desktop:`** 362c820 (the root `Cargo.toml`'s `windows` features, noted in `foundation.md`),
+  1b67bfc (builder D), in H3: noted in `desktop.md`.
+- **`release:`** 6a62814 (DOCUMENTATION.md, the auto frame cap), in H3: noted in `release.md`.
 
 ## Low findings
 
