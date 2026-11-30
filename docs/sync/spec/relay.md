@@ -1471,7 +1471,7 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | any gate refusal; `caps`; `door` | 0 (no object call) | 0 |
 | `create` | 5 (board, 2 devices, log row and its index) | 3 |
 | `create` repeat | 1 | 4 |
-| `login-nonce`, `admin-nonce` | 1 + `x` (`x` is 1 when the pool of the request was full, RELAY-LOGIN-005), and 1 more for a request with the door (its count in the board row, RELAY-BUDGET-006) | 4 + 3`n`; 12 + 3`n` when it was full |
+| `login-nonce`, `admin-nonce` | 1 + `x` (`x` is 1 when the pool of the request was full, RELAY-LOGIN-005), and 1 more for a request with the door (its count in the board row, RELAY-BUDGET-006) | 4 + 3`n`; 12 + 3`n` when it was full; 1 more with the door (the count's `UPDATE` touches the board row) |
 | `login` (success) | 2 (nonce, device) | 8 + 2`n` |
 | `login` (refused after the nonce was found) | 1 | 8 + 2`n` |
 | `hello`; socket upgrade; socket hello | 0 | 3 |
@@ -1498,7 +1498,7 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | `seed` | 2 + `e` (nonce, board, devices); plus every row deleted on a re-seed | 4 + 2`n` + `e`; plus every row deleted on a re-seed |
 | `seed-tail` | `2f + a`; + 1 (board) when it completes | 5 + 3`a` + 2`f` |
 | `compact` | 2 + `d` + Σ(1 + `P`) over genesis blobs | `A` + 8 + `B` + `d` + Σ(2 + `P`) |
-| `restore_tail` | 2 + `2f + a` (nonce, the frames, the authors, the board row's count) | `A` + 1 + 3`a` + `f` |
+| `restore_tail` | 2 + `2f + a` (nonce, the frames, the authors, the board row's count) | `A` + 2 + 3`a` + `f` |
 | `purge` | 2 + `r` + `d` + Σ(1 + `P`) over deleted blobs | `A` + 6 + `B` + `RT` + 3`d` + Σ(2 + `P`) |
 | `mint_read_token` | 2 + `r` (nonce, the writer's row); 3 + `r` when it raises `read_epoch` (the board row too) | `A` + 3 + `RT` |
 | `revoke_read_token` | 2 | `A` + 2 |

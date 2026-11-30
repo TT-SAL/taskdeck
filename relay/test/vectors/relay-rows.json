@@ -529,7 +529,7 @@
      "expect": {
       "status": 200,
       "rows_written": 2,
-      "rows_read_max": 4
+      "rows_read_max": 5
      }
     },
     {
@@ -627,7 +627,7 @@
      "expect": {
       "status": 200,
       "rows_written": 2,
-      "rows_read_max": 7
+      "rows_read_max": 8
      }
     },
     {
@@ -752,7 +752,7 @@
      "expect": {
       "status": 200,
       "rows_written": 2,
-      "rows_read_max": 19
+      "rows_read_max": 20
      }
     },
     {
@@ -3986,7 +3986,7 @@
      "expect": {
       "status": 200,
       "rows_written": 10,
-      "rows_read_max": 20
+      "rows_read_max": 21
      }
     }
    ]

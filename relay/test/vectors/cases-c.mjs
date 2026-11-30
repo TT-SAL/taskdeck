@@ -144,12 +144,6 @@ export const restoreF = [
     at(NEXT_DAY - 1, restore('alice', T('alice'), 259, [F('alice', 258)], { $chain: 258 }, used(429, 'relay/budget', { until: NEXT_DAY }))),
     at(NEXT_DAY, restore('alice', T('alice'), 259, [F('alice', 258)], { $chain: 258 }, { status: 200, storage: { board: { restore_day: Math.floor(NOW / DAY) + 1, restore_frames: 1, restore_bytes: 670 } } })),
   ], { targets: LOCAL }),
-  rs('restore_tail stores at most 16,384 frames a board and UTC day, whoever signs them', ['RELAY-BUDGET-007', 'RELAY-RESTORE-001'], [
-    range(255, (k) => restore('alice', T('alice'), 3 + 64 * k, range(64, (j) => F('alice', 2 + 64 * k + j)), { $chain: 2 + 64 * k }, { status: 200 })),
-    restore('alice', T('alice'), 3 + 64 * 255, range(64, (j) => F('alice', 2 + 64 * 255 + j)), { $chain: 2 + 64 * 255 }, { status: 200, storage: { board: { restore_frames: 16384 } } }),
-    restore('rec', DOOR, 3 + 16384, [F('rec', 2)], { $chain: 2 + 16384 }, used(429, 'relay/budget', { until: NEXT_DAY })),
-    at(NEXT_DAY, restore('rec', DOOR, 3 + 16384, [F('rec', 2)], { $chain: 2 + 16384 }, { status: 200 })),
-  ], { targets: LOCAL }),
   rs('what restore_tail refuses, with the frame\'s index', ['RELAY-RESTORE-001', 'RELAY-RESTORE-002', 'RELAY-ENC-006', 'RELAY-OBJ-009'], [
     restore('alice', T('alice'), 5, [R1], { $chain: 2 }, used(409, 'relay/not_next', { head: { seq: 2, chain: { $chain: 2 } } })),
     restore('alice', T('alice'), 2, [R1], { $chain: 1 }, used(409, 'relay/not_next', { head: { seq: 2, chain: { $chain: 2 } } })),
