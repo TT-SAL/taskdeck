@@ -789,3 +789,56 @@ fn restore_to_a_point_on_two_desktops() {
     a.deck.shutdown().expect("A shuts down");
     b.deck.shutdown().expect("B shuts down");
 }
+
+/// The recovery-key row (`device.md` §18.5): "Change the recovery key"
+/// after device authentication, the current sheet typed (a wrong one
+/// refused), the new sheet shown and retyped, the change made; afterwards
+/// the board's recovery key is the new sheet's and this desktop's backups
+/// take it.
+#[test]
+fn change_the_recovery_key_from_the_sync_section() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = Node::open(root.path(), "desk", real_now_ms());
+    a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk", false);
+    let mut flow = match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::CreateBegun(Ok(flow))) => flow,
+        other => panic!("begin_create: {other:?}"),
+    };
+    let current = Zeroizing::new(flow.sheet().seed_groups.to_string());
+    deck_sync::confirm_sheet(&mut flow, current.clone()).expect("the sheet retyped");
+    a.flows.finish_create(flow);
+    assert!(matches!(a.flows.wait(Duration::from_secs(120)), Some(Done::Created(Ok(_)))));
+    settle(&mut [&mut a], 30_000, "the genesis", |n| synced(&n[0].status()));
+
+    a.flows.begin_recovery_change(a.device());
+    let mut change = match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::ChangeBegun(Ok(c))) => c,
+        other => panic!("begin_recovery_change: {other:?}"),
+    };
+    let wrong = deck_sync::confirm_current_sheet(&mut change, Zeroizing::new("0".repeat(56))).expect_err("not the sheet");
+    assert!(wrong.code.starts_with("seal/sheet_") || wrong.code == "device/sheet_mismatch", "{}", wrong.code);
+    deck_sync::confirm_current_sheet(&mut change, current).expect("the current sheet");
+    let new = change.sheet();
+    assert_ne!(new.seed_groups.as_str(), "");
+    let new_fp = new.recovery_fp.clone();
+    deck_sync::confirm_new_sheet(&mut change, Zeroizing::new(new.seed_groups.to_string())).expect("the new sheet retyped");
+    drop(new);
+    a.flows.finish_recovery_change(change);
+    let mut done = None;
+    for _ in 0..600 {
+        a.clock.advance(1_000);
+        if let Some(d) = a.flows.wait(Duration::from_millis(100)) {
+            done = Some(d);
+            break;
+        }
+    }
+    let seq = match done {
+        Some(Done::KeyChanged(Ok(seq))) => seq,
+        other => panic!("finish: {other:?}"),
+    };
+    assert!(deck_sync::key_changed_line(seq).contains("The recovery key was changed"));
+    settle(&mut [&mut a], 1_000, "the new key in the status", |n| n[0].status().backup.pin_needed.is_none());
+    assert_eq!(a.status().backup.pin_needed, None, "this desktop took the new key ({new_fp})");
+    a.deck.shutdown().expect("a clean shutdown");
+}
