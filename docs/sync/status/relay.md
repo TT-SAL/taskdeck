@@ -418,3 +418,4 @@ it; every other check stands before the operation's first write.
   `list_secrets` takes wrangler's stdout only when node parses all of it as an array of objects with a
   string `name` (a bracketed warning line no longer passes); `has_secret` matches names, not any string
   of the answer. The fake-wrangler test gained the cases `warn`, `noname`, `notarray`, `trailing` and `decoy`.
+- **2026-11-30, by stage `hardening` (builder H18, N9): `docs/sync/spec/relay.md` §6.2.** One paragraph: the door and create-secret share of the body budget can be filled with slow requests; token requests are unaffected. No rule changed.

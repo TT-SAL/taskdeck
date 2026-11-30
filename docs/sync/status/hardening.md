@@ -973,6 +973,13 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   own view: accepted, no halt, no root learned, the wrap dropped. With the drop removed from
   `classify` the test fails.
 
+- **N9 (docs, closes the H17-E1 reviewer's note on M1).** `relay.md` §6.2 (a paragraph after the
+  deadline's) and `SYNC.md` §7 (the DoS row's residual) say that a holder of the relay address can
+  fill an isolate's door and create-secret share of the body budget (16 MiB) with slow requests, so
+  door-credentialed requests there (recovery's admin nonces, tokenless logins, a new device's pairing
+  slots) get 503 until those requests reach their deadline, and token requests are unaffected.
+  CHANGES.md has a row; no rule changed.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
