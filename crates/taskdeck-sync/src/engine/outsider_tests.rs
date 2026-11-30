@@ -5,6 +5,7 @@
 
 use super::kit_tests::{Hub, Node, creator, join};
 use super::rkit_tests::{board, pair};
+use crate::model::Sealer as _;
 use crate::toy::ToyCommand;
 use crate::{
     AlarmKind, AppendResult, DeviceStatus, Effect, Event, Head, Operation, Page, PageEntry, RelayRefusal, StopKind,
@@ -26,6 +27,12 @@ struct Lie {
 /// `conflict` with seq 0 for the first frame and `skipped` for the rest; the lie then
 /// holds until `n`'s next append, which is answered honestly.
 fn serve_lying(hub: &mut Hub, n: &mut Node, trap: &mut bool, lie: &mut Option<Lie>) {
+    serve_lying_with(hub, n, trap, lie, None);
+}
+
+/// As `serve_lying`, except that with `replay` the trapped frame is answered `conflict`
+/// with that seq and frame (a genuine earlier frame of `n`'s own) instead of seq 0.
+fn serve_lying_with(hub: &mut Hub, n: &mut Node, trap: &mut bool, lie: &mut Option<Lie>, replay: Option<(u64, Vec<u8>)>) {
     for _ in 0..10_000 {
         let Some(fx) = n.fx.pop_front() else { return };
         let welcome = |hub: &Hub, n: &Node, lie: &Option<Lie>| match lie {
@@ -82,7 +89,11 @@ fn serve_lying(hub: &mut Hub, n: &mut Node, trap: &mut bool, lie: &mut Option<Li
                     let honest = hub.append(n.e.sealer(), frames);
                     assert!(honest.iter().all(|r| matches!(r, AppendResult::New { .. })), "{honest:?}");
                     *lie = Some(Lie { head, last_ctr, last_seq });
-                    let mut results = vec![AppendResult::Conflict { seq: 0, frame: Vec::new() }];
+                    let first = match &replay {
+                        Some((seq, frame)) => AppendResult::Conflict { seq: *seq, frame: frame.clone() },
+                        None => AppendResult::Conflict { seq: 0, frame: Vec::new() },
+                    };
+                    let mut results = vec![first];
                     results.resize(honest.len(), AppendResult::Skipped);
                     n.feed(Event::AppendResults { req, results });
                 } else {
@@ -156,6 +167,73 @@ fn a_seq_zero_conflict_the_log_contradicts_seals_nothing_again() {
     }
     assert!(a.e.status().halt.is_none());
     assert_eq!(a.e.status().queued, 0);
+}
+
+/// H1, a replayed own frame (the H17 reviewer's case): the relay answers x's conflict with a
+/// genuine earlier frame of the sender's own, at another counter. It opens as the device's
+/// own, so the engine used to take it for a copy's frame at x's counter: `restored_copy`, x
+/// re-sealed at once (the other device applied it twice), and three such replays stopped
+/// the device with `identity_clone`. A frame counts only when it opens as the device's own
+/// at x's counter; any other is a claim, settled from the device's own log.
+// spec: ENG-RECON-006 ENG-RECON-010 ENG-HALT-001
+#[test]
+fn a_replayed_own_frame_at_another_counter_seals_nothing_again() {
+    let (mut a, f1) = creator(175);
+    let mut hub = Hub::with_genesis(&a, &f1);
+    let mut b = join(&mut hub, &mut a, 176, "Laptop");
+    a.set(1, 1, 10);
+    hub.settle(&mut [&mut a, &mut b]);
+    assert_eq!(b.e.confirmed().0.keys[&1].0, 10);
+    let me = a.dev();
+
+    let mut stored = 0;
+    for round in 0..3u64 {
+        // The latest frame of A's own the relay holds: a genuine one, at a lower counter.
+        let (rseq, rframe) = hub
+            .log
+            .iter()
+            .rev()
+            .find(|(_, f)| a.e.sealer().frame_author(f).is_ok_and(|(d, _)| d == me))
+            .cloned()
+            .expect("an own frame in the log");
+        a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+        a.enqueue(10 + 2 * round, ToyCommand::Add { key: 1, delta: 1 }); // x
+        a.set(11 + 2 * round, 2, 5 + round as i64); // y
+        a.tick(60_000);
+        let x_id = a.e.outbox.iter().find(|r| r.r.ack.is_none()).expect("x is queued").r.entry_id;
+        let (mut trap, mut lie) = (true, None);
+        serve_lying_with(&mut hub, &mut a, &mut trap, &mut lie, Some((rseq, rframe)));
+        assert!(!trap, "the batch of x and y was sent");
+        stored = hub.log.len();
+        a.tick(1);
+        serve_lying(&mut hub, &mut a, &mut trap, &mut lie);
+
+        if let Some(i) = a.e.rec_index(&x_id) {
+            let x = &a.e.outbox[i].r;
+            assert!(x.frame.is_some() || x.ack.is_some(), "round {round}: x is not cleared for re-sealing");
+        }
+        assert!(a.e.meta.alarms.iter().all(|al| al.kind != AlarmKind::RestoredCopy), "no restored_copy on a replay");
+        assert_eq!(a.e.meta.conflicts, 0, "a replay counts toward no identity_clone");
+        for _ in 0..4 {
+            a.tick(30_000);
+            serve_lying(&mut hub, &mut a, &mut trap, &mut lie);
+        }
+        hub.settle(&mut [&mut a, &mut b]);
+        assert_eq!(hub.log.len(), stored, "round {round}: no frame was sealed again");
+        for n in [&a, &b] {
+            assert_eq!(n.e.confirmed().0.keys[&1].0, 11 + round as i64, "round {round}: x applied exactly once");
+        }
+    }
+    assert!(
+        a.e.meta.alarms.iter().any(|al| al.kind == AlarmKind::RelayProtocol && al.code.as_deref() == Some("relay/conflict")),
+        "the replay raises relay_protocol"
+    );
+    for n in [&a, &b] {
+        assert!(n.e.meta.stops.iter().all(|s| s.kind != StopKind::IdentityClone && s.kind != StopKind::ForeignSigner));
+    }
+    assert!(a.e.status().halt.is_none());
+    assert_eq!(a.e.status().queued, 0);
+    assert_eq!(hub.log.len(), stored);
 }
 
 /// H1, the cases a seq-0 claim may still lead to (ENG-RECON-010): when the device's own

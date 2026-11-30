@@ -428,9 +428,17 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
     fn on_conflict(&mut self, id: &[u8; 16], seq: u64, frame: &[u8]) {
         let Some(x) = self.rec_index(id) else { return };
         let ctr = self.outbox[x].r.ctr.unwrap_or(0);
+        // A frame counts only when it opens as this device's own at `x`'s counter: the relay
+        // holds every earlier frame of this device and could answer with one of them, which
+        // opens as the device's own but is no evidence about counter `ctr` (ENG-RECON-006).
+        // The header's counter is under the signature `open_own` checked.
         let opened = match (seq, self.mk.as_ref()) {
             (0, _) | (_, None) => None,
-            (_, Some(m)) => self.sealer.open_own(m, frame).ok(),
+            (_, Some(m)) => self
+                .sealer
+                .open_own(m, frame)
+                .ok()
+                .filter(|_| self.sealer.frame_author(frame).is_ok_and(|(_, c)| Some(c) == self.outbox[x].r.ctr)),
         };
         let mut matched = false;
         let mut counted = false;
@@ -462,7 +470,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             },
             None => {
                 // ENG-RECON-010: the relay's word alone, which this device cannot check now: seq 0
-                // ("no frame held any more"), or a frame that does not open as its own. The
+                // ("no frame held any more"), or a frame that does not open as its own at `x`'s
+                // counter (one it did not sign, or an earlier own frame replayed). The
                 // record keeps its frame and the claim counts toward no stop; the reconcile
                 // below settles it from the device's own log (`settle_claims`).
                 if seq != 0 {

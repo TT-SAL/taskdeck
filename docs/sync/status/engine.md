@@ -182,6 +182,8 @@ decisions of 2026-11-29)"; its agents E1 and E1a):
   relay/revoked` raises `relay_behind` for an unconfirmed acknowledgement (ENG-EPOCH-007).
 - **H17-S L4 (builder S):** `second` and `displaced` are a relay claim (alarm, hourly reconnect), not
   `identity_clone` (ENG-SESS-003).
+- **H17-S H1, the reviewer's case (builder S):** a conflict's own frame counts only at the record's
+  counter; an earlier own frame replayed is a claim (ENG-RECON-006, ENG-RECON-010).
 
 ## Open, and lows
 
