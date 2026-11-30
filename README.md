@@ -24,7 +24,7 @@ This is being tried first as a **rehearsal** with a made-up board only; your rea
 
 The steps are in [`docs/sync/runbooks/`](docs/sync/runbooks/README.md): start with its `README.md`, then `rehearsal.md`, which sends you to `deploy-relay.md` (the test relay), `install-windows.md`, `install-macos.md` and `install-android.md`, and ends with deleting the test relay and the test data. `lost-device.md` says what to do if a device is lost.
 
-**Data folders.** The rehearsal builds use their own folder, not the one in *Getting started* below: on Windows `taskdeck_data` beside the unzipped `TaskDeck.exe` (put it in a new, empty folder), on macOS `~/Library/Application Support/TaskDeck Rehearsal`. `TaskDeck --data-folder` prints the folder a build would use, and creates nothing; the runbooks check it before the first start. Never point a rehearsal build at the folder of an older TaskDeck.
+**Data folders.** The rehearsal builds use their own folder, not the one in *Getting started* below: on Windows `taskdeck_data` beside the unzipped `TaskDeck.exe` (put it in a new, empty folder), on macOS `~/Library/Application Support/TaskDeck Rehearsal`. `TaskDeck --data-folder` prints the folder a build would use, and creates nothing; the runbooks check it before the first start. Never point a rehearsal build at the folder of an older TaskDeck. A release's builds (a `v*` tag signed by the owner, on the repository's Releases page) are `TaskDeck` with the default folder, the old app's, and carry the release key's fingerprint on the recovery sheet; `docs/sync/runbooks/cutover.md` moves the board to them.
 
 ## Opening a day
 

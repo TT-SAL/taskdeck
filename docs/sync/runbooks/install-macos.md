@@ -14,6 +14,73 @@ made in `rehearsal.md` step 7). The app is named `TaskDeck Rehearsal` and has it
 it never replaces the old TaskDeck, and its data goes to `~/Library/Application Support/TaskDeck
 Rehearsal`, not to the old app's `~/Library/Application Support/TaskDeck`.
 
+## A release: verify every file first
+
+From the cutover on, the builds you keep come from a **release**: a `v*` tag you signed, built by
+the `release` workflow, on the repository's **Releases** page (`cutover.md`). Before you use any
+file of a release, check here, on the Mac, that it is what that workflow built from your signed tag
+(SYNC.md §8). This checks **every** file of the release, the PC's and the phone's too. The
+rehearsal's runs have no attestation; for them skip to step 1.
+
+R1. In the repository's folder (`~/taskdeck`, `cutover.md` step 6), put the release's tag (for
+    example `v1.0.0`) in place of `vX.Y.Z`, and fetch it:
+
+```sh
+cd ~/taskdeck
+TAG=vX.Y.Z
+git fetch origin --tags
+git checkout --detach "$TAG"
+```
+
+R2. Check the tag's signature, and keep its commit:
+
+```sh
+bash scripts/release/release-mode.sh verify-tag "$TAG" origin/day-planner
+COMMIT="$(git rev-parse "$TAG^{commit}")"
+echo "$COMMIT"
+```
+
+You should see `Good "git" signature for taskdeck-release with ED25519 key SHA256:` and the line
+`release-mode: the tag ... is signed by the release key SHA256:...; its commit ... is on
+origin/day-planner`, then `tag=`, `commit=`, `release_fp=` and, last, the commit's 40 letters and
+digits. The `SHA256:...` must be the release key's fingerprint you wrote on paper (`cutover.md`
+step 8). **Stop** at any line starting `release-mode: STOP`, or if the fingerprint differs.
+
+R3. Download the release into a new folder, and check every file against `SHA256SUMS`:
+
+```sh
+mkdir ~/Downloads/taskdeck-$TAG
+gh release download "$TAG" --repo TT-SAL/taskdeck --dir ~/Downloads/taskdeck-$TAG
+cd ~/Downloads/taskdeck-$TAG
+shasum -a 256 -c SHA256SUMS
+```
+
+You should see one line per file, each ending in `OK` (nine files: `TaskDeck.exe`,
+`TaskDeck-macos.zip`, `TaskDeck-unsigned.apk`, three `taskdeck-recover-...`, three
+`taskdeck-relay-...`). **Stop** at any `FAILED`.
+
+R4. Check each file's provenance: built by `.github/workflows/release.yml` from your tag's commit, on
+    GitHub's own runners:
+
+```sh
+for f in *; do
+  gh attestation verify "$f" --repo TT-SAL/taskdeck \
+    --signer-workflow TT-SAL/taskdeck/.github/workflows/release.yml \
+    --source-ref "refs/tags/$TAG" --source-digest "$COMMIT" \
+    --deny-self-hosted-runners || echo "STOP: $f did not verify"
+done
+```
+
+You should see, for each of the ten files (`SHA256SUMS` too), `Verification succeeded!`. **Stop**
+at any `STOP:` line: do not use that release; write which file.
+
+What you then use from that folder: `TaskDeck-macos.zip` here (steps 7 to 9, with its SHA-256 from
+`grep TaskDeck-macos.zip SHA256SUMS`), `TaskDeck.exe` on the PC (`install-windows.md`, "A
+release"), `TaskDeck-unsigned.apk` for the phone (`install-android.md`, "A release"). A release's
+Mac app is **`TaskDeck.app`** (`app.taskdeck.desktop`), not `TaskDeck Rehearsal.app`, and keeps its
+data in `~/Library/Application Support/TaskDeck`: the old app's folder, which is what the cutover
+wants. In step 7 the last line is then `mac-sign: its data folder:` and that folder.
+
 ## Once: the signing identity
 
 1. Go to the repository:
