@@ -121,15 +121,31 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
 - **H5. The budget guard.** The lead books each workflow when it ends; while one runs, the lead
   reads its agents' transcripts (`tokens.py`) and stops an agent that passes 150% of its planned
   share, then integrates what it committed.
+- **H6. A check relaxed until its data exists (a-1):** the locked-phone step accepts "Not synced
+  yet" offline until the time of the last sync survives a restart (brief O, item 9), because the
+  owner's rehearsal step 44 reads that line; the step still proves the rename came from the
+  background job alone.
 
 ## Open questions for the owner
 
 None yet.
 
-## Spec text due (for H8)
+## Spec text due (for H9)
 
 Filled from the builders' reports, beside what the earlier stages left (`device/fit.md`,
 `android/notes.md`, `desktop/notes.md`, `release.md` m1-1, m3-2).
+
+- **From H2 (builder A):** BRIDGE-DOC-001 and §9.6 step 3 (r-1): the observer removes every added
+  element of step 2's list and every `meta[http-equiv]`, added itself or inside an added element, and
+  never the element that contains them; the page's own `<head>` holds §9.4's policy meta, which the
+  observer removes after it applied (the header sends the same policy). BRIDGE-BG-003 and §14.1 (r-3,
+  r-11): the app is in the foreground while any of its activities is started (a started-activity
+  count: 0 to 1 `set_zone` then `set_foreground(true)`, 1 to 0 `set_foreground(false)` then the
+  leaving job; at a core opened while the count is above 0, the 0-to-1 calls); "Provides" (about
+  line 1507) the same. §13.1 (m3-2, the owner's decision): "Devices: join a board" while the phone is
+  unpaired ("Join a board", opens Pair, all API levels) and "Devices: health" ("Open Health", all API
+  levels); the Pair row: on `done` "Paired." and the screen closes, Cancel hidden once the join is
+  persisted.
 
 ## Token ledger
 
@@ -155,7 +171,24 @@ file.
 
 ## Low findings
 
-Left as they are (plan §7).
+Left as they are (plan §7), unless the line says otherwise.
+
+- **a-1 (H2; taken into brief O as item 9).** The engine keeps `last_synced_ms` only in its session,
+  so after the process dies the phone's sync line says "Not synced yet" although a background job
+  synced it. `E2eSteps.lockedSync` accepts either text offline and reports which it saw, until O
+  keeps the time across a restart and tightens the check (decision H6).
+- **a-2.** Gradle cannot resolve Maven Central in this container (404 with a 12-hour retry-after
+  from repo.maven.apache.org): every Kotlin change is first compiled by CI.
+- **a-3.** The network callback lives only in `MainActivity`: while a native screen is on top, a
+  network's return waits for the backoff instead of `notify_resume`.
+- **a-4.** `set_zone` runs on the foreground edge, not at every `MainActivity.onStart`; a zone change
+  while the app is open relies on `SystemReceiver`.
+- **a-5.** A likely stale comment in `E2eSteps.waitFor` ("a join reopens the facade"; DEV-FACADE-009
+  changes the mode in place).
+- **a-6.** Cancel hidden after the join is persisted is reported by the E2E step, not asserted (the
+  window can be shorter than one poll).
+- **a-7.** If a job forced in forced idle cannot reach the relay through `adb reverse`, the cause is
+  the emulator's Doze firewall; the step would then leave idle before running the job.
 
 ## Commands
 
