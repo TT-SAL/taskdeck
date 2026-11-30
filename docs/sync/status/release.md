@@ -288,6 +288,10 @@ never ran; the throwaway key and its folder were deleted.
 - **H3 (`docs/sync/status/hardening.md`, builder D, 6a62814):** DOCUMENTATION.md §11, §13, §14.1: the
   "auto" frame cap, twice the display (the owner's decision of 2026-11-30, rehearsal r-7).
 - **H9 (the lead):** m1-1 written into `device.md` §11.2 item 1.
+- **H10 (builder R, the lead):** `release.yml`'s real release on a signed `v*` tag with attestations
+  (the dry run kept), `nightly.yml`, release mode naming `day-planner`'s `allowed_signers`, the
+  cutover runbook and the install runbooks' verification; the lead's fix of the runbook's
+  recovery-tool steps (`--address`), found by running its container steps literally.
 
 ## Token ledger
 

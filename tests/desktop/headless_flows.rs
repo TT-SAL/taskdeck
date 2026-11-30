@@ -393,6 +393,9 @@ fn create_with(root: &Path, standby: &Standby, report: impl FnOnce(Option<&taskd
     report(flow.import_report());
     let sheet = flow.sheet();
     assert!(sheet.relay_address.starts_with("127.0.0.1:"), "the sheet names the relay: {}", sheet.relay_address);
+    // The release key's fingerprint of SYNC.md §5: the build's
+    // TASKDECK_RELEASE_FP, "none" in every build but a signed tag's.
+    assert_eq!(sheet.release_fp, option_env!("TASKDECK_RELEASE_FP").map_or("none", str::trim), "the sheet's release key");
     deck_sync::confirm_sheet(&mut flow, Zeroizing::new(sheet.seed_groups.to_string())).expect("the sheet retyped");
     a.flows.finish_create(flow);
     let address = match a.flows.wait(Duration::from_secs(120)) {

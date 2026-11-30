@@ -682,3 +682,5 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   now writes the paths to a file and gives that file as standard input, and a new case hands over
   20,000 paths that are never read: on the old helper it fails every time. `changes.sh` itself and
   the workflow are unchanged (the workflow calls it without a pipe).
+- **2026-11-30, by stage `hardening` (builder R, H10): `scripts/dev-setup.sh`.** It installs the fuzz
+  toolchain (a nightly pinned by date) and `cargo-fuzz` for `nightly.yml`.

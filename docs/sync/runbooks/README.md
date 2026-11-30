@@ -32,6 +32,8 @@ box for the system it runs on, what you should see after it, and where to Stop.
 | install or update the app on the Mac | `install-macos.md` |
 | install or update the app on the phone | `install-android.md` |
 | a device is lost or stolen | `lost-device.md` |
+| move your real board to the new TaskDeck (once, after the rehearsal) | `cutover.md` |
+| check a release's files (a signed `v*` tag) before using them | `install-macos.md`, "A release" |
 
 ## The order for the rehearsal
 
@@ -58,4 +60,6 @@ The old TaskDeck (the legacy app) and its folders. The rehearsal's apps use data
 own, checked before the first start. Do not start the old app during the rehearsal, and do not move
 or delete anything of it.
 
-Not here yet: the move of your real board (the cutover), measuring, and other runbooks.
+The cutover (`cutover.md`) is the one runbook that uses your real board, the real relay and the
+release you sign; everything above it is for the rehearsal. Not here yet: measuring, and other
+runbooks.

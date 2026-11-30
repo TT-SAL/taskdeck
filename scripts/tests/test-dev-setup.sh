@@ -44,7 +44,7 @@ expect "--from-dir without the archive fails" 1 env TASKDECK_TOOLS_DIR="$TMP/bad
 output_has "the missing archive is named" "cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz not found"
 
 expect "an unknown stage fails" 1 bash "$DEV" --check no-such-stage
-output_has "the known stages are listed" "known: all android android-shell android-targets core desktop device engine foundation rc recovery relay release seal supply-chain"
+output_has "the known stages are listed" "known: all android android-shell android-targets core desktop device engine foundation nightly rc recovery relay release seal supply-chain"
 expect "--list prints the stage table" 0 bash "$DEV" --list
 output_has "foundation needs cargo-deny and cargo-audit" "foundation: cargo-deny cargo-audit"
 output_has "foundation also needs what android-targets needs" "foundation: cargo-deny cargo-audit rust-toolchain cargo-ndk android-ndk-env"
@@ -53,6 +53,7 @@ output_has "the Android-target check needs the toolchain, cargo-ndk and an NDK" 
 output_has "android needs the SDK" "android: rust-toolchain android-cmdline-tools android-sdk-packages android-ndk cargo-ndk"
 output_has "relay needs node and wrangler" "relay: node wrangler"
 output_has "all installs everything" "all: rust-toolchain cargo-deny cargo-audit android-cmdline-tools android-sdk-packages android-ndk cargo-ndk node wrangler"
+output_has "the nightly job needs the fuzz toolchain and cargo-fuzz" "nightly: rust-toolchain fuzz-toolchain cargo-fuzz"
 expect "no stage is a usage error" 2 bash "$DEV" --check
 
 # --- the install path, with a made-up tool -----------------------------------

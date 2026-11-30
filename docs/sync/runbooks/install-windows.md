@@ -74,6 +74,35 @@ Get-ChildItem "C:\TaskDeckRehearsal\TaskDeck Rehearsal"
 
 You should see `TaskDeck.exe` and `taskdeck_data`.
 
+## A release
+
+From the cutover on, the PC's app comes from a **release** (`cutover.md`): the file `TaskDeck.exe`
+of the release's page, checked on the Mac first.
+
+R1. On the Mac, do `install-macos.md`, "A release: verify every file first" (steps R1 to R4). Then,
+    on the Mac, show the PC's line:
+
+```sh
+grep ' TaskDeck.exe$' ~/Downloads/taskdeck-$TAG/SHA256SUMS
+```
+
+You should see 64 letters and digits and `TaskDeck.exe`. Write the first and last eight on paper
+(or keep the Mac's window in sight).
+
+R2. On the PC, in the browser, open the repository's **Releases** page, the release of that tag, and
+    download `TaskDeck.exe` from its files. Check it in PowerShell:
+
+```powershell
+(Get-FileHash "$env:USERPROFILE\Downloads\TaskDeck.exe" -Algorithm SHA256).Hash
+```
+
+You should see the same 64 letters and digits as the Mac's line (capitals or small letters do not
+matter). **Stop** if they differ: delete the file and do not start it.
+
+R3. Where it goes is the cutover's (`cutover.md`, "The PC"): a release's `TaskDeck.exe` opens the
+    folder it is put in, or the old app's `%APPDATA%\TaskDeck`, exactly as the old app did. Check
+    `--data-folder` (step 5) before every first start.
+
 ## Update
 
 The data folder and the keys stay as they are when you replace the `.exe` (the keys are not in the
