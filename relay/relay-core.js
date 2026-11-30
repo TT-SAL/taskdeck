@@ -376,7 +376,7 @@ const OPS = new Map([
   ['purge', { creds: [T1], cap: 132, fixed: 132, signer: 1 }],
   ['mint_read_token', { creds: [T1, DOOR], cap: 140, fixed: 140, signer: 0 }],
   ['revoke_read_token', { creds: [T1, DOOR], cap: 136, fixed: 136, signer: 0 }],
-  ['recovery_register', { creds: [T1, DOOR], cap: 208, fixed: 208, signer: 0 }],
+  ['recovery_register', { creds: [T1, DOOR], cap: 208, fixed: 208, signer: 2 }],
 ]);
 
 const PARAM = {

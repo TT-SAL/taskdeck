@@ -4686,11 +4686,10 @@
       "route": "admin-nonce",
       "board": "main",
       "cred": {
-       "token": "alice",
-       "gen": 1
+       "door": true
       },
       "body": {
-       "$dev": "alice"
+       "$dev": "rec2"
       }
      },
      "expect": {
@@ -4702,8 +4701,7 @@
       "route": "admin",
       "board": "main",
       "cred": {
-       "token": "alice",
-       "gen": 1
+       "door": true
       },
       "params": {
        "op": "recovery_register"
@@ -4711,7 +4709,7 @@
       "body": {
        "$admin": {
         "op": "recovery_register",
-        "signer": "alice",
+        "signer": "rec2",
         "args": {
          "dev": "rec2",
          "sign_pk": "rec2",

@@ -10060,6 +10060,7 @@
    "clauses": [
     "RELAY-RECKEY-001",
     "RELAY-RECKEY-002",
+    "RELAY-RECKEY-003",
     "RELAY-SEQ-008",
     "RELAY-ROWS-001",
     "SEAL-KEY-006"
@@ -10559,6 +10560,145 @@
       "route": "admin-nonce",
       "board": "main",
       "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "body": {
+       "$dev": "alice"
+      }
+     },
+     "expect": {
+      "status": 200,
+      "json": {
+       "nonce": "$any",
+       "expires": {
+        "$time": 120000
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "route": "admin",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      },
+      "params": {
+       "op": "recovery_register"
+      },
+      "body": {
+       "$admin": {
+        "op": "recovery_register",
+        "signer": "alice",
+        "args": {
+         "dev": "rec2",
+         "sign_pk": "rec2",
+         "frame_hash": {
+          "$hash": {
+           "$frame": {
+            "author": "rec",
+            "ctr": 2
+           }
+          }
+         }
+        },
+        "extra": {
+         "$u64": 3
+        }
+       }
+      }
+     },
+     "expect": {
+      "status": 403,
+      "x_td_relay": "object",
+      "json": {
+       "error": "relay/not_signer"
+      },
+      "rows_written": 1,
+      "storage": {
+       "devices": {
+        "rec": {
+         "state": 1,
+         "role": 2
+        }
+       },
+       "count": {
+        "devices": 3
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
+       "token": "bob",
+       "gen": 1
+      },
+      "body": {
+       "$dev": "bob"
+      }
+     },
+     "expect": {
+      "status": 200,
+      "json": {
+       "nonce": "$any",
+       "expires": {
+        "$time": 120000
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "route": "admin",
+      "board": "main",
+      "cred": {
+       "token": "bob",
+       "gen": 1
+      },
+      "params": {
+       "op": "recovery_register"
+      },
+      "body": {
+       "$admin": {
+        "op": "recovery_register",
+        "signer": "bob",
+        "args": {
+         "dev": "mallory",
+         "sign_pk": "mallory",
+         "frame_hash": {
+          "$hash": {
+           "$frame": {
+            "author": "rec",
+            "ctr": 2
+           }
+          }
+         }
+        },
+        "extra": {
+         "$u64": 3
+        }
+       }
+      }
+     },
+     "expect": {
+      "status": 403,
+      "x_td_relay": "object",
+      "json": {
+       "error": "relay/not_signer"
+      },
+      "rows_written": 1
+     }
+    },
+    {
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
        "door": true
       },
       "body": {
@@ -10732,6 +10872,70 @@
       "route": "admin-nonce",
       "board": "main",
       "cred": {
+       "door": true
+      },
+      "body": {
+       "$dev": "rec2"
+      }
+     },
+     "expect": {
+      "status": 200,
+      "json": {
+       "nonce": "$any",
+       "expires": {
+        "$time": 120000
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "route": "admin",
+      "board": "main",
+      "cred": {
+       "door": true
+      },
+      "params": {
+       "op": "recovery_register"
+      },
+      "body": {
+       "$admin": {
+        "op": "recovery_register",
+        "signer": "rec2",
+        "args": {
+         "dev": "rec2",
+         "sign_pk": "rec2",
+         "frame_hash": {
+          "$hash": {
+           "$frame": {
+            "author": "rec",
+            "ctr": 2
+           }
+          }
+         }
+        },
+        "extra": {
+         "$u64": 3
+        }
+       }
+      }
+     },
+     "expect": {
+      "status": 200,
+      "json": {
+       "seq": 3,
+       "chain": {
+        "$chain": 3
+       }
+      },
+      "rows_written": 1
+     }
+    },
+    {
+     "request": {
+      "route": "admin-nonce",
+      "board": "main",
+      "cred": {
        "token": "alice",
        "gen": 1
       },
@@ -10783,12 +10987,10 @@
       }
      },
      "expect": {
-      "status": 200,
+      "status": 403,
+      "x_td_relay": "object",
       "json": {
-       "seq": 3,
-       "chain": {
-        "$chain": 3
-       }
+       "error": "relay/not_signer"
       },
       "rows_written": 1
      }

@@ -98,7 +98,7 @@ impl AdminOp {
     fn signer_role(&self) -> u8 {
         match self {
             AdminOp::Register { .. } | AdminOp::Seed { .. } | AdminOp::Compact { .. } | AdminOp::Purge { .. } => 1,
-            AdminOp::Reinstate { .. } => 2,
+            AdminOp::Reinstate { .. } | AdminOp::RecoveryRegister { .. } => 2,
             _ => 0,
         }
     }

@@ -1505,7 +1505,7 @@ fn a_repair_lost_on_the_way_is_sent_again_before_the_next_restore_request() {
 
 // spec: ENG-OPS-005
 #[test]
-fn a_recovery_key_change_is_registered_by_the_engine_only_in_a_repair() {
+fn the_engine_never_registers_a_recovery_key_change_and_says_so_after_a_restore() {
     use crate::Sealer;
     use crate::sim::relay::Cred;
     let (mut net, mut a) = board(271);
@@ -1548,21 +1548,19 @@ fn a_recovery_key_change_is_registered_by_the_engine_only_in_a_repair() {
     // Reading them, no engine registers anything: that is the sender's call.
     assert!(net.admins[admins..].iter().all(|(_, op)| !matches!(op, AdminRequest::RecoveryRegisterSeq { .. })));
 
-    // The relay loses the tail; the device that restores it repairs the accepted change, by seq,
-    // and sends nothing for the refused one.
+    // The relay loses the tail; the device that restores it cannot register the accepted change
+    // (relay.md §12.12 wants the old recovery identity's signature): it sends no
+    // `recovery_register`, and it says so, naming the entry.
     let head = net.log_len();
     net.relay().rollback_to(&earlier);
     let admins = net.admins.len();
     net.settle(&mut [&mut b]);
     assert_eq!(net.log_len(), head);
-    let repairs: Vec<_> = net.admins[admins..]
-        .iter()
-        .filter_map(|(_, op)| match op {
-            AdminRequest::RecoveryRegisterSeq { seq, sign_pk, frame_hash, .. } => Some((*seq, *sign_pk, *frame_hash)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(repairs, vec![(k_seq, spk, change.frame_hash)]);
+    assert!(net.admins[admins..].iter().all(|(_, op)| !matches!(op, AdminRequest::RecoveryRegisterSeq { .. })));
+    assert!(
+        b.e.status().alarms.iter().any(|x| x.kind == crate::AlarmKind::RelayProtocol && x.code.as_deref() == Some("engine/restore_incomplete") && x.seq == Some(k_seq)),
+        "the restoring device names the entry it could not repair"
+    );
     assert!(k_seq > cut && refused_seq > k_seq);
     net.settle(&mut [&mut a, &mut b]);
     assert!(a.e.status().stops.is_empty() && b.e.status().stops.is_empty());

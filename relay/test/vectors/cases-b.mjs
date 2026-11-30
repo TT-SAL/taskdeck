@@ -392,19 +392,23 @@ export const adminF = [
   ]),
 
   // §12.12
-  ad('a new recovery identity is registered once its entry is stored, and the old one is retired', ['RELAY-RECKEY-001', 'RELAY-RECKEY-002', 'RELAY-SEQ-008', 'RELAY-ROWS-001', 'SEAL-KEY-006'], [
+  ad('a new recovery identity is registered once its entry is stored, and the old one is retired', ['RELAY-RECKEY-001', 'RELAY-RECKEY-002', 'RELAY-RECKEY-003', 'RELAY-SEQ-008', 'RELAY-ROWS-001', 'SEAL-KEY-006'], [
     append(DOOR, [F('rec', 2)], [N(3)]),
     admin('mint_read_token', 'alice', T('alice'), { dev: 'alice', epoch: 1 }, { status: 200 }),
     admin('recovery_register', 'rec', DOOR, { dev: { $dev: 'carol' }, sign_pk: 'rec2', frame_hash: H(F('rec', 2)) }, used(400, 'relay/bad_args'), { extra: { $u64: 3 } }),
     admin('recovery_register', 'rec', DOOR, { dev: { $dev_r: 'alice' }, sign_pk: 'alice', frame_hash: H(F('rec', 2)) }, used(409, 'relay/duplicate_key'), { extra: { $u64: 3 } }),
     admin('recovery_register', 'rec', DOOR, REG('rec2', F('rec', 3)), used(400, 'relay/frame_mismatch'), { extra: { $u64: 3 } }),
     admin('recovery_register', 'rec', DOOR, REG('rec2', F('rec', 2)), used(400, 'relay/frame_mismatch'), { extra: { $u64: 4 } }),
+    // no member can replace the recovery identity, whatever it names or holds (RELAY-RECKEY-003)
+    admin('recovery_register', 'alice', T('alice'), REG('rec2', F('rec', 2)), { ...used(403, 'relay/not_signer'), storage: { devices: { rec: { state: 1, role: 2 } }, count: { devices: 3 } } }, { extra: { $u64: 3 } }),
+    admin('recovery_register', 'bob', T('bob'), REG('mallory', F('rec', 2)), used(403, 'relay/not_signer'), { extra: { $u64: 3 } }),
     admin('recovery_register', 'rec', DOOR, REG('rec2', F('rec', 2)), { status: 200, x_td_relay: 'object', json: { seq: 3, chain: { $chain: 3 } }, rows_written: 4,
       storage: { devices: { rec: { state: 2, role: 2 }, rec2: { sign_pk: { $key: 'rec2' }, role: 2, state: 1, gen: 0, last_ctr: 0, last_seq: 0 } }, read_tokens: [{ state: 2 }], log: [1, 2, 3] } }, { extra: { $u64: 3 } }),
     append(T('alice'), [F('rec', 3)], [REF(403, 'relay/revoked')], 403, { rows_written: 0 }),
     append(DOOR, [F('rec2', 1)], [N(4)]),
     step(req('admin-nonce', DOOR, { body: { $dev: 'rec' } }), err(403, 'relay/revoked')),
-    admin('recovery_register', 'alice', T('alice'), REG('rec2', F('rec', 2)), { status: 200, json: { seq: 3, chain: { $chain: 3 } }, rows_written: 1 }, { extra: { $u64: 3 } }),
+    admin('recovery_register', 'rec2', DOOR, REG('rec2', F('rec', 2)), { status: 200, json: { seq: 3, chain: { $chain: 3 } }, rows_written: 1 }, { extra: { $u64: 3 } }),
+    admin('recovery_register', 'alice', T('alice'), REG('rec2', F('rec', 2)), used(403, 'relay/not_signer'), { extra: { $u64: 3 } }),
     admin('recovery_register', 'rec2', DOOR, REG('rec2', F('rec', 2)), used(409, 'relay/duplicate_key'), { extra: { $u64: 2 } }),
     admin('revoke', 'rec2', DOOR, { dev: 'bob' }, { status: 200 }),
   ]),

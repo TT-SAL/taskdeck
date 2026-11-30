@@ -122,7 +122,7 @@ export const rows = [
   rw('recovery_register and its repeat', [
     append(DOOR, [F('rec', 2)], [N(3)]),
     adm('recovery_register', 'rec', DOOR, { dev: 'rec2', sign_pk: 'rec2', frame_hash: H(F('rec', 2)) }, 3, READS.recovery(D3), { extra: { $u64: 3 } }),
-    adm('recovery_register', 'alice', T('alice'), { dev: 'rec2', sign_pk: 'rec2', frame_hash: H(F('rec', 2)) }, 1, READS.recoveryRepeat(D3 + 1), { extra: { $u64: 3 } }),
+    adm('recovery_register', 'rec2', DOOR, { dev: 'rec2', sign_pk: 'rec2', frame_hash: H(F('rec', 2)) }, 1, READS.recoveryRepeat(D3 + 1), { extra: { $u64: 3 } }),
   ]),
   rw('seed and its tail', [
     adm('seed', 'alice', CREATE, { home_gen: 2, first_seq: 5, chain_before: { $fill: { len: 32, seed: 'x' } }, last_seq: 6,
