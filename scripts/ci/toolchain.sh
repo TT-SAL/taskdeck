@@ -22,10 +22,13 @@
 # manifest it fetches over TLS. Every installed component and target must have
 # the archive hashes that scripts/ci/rust-dist-pins.txt pins for the channel,
 # read from the manifest rustup stored in the toolchain
-# ($(rustc --print sysroot)/lib/rustlib/multirust-channel-manifest.toml, the one
-# it checked the archives against); a hash that differs, an installed
-# component or target without a pin, or a channel without pins fails the
-# script. The pins come from the distribution manifest of static.rust-lang.org
+# (<toolchain>/lib/rustlib/multirust-channel-manifest.toml, the one it checked
+# the archives against). The check runs right after rustup installs, before
+# any rustc or cargo runs, and finds the toolchain's directory with
+# `rustup which`, never by asking rustc, so a trojaned compiler cannot
+# rewrite the manifest or point the check elsewhere. A hash that differs, an
+# installed component or target without a pin, or a channel without pins fails
+# the script. The pins come from the distribution manifest of static.rust-lang.org
 # (scripts/ci/rust-dist-pins.sh writes them).
 #
 # The file is read with a small parser of our own (no python or toml tool is
@@ -177,18 +180,18 @@ verify_dist_pins() {
     echo "toolchain: $out for $channel"
 }
 
-# sysroot_of <channel or empty>: rustc's sysroot as a path bash can read
-# (Git Bash on Windows prints C:\...).
+# sysroot_of <channel>: the toolchain's directory as rustup itself resolves it,
+# as a path bash can read (Git Bash on Windows prints C:\...). It never asks
+# rustc: the check must not run, or believe, the compiler it is meant to check
+# (review of H5). `rustup which` prints <sysroot>/bin/rustc[.exe].
 sysroot_of() {
-    local sr
-    if [[ -n "$1" ]]; then
-        sr="$(cd "${HOME:-/}" 2>/dev/null || cd /; rustup run "$1" rustc --print sysroot)" || die "cannot ask toolchain $1 for its sysroot"
-    else
-        sr="$(rustc --print sysroot)" || die "rustc --print sysroot failed"
-    fi
-    sr="${sr%$'\r'}"
-    if command -v cygpath >/dev/null 2>&1; then sr="$(cygpath -u "$sr")"; fi
-    echo "$sr"
+    local rc
+    [[ -n "$1" ]] || die "sysroot_of: no channel"
+    rc="$(cd "${HOME:-/}" 2>/dev/null || cd /; rustup which --toolchain "$1" rustc)" || die "rustup cannot find rustc of toolchain $1"
+    rc="${rc%$'\r'}"
+    if command -v cygpath >/dev/null 2>&1; then rc="$(cygpath -u "$rc")"; fi
+    [[ "$(basename "$rc")" == rustc || "$(basename "$rc")" == rustc.exe ]] || die "unexpected answer of rustup which: $rc"
+    dirname "$(dirname "$rc")"
 }
 
 cpu_count() {
@@ -208,11 +211,8 @@ main() {
             if [[ -z "$vchan" ]]; then
                 parse_toolchain_file "$vroot/rust-toolchain.toml"
                 vchan="$TC_CHANNEL"
-                cd "$vroot"
-                verify_dist_pins "$vchan" "$(sysroot_of "")" "$vroot/scripts/ci/rust-dist-pins.txt"
-            else
-                verify_dist_pins "$vchan" "$(sysroot_of "$vchan")" "$vroot/scripts/ci/rust-dist-pins.txt"
             fi
+            verify_dist_pins "$vchan" "$(sysroot_of "$vchan")" "$vroot/scripts/ci/rust-dist-pins.txt"
             return 0 ;;
         *) echo "usage: bash scripts/ci/toolchain.sh [--dry-run | --verify [channel]]" >&2; exit 2 ;;
     esac
@@ -257,6 +257,10 @@ main() {
         fi
     ) || die "rustup could not install toolchain $TC_CHANNEL"
 
+    # Before anything runs the installed compiler: rustc, cargo and every
+    # component against the pins, with the directory rustup itself names.
+    verify_dist_pins "$TC_CHANNEL" "$(sysroot_of "$TC_CHANNEL")" "$root/scripts/ci/rust-dist-pins.txt"
+
     cd "$root"
     echo "toolchain: active in the repository: $(rustup show active-toolchain 2>&1 | head -n 1)"
     local rustc_v cargo_v
@@ -269,7 +273,6 @@ main() {
         die "rustc reports '$rustc_v', but rust-toolchain.toml pins channel $TC_CHANNEL"
     fi
     echo "toolchain: ok, rustc matches channel $TC_CHANNEL"
-    verify_dist_pins "$TC_CHANNEL" "$(sysroot_of "")" "$root/scripts/ci/rust-dist-pins.txt"
 }
 
 # Sourcing the file (as scripts/tests/test-ci-toolchain.sh does) defines the

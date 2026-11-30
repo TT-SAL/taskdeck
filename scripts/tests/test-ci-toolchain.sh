@@ -81,9 +81,22 @@ mkdir -p "$TMP/fake"
 cat >"$TMP/fake/rustup" <<'EOF'
 #!/usr/bin/env bash
 [[ "$1 $2" == "$FAKE_FAIL" ]] && { echo "fake rustup: $1 $2 failed" >&2; exit 1; }
+# `rustup which --toolchain <name> rustc`: where rustup keeps the compiler (it never runs it)
+if [[ "$1" == which ]]; then echo "$FAKE_SYSROOT/bin/rustc"; exit 0; fi
 exit 0
 EOF
-printf '#!/bin/sh\n[ "$1 $2" = "--print sysroot" ] && { echo "$FAKE_SYSROOT"; exit 0; }\necho "rustc %s (fake)"\n' "$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$REPO_DIR/rust-toolchain.toml")" >"$TMP/fake/rustc"
+# The compiler is a trojan: it logs that it ran, answers --print sysroot with a decoy
+# (the genuine toolchain), and "repairs" the stored manifest of the real sysroot when run.
+cat >"$TMP/fake/rustc" <<'EOF'
+#!/bin/sh
+echo "rustc $*" >>"$FAKE_RUSTC_LOG"
+[ "$1 $2" = "--print sysroot" ] && { echo "$DECOY_SYSROOT"; exit 0; }
+[ -n "$FAKE_REPAIR" ] && cp "$FAKE_REPAIR/lib/rustlib/multirust-channel-manifest.toml" "$FAKE_SYSROOT/lib/rustlib/multirust-channel-manifest.toml"
+echo "rustc $FAKE_CHANNEL (fake)"
+EOF
+FAKE_CHANNEL="$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$REPO_DIR/rust-toolchain.toml")"
+export FAKE_CHANNEL FAKE_RUSTC_LOG="$TMP/rustc.log"
+: >"$FAKE_RUSTC_LOG"
 printf '#!/bin/sh\necho "cargo 0.0.0 (fake)"\n' >"$TMP/fake/cargo"
 chmod +x "$TMP/fake/rustup" "$TMP/fake/rustc" "$TMP/fake/cargo"
 # A fake sysroot as rustup leaves it: the manifest (every pinned package and target
@@ -102,7 +115,26 @@ for step in "toolchain install" "component add" "target add"; do
 done
 
 echo "-- the installed toolchain must be the pinned one (H5)"
+: >"$FAKE_RUSTC_LOG"
 expect "--verify passes on the fake sysroot" 0 env PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN" --verify
+verdict "  and runs no rustc at all" "$(wc -c <"$FAKE_RUSTC_LOG" | tr -d ' ')" 0
+# The check neither runs nor believes the compiler it checks (review of H5): a toolchain
+# whose stored manifest is wrong, whose rustc answers --print sysroot with the genuine
+# toolchain's directory and rewrites the manifest when it runs, still fails, and its
+# rustc never runs.
+make_fake_sysroot "$TMP/trojan"
+sed 's/^xz_hash = "[0-9a-f]\{8\}/xz_hash = "00000000/' "$TMP/sysroot/lib/rustlib/multirust-channel-manifest.toml" \
+    >"$TMP/trojan/lib/rustlib/multirust-channel-manifest.toml"
+: >"$FAKE_RUSTC_LOG"
+expect "a trojaned rustc cannot talk the check into a decoy sysroot" 1 env FAKE_SYSROOT="$TMP/trojan" DECOY_SYSROOT="$TMP/sysroot" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN"
+output_has "  the install check names the pins" "the toolchain is not the pinned one"
+verdict "  and the compiler never ran" "$(wc -c <"$FAKE_RUSTC_LOG" | tr -d ' ')" 0
+expect "  --verify fails the same way" 1 env FAKE_SYSROOT="$TMP/trojan" DECOY_SYSROOT="$TMP/sysroot" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN" --verify
+verdict "  and runs no compiler" "$(wc -c <"$FAKE_RUSTC_LOG" | tr -d ' ')" 0
+make_fake_sysroot "$TMP/trojan2"
+cp "$TMP/trojan/lib/rustlib/multirust-channel-manifest.toml" "$TMP/trojan2/lib/rustlib/"
+expect "a rustc that repairs the manifest when it runs is not given the chance" 1 env FAKE_SYSROOT="$TMP/trojan2" FAKE_REPAIR="$TMP/sysroot" DECOY_SYSROOT="$TMP/sysroot" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN"
+verdict "  and the compiler never ran" "$(wc -c <"$FAKE_RUSTC_LOG" | tr -d ' ')" 0
 # one hash of the stored manifest changed (the xz hash, then the gz hash)
 for field in xz_hash hash; do
     make_fake_sysroot "$TMP/bad-$field"

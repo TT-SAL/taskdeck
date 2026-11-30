@@ -110,8 +110,10 @@ expect "one forbidden build among clean ones fails the run" 1 fc trust linux
 # checks the compiler against the pins (toolchain.sh --verify): a stand-in rustc names a
 # fake toolchain made of the pinned hashes, so the test does not depend on this machine's.
 make_fake_sysroot "$TMP/sysroot"
-printf '#!/bin/sh\n[ "$1 $2" = "--print sysroot" ] && { echo "%s"; exit 0; }\nexit 1\n' "$TMP/sysroot" >"$TMP/bin/rustc"
-chmod +x "$TMP/bin/rustc"
+# rustup says where the compiler is; the compiler is never asked (review of H5).
+printf '#!/bin/sh\n[ "$1" = which ] && { echo "%s/bin/rustc"; exit 0; }\nexit 1\n' "$TMP/sysroot" >"$TMP/bin/rustup"
+printf '#!/bin/sh\necho "rustc ran" >>"%s/rustc.ran"\nexit 1\n' "$TMP" >"$TMP/bin/rustc"
+chmod +x "$TMP/bin/rustc" "$TMP/bin/rustup"
 : >"$FAKE_LOG"
 expect "the desktop build runs with the stand-in" 0 env FAKE_TREE=clean PATH="$TMP/bin:$PATH" \
     bash "$REPO_DIR/scripts/release/build-desktop.sh" macos
@@ -128,12 +130,13 @@ EOF
 make_fake_sysroot "$TMP/badroot"
 sed 's/^xz_hash = "[0-9a-f]\{8\}/xz_hash = "00000000/' "$TMP/sysroot/lib/rustlib/multirust-channel-manifest.toml" \
     >"$TMP/badroot/lib/rustlib/multirust-channel-manifest.toml"
-printf '#!/bin/sh\n[ "$1 $2" = "--print sysroot" ] && { echo "%s"; exit 0; }\nexit 1\n' "$TMP/badroot" >"$TMP/bin/rustc"
+printf '#!/bin/sh\n[ "$1" = which ] && { echo "%s/bin/rustc"; exit 0; }\nexit 1\n' "$TMP/badroot" >"$TMP/bin/rustup"
 : >"$FAKE_LOG"
 expect "a release build with a compiler that is not the pinned one stops" 1 env FAKE_TREE=clean PATH="$TMP/bin:$PATH" \
     bash "$REPO_DIR/scripts/release/build-desktop.sh" macos
 output_has "  and says so" "the toolchain is not the pinned one"
 expect "  and cargo never ran" 0 test ! -s "$FAKE_LOG"
+expect "  and no rustc ran in any of these runs" 0 test ! -e "$TMP/rustc.ran"
 expect "the desktop build refuses an Android build" 2 bash "$REPO_DIR/scripts/release/build-desktop.sh" android-x86_64
 
 finish
