@@ -1163,6 +1163,7 @@ fn a_local_time_outside_the_range_is_out_of_range_not_a_gap() {
 }
 
 // spec: CORE-COMP-005
+// spec: CORE-OVL-002
 #[test]
 fn reflow_refuses_on_an_overlay_the_cap_cut() {
     // H17, review finding M5: a feed so big that the cap left events out would let

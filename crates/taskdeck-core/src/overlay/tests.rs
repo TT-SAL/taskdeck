@@ -401,6 +401,7 @@ fn shown(overlay: &Overlay, subscription: u64) -> usize {
     overlay.events.iter().filter(|e| e.subscription == subscription).count()
 }
 
+// spec: CORE-OVL-001
 #[test]
 fn a_big_feed_cannot_push_a_later_calendar_out_of_the_cap() {
     // H17, review finding M5: the cap was taken before the sort, in the order

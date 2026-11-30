@@ -962,7 +962,7 @@ The calendars thread fetches every enabled subscription of the published board, 
 4. On `301`, `302`, `303`, `307` or `308` with a `Location`: resolve it against the current URL; it must be `https` and pass steps 1 and 2 again (a new resolution, a new pin); the next request carries only the headers of step 3 for the new URL, with no query or credential of the previous URL; at most 3 redirects (a 4th is `device/ics_redirects`). Any other `3xx` is `device/ics_status`.
 5. `304`: reuse the cached body. `200`: a `Content-Length` above 8,388,608 is `device/ics_too_large`; read at most 8,388,609 bytes; more is `device/ics_too_large`. Any other status is `device/ics_status` with the number.
 6. The whole fetch, redirects included, must finish within 20,000 ms (`device/ics_timeout`).
-7. Decode with `String::from_utf8_lossy` and run `taskdeck_core::ics::parse(text, from, until, Limits::default(), zone)` under `catch_unwind`. An `Err` from the parser (a body that is structurally not a calendar) is `device/ics_parse`; a panic is `device/ics_panic`.
+7. Decode with `String::from_utf8_lossy` and run `taskdeck_core::ics::parse_until(text, from, until, Limits::default(), zone, stop)` under `catch_unwind`, where `stop` is true once 10,000 ms have passed since the parse began or the device is quitting (H17, review finding L5); a parse it stopped is `device/ics_parse_time`, the subscription keeps its previous events as for any failure, and a stop by the quit flag records nothing. An `Err` from the parser (a body that is structurally not a calendar) is `device/ics_parse`; a panic is `device/ics_panic`.
 8. On success, build the subscription's events and `FetchOutcome::Ok` as today (subscriptions.rs:593-639); store the body and validators (only after a `200`); on any failure keep the previous events and record `FetchOutcome::Failed { why }`. In both cases `FetchStatus.at` is the device clock (`wall_ms`) as a `chrono::DateTime<chrono::FixedOffset>` whose offset is the device zone's `offset_at` of that instant (`core.md` §14.6), where today's code takes `Local::now()`. A successful fetch (`200`, or `304` with the cached body) sets the subscription's **last good fetch** to the device clock (`wall_ms`); it is kept in memory and, at `open`, starts from the `fetched_ms` of the subscription's feed body file (the time of its last `200`), absent when there is none. A failed fetch leaves it as it was. The sync thread publishes it with the overlay (`Published::overlay_fetched`, §25).
 
 `why` is one fixed text per code, with no URL, host, header or library message in it:
@@ -979,6 +979,7 @@ The calendars thread fetches every enabled subscription of the published board, 
 | `device/ics_status` | `the calendar answered <status>` |
 | `device/ics_too_large` | `that calendar is too large to read` |
 | `device/ics_parse` | `that calendar's file is not a calendar` |
+| `device/ics_parse_time` | `that calendar took too long to read; its earlier events are kept` |
 | `device/ics_panic` | `this calendar could not be read and was set aside` |
 
 The fetcher never dereferences a URL found inside a feed (`ATTACH`, `URL`, `IMAGE` and every other property are text to the parser, which performs no I/O).
@@ -999,7 +1000,7 @@ The sync thread adopts the new overlay as today (`adopt_overlay`: events digest 
 
 **The host.** A host that is an IP literal is refused (`device/ics_address`): a bracketed IPv6 literal; a host whose last dot-separated label consists only of decimal digits, or of `0x` or `0X` followed by hexadecimal digits (so `127.1`, `2130706433`, `0x7f.1` are literals); and the names `localhost` and every name ending in `.localhost`.
 
-**The addresses.** The host is resolved with the operating system's resolver; when any resolved address is refused, the whole fetch is refused (so a name cannot mix an allowed address with a private one). Each IPv6 address is first normalised: an IPv4-mapped address (`::ffff:0:0/96`), an IPv4-translated (SIIT) address (`::ffff:0:0:0/96`) or an IPv4-compatible address (`::/96`, except `::` and `::1`) is replaced by its embedded IPv4 address, which is then checked as IPv4. Then these are refused:
+**The addresses.** The host is resolved with the operating system's resolver, on a helper thread that is waited for until the fetch's deadline (`device/ics_timeout` past it; at most eight lookups are out at once, a ninth is `device/ics_dns`; H17, review finding 28); when any resolved address is refused, the whole fetch is refused (so a name cannot mix an allowed address with a private one). Each IPv6 address is first normalised: an IPv4-mapped address (`::ffff:0:0/96`), an IPv4-translated (SIIT) address (`::ffff:0:0:0/96`) or an IPv4-compatible address (`::/96`, except `::` and `::1`) is replaced by its embedded IPv4 address, which is then checked as IPv4. Then these are refused:
 
 | Family | Refused ranges |
 |---|---|
@@ -1849,6 +1850,7 @@ Codes the device returns from facade calls, puts in the open report, in statuses
 | `device/ics_status` | a feed answered a status other than 200 or 304 | §13.1.2 | shown with the number |
 | `device/ics_too_large` | a feed is above 8 MiB | §13.1.2 | shown |
 | `device/ics_parse` | a feed's body is not a calendar (the parser's `Err`) | §13.1.2 | shown; retried next round |
+| `device/ics_parse_time` | a feed's parse ran past 10,000 ms; its earlier events are kept | §13.1.2 | shown; retried next round |
 | `device/ics_panic` | a feed's parse panicked; quarantined | §13.1.3 | shown until the URL changes |
 | `device/picture_too_large` | an uploaded picture is above 6 MiB | §14.1 | choose a smaller file |
 | `device/picture_format` | not a JPEG (or PNG for an upload) | §14.1, §14.2 | choose another file; for a synced one, shown as the picture status |
