@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod harness;
+mod backups;
 mod fetchers;
 mod first_sync;
 mod genesis;

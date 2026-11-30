@@ -281,6 +281,8 @@ pub(crate) enum Call {
     Identity(crate::flows::IdentityCall),
     /// `set_own_picture`, `clear_own_picture`, `set_look_dials` (§17.12).
     Picture(crate::picture::PictureCall),
+    /// The backup calls (§17.11).
+    Backup(crate::backup::BackupCall),
 }
 
 /// A change of the per-device settings (§16).
@@ -310,6 +312,8 @@ pub(crate) enum Msg {
     Picture(crate::picture::PictureDone),
     /// A `taskdeck-calendars` or `taskdeck-weather` result (§13).
     Fetch(crate::fetchers::FetchDone),
+    /// The backup thread's answer (§15).
+    Backup(crate::backup::Done),
 }
 
 /// An answer the engine owes a waiting `submit`.
@@ -348,6 +352,7 @@ pub(crate) struct Dirty {
     pub(crate) weather: bool,
     pub(crate) ops: bool,
     pub(crate) picture: bool,
+    pub(crate) backup: bool,
 }
 
 /// How the sync thread starts.
@@ -431,6 +436,8 @@ pub(crate) struct Runtime {
     pub(crate) fetch: crate::fetchers::Fetchers,
     /// §17.9: a background run is going on (Android).
     pub(crate) background_run: bool,
+    /// The backup schedule and its thread (§15).
+    pub(crate) backup: crate::backup::Backups,
 }
 
 /// How long `shutdown` waits for the engine's `ReadyToExit` (§17.2: the
@@ -508,7 +515,11 @@ impl Runtime {
             picture_job: None,
             fetch: crate::fetchers::Fetchers::new(s.fetch),
             background_run: false,
+            backup: crate::backup::Backups::default(),
         };
+        // §15.2: the first evaluation 300,000 ms after `open`.
+        let mono = rt.clock.mono_ms();
+        rt.backup.start(mono);
         let mut init = Init { import: None, warnings: Vec::new() };
         if let Some(o) = s.opened {
             rt.start_synced(*o)?;
@@ -620,6 +631,8 @@ impl Runtime {
         } else if self.draft_due() {
             self.flush_due_draft();
         } else if self.fetch_due() {
+        } else if self.backup_due() {
+            self.backup_tick();
         } else {
             self.wait();
             return;
@@ -661,6 +674,9 @@ impl Runtime {
             until = Some(until.map_or(p, |t| t.min(p)));
         }
         if let Some(p) = self.fetch_next_due() {
+            until = Some(until.map_or(p, |t| t.min(p)));
+        }
+        if let Some(p) = self.backup_next_due() {
             until = Some(until.map_or(p, |t| t.min(p)));
         }
         let mut d = until.map_or(Duration::from_millis(1_000), |t| Duration::from_millis(t.saturating_sub(now).min(1_000)));
@@ -804,6 +820,8 @@ impl Runtime {
             // The shared picture was removed by the owner (plan §3.5, device.md
             // §8.4): a re-upload changes nothing and shows nothing.
             Notification::ReuploadPicture { .. } => {}
+            Notification::RecoveryKeyChanged { key_fp } => self.recovery_key_changed(key_fp),
+            Notification::PurgeBackups { before_ms } => self.purge_backups(before_ms),
             Notification::ReadyToExit
                 if self.exiting.is_some() => {
                     self.exit_now(Ok(()));
@@ -835,6 +853,8 @@ impl Runtime {
             Msg::Net(Back::RegisterToken { dev, token }) => self.pair.register_token(dev, token),
             Msg::Net(Back::Requests { day, count }) => self.write_requests(Some((day, count))),
             Msg::Net(Back::Slot { tid }) => self.pair.slot_notice(tid),
+            Msg::Net(Back::ReadToken { epoch, result }) => self.read_token_back(epoch, result),
+            Msg::Backup(done) => self.backup_done(done),
             Msg::Pair(p) => self.pair_net(p),
             Msg::Picture(done) => self.picture_done(done),
             Msg::Fetch(done) => self.fetch_done(done),
@@ -887,6 +907,7 @@ impl Runtime {
             Call::Platform { event, reply } => self.platform_call(event, reply),
             Call::Identity(c) => self.identity_call(c),
             Call::Picture(c) => self.picture_call(c),
+            Call::Backup(c) => self.backup_call(c),
         }
     }
 
@@ -1095,6 +1116,7 @@ impl Runtime {
             self.exit = true;
             self.picture_stop();
             self.fetch_stop();
+            self.backup_stop();
             self.publish();
             let _ = reply.send(r);
         }
@@ -1123,8 +1145,12 @@ impl Runtime {
         if status != self.last_status {
             self.dirty.status = true;
         }
+        // The backup status reads the engine's status, the membership and
+        // `device.tdk`: recomputed when any of them may have changed.
+        let recompute = self.dirty.backup || self.dirty.status;
+        let backup = self.backup_published(recompute);
         let d = std::mem::take(&mut self.dirty);
-        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay || d.weather || d.ops || d.picture) {
+        if !(d.view || d.status || d.notices || d.banners || d.pairing || d.overlay || d.weather || d.ops || d.picture || d.backup) {
             return false;
         }
         let sm = CoreMachine::new();
@@ -1187,6 +1213,8 @@ impl Runtime {
         p.identities = self.identities.clone();
         p.move_code.clone_from(&self.move_code);
         p.move_report = self.move_report;
+        p.backup = backup;
+        p.backup_destinations = self.synced.as_ref().map(|s| crate::backup::Record::read(s.store.settings()).destinations).unwrap_or_default();
         (p.draft, p.merge) = crate::draft::published(self.draft.as_ref(), &p.board);
         match self.shared.published.lock() {
             Ok(mut g) => *g = Arc::new(p),
@@ -1223,6 +1251,9 @@ impl Runtime {
         }
         if d.picture {
             c.picture += 1;
+        }
+        if d.backup {
+            c.backup += 1;
         }
         drop(c);
         self.shared.changed.notify_all();
@@ -1277,6 +1308,7 @@ fn refuse(c: Call, e: DeviceError) {
         }
         Call::Identity(c) => c.refuse(e),
         Call::Picture(c) => c.refuse(e),
+        Call::Backup(c) => c.refuse(e),
     }
 }
 

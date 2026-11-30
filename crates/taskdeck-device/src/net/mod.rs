@@ -75,6 +75,10 @@ pub(crate) enum Job {
     /// (`reopen: false`: login, then `Disconnected`), or its upgrade was
     /// refused `token_stale` (`reopen: true`: login, then one more upgrade).
     Relogin { conn: u64, reopen: bool },
+    /// `mint_read_token { dev: own, epoch }` (device.md §15.4, relay.md
+    /// §12.11): signed by this device, with its token, to the session's
+    /// relay; the answer goes back as `Back::ReadToken`.
+    MintReadToken { epoch: u32 },
     /// `shutdown`: the socket thread is stopped and joined, then this one.
     Stop,
 }
@@ -92,6 +96,9 @@ pub(crate) enum Back {
     Requests { day: i64, count: u32 },
     /// The socket's `slot` notice, for the pairing machine (§18.3).
     Slot { tid: [u8; 16] },
+    /// The answer to `Job::MintReadToken` (device.md §15.4): the role-2
+    /// token, or the refusal's code.
+    ReadToken { epoch: u32, result: Result<Zeroizing<String>, String> },
 }
 
 /// The sink the network threads send to; `false` when the sync thread is gone.
@@ -316,6 +323,10 @@ impl Worker {
             Job::Raw { req, reply } => {
                 let r = self.raw(req);
                 reply(r);
+            }
+            Job::MintReadToken { epoch } => {
+                let result = self.mint_read_token(epoch);
+                let _ = self.link.send(Back::ReadToken { epoch, result });
             }
             Job::MoveSecret(s) => self.move_secret = s,
             Job::Resume => match self.pending.as_mut() {
@@ -1060,6 +1071,45 @@ impl Worker {
             }
             Ok(o) | Err(o) if seeding => deliver(self, Err(other_relay(o))),
             Ok(o) | Err(o) => self.fail(conn, Some(req), o),
+        }
+    }
+
+    /// `mint_read_token` (relay.md §12.11, device.md §15.4, DEV-BKP-006):
+    /// `admin-nonce` with this device as signer, then the envelope signed
+    /// by this device over `dev ‖ epoch`, with this device's stored token
+    /// (one login on `token_stale`). The answer `{"token", "gen"}` gives the
+    /// role-2 token; it is never this device's role-1 token. A failure is
+    /// its code; the session is not touched (a backup is not the session's).
+    fn mint_read_token(&mut self, epoch: u32) -> Result<Zeroizing<String>, String> {
+        let (Some(base), Some(host)) = (self.board_path(), self.host()) else { return Err(UNREACHABLE.into()) };
+        let Some(cfg) = self.cfg.as_ref() else { return Err(UNREACHABLE.into()) };
+        let signer = cfg.dev;
+        let aop = AdminOp::MintReadToken { dev: DevId(signer), epoch };
+        let nonce = match self.post_to(&host, None, format!("{base}/admin/nonce"), signer.to_vec()) {
+            Ok(Outcome::Answer(r)) if r.status == 200 => wire::json_obj(&r.body)
+                .and_then(|mut o| {
+                    let n: [u8; 32] = o.hex("nonce")?;
+                    o.u53("expires")?;
+                    o.finish()?;
+                    Some(n)
+                })
+                .ok_or_else(|| BAD_ANSWER.to_string())?,
+            Ok(o) | Err(o) => return Err(other_relay(o).code),
+        };
+        let Some(cfg) = self.cfg.as_ref() else { return Err(UNREACHABLE.into()) };
+        let sig = taskdeck_seal::sign_admin(&Signer::Device(&cfg.keys), &aop, &taskdeck_seal::BoardId(cfg.board), &nonce)
+            .map_err(|e| e.code().to_string())?;
+        let body = wire::admin_envelope(&signer, &nonce, &sig, &aop.args(), &[]);
+        match self.post_to(&host, None, format!("{base}/admin/{}", aop.name()), body) {
+            Ok(Outcome::Answer(r)) if r.status == 200 => wire::json_obj(&r.body)
+                .and_then(|mut o| {
+                    let token = Zeroizing::new(o.string("token")?);
+                    o.u53("gen")?;
+                    o.finish()?;
+                    wire::is_token(&token).then_some(token)
+                })
+                .ok_or_else(|| BAD_ANSWER.to_string()),
+            Ok(o) | Err(o) => Err(other_relay(o).code),
         }
     }
 
