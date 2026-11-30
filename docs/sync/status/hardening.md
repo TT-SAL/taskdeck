@@ -951,6 +951,13 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   three settings and a spaced, capitalised one, a root file, an explicit lockfile, and a `.npmrc`
   with other settings that passes; the repository itself tracks none.
 
+- **N6 (test hygiene, closes the H17-P reviewer's note on `test-cooldown.sh`).** The case "no file was
+  written" used `--index-dir`, so curl never ran; it is renamed for what it checks, and a new case puts
+  a stand-in `curl` on the PATH that logs its arguments and the `-K` file, with a lockfile holding one
+  honest crate and the hostile name: https only and TLS 1.2, one `url` and one `output` (the honest
+  crate at the index), nothing of the hostile name. Shown to be real: with the name check in
+  `cooldown.py` disabled, three of its assertions fail.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.

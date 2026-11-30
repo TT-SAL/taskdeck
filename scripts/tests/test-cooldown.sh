@@ -232,7 +232,43 @@ with open(path, "w") as f:
 PYEOF
 expect "a crate name with a quote and a newline is a violation" 1 run_cool --base-lockfile "$BASE" --lockfile "$evil"
 output_has "  that is named, not looked up" "not a crates.io crate name; not looked up"
-if [[ -e "$victim" ]]; then FAILS=$((FAILS + 1)); echo "FAIL  the crate name made curl write a file"; else PASSES=$((PASSES + 1)); echo "ok    and no file was written"; fi
+if [[ -e "$victim" ]]; then FAILS=$((FAILS + 1)); echo "FAIL  the crate name made curl write a file"; else PASSES=$((PASSES + 1)); echo "ok    and the offline run wrote no file (curl's configuration is checked below)"; fi
+
+# The configuration curl is given (load_index_curl), read through a stand-in `curl` that logs its
+# arguments and the file of `-K` and answers 404 for every output: the one honest crate is in it
+# once, over https and TLS 1.2, with its output in curl's own temporary folder, and nothing of the
+# evil name (its output option, its second url) is.
+FAKE="$TMP/fakebin"
+mkdir -p "$FAKE"
+cat >"$FAKE/curl" <<'SHEOF'
+#!/usr/bin/env bash
+echo "ARGS: $*" >>"$CURL_LOG"
+cfg=""
+while [[ $# -gt 0 ]]; do case "$1" in -K) cfg="$2"; shift 2 ;; *) shift ;; esac; done
+cat "$cfg" >>"$CURL_LOG"
+sed -n 's/^output = "\(.*\)"$/404 \1/p' "$cfg"
+SHEOF
+chmod +x "$FAKE/curl"
+mixed="$TMP/mixed.lock"
+{ pkg alpha 1.1.0; } | lock "$mixed"
+python3 -I - "$evil" "$mixed" <<'PYEOF'
+import sys
+evil, mixed = sys.argv[1:]
+body = open(evil).read().split("\n\n[[package]]\n", 1)[1]
+open(mixed, "a").write("\n[[package]]\n" + body)
+PYEOF
+CURL_LOG="$TMP/curl.log"
+: >"$CURL_LOG"
+export CURL_LOG
+PATH="$FAKE:$PATH" run_cool --base-lockfile "$BASE" --lockfile "$mixed" >"$TMP/curl.out" 2>&1
+log="$(cat "$CURL_LOG")"
+check() { if grep -qE -- "$2" <<<"$log"; then PASSES=$((PASSES + 1)); echo "ok    $1"; else FAILS=$((FAILS + 1)); echo "FAIL  $1"; sed 's/^/        /' <<<"$log"; fi; }
+check_not() { if grep -qE -- "$2" <<<"$log"; then FAILS=$((FAILS + 1)); echo "FAIL  $1"; sed 's/^/        /' <<<"$log"; else PASSES=$((PASSES + 1)); echo "ok    $1"; fi; }
+check "curl runs over https only and TLS 1.2" "ARGS: --proto =https --tlsv1.2 "
+check "curl reads its configuration from a file" "-K "
+check "the honest crate is looked up at the index" '^url = "https://index.crates.io/al/ph/alpha"$'
+check_not "no output option names the evil file" "pwned-by-a-crate-name"
+if [[ "$(grep -c '^url = ' <<<"$log")" == 1 && "$(grep -c '^output = ' <<<"$log")" == 1 ]]; then PASSES=$((PASSES + 1)); echo "ok    one url and one output for one crate"; else FAILS=$((FAILS + 1)); echo "FAIL  one url and one output for one crate"; sed 's/^/        /' <<<"$log"; fi
 
 # --- bad input -----------------------------------------------------------------
 expect "--now without an offset is an error" 2 bash "$COOL" --now 2026-11-21T12:00:00 --exemptions "$NO_EXEMPTIONS" --all --lockfile "$BASE" --index-dir "$TMP/idx-empty"
