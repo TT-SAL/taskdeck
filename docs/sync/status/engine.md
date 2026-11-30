@@ -172,6 +172,8 @@ decisions of 2026-11-29)"; its agents E1 and E1a):
   (resends in counter order, a Skip under a halt first), fedacdc and 45d25d6 (a move's seed base and
   `C_S`); regression files; 3 of 3,000 seeds still fail (the owner's questions Q2 and Q3 of
   `hardening.md`, and E2). The seeds of e-1 and of "Open, and lows" below pass now except E2.
+- **s3-1 (builder X3):** the simulator's model relay keeps RELAY-BUDGET-004; `relay_conformance`
+  compares `app_bytes`.
 
 ## Open, and lows
 
