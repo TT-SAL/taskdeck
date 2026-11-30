@@ -902,10 +902,11 @@ fn add_revoke_with_rotation_and_reinstate_with_missed_wraps() {
     assert_eq!(n1.fake.roots.keys().copied().collect::<Vec<_>>(), vec![5]);
 }
 
-/// A missed wrap (delivered outside an entry) that does not open halts on the rotation that sets its epoch.
-// spec: SEAL-WRAP-003
+/// A missed wrap (delivered outside an entry, by the relay) that does not open is dropped on the
+/// rotation that sets its epoch: no root, no halt (ENG-EPOCH-006; the second outsider review, M2).
+// spec: SEAL-WRAP-003 ENG-EPOCH-006
 #[test]
-fn a_missed_wrap_that_does_not_open_halts_on_the_rotation() {
+fn a_missed_wrap_that_does_not_open_is_dropped_on_the_rotation() {
     let (mut net, mut n1, mut n2) = two_devices();
     let body = Body::Ctl(CtlIntent::Rotate { revoke: vec![n2.dev()], reinstate: vec![], purge_before: None });
     let f = n1.seal(&net, 1_000, body).frame;
@@ -917,8 +918,9 @@ fn a_missed_wrap_that_does_not_open_halts_on_the_rotation() {
     let bad3 = wrap(&n2.dev(), &n2.fake.hpke_pk, 3, &[0xAA; 32]);
     assert_eq!(n2.fake.take_missed_wraps(&n2.m, 2, &[w2, bad3]).ok(), Some(true));
     let r = n2.deliver(&net, s);
-    assert_eq!(outcome(&r), ("accept", Some(code::COMMITMENT)));
-    assert!(matches!(r.halt, Some(Halt::Commitment)));
+    assert_eq!(outcome(&r), ACCEPT);
+    assert!(r.halt.is_none());
+    assert!(!n2.fake.roots.contains_key(&3) && !n2.fake.missed.contains_key(&3));
 }
 
 /// A wrap inside a rotation whose root does not match `commit`: the commitment halt, for its recipient only.

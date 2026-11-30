@@ -360,9 +360,16 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
 
     // ------------------------------------------------------------------ re-pair and resubmit (§24.5)
 
-    /// `UserAction::ExportUnsent`: every `cmd` record that is not yet accepted, in `order`.
+    /// `UserAction::ExportUnsent`: every `cmd` record that no relay acknowledged and the log
+    /// does not hold, in `order` (§24.5 step 1). A record the log holds (`seen`) or a relay
+    /// acknowledged (`ack`) is never resubmitted: a resubmit would apply it twice. An
+    /// acknowledgement the log cannot confirm is the evidence `relay_behind` (§11.9).
     pub(crate) fn export_unsent(&mut self) {
-        let recs: Vec<&Rec<SM::Command>> = self.outbox.iter().filter(|r| r.r.kind == Kind::Cmd).collect();
+        let recs: Vec<&Rec<SM::Command>> = self
+            .outbox
+            .iter()
+            .filter(|r| r.r.kind == Kind::Cmd && r.r.ack.is_none() && r.r.seen.is_none())
+            .collect();
         let commands: Vec<Vec<u8>> = recs
             .iter()
             .filter_map(|r| match &r.r.body {

@@ -20,9 +20,11 @@
 //!   it against `c_e`), from `unwrap_root` against the commitment the
 //!   membership records, or as `R_1` of this board's own anchor; `seal` and
 //!   `seal_snapshot` check the root against `m`'s commitment again.
-//! - SEAL-WRAP-003: a missed wrap that does not open or does not match is
-//!   `seal/commitment` from `take_missed_wraps`, and `Halt::Commitment` from
-//!   `classify`.
+//! - SEAL-WRAP-003: an own wrap in an accepted rotation that does not open or
+//!   does not match is `Halt::Commitment` from `classify`. A missed wrap (one
+//!   the relay delivered at login, ENG-EPOCH-006) that does not open is
+//!   `seal/commitment` from `take_missed_wraps`, which then keeps none, and is
+//!   dropped by `classify` without a halt.
 //!
 //! Every random byte comes from `taskdeck_seal::OsEntropy` (DEV-GEN-003).
 //! No method panics on any input; `classify` computes everything before it
@@ -788,11 +790,11 @@ impl Sealer for SealSealer {
             seal::classify(&ri).map_err(se)?
         };
         let accepted = matches!(r.class, seal::Class::Accept);
-        let mut halt = r.halt.as_ref().map(|h| match h {
+        let halt = r.halt.as_ref().map(|h| match h {
             seal::Halt::Commitment => Halt::Commitment,
             seal::Halt::UnknownRules(v) => Halt::UnknownRules(*v),
         });
-        let mut code_out = r.code;
+        let code_out = r.code;
         let membership = SealMembership::new(r.membership);
         let own_entry = header.is_some_and(|h| h.dev == self.dev);
 
@@ -829,10 +831,10 @@ impl Sealer for SealSealer {
                             learn.push((rot.epoch, root));
                             drop_missed.push(rot.epoch);
                         }
-                        Err(_) => {
-                            halt = Some(Halt::Commitment);
-                            code_out = Some(seal::SealError::Commitment.code());
-                        }
+                        // A missed wrap is the relay's (engine.md §24.4, ENG-EPOCH-006): one
+                        // that does not open is dropped, never a halt; the entries of that
+                        // epoch then pause at `seal/missing_root`.
+                        Err(_) => drop_missed.push(rot.epoch),
                     }
                 }
                 let rec = HistoryRecord::from_accepted(input.seq, input.frame, o).map_err(se)?;

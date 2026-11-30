@@ -5,7 +5,7 @@
 //! relay answers again or the log says otherwise.
 
 use super::Engine;
-use crate::{DeviceStatus, HaltKind, PersistOp, Sealer, StateMachine, StopKind};
+use crate::{AlarmKind, DeviceStatus, Evidence, PersistOp, Sealer, StateMachine, StopKind};
 
 #[derive(Default)]
 pub(crate) struct Epochs {
@@ -23,6 +23,26 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             self.end_stops(|s| matches!(s.kind, StopKind::Revoked { .. }));
         }
         self.add_stop(StopKind::Revoked { by_log }, None);
+    }
+
+    /// §11.9, §24.4 case 2: `403 relay/revoked`. The relay's claim alone; while it holds, this
+    /// device reads nothing, so an own entry a relay acknowledged that the log does not hold yet
+    /// can no longer be confirmed: the evidence `relay_behind` first, as for `401` (§11.9), so
+    /// that its loss is never silent; it resolves at the next welcome whose relay holds it.
+    pub(crate) fn relay_revoked(&mut self) {
+        let ack = self.outbox.iter().filter(|r| r.r.seen.is_none()).filter_map(|r| r.r.ack).max_by_key(|a| a.0);
+        if ack.is_some() && !self.has_unresolved(AlarmKind::RelayBehind) {
+            let local_head = self.log_head();
+            let relay_head = self.sess.relay_head.unwrap_or(local_head);
+            self.raise_evidence(
+                AlarmKind::RelayBehind,
+                None,
+                None,
+                Some("relay/revoked"),
+                Evidence::RelayBehind { relay_head, relay_last_ctr: None, local_head, ack },
+            );
+        }
+        self.set_revoked(false);
     }
 
     pub(crate) fn clear_revoked(&mut self) {
@@ -48,7 +68,14 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         }
     }
 
-    /// `MissedRoots` (ruling S24, ENG-EPOCH-005).
+    /// `MissedRoots` (ruling S24, ENG-EPOCH-005, ENG-EPOCH-006). The wraps come from the
+    /// relay's row, outside the log, and are held while this device is revoked by either
+    /// source: a reinstated device receives them at the login that follows its reinstatement,
+    /// before it has classified the revoking rotation, so its revoked state is then the relay's
+    /// alone (§24.4). Nothing the relay hands over here can halt the device (ENG-HALT-001): a
+    /// first epoch below 2 or below `M_K`'s epoch (one the device holds, or one before it
+    /// joined), or a wrap that does not open, is the relay's fault: `relay_protocol`, and the
+    /// wraps are not kept.
     pub(crate) fn on_missed_roots(&mut self, first_epoch: u32, wraps: Vec<[u8; 96]>) {
         if wraps.is_empty() || wraps.len() > 256 || first_epoch == 0 {
             self.protocol("missed_roots");
@@ -56,6 +83,12 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         }
         if !self.revoked() {
             return; // the relay returns the wraps until the next revoke
+        }
+        // The first wrap is of the epoch the revoking entry's rotation set up (`seal.md` §16.2):
+        // at least 2; `M_K`'s epoch once that rotation is classified, above it before.
+        if first_epoch < 2 || first_epoch < self.vk.epoch {
+            self.wraps_refused(first_epoch);
+            return;
         }
         let Some(m) = self.mk.as_ref() else { return };
         match self.sealer.take_missed_wraps(m, first_epoch, &wraps) {
@@ -67,12 +100,19 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 self.epochs.recheck = true;
             }
             Ok(false) => {}
-            Err(e) if e.code == "seal/commitment" => {
-                let author = self.vk.recovery_dev;
-                let k = self.k;
-                self.halt(HaltKind::Commitment, k, author, "seal/commitment");
-            }
+            Err(e) if e.code == "seal/commitment" => self.wraps_refused(first_epoch),
             Err(_) => self.fault("engine/local_fault"),
         }
+    }
+
+    /// A relay's wraps that this device will not use (ENG-EPOCH-006): `relay_protocol`.
+    fn wraps_refused(&mut self, first_epoch: u32) {
+        self.alarm(
+            AlarmKind::RelayProtocol,
+            None,
+            None,
+            Some("seal/commitment"),
+            Evidence::Request { request: format!("login wraps from epoch {first_epoch}") },
+        );
     }
 }

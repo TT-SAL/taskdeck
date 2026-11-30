@@ -48,6 +48,8 @@ mod flow_tests;
 #[cfg(test)]
 mod kit_tests;
 #[cfg(test)]
+mod outsider_tests;
+#[cfg(test)]
 mod poison_tests;
 #[cfg(test)]
 mod reconcile_tests;

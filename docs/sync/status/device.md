@@ -727,6 +727,8 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
 - **H9 (builder F, the lead):** the spec text due from this stage written into `device.md` and
   `engine.md` (`CHANGES.md`'s rows of 2026-11-30); not written, and why, in `hardening.md`'s report.
 - **H10 (builder R):** the release key's fingerprint on the recovery sheet, from the build.
+- **H17-S M2 (`hardening.md`, builder S):** `adapt/seal_sealer.rs` drops a missed wrap that does not
+  open at its rotation in `classify` instead of the commitment halt (ENG-EPOCH-006).
 
 ## Open questions for the owner
 
