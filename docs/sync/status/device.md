@@ -704,6 +704,8 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
 - **H4 (builder B1, the lead):** 0bd6717 (`store::write_legacy_files` writes a restored board as a
   local-only folder, §25), 123815f (e2e: the live-session run makes its stale head again when the
   phone caught up by itself).
+- **H5 (builder B2):** 7afae5c (backups from any awake desktop, §15.1 to §15.7, and devicectl's backup
+  commands), 83d49ab (e2e backups: the relay's skew measured anew before composing), a757e2d (spec).
 
 ## Open questions for the owner
 

@@ -212,6 +212,10 @@ its own, the owner's rule of 2026-11-29 for that stage:
   58e5a27, 508bd23, 2aa9c0a: the forced job in a Doze maintenance window, a debug-only trace of the
   job's outcome (`files/e2e-job.txt`), the driver waiting for it. Merged as c99c41a
   (TT-SAL/taskdeck#81).
+- **H5 (the lead, 4dde914):** `facade_json.rs`'s backup status test takes B2's two new
+  `BackupStatus` fields by default.
+- **H5 (the lead, 8b3dbfd):** `android/ci.sh` runs a Gradle run again, at most twice, when Maven
+  Central answered `429 Too Many Requests` (#83 and #84 each lost a round of the stage job to it).
 
 ## Token ledger
 
