@@ -483,6 +483,10 @@ Changes to this stage's paths after its exit.
   It runs `bash scripts/ci/toolchain.sh --verify` before the release compile; a compiler that is not
   the pinned one stops the build. Test: `scripts/tests/test-release-features.sh`.
 
+- **2026-11-30, by stage `hardening` (builder P, H17, finding M6): `docs/sync/runbooks/deploy-relay.md`.** The
+  deploy runbook installs wrangler with `npm ci --ignore-scripts` and says why. Test: the npm cooldown's
+  `scripts/tests/test-npm-cooldown.sh`; the runbook itself cannot be driven by a test.
+
 ## Commands
 
 - The scripts' tests: `bash scripts/tests/run.sh`

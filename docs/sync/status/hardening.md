@@ -492,6 +492,22 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
   `docs/sync/spec/README.md` (the requirement map) now say what exists; SYNC.md §7 residual 7:
   no second build, and the C compilers, linkers and SDKs come from the runner images.
 
+- **M6 (medium): npm packages.** `scripts/npm-cooldown.py` (step 5 of the gate, for every
+  `package-lock.json` the repository tracks, today `scripts/wrangler/package-lock.json`): every package version
+  must have been published at least seven days before the reference time, the earlier of now and the
+  commit date of HEAD (a commit date set in the future cannot age a version), from `registry.npmjs.org`'s
+  `time`; the lockfile's `integrity` must be the registry's `dist.integrity`, `resolved` must be
+  the npm registry; a package or time the registry does not give is a violation and a registry that cannot be read
+  exits 2 (fail closed); exemptions in `scripts/npm-cooldown-exemptions.txt` (the format of the crates'
+  file; empty, all 133 locked versions are old enough today); another lockfile format that is tracked fails.
+  The runbook `deploy-relay.md` now says `npm ci --ignore-scripts` (esbuild, workerd and fsevents have
+  install scripts; wrangler 4.166.0 runs and bundles the Worker without them: `relay/deploy.sh --dry-run` with
+  the copy that `dev-setup.sh` installs that way, here) and what to do when it fails. SYNC.md section 7
+  residual 9 says what stays: wrangler sees `TOKEN_KEY` and `CREATE_SECRET` while it uploads them. `relay/deploy.sh`
+  is untouched. Tests: `scripts/tests/test-npm-cooldown.sh` (38 cases; offline, with made-up registry answers).
+- **M9 (medium): accepted, no code.** SYNC.md section 7 residual 10: the Windows x86_64 build links `ring`'s
+  prebuilt NASM objects, which nothing regenerates or checks.
+
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 
 #### The relay (builder E1, branch `h17-relay`)
