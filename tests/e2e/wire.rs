@@ -56,8 +56,37 @@ pub(crate) fn drive_on(
     step_ms: u64,
     limit: Duration,
     what: &str,
-    mut done: impl FnMut(&Standby, &[Value], &[String]) -> bool,
+    done: impl FnMut(&Standby, &[Value], &[String]) -> bool,
 ) -> Vec<Value> {
+    match try_drive_on(relays, devs, step_ms, limit, done) {
+        Ok(st) => st,
+        Err(st) => {
+            let ctx: Vec<String> = devs.iter().map(|d| d.context()).collect();
+            panic!("{what}: not reached in {limit:?}\nlast statuses:\n{st:#?}\n{}", ctx.join("\n"));
+        }
+    }
+}
+
+/// [`drive`] that answers the last statuses as `Err` instead of panicking when
+/// `done` is not reached in `limit`.
+pub(crate) fn try_drive(
+    standby: &mut Standby,
+    devs: &mut [&mut Ctl],
+    step_ms: u64,
+    limit: Duration,
+    done: impl FnMut(&Standby, &[Value], &[String]) -> bool,
+) -> Result<Vec<Value>, Vec<Value>> {
+    try_drive_on(&mut [standby], devs, step_ms, limit, done)
+}
+
+/// [`drive_on`] that answers the last statuses as `Err` instead of panicking.
+pub(crate) fn try_drive_on(
+    relays: &mut [&mut Standby],
+    devs: &mut [&mut Ctl],
+    step_ms: u64,
+    limit: Duration,
+    mut done: impl FnMut(&Standby, &[Value], &[String]) -> bool,
+) -> Result<Vec<Value>, Vec<Value>> {
     let end = Instant::now() + limit;
     loop {
         let mut st = Vec::new();
@@ -68,11 +97,10 @@ pub(crate) fn drive_on(
             st.push(s);
         }
         if done(relays[0], &st, &boards) {
-            return st;
+            return Ok(st);
         }
         if Instant::now() >= end {
-            let ctx: Vec<String> = devs.iter().map(|d| d.context()).collect();
-            panic!("{what}: not reached in {limit:?}\nlast statuses:\n{st:#?}\n{}", ctx.join("\n"));
+            return Err(st);
         }
         for r in relays.iter_mut() {
             r.advance_clock(step_ms as i64);

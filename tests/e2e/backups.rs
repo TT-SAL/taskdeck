@@ -16,7 +16,7 @@
 use crate::first_sync::{head, synced, text};
 use crate::harness::{Ctl, Sheet, Source, Standby, import_check, recover};
 use crate::operations::pair;
-use crate::wire::{align, drive};
+use crate::wire::{align, drive, try_drive};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -84,10 +84,27 @@ fn segment_key(n: &str) -> (u64, u64) {
 }
 
 /// Runs the backup schedule now and waits until `done` accepts the status.
+/// Each round asks `backup_now` again: an evaluation that ran before the
+/// device had synced again after a day's clock step writes nothing (§15.1).
+/// The first round steps the clocks by 1,000 ms; the later ones by 600,000
+/// ms, because a nightly file whose last one is yesterday's is due only from
+/// 03:00 local time (§15.2), and the devices' manual clocks start at the
+/// host's, so a day's step can end between midnight and 03:00, which 1,000
+/// ms steps never leave (TT-SAL/taskdeck#86: twice at 01:27).
 pub(crate) fn backup_until(standby: &mut Standby, devs: &mut [&mut Ctl], who: usize, what: &str, mut done: impl FnMut(&Value) -> bool) -> Value {
-    devs[who].call_ok("backup_now", json!({}));
     let mut last = Value::Null;
-    drive(standby, devs, 1_000, Duration::from_secs(90), what, |_, s, _| {
+    for step_ms in [1_000, 600_000, 600_000, 600_000, 600_000] {
+        devs[who].call_ok("backup_now", json!({}));
+        let met = try_drive(standby, devs, step_ms, Duration::from_secs(15), |_, s, _| {
+            last = s[who]["backup"].clone();
+            done(&last)
+        });
+        if met.is_ok() {
+            return last;
+        }
+    }
+    devs[who].call_ok("backup_now", json!({}));
+    drive(standby, devs, 600_000, Duration::from_secs(15), what, |_, s, _| {
         last = s[who]["backup"].clone();
         done(&last)
     });
