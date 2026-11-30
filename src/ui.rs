@@ -3736,12 +3736,9 @@ impl TaskApp {
                 ui.add(egui::TextEdit::singleline(&mut self.sync_ui.relay_host).hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
             });
             settings_row(ui, "Create secret", |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut *self.sync_ui.create_secret)
-                        .password(true)
-                        .hint_text("64 hex characters, pasted")
-                        .desired_width(SETTINGS_CONTROL_WIDTH * 1.4),
-                );
+                crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| {
+                    e.password(true).hint_text("64 hex characters, pasted").desired_width(SETTINGS_CONTROL_WIDTH * 1.4)
+                });
             });
             settings_row(ui, "This device", |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.sync_ui.device_name).desired_width(SETTINGS_CONTROL_WIDTH));
@@ -3772,7 +3769,7 @@ impl TaskApp {
             });
             settings_row(ui, "Code", |ui| {
                 // Typed, not suggested: no autocomplete in egui's fields.
-                ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.join_code).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+                crate::secret_field::show(ui, "join_code", &mut self.sync_ui.join_code, false, |e| e.desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
             });
             settings_row(ui, "", |ui| {
                 let ready = !self.sync_ui.join_address.trim().is_empty() && !self.sync_ui.join_code.trim().is_empty();
@@ -3800,7 +3797,7 @@ impl TaskApp {
         });
         match state {
             deck_sync::PairState::AskSas => settings_row(ui, "Six digits", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.sas).desired_width(120.0));
+                crate::secret_field::show(ui, "sas", &mut self.sync_ui.sas, false, |e| e.desired_width(120.0));
                 if settings_button(ui, "Check").clicked() {
                     let digits = std::mem::replace(&mut self.sync_ui.sas, zeroize::Zeroizing::new(String::new()));
                     if let Err(e) = deck_sync::join_sas(device, digits) {
@@ -4040,7 +4037,7 @@ impl TaskApp {
         if let Some(moving) = &engine.moving {
             settings_row(ui, "Moved", |ui| {
                 settings_note(ui, format!("The board moved to {}. Type the move code its device shows:", moving.host));
-                ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.move_code).desired_width(SETTINGS_CONTROL_WIDTH));
+                crate::secret_field::show(ui, "move_code", &mut self.sync_ui.move_code, false, |e| e.desired_width(SETTINGS_CONTROL_WIDTH));
                 if settings_button(ui, "Follow").clicked() {
                     let code = std::mem::replace(&mut self.sync_ui.move_code, zeroize::Zeroizing::new(String::new()));
                     if let Err(e) = deck_sync::enter_move_code(device, code) {
@@ -4112,7 +4109,7 @@ impl TaskApp {
         // Move board (§17.8): the new relay and its create secret.
         settings_row(ui, "Move board", |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.sync_ui.move_host).hint_text("new-relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));
-            ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.move_secret).password(true).hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
+            crate::secret_field::show(ui, "move_secret", &mut self.sync_ui.move_secret, false, |e| e.password(true).hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
             let ready = idle && !self.sync_ui.move_host.trim().is_empty() && !self.sync_ui.move_secret.trim().is_empty();
             if ui.add_enabled(ready, Button::new("Move")).clicked() {
                 self.sync_ask(SyncPending::Move);
@@ -4121,7 +4118,7 @@ impl TaskApp {
         // Follow a moved board, for a device that was away (§17.8).
         settings_row(ui, "Follow a move", |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.sync_ui.follow_address).hint_text("the new address").desired_width(SETTINGS_CONTROL_WIDTH));
-            ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.follow_code).hint_text("the move code").desired_width(SETTINGS_CONTROL_WIDTH * 0.7));
+            crate::secret_field::show(ui, "follow_code", &mut self.sync_ui.follow_code, false, |e| e.hint_text("the move code").desired_width(SETTINGS_CONTROL_WIDTH * 0.7));
             let ready = idle && !self.sync_ui.follow_address.trim().is_empty() && !self.sync_ui.follow_code.trim().is_empty();
             if ui.add_enabled(ready, Button::new("Follow")).clicked() {
                 let code = std::mem::replace(&mut self.sync_ui.follow_code, zeroize::Zeroizing::new(String::new()));
@@ -4139,7 +4136,7 @@ impl TaskApp {
         });
         settings_row(ui, "", |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.sync_ui.relay_host).hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));
-            ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.create_secret).password(true).hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
+            crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| e.password(true).hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
             let ready = idle && !self.sync_ui.relay_host.trim().is_empty() && !self.sync_ui.create_secret.trim().is_empty();
             if ui.add_enabled(ready, Button::new("Reset trust")).clicked() {
                 self.sync_ask(SyncPending::Reset);
@@ -4322,7 +4319,7 @@ impl TaskApp {
             ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
         });
         settings_row(ui, "Code", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut *self.sync_ui.join_code).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+            crate::secret_field::show(ui, "join_code", &mut self.sync_ui.join_code, false, |e| e.desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
         });
         settings_row(ui, "", |ui| {
             if settings_button(ui, "Pair this machine again").clicked() {
@@ -4432,7 +4429,7 @@ impl TaskApp {
         ui.add_space(20.0);
         if !self.sync_ui.sheet_checked {
             ui.label("Type the sheet's groups back to check you have them:");
-            ui.add(egui::TextEdit::multiline(&mut *self.sync_ui.sheet_typed).desired_width(560.0).desired_rows(3));
+            crate::secret_field::show(ui, "sheet_typed", &mut self.sync_ui.sheet_typed, true, |e| e.desired_width(560.0).desired_rows(3));
             ui.horizontal(|ui| {
                 if ui.button("Check").clicked() {
                     let typed = std::mem::replace(&mut self.sync_ui.sheet_typed, zeroize::Zeroizing::new(String::new()));
@@ -4477,7 +4474,7 @@ impl TaskApp {
         ui.add_space(8.0);
         if !self.sync_ui.change_current_ok {
             ui.label("Type the groups of the current recovery sheet:");
-            ui.add(egui::TextEdit::multiline(&mut *self.sync_ui.sheet_typed).desired_width(560.0).desired_rows(3));
+            crate::secret_field::show(ui, "sheet_typed", &mut self.sync_ui.sheet_typed, true, |e| e.desired_width(560.0).desired_rows(3));
             ui.horizontal(|ui| {
                 if ui.button("Check").clicked() {
                     let typed = std::mem::replace(&mut self.sync_ui.sheet_typed, zeroize::Zeroizing::new(String::new()));
@@ -4523,7 +4520,7 @@ impl TaskApp {
         ui.add_space(20.0);
         if !self.sync_ui.sheet_checked {
             ui.label("Type the new sheet's groups back to check you have them:");
-            ui.add(egui::TextEdit::multiline(&mut *self.sync_ui.sheet_typed).desired_width(560.0).desired_rows(3));
+            crate::secret_field::show(ui, "sheet_typed", &mut self.sync_ui.sheet_typed, true, |e| e.desired_width(560.0).desired_rows(3));
             ui.horizontal(|ui| {
                 if ui.button("Check").clicked() {
                     let typed = std::mem::replace(&mut self.sync_ui.sheet_typed, zeroize::Zeroizing::new(String::new()));
@@ -8822,6 +8819,8 @@ impl TaskApp {
     // of their own.
     self.handle_overlay_close_keys(ctx);
     self.handle_menu_keys(ctx, modal_owned_frame);
+    // The secret fields not drawn this frame (their sheet or flow closed) leave egui's memory.
+    crate::secret_field::sweep(ctx);
 
     if self.any_modal_open() {
         self.hovered_calendar_cell = None;

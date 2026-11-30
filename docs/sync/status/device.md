@@ -717,6 +717,10 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
 - **#86 (the lead, eaa5185):** e2e: `backup_until` steps the clocks past 03:00 and asks `backup_now`
   again (a day's step that ended before §15.2's 03:00 left the wait at 01:27); `wire.rs` gains
   `try_drive` and `try_drive_on`.
+- **#87 (the lead, 02c4d8a):** e2e: the backup drill passes more days until the newest base has its
+  segment (its layout hung on the beats and the month boundaries); the backups tests' first submit
+  of a batch retries the clock guard (`submit_settled`, b2-6); H7's genesis test reads both boards
+  again until their state hashes agree at one head.
 
 ## Open questions for the owner
 
