@@ -165,6 +165,8 @@ their own, the owner's rule of 2026-11-29 for that stage:
   display, `frame_cap_mode`), r-8 (the short block's rename field).
 - **H5 (builder B2, b4bedb3):** the Backups rows of Settings → SYNC (`device.md` §15, §17.11), with the
   headless test `backups_from_the_sync_section`.
+- **H6 (builder B3, 8866685):** the recovery-key row: Change the recovery key behind device
+  authentication (`device.md` §18.5).
 
 ## Token ledger
 

@@ -706,6 +706,9 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   phone caught up by itself).
 - **H5 (builder B2):** 7afae5c (backups from any awake desktop, §15.1 to §15.7, and devicectl's backup
   commands), 83d49ab (e2e backups: the relay's skew measured anew before composing), a757e2d (spec).
+- **H6 (builder B3):** f7772ea (`RecoveryLink` over the transport, a revoked device's login at every
+  `Connect`, the recovery-key change), 927f506 (the login's missed roots; e2e of the change, top-up,
+  reinstate, the truncated top-up, fence), 03826d4, 25e2302 (spec).
 
 ## Open questions for the owner
 
