@@ -696,6 +696,7 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   the channel and fails closed (`--verify [channel]` does it alone); `dev-setup.sh` checks the fuzz
   nightly the same way; `lib.sh` gets `make_fake_sysroot` for the tests. Bumping the toolchain now
   means regenerating the pins (`bash scripts/ci/rust-dist-pins.sh <channel>`, `scripts/ci/README.md`).
+  The check runs before any `rustc` or `cargo` and finds the toolchain with `rustup which`, not by asking `rustc`.
 
 - **2026-11-30, by stage `hardening` (builder P, H17, finding M6): `scripts/npm-cooldown.py`,
   `scripts/npm-cooldown-exemptions.txt`, `scripts/tests/test-npm-cooldown.sh`.** The seven-day rule for the npm

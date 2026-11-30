@@ -480,7 +480,7 @@ Changes to this stage's paths after its exit.
   unsigned one. `install-android.md` updated. Test: `scripts/tests/test-release-apk-sign.sh`.
 
 - **2026-11-30, by stage `hardening` (builder P, H17, finding H5): `scripts/release/build-desktop.sh`.**
-  It runs `bash scripts/ci/toolchain.sh --verify` before the release compile; a compiler that is not
+  It runs `bash scripts/ci/toolchain.sh --verify` (no compiler is run to find the toolchain) before the release compile; a compiler that is not
   the pinned one stops the build. Test: `scripts/tests/test-release-features.sh`.
 
 - **2026-11-30, by stage `hardening` (builder P, H17, finding M6): `docs/sync/runbooks/deploy-relay.md`.** The

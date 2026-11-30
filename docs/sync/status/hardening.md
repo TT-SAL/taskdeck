@@ -475,7 +475,7 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
   and `rust-std` of the fuzz nightly (`nightly-2026-11-20`). They were written by
   `scripts/ci/rust-dist-pins.sh`, which fetches the distribution manifest from `static.rust-lang.org`
   and checks it against its `.sha256` file (1.97.0: `3804d266...`). After rustup installs, `scripts/ci/toolchain.sh`
-  reads `$(rustc --print sysroot)/lib/rustlib/multirust-channel-manifest.toml` (the manifest rustup
+  reads `<toolchain>/lib/rustlib/multirust-channel-manifest.toml` (the manifest rustup
   verified the archives against, read by `scripts/ci/dist-manifest.awk`, POSIX awk) and fails unless every
   installed component and target has a pin and the same hashes; `toolchain.sh --verify [channel]`
   checks without installing, and runs in `build-desktop.sh` just before a release compile and in
@@ -488,7 +488,18 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
   targets match); `--verify` on this container's own toolchain fails closed on an extra
   `rust-std-x86_64-pc-windows-gnu` that no job installs. Not run: the Windows and macOS runners'
   shells (the script uses POSIX awk, `cygpath` when present and bash 3.2 syntax; no job there
-  has been run). SYNC.md §8 (the pinned container and the hash-compared rebuild did not exist) and
+  has been run). Reviewer finding H5-order, fixed: the first version ran `rustc --version` before the
+  check and asked `rustc --print sysroot` for the directory, so a trojaned toolchain could print a
+  decoy directory or rewrite its own manifest and pass. Now the check runs right after the
+  `rustup toolchain install`, `component add` and `target add` steps, before any `rustc` or `cargo`,
+  and the directory comes from `rustup which --toolchain <channel> rustc` (two levels up, through
+  `cygpath` where present); `--verify` runs no compiler either. Tests: `test-ci-toolchain.sh` (a fake
+  `rustc` that answers `--print sysroot` with the genuine directory, one that repairs the stored
+  manifest when run, and a log that must stay empty: the install and `--verify` both fail with no
+  compiler run; 15 cases fail on the old order) and `test-release-features.sh` (the stand-in `rustc`
+  records any run; a release build with a wrong hash stops with none). Run here: the whole script
+  against a fresh `RUSTUP_HOME` (the pins check prints before `rustc --version`). The check proves
+  what rustup installed, not what runs later (SYNC.md §7 residual 7). SYNC.md §8 (the pinned container and the hash-compared rebuild did not exist) and
   `docs/sync/spec/README.md` (the requirement map) now say what exists; SYNC.md §7 residual 7:
   no second build, and the C compilers, linkers and SDKs come from the runner images.
 
