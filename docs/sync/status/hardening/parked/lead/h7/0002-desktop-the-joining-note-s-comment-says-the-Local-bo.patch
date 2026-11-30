@@ -1,0 +1,28 @@
+From 5a4d373db7474b1a3da1a93ba6ec55d3cca6e7ef Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 06:02:43 +0000
+Subject: [PATCH] desktop: the joining note's comment says the Local board row
+ names the set-aside folder
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ src/ui.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/ui.rs b/src/ui.rs
+index 3c275df..7de1afb 100644
+--- a/src/ui.rs
++++ b/src/ui.rs
+@@ -3820,7 +3820,7 @@ impl TaskApp {
+     }
+ 
+     /// The joining side's note on its last pairing, above the form it
+-    /// offers again (r-4): "Joined" with the set-aside folder, or the stop.
++    /// offers again (r-4): "Joined" (the Local board row names the set-aside folder), or the stop.
+     fn joining_ended_note(&self, state: &deck_sync::PairState) -> Option<String> {
+         match state {
+             // The set-aside folder is named by the Local board row from `status().set_aside` until
+-- 
+2.43.0
+

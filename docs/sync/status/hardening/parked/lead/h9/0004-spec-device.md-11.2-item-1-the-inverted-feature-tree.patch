@@ -1,0 +1,42 @@
+From 9c0259e8b01e7378289653ea5802d204d1584628 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 06:14:57 +0000
+Subject: [PATCH 4/5] =?UTF-8?q?spec:=20device.md=20=C2=A711.2=20item=201:?=
+ =?UTF-8?q?=20the=20inverted=20feature=20trees=20the=20release=20check=20r?=
+ =?UTF-8?q?uns=20(release=20m1-1)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ docs/sync/spec/CHANGES.md | 1 +
+ docs/sync/spec/device.md  | 2 +-
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/docs/sync/spec/CHANGES.md b/docs/sync/spec/CHANGES.md
+index 7a7a01e..99f50b0 100644
+--- a/docs/sync/spec/CHANGES.md
++++ b/docs/sync/spec/CHANGES.md
+@@ -44,3 +44,4 @@ Every change to a spec in this folder after stage `foundation` merges gets one r
+ | 2026-11-30 | device, seal | none | DEV-GEN-001 (an `unsafe` block of `platform::windows` may read DPAPI's output buffer to copy and zero it), DEV-GEN-003 (the socket's frame masks from `tungstenite`'s `rand`) | none | The flagged readings settled by stage `hardening` (task 6): device decisions L8 and the masks of finding t1-6, written as the leads read them; SEAL-FRAME-005 as narrowed in TT-SAL/taskdeck#44 (device decision L7) stands as written. The owner did not reverse them. | device |
+ | 2026-11-30 | all | none | none | none | README §8.1 "Frozen at the cutover": the formats, the wire protocol and the relay's storage frozen by stage `hardening` (task 6, the owner's decision of 2026-11-30); after it a change keeps reading what the frozen versions wrote and needs no new board, re-pair or relay deployment, or it is the owner's decision. | all |
+ | 2026-11-30 | engine | none | ENG-SEND-001 and ENG-SEND-004 (§10.2 step 3: resends in counter order; a Skip sealed under a crash halt, ENG-HALT-006, ahead of earlier records), ENG-SESS-002 (§11.2 step 3: a welcome whose `last_seq` is above its head is `relay_behind`), §21.3 step 5 (the stop ends only once the relay's `last_seq` is at most its head; ENG-EVID-005 reads it), §28.3 stage 3 (the seed's base is one above which the device holds every frame; `C_S` from the chain index or a base at `S`) | none | Stage `hardening`'s spec text due from task 1 (builder E, H1; the list in `docs/sync/status/hardening.md`), written by the lead as the code does it: 853c872 (ENG-SEND-004 contradicted ENG-HALT-006, which lets a halted device seal its Skip ahead of earlier unsealed records; without counter-order resends that device met `gap` to the end), 0a9351d, fedacdc and 45d25d6. | engine |
++| 2026-11-30 | device | none | §11.2 item 1 (the inverted trees `-i taskdeck-device`, `-i taskdeck-seal`, `-i taskdeck-sync` beside the plain one; DEV-TRUST-003 reads it) | none | Release finding m1-1, spec text due at the consolidation (stage `hardening`, task 6): `cargo tree -e features` misses a dependency's feature that the root package turns on through its own `[features]`; `scripts/release/feature-check.sh` has run the inverted trees since stage `release`, and the text now says what it does. Stricter, nothing loosened. | device, release |
+diff --git a/docs/sync/spec/device.md b/docs/sync/spec/device.md
+index cbf66f9..5d1f9f9 100644
+--- a/docs/sync/spec/device.md
++++ b/docs/sync/spec/device.md
+@@ -865,7 +865,7 @@ Without the feature none of these items exists in the compiled crate: the code i
+ 
+ ### 11.2 How `release` proves an artifact lacks it
+ 
+-1. **At build time**, the release workflow runs `cargo tree -e features --locked` with the exact package, target and feature arguments of each release build, and fails when the output contains `taskdeck-device feature "test-trust"`, `taskdeck-seal feature "test-entropy"` or `taskdeck-sync feature "sim"`.
++1. **At build time**, the release workflow runs `cargo tree -e features --locked` with the exact package, target and feature arguments of each release build, and the same with `-i taskdeck-device`, `-i taskdeck-seal` and `-i taskdeck-sync` (the plain tree does not show a dependency's feature that the root package turns on through its own `[features]` table; the inverted tree does), and fails when an output contains `taskdeck-device feature "test-trust"`, `taskdeck-seal feature "test-entropy"` or `taskdeck-sync feature "sim"`.
+ 2. **On the artifact**, a script searches every release binary (the Windows and macOS apps, `libtaskdeck.so` for each ABI inside the APK, `taskdeck-recover`) for the byte strings `taskdeck-test-trust-enabled-6f1c2a` and `taskdeck-test-entropy-enabled-3b9e5d` (`taskdeck_seal::TEST_ENTROPY_MARKER`, `seal.md` SEAL-GEN-014), and fails when one is found.
+ 3. **Positive controls**: the same script run on a `taskdeck-devicectl` binary must find `taskdeck-test-trust-enabled-6f1c2a`, and run on the test binary of `taskdeck-seal` built with `test-entropy` (`cargo test -p taskdeck-seal --features test-entropy --no-run`) must find `taskdeck-test-entropy-enabled-3b9e5d`, so that a broken search cannot pass.
+ 
+-- 
+2.43.0
+
