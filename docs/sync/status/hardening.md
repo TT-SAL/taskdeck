@@ -121,15 +121,58 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
 - **H5. The budget guard.** The lead books each workflow when it ends; while one runs, the lead
   reads its agents' transcripts (`tokens.py`) and stops an agent that passes 150% of its planned
   share, then integrates what it committed.
+- **H6. A check relaxed until its data exists (a-1):** the locked-phone step accepts "Not synced
+  yet" offline until the time of the last sync survives a restart (brief O, item 9), because the
+  owner's rehearsal step 44 reads that line; the step still proves the rename came from the
+  background job alone.
+- **H7. Status commits wait while a pull request is in CI.** A push to the branch restarts the pull
+  request's CI (an emulator round is close to an hour), so while one runs the lead commits status on
+  the local branch `hard-status` (worktree `/home/user/taskdeck-status`) and merges it into the branch
+  with the next merge-back of `day-planner`.
 
 ## Open questions for the owner
 
-None yet.
+- **Q1 (task 3, B1's b1-2): the recovery tool echoes the typed seed.** `taskdeck-recover` reads the
+  sheet's seed from standard input into a zeroized buffer, but the terminal shows what is typed (and
+  keeps it in its scrollback), and std's input buffer keeps a copy. Turning echo off needs a crate
+  that is not in `Cargo.lock` (for example `rpassword`) or `unsafe` in a crate that forbids it, so it
+  is the owner's (plan §3.5). **Recommended:** allow `rpassword` (one small crate, used by the tool
+  only). Until then the recovery runbook says to clear the terminal and close it after a recovery.
 
-## Spec text due (for H8)
+## Spec text due (for H9)
 
 Filled from the builders' reports, beside what the earlier stages left (`device/fit.md`,
 `android/notes.md`, `desktop/notes.md`, `release.md` m1-1, m3-2).
+
+- **From H2 (builder A):** BRIDGE-DOC-001 and §9.6 step 3 (r-1): the observer removes every added
+  element of step 2's list and every `meta[http-equiv]`, added itself or inside an added element, and
+  never the element that contains them; the page's own `<head>` holds §9.4's policy meta, which the
+  observer removes after it applied (the header sends the same policy). BRIDGE-BG-003 and §14.1 (r-3,
+  r-11): the app is in the foreground while any of its activities is started (a started-activity
+  count: 0 to 1 `set_zone` then `set_foreground(true)`, 1 to 0 `set_foreground(false)` then the
+  leaving job; at a core opened while the count is above 0, the 0-to-1 calls); "Provides" (about
+  line 1507) the same. §13.1 (m3-2, the owner's decision): "Devices: join a board" while the phone is
+  unpaired ("Join a board", opens Pair, all API levels) and "Devices: health" ("Open Health", all API
+  levels); the Pair row: on `done` "Paired." and the screen closes, Cancel hidden once the join is
+  persisted.
+- **From H3 (builder D):** `device.md`'s "Stage `desktop`. Requires:" paragraph (about line 1971) adds:
+  "calls `notify_resume` on a network change and on waking from sleep (§17.9), at most once per 5 s,
+  and on window focus while the session is not live, at most once per 10 s". §18.3 (the pairing
+  sheet): "each under its caption, "Address" and "Code" (the Join form's words), the address never
+  wrapped; a Code with the address's shape (34 base32 characters) is answered with "That is the
+  second half of the address"".
+
+- **From H4 (builder B1):** `device.md` §15.3: a segment over 200 MiB is split at bases, so that each
+  part's membership and chain come from a base (DEV-BKP-005); one base interval over 200 MiB stays one
+  segment (`seal.md` §23's 256 MiB still bounds it). §15.8 step 3: a Skip or `ResetTo` reaching before
+  the start file stops the restore (`recovery/older_backup`, as `engine.md` §19.9), a Tamper frame
+  stops it (`recovery/tamper`), a `ResetTo` hash mismatch stops it, and the restored folder's times
+  are written in UTC (the instants kept). The error catalogue gains the tool's codes: `recovery/`
+  `not_nightly`, `not_segment`, `segment_chain`, `tamper`, `older_backup`, `unknown_rules`,
+  `reset_mismatch`, `local_fault`, `not_next`, `output_not_empty`, `output`, `read`, `usage`,
+  `refused`, `not_current_recovery`; `backup/` `meta`, `segment_frames`. §15.6: an offline
+  destination's "earliest nightly file of each month" is by the local month of the file name's date.
+  §23 names a vector `device-backup-names.json` that does not exist (b1-4).
 
 ## Token ledger
 
@@ -137,11 +180,15 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |
 |---|---|---|---|---|---|
+| W2 (wf_e76abb60-0a9): B1 alone, `opus` at `high`, beside W1's E (cache writes 0.32 M) | 1 | 0.38 M | 0.47 M | 0.47 M | 0.47 M (W1 booked when it ends) |
 
 ## Workflows
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_208b790b-91a | W3: B2 (brief `b2-backups.md`, worktree `taskdeck-b2` on B1's commits) | running | |
+| wf_e76abb60-0a9 | W2: B1 (brief `b1-recovery.md`, worktree `taskdeck-b1`) | done (27 min, 127 tool uses) | 0bd6717 (device: `store::write_legacy_files` writes a restored board as a local-only folder), 4d12729 (spec: its line in `device.md` §25 and `CHANGES.md`), e960385 (recovery: `Cargo.lock`, `sha2` for the backup crate, `zeroize` and `tempfile` for the tool: all already locked), f401976 (recovery: `taskdeck-backup`'s `write`, `names`, `meta`, `retention`, `restore`; `taskdeck-recover`'s `address`, `sheet`, `verify`, `restore_to_folder`, `ops` and the commands `check-sheet`, `verify`, `restore`; tests `restore` 9, `forged` 8, `drill` 2, `ops` 2, `sheet` 4). Its checks: the two crates' 30 tests, `stage.sh recovery` passed, clippy clean, the device crate's 122 and 132 tests; `spec-coverage recovery` 30 of 36 (the 6 left are the online steps and the device's). Findings b1-1 to b1-5; Q1 |
+| wf_b2d9d864-7f4 | W1: E ∥ A, then D | A, D done; E running | A: 5d683d4, e4c1f16 (H2). D: 362c820, 1b67bfc, 6a62814 (H3) |
 
 ## Pull requests
 
@@ -155,7 +202,54 @@ file.
 
 ## Low findings
 
-Left as they are (plan §7).
+Left as they are (plan §7), unless the line says otherwise.
+
+- **a-1 (H2; taken into brief O as item 9).** The engine keeps `last_synced_ms` only in its session,
+  so after the process dies the phone's sync line says "Not synced yet" although a background job
+  synced it. `E2eSteps.lockedSync` accepts either text offline and reports which it saw, until O
+  keeps the time across a restart and tightens the check (decision H6).
+- **a-2.** Gradle cannot resolve Maven Central in this container (404 with a 12-hour retry-after
+  from repo.maven.apache.org): every Kotlin change is first compiled by CI.
+- **a-3.** The network callback lives only in `MainActivity`: while a native screen is on top, a
+  network's return waits for the backoff instead of `notify_resume`.
+- **a-4.** `set_zone` runs on the foreground edge, not at every `MainActivity.onStart`; a zone change
+  while the app is open relies on `SystemReceiver`.
+- **a-5.** A likely stale comment in `E2eSteps.waitFor` ("a join reopens the facade"; DEV-FACADE-009
+  changes the mode in place).
+- **a-6.** Cancel hidden after the join is persisted is reported by the E2E step, not asserted (the
+  window can be shorter than one poll).
+- **b1-1 (H4).** A restore cannot cross a recovery-key change: the old sheet cannot unwrap later
+  rotations (`seal/missing_root`) and the new sheet cannot open files sealed before it
+  (`seal/backup_recipient`); the user restores from a nightly file written after the change. By
+  design of `seal.md` §21.
+- **b1-2 (H4; Q1).** The typed seed is echoed by the terminal, and std's input buffer keeps a copy.
+- **b1-3 (H4).** The drill's original state hash comes from the test's own fold (seal's
+  classification and core's apply), not from the engine: the tool does not link the engine (§4.1).
+- **b1-4 (H4).** No `device-backup-names.json` vector; the names and retention unit tests stand in.
+- **b1-5 (H4).** rustfmt was installed and run on the new files only (no repository rustfmt config).
+- **b1-6 (decided by the lead).** The restored folder's times are written in UTC (the instants kept;
+  the desktop shows them in its zone); the printed sheet stays `src/sheet_print.rs`.
+- **D-1 (H3).** The root package's cross-target checks stop at `ring`'s C build script here (no
+  mingw, no Apple SDK); `resume_watch`'s platform modules were checked alone in a scratch crate for
+  `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`. CI's Windows and macOS jobs are the compile
+  check.
+- **D-2.** r-4's gating is `deck_sync::pairing_offers_new` (testable without a window); the headless
+  flow `pair_again_without_a_reopen` shows the facade takes a second pairing; the unit test is the one
+  that fails without the fix.
+- **D-3.** `Win32_System_Power` added beside `Networking_Connectivity` for the resume from sleep (the
+  same crate; `Cargo.lock` unchanged).
+- **D-4.** The cursor and focus events still draw twice per event, outside the cap
+  (`initialization.rs`): the render loop is DOCUMENTATION.md §14.1's, untouched.
+- **D-5.** At the 200 × 200 minimum window the shrunk address is a few points high (one line).
+- **D-6.** Windows' `NetworkStatusChanged` also fires on a loss (debounced; one early `Connect` at
+  most).
+- **D-7 (decided by the lead, H3).** An older build that rewrites `userconfig.toml` keeps the new
+  `frame_cap_mode` key (toml_edit keeps unknown keys), so a fixed rate chosen there later reads as
+  auto in the new build; and a deliberate "uncapped" of today's build (`frame_cap_fps = 0`, the old
+  default's value) reads as auto after the cutover, as the owner asked. Neither is a plan §3.5 item;
+  the owner picks Uncapped again in Settings if wanted.
+- **a-7.** If a job forced in forced idle cannot reach the relay through `adb reverse`, the cause is
+  the emulator's Doze firewall; the step would then leave idle before running the job.
 
 ## Commands
 
