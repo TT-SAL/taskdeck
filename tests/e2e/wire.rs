@@ -380,6 +380,62 @@ fn move_board() {
     }
 }
 
+/// `engine.md` §28.3 stage 2, ENG-MOVE-011 (desktop notes b3-4): a move
+/// whose old relay is gone waits in stage 2 until the user says so; after
+/// `old_relay_gone` it seeds the new relay and ends there, the old relay
+/// not having answered.
+#[test]
+fn move_after_the_old_relay_is_gone() {
+    let mut old = Standby::start();
+    let mut new = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut desk, mut laptop) = two_devices(dir.path(), &mut old);
+    for i in 0..20 {
+        desk.submit(notes(i));
+    }
+    drive(&mut old, &mut [&mut desk, &mut laptop], 3_600_000, Duration::from_secs(120), "edits and a snapshot", {
+        let mut n = 0;
+        move |r, s, _| {
+            n += 1;
+            all_converged(s) && !blobs(r, 1).is_empty() && n > 30
+        }
+    });
+    let gap = old.now_ms() - new.now_ms();
+    new.advance_clock(gap);
+    let before = text(&desk.board().canonical);
+    old.stop();
+    // The desk has seen its relay stop answering (a move begun while its
+    // session still looks live fences through the old relay first: finding
+    // O-1 of the report).
+    drive_on(&mut [&mut new], &mut [&mut desk], 30_000, Duration::from_secs(60), "the old relay is unreachable", |_, s, _| {
+        !matches!(s[0]["engine"]["session"].as_str(), Some("live" | "reconciling"))
+    });
+    let ticket = desk.call_ok("move_board", json!({"host": new.url(), "create_secret": new.create_secret()}))["ticket"]
+        .as_u64()
+        .expect("a ticket");
+    // It waits: the old relay never answers.
+    drive_on(&mut [&mut new], &mut [&mut desk], 30_000, Duration::from_secs(30), "the move waits", {
+        let mut n = 0;
+        move |_, _, _| {
+            n += 1;
+            n > 10
+        }
+    });
+    let w = desk.call_ok("wait_op", json!({"ticket": ticket, "timeout_ms": 0}));
+    assert_eq!(w["done"], json!(false), "the move waits for the old relay: {w}");
+    let ops = desk.call_ok("ops", json!({}));
+    assert!(ops.to_string().contains("\"stage\":2") || ops.to_string().contains("\"stage\":1"), "in stage 2 at most: {ops}");
+    desk.call_ok("old_relay_gone", json!({}));
+    wait_op(&mut [&mut new], &mut [&mut desk], ticket, "the move after old_relay_gone");
+    let m = desk.call_ok("move_status", json!({}));
+    assert_eq!(m["old_relay_answered"], json!(false), "{}", crate::harness::redact(&m));
+    assert_eq!(relay_host(&desk.status()), new.host(), "the desk is on the new relay");
+    drive_on(&mut [&mut new], &mut [&mut desk], 30_000, Duration::from_secs(60), "synced on the new relay", |_, s, _| synced(&s[0], None));
+    assert_eq!(text(&desk.board().canonical), before, "the board carried over");
+    assert_eq!(desk.shutdown(), 0);
+    assert_eq!(laptop.shutdown(), 0);
+}
+
 /// The relay host of the first device: all on one.
 fn new_host<'a>(_x: &Value, s: &'a [Value]) -> &'a str {
     relay_host(&s[0])

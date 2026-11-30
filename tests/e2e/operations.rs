@@ -76,6 +76,73 @@ fn revoked_stop(s: &Value) -> bool {
     s["engine"]["stops"].as_array().is_some_and(|st| st.iter().any(|k| k.as_str().is_some_and(|k| k.starts_with("Revoked"))))
 }
 
+/// Waits until `dev`'s process has ended (an `--abort-at` point reached).
+fn until_aborted(dev: &mut Ctl, what: &str) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while dev.is_running() {
+        assert!(Instant::now() < end, "{what}: the process did not abort\n{}", dev.context());
+        // The manual clock moves, so that the engine's timers run.
+        let _ = dev.try_call("clock", json!({"advance_ms": 1_000}), Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// §18.4, DEV-PAIR-005 (L17, "Shortcuts left"): a re-pair's resubmit
+/// survives the process dying twice: once between the join and the
+/// resubmit, once after the resubmitted records were written and before the
+/// report's cleanup. The edit reaches the desk exactly once.
+#[test]
+fn re_pair_resubmit_survives_a_restart() {
+    let standby = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = start(dir.path(), "desk");
+    create(&mut desk, &standby, "desk");
+    crate::first_sync::settle(&mut desk, 30_000, "genesis", |s, _| synced(s, None));
+    let mut phone = start(dir.path(), "phone");
+    pair(&mut desk, &mut phone, "phone");
+    settle_both(&mut desk, &mut phone, 30_000, "the phone holds the board", |a, _, b, _| converged(a, b));
+    let phone_dev = dev_of(&desk.status(), "phone");
+    let ticket = desk.call_ok("revoke", json!({"dev": phone_dev, "replace": true}))["ticket"].as_u64().unwrap();
+    settle_both(&mut desk, &mut phone, 30_000, "the revocation", |a, _, b, _| {
+        device_status(a, "phone") == "revoked" && revoked_stop(b)
+    });
+    assert_eq!(desk.call_ok("wait_op", json!({"ticket": ticket, "timeout_ms": 1000}))["done"], json!(true));
+    let queued = phone.call("submit", json!({"intent": add("Written once while removed")}));
+    assert_eq!(queued["ok"], json!(true), "{queued}");
+    assert_eq!(phone.shutdown(), 0);
+
+    // The first process dies once the new identity has joined, before the resubmit.
+    phone.restart_with(|o| o.extra_args = vec!["--abort-at".into(), "resubmit_start".into()]);
+    let sheet = desk.pair_start();
+    phone.call_ok("re_pair", json!({"address": sheet.address, "code": sheet.code, "name": "phone again"}));
+    let (se, _) = settle_both(&mut desk, &mut phone, 2_000, "the six digits", |a, _, b, _| {
+        pairing(a) == "show_sas" && pairing(b) == "ask_sas"
+    });
+    phone.join_sas(se["pairing"]["sas"].as_str().unwrap());
+    desk.pair_confirm();
+    // The desk's side goes on while the phone joins and dies.
+    for _ in 0..5 {
+        desk.clock_advance(1_000);
+    }
+    until_aborted(&mut phone, "before the resubmit");
+
+    // The second dies after the resubmitted records are written, before the cleanup.
+    phone.restart_with(|o| o.extra_args = vec!["--abort-at".into(), "resubmit_sent".into()]);
+    until_aborted(&mut phone, "after the resubmit");
+
+    // The third goes on: the records are in the outbox, nothing is sent twice.
+    phone.restart_with(|o| o.extra_args.clear());
+    settle_both(&mut desk, &mut phone, 30_000, "the resubmitted edit reaches the desk", |a, ba, b, bb| {
+        converged(a, b) && ba.contains("Written once while removed") && bb.contains("Written once while removed")
+    });
+    let board = text(&desk.board().canonical);
+    assert_eq!(board.matches("Written once while removed").count(), 1, "exactly once: {board}");
+    let s = phone.status();
+    assert_eq!(s["engine"]["queued"], json!(0), "nothing left to send: {s}");
+    assert_eq!(desk.shutdown(), 0);
+    assert_eq!(phone.shutdown(), 0);
+}
+
 /// The required test of W3: revoke with three devices, the first epoch
 /// rotation with the real seal (ENG-OPS-002, ENG-OPS-009, relay.md §12.4).
 #[test]

@@ -3938,6 +3938,7 @@ dependencies = [
  "taskdeck-seal",
  "taskdeck-sync",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
  "tungstenite",
  "ureq",
  "url",

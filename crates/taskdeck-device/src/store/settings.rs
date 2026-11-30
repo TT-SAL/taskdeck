@@ -86,8 +86,59 @@ pub struct DeviceSettings {
     /// `backup.read_token` (§15.4), kept out of `other` so that it is held
     /// zeroizing; the rest of `backup` is in `other`.
     pub read_token: Option<ReadToken>,
+    /// `resubmit` (§18.4): a re-pair's resubmit into this identity, until
+    /// its report is durable.
+    pub resubmit: Option<Resubmit>,
+    /// `set_aside` (§18.2, §18.4): the folder the local board was moved
+    /// into, until the user has acknowledged it.
+    pub set_aside: Option<String>,
+    /// `last_synced_ms` (§17.4): the wall clock of the newest confirmed sync.
+    pub last_synced_ms: Option<u64>,
+    /// `create_source` (§18.1 step 7): what step 10 does, for a pending
+    /// create's `resume_create`; removed at the activation.
+    pub create_source: Option<CreateSourceKind>,
     /// Every other field of the table, by name, as written.
     pub other: BTreeMap<String, Value>,
+}
+
+/// `device.tdk`'s `resubmit` (device.md §16, §18.4): the old identity's
+/// directory name, and, once the commands of this directory's `unsent.tdk`
+/// were handed to the engine, the outbox's highest `order` just before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resubmit {
+    pub from: String,
+    pub order: Option<u64>,
+}
+
+/// `device.tdk`'s `create_source` (device.md §16, §18.1 step 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateSourceKind {
+    Empty,
+    ThisFolder,
+    Folder,
+    CurrentBoard,
+}
+
+impl CreateSourceKind {
+    fn text(self) -> &'static str {
+        match self {
+            CreateSourceKind::Empty => "empty",
+            CreateSourceKind::ThisFolder => "this_folder",
+            CreateSourceKind::Folder => "folder",
+            CreateSourceKind::CurrentBoard => "current_board",
+        }
+    }
+
+    fn parse(t: &str) -> Option<CreateSourceKind> {
+        [CreateSourceKind::Empty, CreateSourceKind::ThisFolder, CreateSourceKind::Folder, CreateSourceKind::CurrentBoard]
+            .into_iter()
+            .find(|k| k.text() == t)
+    }
+}
+
+/// A folder name written by the device itself: 1 to 96 bytes of `[a-z0-9-]`.
+pub(crate) fn dir_name_ok(n: &str) -> bool {
+    (1..=96).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 impl DeviceSettings {
@@ -101,6 +152,10 @@ impl DeviceSettings {
             history_complete: false,
             tokens: Vec::new(),
             read_token: None,
+            resubmit: None,
+            set_aside: None,
+            last_synced_ms: None,
+            create_source: None,
             other: BTreeMap::new(),
         }
     }
@@ -176,6 +231,32 @@ impl DeviceSettings {
             o.insert("device_no".into(), Value::Number(Number::from(mi.device_no)));
             o.insert("item".into(), Value::Number(Number::from(mi.next_item)));
             m.insert("minter".into(), Value::Object(o));
+        }
+        if let Some(r) = &self.resubmit {
+            if !dir_name_ok(&r.from) || r.order.is_some_and(|o| o > MAX_INT) {
+                return Err(err(RECORD_RANGE));
+            }
+            let mut o = Map::new();
+            o.insert("from".into(), Value::String(r.from.clone()));
+            if let Some(n) = r.order {
+                o.insert("order".into(), Value::Number(Number::from(n)));
+            }
+            m.insert("resubmit".into(), Value::Object(o));
+        }
+        if let Some(a) = &self.set_aside {
+            if !dir_name_ok(a) {
+                return Err(err(RECORD_RANGE));
+            }
+            m.insert("set_aside".into(), Value::String(a.clone()));
+        }
+        if let Some(t) = self.last_synced_ms {
+            if t > MAX_INT {
+                return Err(err(RECORD_RANGE));
+            }
+            m.insert("last_synced_ms".into(), Value::Number(Number::from(t)));
+        }
+        if let Some(k) = self.create_source {
+            m.insert("create_source".into(), Value::String(k.text().into()));
         }
         if !self.tokens.is_empty() {
             if self.tokens.len() > TOKENS_MAX || self.tokens.windows(2).any(|w| w[0].host >= w[1].host) {
@@ -314,6 +395,27 @@ impl DeviceSettings {
                         s.other.insert("backup".into(), Value::Object(b));
                     }
                 }
+                "resubmit" => {
+                    let o = v.as_object().ok_or_else(fmt)?;
+                    let from = o.get("from").and_then(Value::as_str).filter(|f| dir_name_ok(f)).ok_or_else(fmt)?.to_string();
+                    let order = match o.get("order") {
+                        None => None,
+                        Some(n) => Some(n.as_u64().filter(|n| *n <= MAX_INT).ok_or_else(fmt)?),
+                    };
+                    if o.len() != 1 + usize::from(order.is_some()) {
+                        return Err(fmt());
+                    }
+                    s.resubmit = Some(Resubmit { from, order });
+                }
+                "set_aside" => {
+                    s.set_aside = Some(v.as_str().filter(|a| dir_name_ok(a)).ok_or_else(fmt)?.to_string());
+                }
+                "create_source" => {
+                    s.create_source = Some(v.as_str().and_then(CreateSourceKind::parse).ok_or_else(fmt)?);
+                }
+                "last_synced_ms" => {
+                    s.last_synced_ms = Some(v.as_u64().filter(|n| *n <= MAX_INT).ok_or_else(fmt)?);
+                }
                 k if OTHER_FIELDS.contains(&k) => {
                     s.other.insert(k.to_string(), v.clone());
                 }
@@ -377,6 +479,33 @@ mod requests_tests {
         let mut t = DeviceSettings::new("desk");
         t.read_token = Some(ReadToken { epoch: 1, token: Zeroizing::new("x".into()) });
         assert_eq!(DeviceSettings::from_bytes(&t.to_bytes().unwrap()).unwrap(), t);
+    }
+
+    /// §16 `resubmit`, `set_aside`, `last_synced_ms` (§18.4, §18.2, §17.4):
+    /// written and read back; a shape the table lacks is refused.
+    #[test]
+    fn resubmit_set_aside_last_synced_round_trip() {
+        let mut s = DeviceSettings::new("phone");
+        s.resubmit = Some(Resubmit { from: "id-00ff-11ee".into(), order: None });
+        s.set_aside = Some("local-20261130-101500".into());
+        s.last_synced_ms = Some(1_796_000_000_000);
+        let back = DeviceSettings::from_bytes(&s.to_bytes().unwrap()).unwrap();
+        assert_eq!(back.resubmit, s.resubmit);
+        assert_eq!(back.set_aside, s.set_aside);
+        assert_eq!(back.last_synced_ms, s.last_synced_ms);
+        s.resubmit = Some(Resubmit { from: "id-00ff-11ee".into(), order: Some(7) });
+        let back = DeviceSettings::from_bytes(&s.to_bytes().unwrap()).unwrap();
+        assert_eq!(back.resubmit.unwrap().order, Some(7));
+        s.set_aside = Some("../up".into());
+        assert!(s.to_bytes().is_err(), "a folder name the device does not write");
+        for bad in [
+            &br#"{"device_name":"p","resubmit":{"from":"a","x":1}}"#[..],
+            br#"{"device_name":"p","resubmit":{"order":1}}"#,
+            br#"{"device_name":"p","set_aside":"a/b"}"#,
+            br#"{"device_name":"p","last_synced_ms":-1}"#,
+        ] {
+            assert!(DeviceSettings::from_bytes(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
     }
 
     /// §16 `requests`, §10.8: `(utc_day, count)` written and read back in

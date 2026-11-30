@@ -39,8 +39,12 @@ pub(crate) struct MoveSecret {
 pub(crate) struct RePair {
     pub(crate) commands: Vec<Vec<u8>>,
     pub(crate) from_device_no: u16,
+    /// The old identity's, as `unsent.tdk` holds it (kept, not used).
+    pub(crate) origin_state: Vec<u8>,
     pub(crate) old_dir: std::path::PathBuf,
     pub(crate) sent: bool,
+    /// `device.tdk`'s `resubmit.order` (§16, §18.4), once handed to the engine.
+    pub(crate) order: Option<u64>,
 }
 
 /// The facade's names of the engine's operation kinds (§17.8 `OpView`).
@@ -167,6 +171,25 @@ impl Runtime {
         }
         let Some(s) = self.synced.as_mut() else { return };
         let Some(device_no) = s.engine.device_no() else { return };
+        // Exactly once across a restart (§18.4): `resubmit.order` is made
+        // durable before the commands go to the engine, whose records of
+        // them are written as one (`coalesce`). A record above that order
+        // after a restart means they are in the outbox: only the cleanup is
+        // left. None means none reached it: they go again.
+        let now = s.store.outbox_order_max();
+        crate::crash_point("resubmit_start");
+        match rp.order {
+            Some(o) if now > o => return self.resubmit_done(),
+            Some(_) => {}
+            None => {
+                let mut settings = s.store.settings().clone();
+                let Some(r) = settings.resubmit.as_mut() else { return };
+                r.order = Some(now);
+                if s.store.write_settings(settings).is_err() {
+                    return;
+                }
+            }
+        }
         let mut commands = Vec::with_capacity(rp.commands.len());
         for c in &rp.commands {
             match taskdeck_core::command::parse_command(c) {
@@ -189,10 +212,14 @@ impl Runtime {
         }
         if let Some(rp) = self.repair.as_mut() {
             rp.sent = true;
+            rp.order = Some(now);
         }
         let ticket = self.ticket();
         self.repair_ticket = Some(ticket);
+        self.coalesce = true;
         self.feed(Event::Resubmit { ticket, commands, from_device_no: from, origin_state });
+        self.coalesce = false;
+        crate::crash_point("resubmit_sent");
     }
 
     /// `ResubmitReport` (§18.4): `unsent.tdk` of the old identity removed.
@@ -201,6 +228,12 @@ impl Runtime {
             return;
         }
         self.repair_ticket = None;
+        self.resubmit_done();
+    }
+
+    /// The resubmit is in the outbox (§18.4): `unsent.tdk` of the old
+    /// identity removed, then this identity's copy, then `resubmit`.
+    pub(crate) fn resubmit_done(&mut self) {
         if let Some(rp) = self.repair.take() {
             let p = rp.old_dir.join(crate::store::UNSENT_TDK);
             if self.files.exists(&p) {
@@ -208,6 +241,38 @@ impl Runtime {
                 let _ = self.files.sync_dir(&rp.old_dir);
             }
         }
+        if let Some(s) = self.synced.as_mut()
+            && s.store.remove_unsent().is_ok()
+            && s.store.settings().resubmit.is_some()
+        {
+            let mut settings = s.store.settings().clone();
+            settings.resubmit = None;
+            let _ = s.store.write_settings(settings);
+        }
         self.dirty.status = true;
+    }
+
+    /// At the start of synced mode (§18.4): a resubmit `device.tdk` names
+    /// and this directory's `unsent.tdk` holds is resumed; a `resubmit`
+    /// whose `unsent.tdk` is gone was done.
+    pub(crate) fn resume_resubmit(&mut self) {
+        let Some(s) = self.synced.as_mut() else { return };
+        let Some(m) = s.store.settings().resubmit.clone() else { return };
+        let Some(u) = s.store.unsent().cloned() else {
+            let mut settings = s.store.settings().clone();
+            settings.resubmit = None;
+            let _ = s.store.write_settings(settings);
+            return;
+        };
+        let old_dir = s.store.dir().parent().map_or_else(|| s.store.dir().to_path_buf(), |p| p.join(&m.from));
+        self.repair = Some(RePair {
+            commands: u.commands,
+            from_device_no: u.from_device_no,
+            origin_state: u.origin_state,
+            old_dir,
+            sent: false,
+            order: m.order,
+        });
+        self.repair_ticket = None;
     }
 }

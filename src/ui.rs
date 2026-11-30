@@ -3450,20 +3450,14 @@ impl TaskApp {
                 }
                 deck_sync::Done::CreateBegun(Err(e)) => self.sync_ui.message = Some(sync_error("The board was not created", &e)),
                 deck_sync::Done::Created(Ok(created)) => {
-                    let mut message = if std::mem::take(&mut self.sync_ui.resetting) {
+                    let message = if std::mem::take(&mut self.sync_ui.resetting) {
                         format!("Trust was reset: the new board is at {}. Pair the other devices with it again.", created.address)
                     } else {
                         format!("The board was created at {}. This computer now syncs it.", created.address)
                     };
-                    if std::mem::take(&mut self.sync_ui.from_folder) {
-                        // SYNC.md §9 step 6: the plain files are set aside.
-                        match deck_sync::after_create_from_folder(self.board.data_dir()) {
-                            Some(folder) => message.push_str(&format!(
-                                " This folder's files were moved aside, untouched, into {folder}; an old TaskDeck can open that folder."
-                            )),
-                            None => message.push_str(" This folder's files could not be found moved aside."),
-                        }
-                    }
+                    // SYNC.md §9 step 6: where the plain files went is the
+                    // "Local board" row's, until acknowledged.
+                    self.sync_ui.from_folder = false;
                     self.sync_ui.message = Some(message);
                 }
                 deck_sync::Done::Exported { target, result: Ok(()) } => {
@@ -3844,6 +3838,30 @@ impl TaskApp {
             return;
         };
         settings_row(ui, "Now", |ui| settings_note(ui, deck_sync::sync_line(engine, now)));
+        if deck_sync::move_waits_for_old_relay(&device.ops(), engine) {
+            settings_row(ui, "Moving", |ui| {
+                settings_note(
+                    ui,
+                    "The move waits for the relay the board leaves, which does not answer. If that relay is gone for good, \
+                     say so: the move goes on without it (what reached it after this computer's last sync is not carried).",
+                );
+                if settings_button(ui, "The old relay is gone").clicked()
+                    && let Err(e) = deck_sync::old_relay_gone(device)
+                {
+                    self.sync_ui.message = Some(sync_error("Not passed on", &e));
+                }
+            });
+        }
+        if let Some(line) = deck_sync::set_aside_line(status, self.board.data_dir()) {
+            settings_row(ui, "Local board", |ui| {
+                settings_note(ui, line);
+                if settings_button(ui, "Got it").clicked()
+                    && let Err(e) = deck_sync::ack_set_aside(device)
+                {
+                    self.sync_ui.message = Some(sync_error("Not saved", &e));
+                }
+            });
+        }
         if let Some(address) = &status.relay_address {
             settings_row(ui, "Board", |ui| settings_note(ui, address.clone()));
         }

@@ -1245,13 +1245,17 @@ The time zone is not a setting: the desktop uses the operating system's zone at 
 |---|---|---|---|---|
 | `added_here` | array of `id` | default `[]` | ascending, distinct; at most 20 | subscriptions this device added (§13.1.3) |
 | `backup` | object | optional | below; desktops only | backup settings and state (§15) |
+| `create_source` | string | optional | `"empty"`, `"this_folder"`, `"folder"` or `"current_board"`; synced mode, a pending identity only | the source of a create, written at §18.1 step 7 and removed at step 10, so that `resume_create` ends it as the flow would have (§18.1) |
 | `device_name` | string | required | `seal.md` §5.5 | this device's name, sent in pairing slot B |
 | `floor_chain` | `hex32` | optional | synced mode only | `C_{log_floor − 1}` as the engine handed it with the floor (§7.3) |
 | `history_complete` | boolean | default `false` | | §15.7 |
+| `last_synced_ms` | `u53` | optional | synced mode only | the engine's `Status.last_synced_ms` (`engine.md` §30.1), written when it is at least 60,000 ms past the stored one; `status()` serves it while the engine has none since `open` |
 | `log_floor` | `u53` | default `1` | | the store's truncation floor (§7.3) |
 | `look` | object `{"blur": int[0..100], "light": int[0..100]}` | default `{"blur":11,"light":39}` | | the picture dials (§14.2) |
 | `minter` | object `{"block": u53, "device_no": int[1..8191], "item": u53}` | optional | | the minter floor (§8.3); written at a board's creation (§18.1 step 7) and at a join (§18.3) as `IdMinter::new(device_no)`, that is `{"block": 1, "device_no": <device_no>, "item": 1}` (`core.md` §7.2, CORE-ID-007) |
 | `named` | array of `id` | default `[]` | ascending, distinct; at most 20 | subscriptions whose feed name was adopted |
+| `resubmit` | object `{"from": string, "order"?: u53}` | optional | synced mode only; `from` 1 to 96 bytes of `[a-z0-9-]` | a re-pair's resubmit into this identity (§18.4): `from` the old identity directory's name; `order` the highest `order` of the outbox's live records just before the commands went to the engine, present from then on |
+| `set_aside` | string | optional | synced mode only; 1 to 96 bytes of `[a-z0-9-]` | the folder of the data folder a join (`local-<stamp>`) or a create from this folder (`pre-sync-<stamp>`) moved the plain files into, until `ack_set_aside` (§18.2, §18.4) |
 | `own_place` | object `{"lat": int[-9000..9000], "lon": int[-18000..18000]}` | optional | Android only; present exactly while `weather_source` is `"own"` | the phone's own place (§13.2) |
 | `quarantined` | array of `{"id": id, "url_hash": hex32}` | default `[]` | ascending by `id`; at most 20 | §13.1.3 |
 | `reminders` | object `{"block": int[0..1440], "due": int[0..1440], "event": int[0..1440]}` | default `{"block":0,"due":0,"event":10}` | Android | reminder lead minutes (ruling S19) |
@@ -1616,7 +1620,7 @@ The machine aborts 600,000 ms after its start (SEAL-PAIR-013). A device that cra
 
 ### 18.4 Re-pair and resubmit, and the set-aside of plain files
 
-`re_pair(address, code, device_name)` for an identity that is revoked and not reinstated (a reinstated identity resumes on its own, ruling S24), crash-halted beyond repair, under the commitment halt, stranded, or whose board was closed (`engine.md` §24.5): first `User(ExportUnsent)`; the `Notify(Unsent { commands, from_device_no, origin_state })` is written to `unsent.tdk` in the **old** identity directory (kind 18: `from_device_no u16 ‖ vb32(origin_state) ‖ n u32 ‖ n × vb32(command payload)`), so it survives a restart; then `join` as above. When the new engine has joined (ENG-BOOT-003), the runtime sends `Resubmit { ticket, commands, from_device_no, origin_state }` (each command parsed with `parse_command`), with `origin_state` the **new** identity's current minter (the `origin_state` of its newest `cmd` outbox record, else `IdMinter::new` for its own `device_no` in the adapter's encoding), never the old identity's from `unsent.tdk`, which is kept but not used (`engine.md` §24.5, `core.md` §7.5); it returns the `ResubmitReport`, and from then on the facade's minter is the `origin_state` of the newest resubmitted record; `unsent.tdk` is removed after the report is durable. The old identity directory stays until `forget_identity`.
+`re_pair(address, code, device_name)` for an identity that is revoked and not reinstated (a reinstated identity resumes on its own, ruling S24), crash-halted beyond repair, under the commitment halt, stranded, or whose board was closed (`engine.md` §24.5): first `User(ExportUnsent)`; the `Notify(Unsent { commands, from_device_no, origin_state })` is written to `unsent.tdk` in the **old** identity directory (kind 18: `from_device_no u16 ‖ vb32(origin_state) ‖ n u32 ‖ n × vb32(command payload)`), so it survives a restart; then `join` as above; before the join makes the new identity active, the same commands are written as `unsent.tdk` of the **new** identity directory and its `device.tdk` gets `resubmit = {"from": <old directory name>}`, so that a restart before the report resumes the resubmit at `open`. When the new engine has joined (ENG-BOOT-003), the runtime first makes `resubmit.order` durable (the highest `order` of the outbox's live records, 0 when none), then sends `Resubmit { ticket, commands, from_device_no, origin_state }` (each command parsed with `parse_command`), with `origin_state` the **new** identity's current minter (the `origin_state` of its newest `cmd` outbox record, else `IdMinter::new` for its own `device_no` in the adapter's encoding), never the old identity's from `unsent.tdk`, which is kept but not used (`engine.md` §24.5, `core.md` §7.5); it returns the `ResubmitReport`, and from then on the facade's minter is the `origin_state` of the newest resubmitted record; The engine's writes of one `Resubmit` are made as one (adjacent outbox operations in one append, one sealed record for at most 1,024 commands). After a restart with `resubmit.order` set, a live outbox record above that order means the records are durable and only the cleanup is left; none means they go to the engine again. After the report: `unsent.tdk` of the old identity is removed, then the new identity's, then `resubmit`. The old identity directory stays until `forget_identity`.
 
 **Set-aside.** Before a join makes a new identity active, the plain files that hold data (any of `read_at_startup.json`, `archived.jsonl`, `notepad_text.json`, `subscriptions.json` whose content is not empty after trimming White_Space and not `[]` or `""`, today's rule, sync.rs:243-290) are moved to `local-<YYYYMMDD-HHMMSS>/` with `subscribed_cache.json`, `device.json` and `feeds/`, undoing every move on a failure (`device/set_aside_failed`, and the join is not activated). The user is told the folder's name (`OpenWarning::SetAside`), so they know their local board was kept; since the join activates inside the running facade (§17.2) and no open report follows it, the facade carries the name until the user has seen it. The folder is `local-<YYYYMMDD-HHMMSS>/` in local time, the moves are made before `active.tds` is replaced, and on a failure the join's identity directory is left inactive (§18.3).
 
@@ -2043,6 +2047,7 @@ impl Device {
     pub fn dismiss_alarm(&self, id: u64) -> Result<(), DeviceError>;
     pub fn confirm_clock(&self) -> Result<(), DeviceError>;
     pub fn confirm_rejoin(&self) -> Result<(), DeviceError>;
+    pub fn ack_set_aside(&self) -> Result<(), DeviceError>;                         // `status().set_aside` seen (§18.2, §18.4)
     pub fn ack_continuity(&self) -> Result<(), DeviceError>;
     pub fn ack_restored_copy(&self) -> Result<(), DeviceError>;
     pub fn ack_based_on_unchecked(&self) -> Result<(), DeviceError>;
@@ -2058,6 +2063,7 @@ impl Device {
     pub fn purge(&self) -> Result<u64, DeviceError>;
     pub fn rules_override(&self, version: u32) -> Result<u64, DeviceError>;
     pub fn move_board(&self, host: &str, create_secret: zeroize::Zeroizing<String>) -> Result<u64, DeviceError>;
+    pub fn old_relay_gone(&self) -> Result<(), DeviceError>;                        // desktops; `UserAction::OldRelayGone`
     pub fn move_status(&self) -> MoveStatus;
     pub fn enter_move_code(&self, text: &str) -> Result<(), DeviceError>;
     pub fn follow_address(&self, address: &str, code: &str) -> Result<u64, DeviceError>;
@@ -2145,7 +2151,8 @@ pub enum NoticeRecord { Notice(taskdeck_core::apply::Notice), Refusal(taskdeck_c
 pub struct DeviceStatus { pub engine: Option<taskdeck_sync::Status>, pub mode: Mode, pub relay_address: Option<String>,
                           pub socket_open: bool, pub requests_today: u32, pub weather_age_ms: Option<i64>,
                           pub picture: PictureStatus, pub backup: BackupStatus, pub pairing: PairState,
-                          pub device_name: String, pub reminder_leads: taskdeck_core::reminders::ReminderDefaults }
+                          pub device_name: String, pub reminder_leads: taskdeck_core::reminders::ReminderDefaults,
+                          pub set_aside: Option<String> }
 pub enum PictureStatus { None, Ready, Failed { code: &'static str } }
 pub struct Draft { pub text: String, pub base_rev: u64, pub edited_ms: i64 }
 pub struct NotesMerge { pub mine: String, pub theirs: String, pub base_rev: u64, pub current_rev: u64 }

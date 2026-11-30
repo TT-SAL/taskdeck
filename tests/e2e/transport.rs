@@ -188,6 +188,57 @@ fn background_run_on_android() {
         phone.wait(since, 100);
     }
     assert_eq!(requests(&phone.status()), after, "held again after the run");
+
+    // Android finding a-1: the time of the job's sync outlives the process;
+    // a fresh process, held, shows it until a newer sync.
+    let synced_at = s["engine"]["last_synced_ms"].as_i64().expect("the run's sync time");
+    assert_eq!(phone.shutdown(), 0);
+    phone.restart();
+    let s = phone.status();
+    assert!(s["engine"]["session"] != json!("live"), "held: {s}");
+    assert_eq!(s["engine"]["last_synced_ms"], json!(synced_at), "the last sync kept across the restart: {s}");
+    assert_eq!(phone.shutdown(), 0);
+    assert_eq!(desk.shutdown(), 0);
+}
+
+/// §10.9 (TT-SAL/taskdeck#82, the emulator's locked-phone step): a phone
+/// left in the foreground keeps a live session that polls every 30,000 ms,
+/// so it still shows the head from before the desk's edit. A background run
+/// then returns synced only on a sync confirmed during the run, with the
+/// edit on the board and at the desk's head, not on the session's old state.
+#[test]
+fn background_run_on_a_live_session() {
+    let standby = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = start(dir.path(), "desk");
+    create_on(&mut desk, standby.url(), standby.create_secret(), "desk");
+    settle(&mut desk, 30_000, "genesis", |s, _| synced(s, None));
+
+    let mut opts = CtlOptions::in_dir(dir.path(), "phone");
+    opts.platform = "android:34".into();
+    let mut phone = Ctl::start(opts);
+    phone.call_ok("set_foreground", json!({"visible": true}));
+    pair(&mut desk, &mut phone, "phone");
+    settle_both(&mut desk, &mut phone, 30_000, "the phone joined", |a, _, b, _| converged(a, b));
+    let before = phone.status();
+    assert_eq!(before["engine"]["session"], json!("live"), "the phone is live: {before}");
+
+    desk.submit(add("While the phone looks away"));
+    let sd = settle(&mut desk, 30_000, "the desk's edit", |s, b| synced(s, None) && b.contains("While the phone looks away"));
+    assert!(head(&sd) > head(&before), "the desk moved the head");
+    // A second of the phone's clock: no poll is due, the session stays live on the old head.
+    phone.clock_advance(1_000);
+    let s = phone.status();
+    assert_eq!(s["engine"]["session"], json!("live"), "still live: {s}");
+    assert_eq!(head(&s), head(&before), "the phone still shows the old head: {s}");
+
+    let r = phone
+        .try_call("background_sync", json!({"budget_ms": 20_000}), Duration::from_secs(40))
+        .unwrap_or_else(|e| panic!("background_sync: {e}"));
+    assert_eq!(r["ok"], json!(true), "background_sync: {r}");
+    assert_eq!(r["synced"], json!(true), "the run synced: {r}");
+    assert_eq!(r["head"], json!(head(&sd)), "at the desk's head: {r}");
+    assert!(text(&phone.board().canonical).contains("While the phone looks away"), "the edit arrived: {r}");
     assert_eq!(phone.shutdown(), 0);
     assert_eq!(desk.shutdown(), 0);
 }
