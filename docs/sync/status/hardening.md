@@ -1,8 +1,23 @@
 # Stage `hardening`: status
 
-**State (2026-11-30): started; not final.** Lead: the session on branch
-`claude/dreamy-goldberg-ptg7ya`. Budget: **0 of 5 M** agent tokens (ledger below). This file is the
-stage's memory: rewritten as things change, not appended to. A fresh session resumes from it alone.
+**State (2026-11-30, 05:30 UTC): every task built; the agent budget spent (5.00 M of 5 M); the
+pull requests going up one at a time; not final.** Lead: the session on branch
+`claude/dreamy-goldberg-ptg7ya`. This file is the stage's memory: rewritten as things change, not
+appended to. A fresh session resumes from it alone (the unmerged work is also in `hardening/parked/`).
+
+## The report (draft, kept current while the pull requests land)
+
+**What works now, merged on `day-planner`:** H0 (#80) and H2 (#81): the phone's rehearsal fixes
+(r-1 the page's styles, r-2 the own picture, r-3 and r-11 pairing behind a native screen) and the
+locked-phone background sync as emulator steps.
+
+**Built, checked by its builder and the lead, waiting for its pull request** (in this order):
+H3 desktop fixes (#82, in CI: r-4 to r-8, the `curve25519-dalek` advisory, the phone's background
+run), H1 engine seeds, H4 to H6 backups and recovery, H7 the open items, the four security fixes
+(s1-1 to s3-2), H9 the freeze, H10 the real release.
+
+**What does not work, or was not done:** see "Not done" at the end of this report (written when the
+pull requests have landed).
 
 ## Where the stage is at 4 M (2026-11-30, about 03:50 UTC)
 
