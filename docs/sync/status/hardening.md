@@ -572,6 +572,20 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
   `taskdeck-rehearsal`) carry `if: github.event_name != 'pull_request' || the head repository is this one`; the builds
   and checks still run for a fork. Test: `scripts/tests/test-workflow-fork-uploads.sh` (fails on the old files).
 
+**Questions for the owner (builder P).**
+1. Who may change `.github/workflows/` and `scripts/ci/`? A pull request that edits `ci.yml` or
+   `scripts/ci/supply-chain-base.sh` runs its own copy, so the base-commit gate (M7) does not protect those two
+   files; a CODEOWNERS file for the gate, its policy, the workflows and `supply-chain/`, with branch protection
+   that requires the owner's review of it, would. It needs the owner's GitHub name and a repository setting, so it is not done.
+2. The review record is a baseline without a source review (SYNC.md section 7, residual 8). Does the owner want a
+   source review of the highest-risk versions (`hpke`, `ed25519-dalek`, `chacha20poly1305`, `ring`, `rustls-webpki`)
+   next, as `source` lines, or is the rule from now on enough?
+3. `scripts/dev-setup.sh` still installs the build-tools for CI's Android build through `sdkmanager` (a throwaway
+   runner; nothing is signed there). Pinning them too is a small change if the owner wants it.
+4. The Windows and macOS runners' shells could not be run here: `toolchain.sh --verify` and the new pins are
+   reasoned for them (POSIX awk, `cygpath` when present, bash 3.2 syntax) and run on Linux only. The first pull
+   request run will show.
+
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 
 #### The relay (builder E1, branch `h17-relay`)
