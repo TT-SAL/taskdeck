@@ -684,3 +684,38 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   the workflow are unchanged (the workflow calls it without a pipe).
 - **2026-11-30, by stage `hardening` (builder R, H10): `scripts/dev-setup.sh`.** It installs the fuzz
   toolchain (a nightly pinned by date) and `cargo-fuzz` for `nightly.yml`.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding H2): `scripts/tests/test-release-apk-sign.sh`.**
+  New: `apk-sign.sh` against a fake build-tools folder (needs a JDK; skipped locally without one,
+  a failure in CI), run by `scripts/tests/run.sh` like the others.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding H5): `scripts/ci/toolchain.sh`,
+  `scripts/ci/dist-manifest.awk`, `scripts/ci/rust-dist-pins.sh`, `scripts/ci/rust-dist-pins.txt`,
+  `scripts/dev-setup.sh`, `scripts/tests/lib.sh`, `scripts/tests/test-ci-toolchain.sh`.** After
+  installing, `toolchain.sh` compares every installed component and target with the SHA-256 pins of
+  the channel and fails closed (`--verify [channel]` does it alone); `dev-setup.sh` checks the fuzz
+  nightly the same way; `lib.sh` gets `make_fake_sysroot` for the tests. Bumping the toolchain now
+  means regenerating the pins (`bash scripts/ci/rust-dist-pins.sh <channel>`, `scripts/ci/README.md`).
+  The check runs before any `rustc` or `cargo` and finds the toolchain with `rustup which`, not by asking `rustc`.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding M6): `scripts/npm-cooldown.py`,
+  `scripts/npm-cooldown-exemptions.txt`, `scripts/tests/test-npm-cooldown.sh`.** The seven-day rule for the npm
+  packages of `scripts/wrangler/package-lock.json` (wired into the gate in a later commit of this series).
+
+- **2026-11-30, by stage `hardening` (builder P, H17, findings H4 and M8): `supply-chain/`, `scripts/crypto-closure.py`,
+  `scripts/tests/test-crypto-closure.sh`.** The crypto-closure list, the review record (baseline lines and the
+  delta review of `curve25519-dalek` 5.1.0) and the check that every pinned version of a listed crate has an entry
+  (wired into the gate in a later commit of this series).
+
+- **2026-11-30, by stage `hardening` (builder P, H17, findings H4, M6, M7, M8 and the lows 32 and 34): the supply gate.**
+  `scripts/supply-chain.sh` runs five checks (deny, audit and the cooldown on every `Cargo.lock`, the fuzz
+  workspaces' included; the crypto-closure review record; the npm cooldown); new: `supply-chain/`
+  (`crypto-closure.txt`, `reviews.txt`, `notes/`), `scripts/crypto-closure.py`, `scripts/npm-cooldown.py`,
+  `scripts/npm-cooldown-exemptions.txt`, `scripts/ci/supply-chain-base.sh` (the base commit's gate on a pull
+  request's lockfiles; a new step of the `supply-chain` job in `ci.yml`); `scripts/cooldown.py` takes a
+  lockfile's own file at the base and refuses a crate name that is not a crates.io name (a lockfile name
+  could add a curl option and write a file); `scripts/ci/changes.sh` marks `supply` for any `Cargo.lock` and
+  the new paths. Tests: `test-crypto-closure.sh`, `test-npm-cooldown.sh`, `test-ci-supply-chain-base.sh`,
+  `test-workflow-fork-uploads.sh` (new), `test-supply-chain.sh`, `test-cooldown.sh`, `test-ci-changes.sh`,
+  `test-ci-workflow.sh`. The fork condition on the uploads of `ci.yml` and `release.yml` is noted in
+  `android.md` and `release.md`.

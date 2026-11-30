@@ -43,10 +43,17 @@ cd ~/taskdeck-rehearsal
 
 ```sh
 cd scripts/wrangler
-npm ci
+npm ci --ignore-scripts
 ```
 
-You should see `added` and a number of packages, and `found 0 vulnerabilities`.
+You should see `added` and a number of packages, and `found 0 vulnerabilities`. Keep
+`--ignore-scripts`: it stops any package from running a program while it installs (three packages
+of the tree have install scripts, `esbuild`, `workerd` and `fsevents`; wrangler bundles and checks
+the Worker without them, as CI's own install does). Every package in `scripts/wrangler/package-lock.json`
+was published at least seven days before the commit (CI checks it), but wrangler still runs on this
+Mac while it uploads the two secrets (`SYNC.md` section 7 says what that means). If `npm ci` fails
+or wrangler later says a binary is missing, **stop** and write it in the report; do not run
+`npm install` and do not run the packages' scripts.
 
 7. Tell the script where it is, and go back to the repository's folder:
 

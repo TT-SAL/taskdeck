@@ -470,6 +470,26 @@ Flagged, for the owner to keep or reverse:
 Told: the engine's simulator seeds (e-1) hold `gate` red on about half the runs of the pull requests
 that mark every area; the hardening stage, or the engine's session, settles them.
 
+## Changes by later stages
+
+Changes to this stage's paths after its exit.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding H2): `scripts/release/apk-sign.sh`,
+  `scripts/release/ApkCompare.java`.** The build-tools are Google's archive, pinned by SHA-256; every
+  signing checks the files it runs against pinned hashes and compares the signed APK with the
+  unsigned one. `install-android.md` updated. Test: `scripts/tests/test-release-apk-sign.sh`.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding H5): `scripts/release/build-desktop.sh`.**
+  It runs `bash scripts/ci/toolchain.sh --verify` (no compiler is run to find the toolchain) before the release compile; a compiler that is not
+  the pinned one stops the build. Test: `scripts/tests/test-release-features.sh`.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding M6): `docs/sync/runbooks/deploy-relay.md`.** The
+  deploy runbook installs wrangler with `npm ci --ignore-scripts` and says why. Test: the npm cooldown's
+  `scripts/tests/test-npm-cooldown.sh`; the runbook itself cannot be driven by a test.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, low 34): `.github/workflows/release.yml`.** The seven
+  owner-facing uploads are skipped for a pull request from a fork. Test: `scripts/tests/test-workflow-fork-uploads.sh`.
+
 ## Commands
 
 - The scripts' tests: `bash scripts/tests/run.sh`

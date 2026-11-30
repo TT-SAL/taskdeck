@@ -1,0 +1,62 @@
+# The crypto-closure crates (SYNC.md section 8, "Supply chain"; scripts/crypto-closure.py).
+# One crate name per line. A listed crate has every version that any Cargo.lock of the
+# repository pins recorded in reviews.txt, and a cooldown exemption for it needs a source
+# or delta review of that version.
+#
+# Derived from Cargo.lock: the crates under taskdeck-seal's signatures (ed25519), key
+# agreement (x25519), HPKE, AEAD (ChaCha20-Poly1305), KDF and MAC (HKDF, HMAC), hashes
+# (SHA-2) and randomness (getrandom, rand_core), with their crypto dependencies, and the
+# TLS stack of the desktop and the phone (rustls, ring, the certificate verifiers and the
+# root stores, and `ureq`, which carries the tokens through it). `cc` builds ring's C and
+# assembly. Not listed: operating-system bindings (libc, windows-sys and its targets, wasi,
+# r-efi, wit-bindgen), serde and the rest of the application's crates.
+
+# signatures and key agreement
+curve25519-dalek
+curve25519-dalek-derive
+ed25519
+ed25519-dalek
+fiat-crypto
+signature
+x25519-dalek
+# HPKE, AEAD, KDF, MAC, hashes
+aead
+block-buffer
+chacha20
+chacha20poly1305
+cipher
+cmov
+const-oid
+cpufeatures
+crypto-common
+ctutils
+digest
+hkdf
+hmac
+hpke
+hybrid-array
+inout
+poly1305
+sha2
+subtle
+typenum
+universal-hash
+zeroize
+zeroize_derive
+# randomness
+getrandom
+rand_core
+# TLS
+cc
+openssl-probe
+ring
+rustls
+rustls-native-certs
+rustls-pki-types
+rustls-platform-verifier
+rustls-platform-verifier-android
+rustls-webpki
+untrusted
+ureq
+webpki-root-certs
+webpki-roots

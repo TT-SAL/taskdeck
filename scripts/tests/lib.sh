@@ -52,3 +52,22 @@ finish() {
     echo "   $PASSES passed, $FAILS failed"
     [[ "$FAILS" -eq 0 ]]
 }
+
+# make_fake_sysroot <dir> [<channel>]: a toolchain directory as rustup leaves it, for the
+# pins check of scripts/ci/toolchain.sh: the stored manifest (every package and target
+# that scripts/ci/rust-dist-pins.txt pins for the channel, default the channel of
+# rust-toolchain.toml, with the pinned hashes) and the list of installed components
+# (rustc, cargo, clippy and rust-std of the Linux host, and every target of rust-toolchain.toml).
+make_fake_sysroot() {  # <dir> [<channel of the pins>]
+    local d="$1" ch="${2:-}" host=x86_64-unknown-linux-gnu t PINS="$REPO_DIR/scripts/ci/rust-dist-pins.txt"
+    [ -n "$ch" ] || ch="$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$REPO_DIR/rust-toolchain.toml")"
+    mkdir -p "$d/lib/rustlib"
+    {
+        echo 'manifest-version = "2"'
+        awk -v ch="$ch" '$1 == ch { printf "\n[pkg.%s.target.%s]\navailable = true\nurl = \"u\"\nhash = \"%s\"\nxz_url = \"u\"\nxz_hash = \"%s\"\n", $2, $3, $5, $4 }' "$PINS"
+    } >"$d/lib/rustlib/multirust-channel-manifest.toml"
+    {
+        echo "rustc-$host"; echo "cargo-$host"; echo "clippy-preview-$host"; echo "rust-std-$host"
+        for t in $(sed -n '/^targets/,/\]/p' "$REPO_DIR/rust-toolchain.toml" | grep -o '"[^"]*"' | tr -d '"'); do echo "rust-std-$t"; done
+    } >"$d/lib/rustlib/components"
+}

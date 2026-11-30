@@ -273,3 +273,9 @@ TT-SAL/taskdeck#65 (`actions/upload-artifact`).
   outside the repository>`
 - Tokens of a finished workflow: `python3 docs/sync/status/foundation/tools/tokens.py
   <transcript dir>/journal.jsonl`
+
+## Changes by later stages
+
+- **2026-11-30, by stage `hardening` (builder P, H17, low 34): `.github/workflows/ci.yml`.** The android job's
+  two uploads, `taskdeck-release-unsigned` and `taskdeck-rehearsal`, are skipped for a pull request from a
+  fork. Test: `scripts/tests/test-workflow-fork-uploads.sh`.

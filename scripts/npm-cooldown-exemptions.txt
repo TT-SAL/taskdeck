@@ -1,0 +1,12 @@
+# Exemptions from the seven-day cooldown for npm packages (scripts/npm-cooldown.py), in the
+# format of scripts/cooldown-exemptions.txt:
+#
+#   <package, with its scope if any> <exact version> <expiry YYYY-MM-DD> <reason, to the end of the line>
+#
+# An exemption covers only the age rule: a version the registry does not list, a lockfile
+# integrity that is not the registry's, or a package resolved from anywhere but
+# registry.npmjs.org still fails. It holds through its expiry day (UTC); a line past its
+# expiry, or lacking a field, makes the check fail until it is removed. Every line needs a
+# written reason from the lead or the owner, for example a security fix that cannot wait seven
+# days. The base commit's gate reads this file (scripts/ci/supply-chain-base.sh), so a line is
+# added in a pull request of its own, before the lockfile that needs it.

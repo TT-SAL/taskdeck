@@ -72,6 +72,12 @@ paths "supply: scripts/supply-chain.sh" "supply foundation" scripts/supply-chain
 paths "supply: scripts/cooldown.sh" "supply foundation" scripts/cooldown.sh
 paths "supply: scripts/cooldown.py" "supply foundation" scripts/cooldown.py
 paths "supply: scripts/cooldown-exemptions.txt" "supply foundation" scripts/cooldown-exemptions.txt
+paths "supply: scripts/crypto-closure.py" "supply foundation" scripts/crypto-closure.py
+paths "supply: scripts/npm-cooldown.py" "supply foundation" scripts/npm-cooldown.py
+paths "supply: scripts/npm-cooldown-exemptions.txt" "supply foundation" scripts/npm-cooldown-exemptions.txt
+paths "supply: the review record" "supply" supply-chain/reviews.txt
+paths "supply: a review note" "supply" supply-chain/notes/curve25519-dalek-5.0.0-to-5.1.0.md
+paths "supply: a fuzz workspace's lockfile (finding 32)" "root supply foundation core device recovery android" crates/taskdeck-core/fuzz/Cargo.lock
 
 echo "-- foundation"
 paths "foundation: a spec" "foundation" docs/sync/spec/core.md

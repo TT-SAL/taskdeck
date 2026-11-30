@@ -1,8 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 13:00 UTC): every pull request of the stage merged (#80 to #94); H16, the
-relay fixes of the follow-up review and the owner's decisions, up as its own pull request. Not the
-exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-11-30, 20:40 UTC): every pull request of the stage merged (#80 to #95); H17, the
+fixes of the second outsider review, in progress: three pull requests (S, P, E) built in worktrees
+and landed one at a time. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -252,6 +252,26 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   from a seed in code it does not touch; stop on anything else).
 - **H15. The follow-up security review (the owner's word).** Two Haiku agents at `max`: a list of
   attack surfaces, then its verification and more (Q7).
+- **H17. The second outsider review and the owner's go-ahead (2026-11-30, about 20:40 UTC).** At the
+  owner's word, a second review for attackers with no access to the owner's devices (W14: twelve
+  Haiku finders at `max`, two verifiers for each medium or high candidate, a gap round of four)
+  confirmed 23 findings: 5 high, 9 medium, 9 low. The report stays out of this public repository;
+  what each fix closes is written in the H17 section below. The owner's word: fix everything as the
+  lead proposed, in three pull requests. **S**, the engine (`opus` at `high`): H1, a relay's
+  `conflict` with seq 0 re-seals an own record the log may hold, so one command applies twice; M2,
+  a relay's revocation claim and a wrap that does not open halt a device for good; M3, a resubmit
+  after re-pair re-sends acknowledged commands; L4 and an unverified low, a relay's word alone stops
+  the engine as `identity_clone`; M4, a relay keeping devices on separate forks, accepted and
+  written in SYNC.md §7. **P**, the supply chain and the release tools (`sonnet` at `high`): H2, the
+  Android build tools pinned by SHA-256 and the signed APK compared with the unsigned one; H5, the
+  compiler's archives pinned; H4 and M8, a recorded review for every version of a crypto crate;
+  M7, the supply gate also run from the base; M6, an age rule for npm; M9 and the rest written as
+  accepted. **E**, the relay, the content paths and the phone (two `sonnet` builders at `high`, one
+  pull request): H3, the vendored verifier AAR removed and bundled roots on every Android version;
+  M1, slow bodies; M5, the overlay's cap; L3, L5, L7, L8, L9 and five cheap unverified lows. An
+  independent `sonnet` reviewer per pull request, a fix round where it finds a blocking issue, the
+  landing by a `sonnet` agent (H14). Left as they are: L1, L2, L6 (written with H3) and the other
+  unverified lows. Estimate 3 to 4 M tokens; the lead reports at 5 M.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -414,6 +434,179 @@ Filled from the builders' reports, beside what the earlier stages left (`device/
   destination's "earliest nightly file of each month" is by the local month of the file name's date.
   §23 names a vector `device-backup-names.json` that does not exist (b1-4).
 
+## H17: the second outsider review's fixes
+
+Each builder fills its own part; the lead fills the pull request rows.
+
+### H17-S: the engine (builder S, branch `h17-sync`)
+
+Not yet filled: builder S writes here what changed, for which finding, and the test that shows it.
+
+### H17-P: the supply chain and the release tools (builder P, branch `h17-supply`)
+
+- **H2 (high): the phone's signing tools.** `scripts/release/apk-sign.sh tools` no longer runs
+  `sdkmanager` (which trusts a SHA-1 from the manifest it fetches over TLS): it downloads Google's
+  build-tools 37.0.0 archive for the system (`build-tools_r37_linux.zip`, `build-tools_r37_macosx.zip`,
+  from `dl.google.com`) and checks its SHA-256, pinned in the script (computed from the archive after
+  its SHA-1 matched the one in Google's `repository2-3.xml`); the owner accepts Google's licence at
+  a prompt. The pinned SHA-256 of each file `sign` runs (`apksigner`, `lib/apksigner.jar`,
+  `zipalign`, `aapt2` and the libraries `zipalign` loads, `source.properties`) is checked before
+  every signing, so a changed, missing or symlinked file stops the script before the keystore
+  password is asked. After signing, `scripts/release/ApkCompare.java` (run by the owner's JDK, not a
+  build-tools program) compares the signed APK with the unsigned input: the same entry names, the
+  same bytes in every entry outside `META-INF/MANIFEST.MF` and `META-INF/*.SF|RSA|EC|DSA`, no
+  doubled name; a difference deletes the output and fails. Test:
+  `scripts/tests/test-release-apk-sign.sh` (run by `scripts/tests/run.sh`, the foundation job),
+  with a fake build-tools folder whose apksigner alters, adds or removes an entry (each refused,
+  output deleted), whose files are changed, deleted or replaced by a link (each refused with no
+  build-tools program run), and an archive that is not the pinned one (`tools` installs nothing);
+  35 of its 52 cases fail on the old script. `test-apk-sign.sh` (real tools, release.yml's android
+  job) passes against the pinned archive's files here. The runbook
+  `docs/sync/runbooks/install-android.md` says what the owner now sees. Not covered by a test: the
+  macOS pins (taken from the macOS archive, which cannot run here) and the download from Google
+  (run once here by hand). Residual: `scripts/dev-setup.sh` still installs build-tools through
+  `sdkmanager` for CI builds (a throwaway runner; the signing happens only on the owner's machine,
+  with the pinned files).
+
+- **H5 (high): the release compiler.** `scripts/ci/rust-dist-pins.txt` pins the `xz_hash` and the gzip
+  hash of every Rust archive that CI and the release jobs install: `rustc`, `cargo`, `clippy-preview`,
+  `rustfmt-preview` and `rust-std` for the four hosts (Linux, Windows MSVC, Apple silicon, Intel Mac)
+  and `rust-std` for the five targets of `rust-toolchain.toml`, for 1.97.0, and `rustc`, `cargo`
+  and `rust-std` of the fuzz nightly (`nightly-2026-11-20`). They were written by
+  `scripts/ci/rust-dist-pins.sh`, which fetches the distribution manifest from `static.rust-lang.org`
+  and checks it against its `.sha256` file (1.97.0: `3804d266...`). After rustup installs, `scripts/ci/toolchain.sh`
+  reads `<toolchain>/lib/rustlib/multirust-channel-manifest.toml` (the manifest rustup
+  verified the archives against, read by `scripts/ci/dist-manifest.awk`, POSIX awk) and fails unless every
+  installed component and target has a pin and the same hashes; `toolchain.sh --verify [channel]`
+  checks without installing, and runs in `build-desktop.sh` just before a release compile and in
+  `dev-setup.sh` after the fuzz nightly installs. Every CI and release job already calls
+  `toolchain.sh`. Tests: `scripts/tests/test-ci-toolchain.sh` (a fake sysroot made of the pins:
+  a changed `xz_hash` or gzip hash of `rustc`, an installed target without a pin, a component missing
+  from the manifest, no stored manifest, a channel without pins, another channel's hashes; the old
+  script passes none of them) and `test-release-features.sh` (a release build with a changed hash
+  stops before `cargo` runs). Run here: the whole `toolchain.sh` against a fresh `RUSTUP_HOME` (9 components and
+  targets match); `--verify` on this container's own toolchain fails closed on an extra
+  `rust-std-x86_64-pc-windows-gnu` that no job installs. Not run: the Windows and macOS runners'
+  shells (the script uses POSIX awk, `cygpath` when present and bash 3.2 syntax; no job there
+  has been run). Reviewer finding H5-order, fixed: the first version ran `rustc --version` before the
+  check and asked `rustc --print sysroot` for the directory, so a trojaned toolchain could print a
+  decoy directory or rewrite its own manifest and pass. Now the check runs right after the
+  `rustup toolchain install`, `component add` and `target add` steps, before any `rustc` or `cargo`,
+  and the directory comes from `rustup which --toolchain <channel> rustc` (two levels up, through
+  `cygpath` where present); `--verify` runs no compiler either. Tests: `test-ci-toolchain.sh` (a fake
+  `rustc` that answers `--print sysroot` with the genuine directory, one that repairs the stored
+  manifest when run, and a log that must stay empty: the install and `--verify` both fail with no
+  compiler run; 15 cases fail on the old order) and `test-release-features.sh` (the stand-in `rustc`
+  records any run; a release build with a wrong hash stops with none). Run here: the whole script
+  against a fresh `RUSTUP_HOME` (the pins check prints before `rustc --version`). The check proves
+  what rustup installed, not what runs later (SYNC.md §7 residual 7). SYNC.md §8 (the pinned container and the hash-compared rebuild did not exist) and
+  `docs/sync/spec/README.md` (the requirement map) now say what exists; SYNC.md §7 residual 7:
+  no second build, and the C compilers, linkers and SDKs come from the runner images.
+
+- **M6 (medium): npm packages.** `scripts/npm-cooldown.py` (step 5 of the gate, for every
+  `package-lock.json` the repository tracks, today `scripts/wrangler/package-lock.json`): every package version
+  must have been published at least seven days before the reference time, the earlier of now and the
+  commit date of HEAD (a commit date set in the future cannot age a version), from `registry.npmjs.org`'s
+  `time`; the lockfile's `integrity` must be the registry's `dist.integrity`, `resolved` must be
+  the npm registry; a package or time the registry does not give is a violation and a registry that cannot be read
+  exits 2 (fail closed); exemptions in `scripts/npm-cooldown-exemptions.txt` (the format of the crates'
+  file; empty, all 133 locked versions are old enough today); another lockfile format that is tracked fails.
+  The runbook `deploy-relay.md` now says `npm ci --ignore-scripts` (esbuild, workerd and fsevents have
+  install scripts; wrangler 4.166.0 runs and bundles the Worker without them: `relay/deploy.sh --dry-run` with
+  the copy that `dev-setup.sh` installs that way, here) and what to do when it fails. SYNC.md section 7
+  residual 9 says what stays: wrangler sees `TOKEN_KEY` and `CREATE_SECRET` while it uploads them. `relay/deploy.sh`
+  is untouched. Tests: `scripts/tests/test-npm-cooldown.sh` (38 cases; offline, with made-up registry answers).
+- **M9 (medium): accepted, no code.** SYNC.md section 7 residual 10: the Windows x86_64 build links `ring`'s
+  prebuilt NASM objects, which nothing regenerates or checks.
+
+- **H4 and M8 (high, medium): a review record for the crypto-closure crates, in place of the cargo-vet
+  that never existed.** `supply-chain/crypto-closure.txt` lists 45 crates (the seal's signatures, key
+  agreement, HPKE, AEAD, KDF, MAC, hashes and randomness with their crypto dependencies, and the TLS
+  stack: rustls, ring, the verifiers, the root stores, `ureq`, `cc`), derived from `Cargo.lock`.
+  `supply-chain/reviews.txt` has one line for each (crate, version) that the root lockfile or a fuzz
+  workspace's pins: 48 `baseline` lines (adopted on 2026-11-30, when the rule began, without a source
+  review; only that date is accepted for the kind) and one `delta` line for `curve25519-dalek` 5.1.0
+  with its note `supply-chain/notes/curve25519-dalek-5.0.0-to-5.1.0.md`. `scripts/crypto-closure.py`
+  (step 4 of `scripts/supply-chain.sh`) fails when a pinned version of a listed crate has no line, when a
+  cooldown exemption names a listed crate and its exact version has no `source` or `delta` line, and
+  when the record is malformed (bad kind or date, a missing or empty note file, a doubled line).
+  The dalek review: the whole 5.0.0 to 5.1.0 difference read (2,854 lines; `src/` 2,015); no new
+  `unsafe`, I/O or network, `build.rs` byte-identical, no changed constant (the two new ones, the
+  basepoint times 2^128 and its table of odd multiples, were recomputed with independent integer
+  arithmetic for both the u64 and the u32 limb layouts: equal), the squaring is the old loop moved out
+  unchanged, the AVX-512 fix is in a backend TaskDeck does not compile; the lockfile is unchanged and
+  5.1.0 stays. Tests: `scripts/tests/test-crypto-closure.sh` (54 cases: a new version without a line,
+  a fuzz lockfile without one, an exemption without a delta review, the shipped record, and the
+  shipped dalek exemption failing once its delta line is removed or replaced by a baseline line; it
+  fails on the old tree, which has no record at all). SYNC.md section 7 residual 8 says the baseline
+  is unreviewed and that cargo-vet was not adopted.
+
+- **Low 32, and a hole found while doing M7: the fuzz lockfiles, and crate names in the cooldown.**
+  `scripts/supply-chain.sh` now runs deny, audit and the cooldown on every `Cargo.lock` below the root
+  as well (`crates/taskdeck-core/fuzz`, `crates/taskdeck-seal/fuzz`: `cargo-deny --manifest-path ...
+  --config <deny.toml with unused-ignored-advisory allowed>`, `cargo-audit -f <lock>`, `cooldown.sh
+  --lockfile <lock>`, whose base is that file at the base commit, or empty when the base has none),
+  and `changes.sh` marks the `supply` area for a change to any `Cargo.lock`, `supply-chain/` or the new
+  scripts (a fuzz lockfile change did not run the supply job before). Found on the way: a package
+  name in a lockfile went unchecked into the configuration file that `cooldown.py` hands to curl, so
+  a lockfile of a pull request could add an `output` option and make curl write a file on the runner
+  (reproduced on the old script: a crafted name created a file of the attacker's choosing); a name outside
+  `[A-Za-z0-9_-]` is now a violation and never reaches curl. This matters most for M7: the gate
+  now reads a pull request's lockfiles inside a copy of the gate. Tests: `test-cooldown.sh` (a crate name that
+  writes a file fails on the old script, passes now; a fuzz lockfile is compared with its own file at the
+  base), `test-supply-chain.sh` (the fuzz workspaces' deny, audit and cooldown run and fail the run),
+  `test-ci-changes.sh`. One loose end: the old cooldown script is what runs in the base-commit gate of this
+  pull request itself, so the file-write is open there until this pull request merges (the job has no secrets
+  and a read-only token).
+
+- **M7 (medium): the supply gate from the base commit.** `scripts/ci/supply-chain-base.sh`, run by a new
+  step of the `supply-chain` job on pull requests only (after the tree's own gate, `!cancelled()`, so the job
+  fails if either run fails): it makes a second copy of the checked-out tree in a separate directory,
+  replaces in it every file of the gate and its policy (`scripts/supply-chain.sh`, `cooldown.sh`,
+  `cooldown.py`, `cooldown-exemptions.txt`, `crypto-closure.py`, `npm-cooldown.py`, `npm-cooldown-exemptions.txt`,
+  `dev-setup.sh` with the tool pins, `scripts/ci/supply-chain.sh`, `deny.toml`, `.cargo/audit.toml`,
+  `supply-chain/`) by its version at `github.event.pull_request.base.sha` (a file the base lacks is
+  removed from the copy), and runs the base's gate there on the pull request's lockfiles, manifests and
+  sources as data; a failure says that a change to the gate or its policy must land on its own first. Push
+  runs keep the tree's gate. This pull request passes the base's gate (run here: the old three-check gate, on
+  this tree's lockfiles, all passed): it changes no lockfile and needs no policy relaxation, and
+  `curve25519-dalek` stays at 5.1.0. Tests: `scripts/tests/test-ci-supply-chain-base.sh` (a scratch repository
+  with a stand-in gate: a pull request that adds its own exemption, or rewrites the gate script, or deletes a
+  policy file, passes its own gate and fails the base's; an exemption landed first passes; a policy file the
+  base lacks is not in the copy; a bad base fails) and `test-ci-workflow.sh` (the step exists, runs on pull
+  requests, gets the base sha). Not covered by a test: the step on GitHub itself (it needs a pull request). Left to
+  the owner: a pull request that edits `ci.yml` or this script still runs its own workflow; CODEOWNERS and
+  branch protection are what close that (SYNC.md section 7, residual 11; question below).
+
+- **Low 34: fork pull requests and release-named artifacts.** The seven owner-facing uploads of `release.yml`
+  (`taskdeck-windows` and the rest) and the two of `ci.yml`'s android job (`taskdeck-release-unsigned`,
+  `taskdeck-rehearsal`) carry `if: github.event_name != 'pull_request' || the head repository is this one`; the builds
+  and checks still run for a fork. Test: `scripts/tests/test-workflow-fork-uploads.sh` (fails on the old files).
+
+**Questions for the owner (builder P).**
+1. Who may change `.github/workflows/` and `scripts/ci/`? A pull request that edits `ci.yml` or
+   `scripts/ci/supply-chain-base.sh` runs its own copy, so the base-commit gate (M7) does not protect those two
+   files; a CODEOWNERS file for the gate, its policy, the workflows and `supply-chain/`, with branch protection
+   that requires the owner's review of it, would. It needs the owner's GitHub name and a repository setting, so it is not done.
+2. The review record is a baseline without a source review (SYNC.md section 7, residual 8). Does the owner want a
+   source review of the highest-risk versions (`hpke`, `ed25519-dalek`, `chacha20poly1305`, `ring`, `rustls-webpki`)
+   next, as `source` lines, or is the rule from now on enough?
+3. `scripts/dev-setup.sh` still installs the build-tools for CI's Android build through `sdkmanager` (a throwaway
+   runner; nothing is signed there). Pinning them too is a small change if the owner wants it.
+4. The Windows and macOS runners' shells could not be run here: `toolchain.sh --verify` and the new pins are
+   reasoned for them (POSIX awk, `cygpath` when present, bash 3.2 syntax) and run on Linux only. The first pull
+   request run will show.
+
+### H17-E: the relay, the content paths and the phone (builders E1 and E2)
+
+#### The relay (builder E1, branch `h17-relay`)
+
+Not yet filled: builder E1 writes here.
+
+#### The content paths and the phone (builder E2, branch `h17-device`)
+
+Not yet filled: builder E2 writes here.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
@@ -434,6 +627,7 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 | W11: the landing agent (`sonnet`), after the owner's word (H14) | 1 | — | 0.08 M | 0.08 M | (beyond the budget) |
 | W12 (wf_037b1360-61b): the follow-up review, two Haiku at `max`, at the owner's word (Q7) | 2 | — | 0.92 M | 0.92 M | (beyond the budget) |
 | W13 (wf_cc72eb71-510): H16, a Sonnet builder and an independent Sonnet reviewer (no blocking finding, no fix round) | 2 | — | 0.67 M | 0.67 M | (beyond the budget) |
+| W14 (wf_fe893e98-728): the second outsider review, 81 Haiku agents at `max` (12 finders, the verifiers, a gap round), at the owner's word (H17) | 81 | — | 21.84 M | 21.84 M | (beyond the budget) |
 
 **The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
 lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
@@ -443,6 +637,7 @@ text where it is short, and the report.
 
 | Run | Workflow | State | Result |
 |---|---|---|---|
+| wf_fe893e98-728 | W14: the second outsider review (twelve surfaces, two-lens verification, a gap round of four) | done (7 h 11 min, 2,946 tool uses) | 69 candidates: 23 confirmed (5 high, 9 medium, 9 low), 5 dropped, 39 unverified lows; the report kept outside the repository; the fixes: H17 |
 | wf_42ca3bc0-b0c | W10: F (worktree `taskdeck-f`: every branch merged), the cut brief: this stage's list, the flagged readings, the freeze | stopped by the lead at 0.16 M (the budget) before it committed | its edits kept by the lead as 400c9d4 (`bridge.md` §9.6, §13.1, §14.1 for r-1, r-3, r-11, m3-2; `device.md` §15.1, §15.3, §15.8, §18.5, §19.2, §21, §24 for B1, B2, B3, D); the lead wrote a17e15e (DEV-GEN-001 and DEV-GEN-003 settled, SEAL-FRAME-005 stands, README §8.1 "Frozen at the cutover", `CHANGES.md`); `spec-lint` ok |
 | wf_dd3552a4-1dd | W9: X2 (s2-1) ∥ X3 (s3-1), beside O | done (13 min, 85 tool uses) | **X2:** f589f04 (desktop: `src/secret_field.rs`, one field for every SYNC secret: a fixed id per field, its undo history cleared every frame, its egui state removed when its sheet or flow closes, copy and cut dropped, paste dropped except for the create secret; all 11 secret fields of `src/ui.rs` through it, their look unchanged; the reproduction script replaced by the lib tests `the_seed_leaves_no_undo_copy_and_never_reaches_the_clipboard` and `the_pairing_code_field_takes_no_paste`, both failing without the fix); its checks: the root package's 210 and 190 lib tests, headless 11. **X3:** adb1303 (spec: `relay.md` RELAY-BUDGET-004, 16 MiB of frames per author per UTC day, RELAY-STORE-008 and §7.1's `app_bytes` column with its migration, RELAY-BUDGET-002 resets the bytes too; `CHANGES.md`), 13e1805 (relay: `decide` refuses past 16 MiB with the frame budget's `429 relay/budget`; `migrate` adds the column to an old board; a vector case in `relay-budget.json`; scan and worker tests; the reproduction now `relay/test/storage-fill.test.mjs`: 5 GB lasts about 298 days), caa10cb (engine: the model relay keeps the same rule; `relay_conformance` compares `app_bytes`); its checks: the relay suite on core 169, standby 109, worker 120 (pinned wrangler, nothing deployed), `relay_conformance` 16, the simulator's unit tests 87 |
 | wf_651b4441-63a | W8: S2 then S3 (worktree `taskdeck-s23`: every branch merged), beside O | done (16 min, 127 tool uses) | **S2:** one finding, **s2-1 (medium)**: the recovery seed retyped at create, reset trust or a recovery-key change stays in egui's undo memory for the rest of the run after the zeroized string is wiped, Ctrl+C or Ctrl+X puts it on the system clipboard, and the pairing code field takes a paste and keeps undo copies (plan §3.4, SYNC.md §5.5, §5.3 step 3; worse than desktop notes b2-5); reproduction `tests/security/s2/repro-egui-secret-fields.sh` (b2ea8ba). Covered and sound: the relay's logging (none) and `wrangler.toml` (observability off, preview URLs off); the token gate, the create secret and the door; the pairing slots and the pairing cryptography; the device's network (no redirects, no proxy, tokens only in `Authorization`); data at rest on the desktop (every identity file sealed, `L_d` under DPAPI or the Keychain); backups sealed to the pinned key; the recovery tool's seed handling; capture exclusion and printing; Android at rest and on screen; the release artifacts against test-trust. **S3:** two findings, **s3-1 (medium)**: one member device can append 3,000 frames of 262,144 bytes a day (the only append limit counts frames), about 750 MiB a day, filling the free plan's 5 GB in about 6.4 days, an outage of weeks (compaction keeps a year, purge 5,000 rows a day); a relay change (`tests/security/s3/relay-storage-fill.test.mjs`, 2b9cb2a). **s3-2 (medium)**: a desktop clock that once ran ahead (to 2027-06-18) stops nightly backups until that date comes round, and `backup_stale` never fires (`tests/e2e/s3_backup_clock.rs`, f984b72). Covered and sound: the relay's gate, sequencing, compaction, purge, blob retention and admin operations; the backup writer's write-and-check; the restore's chain; the store's replace procedure |

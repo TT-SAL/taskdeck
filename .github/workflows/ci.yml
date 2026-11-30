@@ -187,13 +187,23 @@ jobs:
         run: bash scripts/ci/toolchain.sh
       # scripts/ci/supply-chain.sh installs its pinned tools itself
       # (`bash scripts/dev-setup.sh supply-chain`).
-      - name: cargo deny, cargo audit, the seven-day cooldown
+      - name: cargo deny, cargo audit, the seven-day cooldowns, the crypto-closure record
         shell: bash
         env:
           CI_EVENT: ${{ github.event_name }}
           CI_PR_BASE: ${{ github.event.pull_request.base.sha }}
           CI_BEFORE: ${{ github.event.before }}
         run: bash scripts/ci/supply-chain.sh
+      # A pull request runs its own copy of the gate and its policy above, so it could
+      # exempt itself. On pull requests the base commit's gate and policy also run, on
+      # this pull request's lockfiles as data (scripts/ci/supply-chain-base.sh); a change
+      # to the gate or its policy lands on its own first. Push runs keep the tree's gate.
+      - name: The base commit's gate, on this pull request's lockfiles
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        shell: bash
+        env:
+          CI_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/ci/supply-chain-base.sh
 
   foundation:
     name: Foundation · scripts and gates
@@ -391,11 +401,13 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: bash android/ci.sh rehearsal
+      # Not uploaded for a pull request from a fork (low 34 of the second outsider review): the
+      # owner takes these from the branch's own runs.
       # The two APKs the owner installs (SYNC_PLAN.md §6.10 item 7): the unsigned
       # release build and the rehearsal build under its own application id, signed
       # with a throwaway key that android/ci.sh made and deleted.
       - name: Keep the unsigned release APK
-        if: matrix.os == 'ubuntu-latest'
+        if: ${{ matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: taskdeck-release-unsigned
@@ -403,7 +415,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
       - name: Keep the rehearsal APK
-        if: matrix.os == 'ubuntu-latest'
+        if: ${{ matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: taskdeck-rehearsal
