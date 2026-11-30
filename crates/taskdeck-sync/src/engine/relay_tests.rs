@@ -2622,3 +2622,51 @@ fn a_mover_that_starts_again_past_its_fence_still_gives_the_move_code() {
     assert_eq!(b.e.confirmed().0.keys[&7].0, 70);
     assert_eq!(a.board_bytes(), b.board_bytes());
 }
+
+// spec: ENG-MOVE-003 ENG-MOVE-010
+#[test]
+fn a_move_seeds_from_a_base_whose_frames_above_it_the_device_holds() {
+    // `gate` 179: the mover's log floor lay above its newest base below `first_seq`, so the
+    // replay of `M_{first_seq-1}` had no frames to start from. The seed's bounds took that base
+    // anyway, the old relay was fenced, and the replay's start failed with `engine/local_fault`:
+    // a fenced relay, and no move. `first_seq` now rises to a base with every frame above it.
+    const NEW: &str = "relay2.test";
+    let (mut net, mut a) = board(491);
+    a.set(1, 1, 1);
+    net.settle(&mut [&mut a]);
+    let mut b = pair(&mut net, &mut a, 492, "Laptop", 1);
+    let mut k = 1u64;
+    while net.log_len() < 140 {
+        k += 1;
+        a.set(k, (k % 50) as u8, k as i64);
+        net.settle(&mut [&mut a, &mut b]);
+    }
+    for _ in 0..3 {
+        a.advance(86_400_000);
+        b.advance(86_400_000);
+        net.settle(&mut [&mut a, &mut b]);
+    }
+    let bases: Vec<u64> = b.store.bases.keys().copied().collect();
+    let (low, high) = (bases[bases.len() - 2], bases[bases.len() - 1]);
+    assert!(low + 2 < high, "the premise: two bases apart: {bases:?}");
+    // B's log begins two seqs above the lower base (as after a truncation that kept that base).
+    let floor = low + 2;
+    b.store.floor_chain = Some(b.store.log[&(floor - 1)].chain);
+    b.store.log.retain(|s, _| *s >= floor);
+    b.store.log_floor = floor;
+    b.restart(493);
+    net.settle(&mut [&mut a, &mut b]);
+    net.add_relay(NEW);
+    let admins = net.admins.len();
+    b.feed(Event::Op { ticket: 9, op: Operation::Move { host: NEW.to_owned() } });
+    net.settle(&mut [&mut a, &mut b]);
+    assert_eq!(op_result(&b, 9), Some(Ok(())));
+    let first_seq = net.admins[admins..]
+        .iter()
+        .find_map(|(_, op)| match op {
+            AdminRequest::Seed { first_seq, .. } => Some(*first_seq),
+            _ => None,
+        })
+        .expect("the seed");
+    assert!(first_seq > high, "the replay starts at a base with the frames above it: {first_seq}, bases {bases:?}");
+}

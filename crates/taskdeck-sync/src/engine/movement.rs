@@ -647,16 +647,16 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             }
             first = x + 1;
         }
-        // The seed's `chain_before` is `C_{first_seq-1}`: a seq whose chain this device holds.
-        while first > 1
-            && first <= s + 1
-            && (self.base_at_or_below(first - 1).is_none() || self.chain_held(first - 1).is_none())
-        {
+        // The seed's `chain_before` is `C_{first_seq-1}`: a seq whose chain this device holds, with
+        // a base at or below it that the replay of `M_{first_seq-1}` can start from: the newest
+        // such base, with every frame above it held (the replay reads them from the log, §17.2).
+        let replayable = |x: u64| self.base_at_or_below(x).is_some_and(|b| b + 1 >= self.floor);
+        while first > 1 && first <= s + 1 && (!replayable(first - 1) || self.chain_held(first - 1).is_none()) {
             first += 1;
         }
         // Before seq 1 there is nothing to rebuild (`M_0`, every counter zero): no base is needed for it.
         if first > s + 1
-            || (first > 1 && (self.base_at_or_below((first - 1).min(s)).is_none() || self.chain_held(first - 1).is_none()))
+            || (first > 1 && (!replayable((first - 1).min(s)) || self.chain_held(first - 1).is_none()))
         {
             return Err("engine/local_fault");
         }
