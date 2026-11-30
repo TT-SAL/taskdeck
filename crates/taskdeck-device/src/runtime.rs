@@ -431,6 +431,9 @@ pub(crate) struct Runtime {
     /// A re-pair's unsent commands, until resubmitted (§18.4).
     pub(crate) repair: Option<crate::ops::RePair>,
     pub(crate) repair_ticket: Option<u64>,
+    /// The next `handle` call's writes are made as one (§18.4: a
+    /// resubmit's records durable together or not at all).
+    pub(crate) coalesce: bool,
     /// The picture calls waiting behind the running one (§17.12).
     pub(crate) picture_queue: VecDeque<crate::picture::PictureCall>,
     pub(crate) picture_job: Option<crate::picture::PictureJob>,
@@ -513,6 +516,7 @@ impl Runtime {
             foreground: s.desktop,
             repair: None,
             repair_ticket: None,
+            coalesce: false,
             picture_queue: VecDeque::new(),
             picture_job: None,
             fetch: crate::fetchers::Fetchers::new(s.fetch),
@@ -586,6 +590,7 @@ impl Runtime {
         self.draft = None;
         self.feed(Event::Start(loaded));
         self.restore_draft(draft);
+        self.resume_resubmit();
         // Tickets are unique across restarts: an operation or a pairing
         // record the engine resumes keeps the ticket it was given
         // (ENG-OPS-003), so new tickets start above it and above the clock.
@@ -707,33 +712,74 @@ impl Runtime {
         self.perform(fx);
     }
 
-    /// The effects of one `handle` call (§8.2), in emission order.
-    fn perform(&mut self, effects: Vec<Effect>) {
+    /// Writes `ops` and answers each of `ids` (§8.2).
+    fn persist(&mut self, ids: &[u64], ops: &[PersistOp]) {
+        let Some(s) = self.synced.as_mut() else { return };
+        let history = s.engine.sealer().history();
+        // The relay address follows `Meta.relay` once it is durable: a move
+        // (`engine.md` §28.3 stage 5) or a followed move code changes it
+        // (finding f7-2).
+        let meta_relay = ops.iter().rev().find_map(|o| match o {
+            PersistOp::WriteMeta(m) => Some(m.relay.clone()),
+            _ => None,
+        });
+        match s.store.persist(ops, &history) {
+            Ok(()) => {
+                if let Some(r) = meta_relay {
+                    let board = s.board;
+                    self.relay_address = Some(crate::net::wire::address_text(&r.host, &board, &r.door));
+                    s.relay = Some(r);
+                    self.dirty.status = true;
+                }
+                for id in ids {
+                    self.local.push_back(Event::Persisted { id: *id });
+                }
+            }
+            Err(_) => {
+                for id in ids {
+                    self.local.push_back(Event::PersistFailed { id: *id });
+                }
+            }
+        }
+    }
+
+    /// The effects of one `handle` call (§8.2), in emission order. Under
+    /// `coalesce`, every write of the call is made at the first one's place,
+    /// as one, adjacent outbox operations in one append (§18.4).
+    fn perform(&mut self, mut effects: Vec<Effect>) {
+        if std::mem::take(&mut self.coalesce) {
+            let mut ids = Vec::new();
+            let mut all: Vec<PersistOp> = Vec::new();
+            let mut first = None;
+            let mut rest = Vec::with_capacity(effects.len());
+            for fx in effects {
+                match fx {
+                    Effect::Persist { id, ops } => {
+                        first.get_or_insert(rest.len());
+                        ids.push(id);
+                        for op in ops {
+                            match (all.last_mut(), op) {
+                                (Some(PersistOp::Outbox(a)), PersistOp::Outbox(b)) => a.extend(b),
+                                (_, op) => all.push(op),
+                            }
+                        }
+                    }
+                    other => rest.push(other),
+                }
+            }
+            if let Some(at) = first {
+                let after = rest.split_off(at);
+                self.perform(rest);
+                self.persist(&ids, &all);
+                self.perform(after);
+                return;
+            }
+            effects = rest;
+        }
         for fx in effects {
             let Some(s) = self.synced.as_mut() else { return };
             match fx {
-                Effect::Persist { id, ops } => {
-                    let history = s.engine.sealer().history();
-                    // The relay address follows `Meta.relay` once it is durable: a move
-                    // (`engine.md` §28.3 stage 5) or a followed move code changes it
-                    // (finding f7-2).
-                    let meta_relay = ops.iter().rev().find_map(|o| match o {
-                        PersistOp::WriteMeta(m) => Some(m.relay.clone()),
-                        _ => None,
-                    });
-                    match s.store.persist(&ops, &history) {
-                        Ok(()) => {
-                            if let Some(r) = meta_relay {
-                                let board = s.board;
-                                self.relay_address = Some(crate::net::wire::address_text(&r.host, &board, &r.door));
-                                s.relay = Some(r);
-                                self.dirty.status = true;
-                            }
-                            self.local.push_back(Event::Persisted { id })
-                        }
-                        Err(_) => self.local.push_back(Event::PersistFailed { id }),
-                    }
-                }
+                Effect::Persist { id, ops } => self.persist(&[id], &ops),
                 Effect::ReadLog { req, from, to } => {
                     let result = s.store.read_log(from, to);
                     self.local.push_back(Event::LocalRead { req, result });

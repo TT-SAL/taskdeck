@@ -715,9 +715,20 @@ pub(crate) fn persist_join(
         added_seq: bundle.added_seq,
         relay: RelayTarget { host: bundle.host.clone(), door: bundle.door, home_gen },
     };
+    // §18.4: a re-pair's unsent commands go into the new directory too,
+    // with `resubmit` naming the old one, before it is made active: the
+    // resubmit resumes at `open` after a restart (DEV-PAIR-005).
+    let repair = rt.repair.as_ref().filter(|r| !r.sent);
+    if let Some(rp) = repair {
+        let from = rp.old_dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| err("device/write_failed"))?;
+        settings.resubmit = Some(crate::store::Resubmit { from: from.to_string(), order: None });
+    }
     let descriptor = StoreDescriptor { board_id: board, dev, key_store: rt.key_store.kind(), created_ms: rt.wall_ms() };
     let new = NewIdentity { descriptor, identity: &identity, settings, bootstrap: &bootstrap, genesis_blob: None, history: &history };
-    let store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
+    let mut store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
+    if let Some(rp) = repair {
+        store.write_unsent(rp.from_device_no, &rp.origin_state, &rp.commands)?;
+    }
     drop(store);
     // §18.4: a local board is never overwritten; a failed move leaves the
     // new directory inactive (ignored by `open`) and the join not activated.

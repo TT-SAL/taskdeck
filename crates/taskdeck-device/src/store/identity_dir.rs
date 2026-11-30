@@ -258,6 +258,46 @@ pub struct IdentityStore {
     /// The element-wise maximum of every `Put`'s origin state in
     /// `outbox.tdo` (device.md §8.3).
     outbox_minter: Option<IdMinter>,
+    /// The `order` of every live record of `outbox.tdo`, by entry id.
+    outbox_orders: BTreeMap<[u8; 16], u64>,
+    /// `unsent.tdk` of this directory, when present (§18.4).
+    unsent: Option<Unsent>,
+}
+
+/// The contents of `unsent.tdk` (device.md §18.4, kind 18).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsent {
+    pub from_device_no: u16,
+    pub origin_state: Vec<u8>,
+    pub commands: Vec<Vec<u8>>,
+}
+
+/// Decodes kind 18: `from_device_no u16 ‖ vb32(origin_state) ‖ n u32 ‖ n ×
+/// vb32(command payload)`, every length checked before it is used.
+fn decode_unsent(b: &[u8]) -> Result<Unsent, DeviceError> {
+    let bad = || err(codec::RECORD_FORMAT);
+    let mut at = 0usize;
+    let mut take = |n: usize| -> Result<&[u8], DeviceError> {
+        let end = at.checked_add(n).filter(|e| *e <= b.len()).ok_or_else(bad)?;
+        let r = &b[at..end];
+        at = end;
+        Ok(r)
+    };
+    let u32_of = |x: &[u8]| u32::from_be_bytes([x[0], x[1], x[2], x[3]]) as usize;
+    let f = take(2)?;
+    let from_device_no = u16::from_be_bytes([f[0], f[1]]);
+    let n = u32_of(take(4)?);
+    let origin_state = take(n)?.to_vec();
+    let count = u32_of(take(4)?);
+    let mut commands = Vec::with_capacity(count.min(b.len() / 4));
+    for _ in 0..count {
+        let n = u32_of(take(4)?);
+        commands.push(take(n)?.to_vec());
+    }
+    if at != b.len() {
+        return Err(bad());
+    }
+    Ok(Unsent { from_device_no, origin_state, commands })
 }
 
 /// What `IdentityStore::open` read (device.md §7.4).
@@ -317,6 +357,24 @@ impl IdentityStore {
     /// `outbox.tdo`.
     pub fn minter(&self) -> Option<IdMinter> {
         max_minter(self.settings.minter, self.outbox_minter)
+    }
+
+    /// The highest `order` among the live records of `outbox.tdo`, 0 when
+    /// none: the engine gives a new record the next one (§18.4).
+    pub fn outbox_order_max(&self) -> u64 {
+        self.outbox_orders.values().copied().max().unwrap_or(0)
+    }
+
+    /// `unsent.tdk` of this directory, when present (§18.4).
+    pub fn unsent(&self) -> Option<&Unsent> {
+        self.unsent.as_ref()
+    }
+
+    /// Removes `unsent.tdk` of this directory (§18.4).
+    pub fn remove_unsent(&mut self) -> Result<(), DeviceError> {
+        self.remove(UNSENT_TDK)?;
+        self.unsent = None;
+        Ok(())
     }
 
     /// The last seq `history.tdk` holds, 0 when none.
@@ -461,7 +519,9 @@ impl IdentityStore {
         for c in commands {
             vb32(&mut b, c)?;
         }
-        self.replace_sealed(UNSENT_TDK, crate::store::KIND_UNSENT, &[&b[..]]).map(|_| ())
+        self.replace_sealed(UNSENT_TDK, crate::store::KIND_UNSENT, &[&b[..]])?;
+        self.unsent = Some(Unsent { from_device_no, origin_state: origin_state.to_vec(), commands: commands.to_vec() });
+        Ok(())
     }
 
     /// Writes `own-picture.tdk` (device.md §6.4.14, §14.3 step 5) by the
@@ -614,8 +674,14 @@ impl IdentityStore {
                 let enc = ops.iter().map(codec::encode_outbox_op).collect::<Result<Vec<_>, _>>()?;
                 self.append_sealed(OUTBOX, 5, &codec::pack_ops(&enc))?;
                 for o in ops {
-                    if let OutboxOp::Put(r) = o {
-                        self.outbox_minter = max_minter(self.outbox_minter, CoreMachine::minter(&r.origin_state));
+                    match o {
+                        OutboxOp::Put(r) => {
+                            self.outbox_minter = max_minter(self.outbox_minter, CoreMachine::minter(&r.origin_state));
+                            self.outbox_orders.insert(r.entry_id, r.order);
+                        }
+                        OutboxOp::Drop(id) => {
+                            self.outbox_orders.remove(id);
+                        }
                     }
                 }
             }
@@ -739,6 +805,7 @@ impl IdentityStore {
             .collect::<Result<Vec<_>, _>>()?;
         self.rewrite_append(OUTBOX, 5, &codec::pack_ops(&enc))?;
         self.outbox_minter = records.iter().fold(None, |m, r| max_minter(m, CoreMachine::minter(&r.origin_state)));
+        self.outbox_orders = records.iter().map(|r| (r.entry_id, r.order)).collect();
         Ok(())
     }
 
@@ -830,6 +897,8 @@ impl IdentityStore {
             history_last: 0,
             settings: new.settings,
             outbox_minter: None,
+            outbox_orders: BTreeMap::new(),
+            unsent: None,
         };
         store.replace_sealed(IDENTITY, 7, &[new.identity])?;
         store.put_settings()?;
@@ -998,6 +1067,23 @@ impl IdentityStore {
             OutboxOp::Put(r) => max_minter(m, CoreMachine::minter(&r.origin_state)),
             OutboxOp::Drop(_) => m,
         });
+        let mut outbox_orders = BTreeMap::new();
+        for o in &outbox {
+            match o {
+                OutboxOp::Put(r) => {
+                    outbox_orders.insert(r.entry_id, r.order);
+                }
+                OutboxOp::Drop(id) => {
+                    outbox_orders.remove(id);
+                }
+            }
+        }
+        // unsent.tdk (kind 18, §18.4): one that does not open is corrupt (§7.4).
+        let unsent = match rd.replace_file(UNSENT_TDK, crate::store::KIND_UNSENT).and_then(|b| b.map(|b| decode_unsent(&b)).transpose()) {
+            Ok(u) => u,
+            Err(e) if e.code == WRITE_FAILED => return Err(e),
+            Err(_) => return Err(corrupt(crate::store::KIND_UNSENT)),
+        };
         // notices.tdk
         let mut notices: Vec<NoticeOp> = Vec::new();
         match rd.append_file(NOTICES, 8).and_then(|g| decode_all(g, codec::decode_notice_ops)) {
@@ -1148,6 +1234,8 @@ impl IdentityStore {
             history_last,
             settings,
             outbox_minter,
+            outbox_orders,
+            unsent,
         };
         Ok(Opened { store, loaded, history, identity, warnings: rd.warnings, draft, own_picture, overlay, weather, feeds })
     }

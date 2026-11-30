@@ -263,7 +263,7 @@ impl Runtime {
             return;
         }
         let old_dir = s.store.dir().to_path_buf();
-        self.repair = Some(crate::ops::RePair { commands, from_device_no, old_dir, sent: false });
+        self.repair = Some(crate::ops::RePair { commands, from_device_no, origin_state, old_dir, sent: false, order: None });
     }
 
     /// A re-pair whose join ended without joining goes back to the old
