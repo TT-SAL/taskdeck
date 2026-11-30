@@ -9,3 +9,4 @@
 # or lacks any of the four fields, makes the cooldown fail until it is removed.
 # Every line needs a written reason from the lead or the owner, for example an
 # advisory fix that cannot wait seven days; name who gave it in the reason.
+curve25519-dalek 5.1.0 2026-12-31 the fix of RUSTSEC-2026-0620 (published 2026-11-29: the AVX-512 backend miscomputes a scalar multiplication on an attacker-chosen point; TaskDeck never enables that backend, but the gate rightly refuses 5.0.0); 5.1.0 is the patched release the advisory names, by the same maintainers, one package changed in Cargo.lock and no new dependency; given by the hardening lead on 2026-11-30 (docs/sync/status/hardening.md, decision H8); remove this line after 2026-12-06, when 5.1.0 is seven days old

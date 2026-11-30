@@ -53,6 +53,14 @@ a commit and report what is left.
    standby and the devices (`Standby::advance_clock` exists), put the test back into
    `tests/e2e/wire.rs`, and run the suite twice.
 
+9. **The time of the last sync is lost when the process dies** (android finding a-1 of H2): the
+   engine keeps `last_synced_ms` only in its session (`crates/taskdeck-sync/src/engine/sess.rs` about
+   lines 59 and 94), so after a restart the phone says "Not synced yet" although a background job
+   synced it, which hides how fresh the data is. Keep it in the device (`device.tdk`, served by
+   `status()` until a newer sync) rather than in the engine, unless the engine is the only place that
+   knows it; then make `E2eSteps.lockedSync`'s offline check (`android/`) want "Not synced since"
+   again. Unit test across a reopen.
+
 Not in your list (others take them): a revoked device's login for a reinstatement (§10.3 case 4) is
 B2's; the backup thread is B2's; the engine is E's.
 

@@ -156,6 +156,14 @@ their own, the owner's rule of 2026-11-29 for that stage:
   window. Tests: `paths::tests` (the name rule, the printed text, the configured name). Nothing in
   `ui.rs`.
 
+## Changes by the hardening session
+
+- **H3 (`docs/sync/status/hardening.md`, builder D, 362c820, 1b67bfc):** r-4 (an ended pairing offers a
+  new one, `deck_sync::pairing_offers_new`), r-5 (the sheet's "Address" and "Code", the address never
+  wrapped, an address typed as a code named), r-6 (`src/resume_watch.rs`: `notify_resume` on a network
+  change and on waking, debounced; on focus when not live), r-7 (the "auto" frame cap, twice the
+  display, `frame_cap_mode`), r-8 (the short block's rename field).
+
 ## Token ledger
 
 | Workflow | Agents | Report | Transcripts | Booked | Running total |

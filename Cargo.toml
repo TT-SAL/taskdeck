@@ -177,9 +177,11 @@ kmeans_colors = "0.7.1"
 
 # Device authentication before membership changes (DEV-FACADE-003) and
 # capture exclusion while a pairing code or a recovery seed shows
-# (DEV-PAIR-001), `src/platform_auth.rs`: crates already in Cargo.lock.
+# (DEV-PAIR-001), `src/platform_auth.rs`; `notify_resume` on a network change
+# and on waking (`Networking_Connectivity`, `Win32_System_Power`,
+# `src/resume_watch.rs`): crates already in Cargo.lock.
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Foundation", "Networking_Connectivity", "Security_Credentials_UI", "Win32_System_Power", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"

@@ -227,6 +227,8 @@ pub struct Deck {
     /// The `open` warnings, kept for the SYNC section (a set-aside folder).
     warnings: Vec<OpenWarning>,
     data_dir: PathBuf,
+    /// `notify_resume` on a network change or a wake (rehearsal r-6).
+    resume_watch: Option<crate::resume_watch::Watch>,
 }
 
 /// What a mirror refresh changed.
@@ -272,7 +274,7 @@ impl Deck {
         // never hands out a number a page already holds (as today's board did).
         mirror.seed_version(clock_version());
         mirror.replace(Vec::new(), Some(Vec::new()), String::new(), Vec::new(), overlay);
-        let mut deck = Deck { device: None, mirror, sids: HashMap::new(), seen_view: None, archive_print: None, refused: None, pending: Refreshed::default(), overlay_moved: false, seen_changes: Changes::default(), seen_mode: None, identity: None, warnings: Vec::new(), data_dir };
+        let mut deck = Deck { device: None, mirror, sids: HashMap::new(), seen_view: None, archive_print: None, refused: None, pending: Refreshed::default(), overlay_moved: false, seen_changes: Changes::default(), seen_mode: None, identity: None, warnings: Vec::new(), data_dir, resume_watch: None };
         let mut messages = Vec::new();
         match Device::open(options) {
             Ok((device, report)) => {
@@ -287,6 +289,7 @@ impl Deck {
                         import.unreadable_lines
                     ));
                 }
+                deck.resume_watch = Some(crate::resume_watch::start(&device));
                 deck.device = Some(device);
                 deck.refresh();
             }
@@ -579,6 +582,7 @@ impl Deck {
     /// Stops the runtime (`device.md` §17.2): the notes draft is flushed, the
     /// threads joined. Every exit path calls it; a second call does nothing.
     pub fn shutdown(&mut self) -> Result<(), String> {
+        self.resume_watch = None;
         match self.device.take() {
             Some(device) => device.shutdown().map_err(|e| board_error(&e).message),
             None => Ok(()),

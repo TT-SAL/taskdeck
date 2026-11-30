@@ -571,6 +571,47 @@ fn pair_a_second_desktop() {
     b.deck.shutdown().expect("B shuts down");
 }
 
+/// pair again (rehearsal r-4): through the same open devices, A pairs a
+/// second new device after its first pairing ended `Done`, and a pairing
+/// both sides stopped (`Aborted`) is retried; no reopen in between. The
+/// SYNC section offers "Pair a device" and the Join form at each step.
+#[test]
+fn pair_again_without_a_reopen() {
+    let standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = create(root.path(), &standby);
+    let mut b = Node::open(root.path(), "laptop", real_now_ms());
+    pair(&mut a, &mut b, "laptop");
+    assert!(deck_sync::pairing_offers_new(&a.status().pairing), "A offers a new pairing after Done");
+
+    // A second pairing, stopped from the joining side once it is under way.
+    let mut c = Node::open(root.path(), "tablet", real_now_ms());
+    a.flows.pair_start(a.device());
+    let sheet = match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::PairShown(Ok(sheet))) => sheet,
+        other => panic!("pair_start after Done: {other:?}"),
+    };
+    assert_eq!(a.status().pairing, PairState::ShowingCode);
+    deck_sync::join(c.device(), &sheet.address_display, Zeroizing::new(sheet.code_display.to_string()), "tablet").expect("join");
+    drop(sheet);
+    assert!(!deck_sync::pairing_offers_new(&c.status().pairing), "C's join is live");
+    deck_sync::pair_cancel(c.device()).expect("C cancels");
+    deck_sync::pair_cancel(a.device()).expect("A cancels");
+    settle(&mut [&mut a, &mut c], 2_000, "both stopped", |n| {
+        matches!(n[0].status().pairing, PairState::Aborted { .. }) && matches!(n[1].status().pairing, PairState::Aborted { .. })
+    });
+    assert!(deck_sync::pairing_offers_new(&c.status().pairing) && deck_sync::pairing_offers_new(&a.status().pairing));
+    assert!(deck_sync::ended_pairing_note(&c.status().pairing).is_some_and(|n| n.starts_with("The pairing stopped (")));
+
+    // The retry, on the same open devices.
+    pair(&mut a, &mut c, "tablet");
+    let s = a.status();
+    assert!(row(&s, "laptop").is_some() && row(&s, "tablet").is_some(), "A lists both new devices");
+    for n in [&mut a, &mut b, &mut c] {
+        n.deck.shutdown().expect("a clean shutdown");
+    }
+}
+
 /// edit: an edit through the mirror's `apply` on each device reaches the
 /// other, and A's notes draft, flushed, reaches B.
 #[test]
