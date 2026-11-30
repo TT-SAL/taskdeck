@@ -426,6 +426,10 @@ class E2eSteps {
         assertTrue("a time of the last sync: $at", at > 0)
         report("last_synced_ms", at.toString())
         report("requests_today", s.opt("requests_today").toString())
+        // The lock (rehearsal step 42): the app leaves the foreground as `MainActivity.onStop` makes
+        // it (bridge.md §14.1). This step started no activity, and its process can outlive it into
+        // the forced job, so it says so itself; else that job would find this step's live session.
+        Bridge.call("set_foreground", "{\"visible\":false}")
     }
 
     /** The line the page shows for sync (`syncText`, bridge.md §5.4), without its " · ". */
