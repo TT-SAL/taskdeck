@@ -719,3 +719,6 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   `test-workflow-fork-uploads.sh` (new), `test-supply-chain.sh`, `test-cooldown.sh`, `test-ci-changes.sh`,
   `test-ci-workflow.sh`. The fork condition on the uploads of `ci.yml` and `release.yml` is noted in
   `android.md` and `release.md`.
+- **2026-11-30, by stage `hardening` (the lead, H19, the owner's answer to Q9): `.github/CODEOWNERS` and
+  `CLAUDE.md` (both new).** The owner owns `.github/` and `scripts/ci/`; agents merge a change there only
+  on the owner's word, and only pull requests from their own branch.

@@ -130,6 +130,15 @@ git push origin release-key
     repository's admin role) as the only bypass. Save. A pushed tag still proves nothing until
     `install-macos.md` R1 has checked its signature; the ruleset only keeps others from making one.
 
+    Then a second ruleset, for the branch: **New ruleset**, **New branch ruleset** (check the words):
+    name it `day-planner`, enforcement **Active**, target the branch `day-planner`, and tick
+    **Restrict deletions**, **Block force pushes** and **Require a pull request before merging**
+    (required approvals 0), with no bypass. Save. Leave **Require review from Code Owners** off: the
+    agents open their pull requests under your account, and GitHub never lets an author approve their
+    own pull request, so it would hold every one of them. What keeps the agents from merging a change
+    to CI on their own is `CLAUDE.md`: a change to `.github/` or `scripts/ci/` (the paths
+    `.github/CODEOWNERS` gives you) merges only when you say so.
+
 ## C. The tag and the release
 
 11. **Review and sign.** Review what goes into the release (SYNC.md §8): the first time, at least

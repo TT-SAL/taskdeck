@@ -285,6 +285,20 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   M2's adapter test; and the text the reviewers asked for (the door share's residual, residual 11's
   files, M3's re-entry note, the requirement-map rows H3 made stale). Left: the backups e2e failure
   seen once on #96 (`backups.rs:328`, a re-run passed), watched.
+- **H19. The owner's answers to Q8 to Q14 (2026-11-30, about 23:50 UTC): every one as recommended.**
+  Q8, Q10, Q11, Q12 and Q13 change nothing; Q14's override is built in H18. **Q9** (the owner's
+  GitHub account is `TT-SAL`): `.github/CODEOWNERS` names the owner for `.github/` and `scripts/ci/`,
+  and the cutover runbook's step 10 adds a branch ruleset for `day-planner` (no deletion, no force
+  push, a pull request required). One part of the recommendation does not work as written and is
+  replaced: every agent's pull request is opened under the owner's own account (the session's token
+  is `TT-SAL`'s, an admin), GitHub never asks a pull request's author to review it, and an author
+  cannot approve their own pull request. So "require review from code owners" would hold every such
+  pull request, or need an admin bypass that the agents' token holds as well; no GitHub setting can
+  tell the owner from the agents here. The rule that does bind the agents is written in `CLAUDE.md`
+  at the root, which every agent session in this repository reads: a pull request that changes those
+  paths is merged only on the owner's word in the conversation, never on a green gate alone, and an
+  agent merges only pull requests from its own branch, never from a fork. `CODEOWNERS` still asks
+  the owner to review any such pull request someone else opens.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -378,33 +392,33 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   as decision O1 has it. Options: (1) fix 1 to 4 before the cutover in one pull request and decide
   the readings; (2) accept them as known limits. **Recommended: 1.**
 
-- **Q8 (H17-S, H1): a command whose frame the relay no longer holds, after a rejoin you confirm.**
+- **Answered (H19).** **Q8 (H17-S, H1): a command whose frame the relay no longer holds, after a rejoin you confirm.**
   It is sealed again, so it applies twice if it was sequenced in the part the device skipped
   (written in SYNC.md §7). The other choice drops such a record with a notice, which can lose an
   edit that a copy of the device displaced. **Recommended: keep it as built**: a duplicate shows on
   the board and is removed by hand; a dropped edit is gone.
-- **Q9 (H17-P): who may change `.github/workflows/` and `scripts/ci/`.** A pull request that edits
+- **Answered (H19).** **Q9 (H17-P): who may change `.github/workflows/` and `scripts/ci/`.** A pull request that edits
   `ci.yml` or `supply-chain-base.sh` runs its own copy, so the base-commit gate (M7) does not cover
   those files. A `CODEOWNERS` file naming your GitHub account and a branch rule on `day-planner`
   (pull request and the `ci` check required, code-owner review for those paths) would.
   **Recommended: yes, at the cutover**: the rule is a repository setting only you can make; the lead
   writes the `CODEOWNERS` file once you name the account.
-- **Q10 (H17-P, H4): a source review of the riskiest crypto crates at their current versions**
+- **Answered (H19).** **Q10 (H17-P, H4): a source review of the riskiest crypto crates at their current versions**
   (`hpke`, `ed25519-dalek`, `chacha20poly1305`, `ring`, `rustls-webpki`), or only the rule from now
   on (every new version reviewed before it lands). **Recommended: the rule alone**: the cooldown and
   the advisories already apply to these versions, and a source review of them is days of work.
-- **Q11 (H17-P): CI's Android build tools pinned too** (`dev-setup.sh` installs them with
+- **Answered (H19).** **Q11 (H17-P): CI's Android build tools pinned too** (`dev-setup.sh` installs them with
   sdkmanager on runners, where nothing is signed). **Recommended: no**: the signing machine uses the
   pinned archive (H2).
-- **Q12 (H17-E1): the relay's new limits**: a request body ceiling of 48 MiB per isolate (16 MiB of
+- **Answered (H19).** **Q12 (H17-E1): the relay's new limits**: a request body ceiling of 48 MiB per isolate (16 MiB of
   it for door and create-secret requests), 256 login and 256 admin door nonces per board and UTC
   day, 16,384 frames and 64 MiB of `restore_tail` per board and UTC day, all far above SYNC.md
   §6.2's use. **Recommended: keep them; look again after the rehearsal's measurements.**
-- **Q13 (H17-E1, L7): a former member who knows the recovery identity's id can use up its door admin
+- **Answered (H19).** **Q13 (H17-E1, L7): a former member who knows the recovery identity's id can use up its door admin
   nonces until 00:00 UTC**, delaying a recovery's revoke, reinstate or restore by up to a day (before
   H17 it could stop the whole board's logins for the day). **Recommended: accept** (written in
   SYNC.md §7).
-- **Q14 (H17-E2, L3): the recovery tool's epoch cap.** Built strict: the tool signs no mint above the
+- **Answered (H19).** **Q14 (H17-E2, L3): the recovery tool's epoch cap.** Built strict: the tool signs no mint above the
   verified restore's membership epoch, so a backup older than the board's last revocation or
   reinstatement cannot be topped up (`device/recovery_token`). Slack would reopen L3 for any raise up
   to its size, since a raise of any size above a device's epoch stops that device's backup tokens.

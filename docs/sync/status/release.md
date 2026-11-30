@@ -506,3 +506,6 @@ Changes to this stage's paths after its exit.
   `relay/deploy.sh`, `docs/sync/runbooks/deploy-relay.md` step 13.** A list of secrets that wrangler could
   not return no longer reads as "no TOKEN_KEY": the script stops and changes no secret, in deploy,
   `--open` and `--close`. Its test is `relay/test/deploy.test.mjs` (stage relay's CI).
+- **2026-11-30, by stage `hardening` (the lead, H19, the owner's answer to Q9): `docs/sync/runbooks/cutover.md`
+  step 10.** A branch ruleset for `day-planner` (no deletion, no force push, a pull request required),
+  and why code-owner review stays off while the agents open pull requests under the owner's account.
