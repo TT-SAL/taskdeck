@@ -231,11 +231,14 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
 ```sh
 cd ~/Downloads/taskdeck-v1.0.0
 chmod +x taskdeck-recover-macos-arm64
-./taskdeck-recover-macos-arm64 check-sheet
+./taskdeck-recover-macos-arm64 check-sheet --address 'RELAY ADDRESS'
 ```
 
-    Type the groups **from copy 2**, and end the input as the tool's prompt says (check the words).
-    You should see the board's id and the recovery fingerprint, equal to copy 2's `Recovery key:`.
+    with copy 2's `Relay address:` in place of `RELAY ADDRESS` (the tool refuses to start without it:
+    `recovery/usage: --address is required`). Type the groups **from copy 2**, then Enter, as the
+    tool's prompt says. You should see `The sheet reads back: its check characters match.`, then
+    `recovery key fingerprint:`, `relay:` and `board id:`; the fingerprint equal to copy 2's
+    `Recovery key:`.
     **Stop** and ask if it refuses the groups or the fingerprint differs. Then:
 
 ```sh
@@ -285,13 +288,14 @@ fine for them.
 
 ```sh
 cd ~/Downloads/taskdeck-v1.0.0
-./taskdeck-recover-macos-arm64 verify ~/taskdeck-drill/TaskDeck-*.tdbk
+./taskdeck-recover-macos-arm64 verify --address 'RELAY ADDRESS' ~/taskdeck-drill/TaskDeck-*.tdbk
 ./taskdeck-recover-macos-arm64 restore --address 'RELAY ADDRESS' --out ~/taskdeck-drill/restored --start ~/taskdeck-drill/TaskDeck-*.tdbk
 ```
 
-    with the sheet's `Relay address:` in place of `RELAY ADDRESS`. `restore` reads the groups as
-    `check-sheet` did (type them from a copy; the screen shows them). You should see `verify` accept
-    the file and `restore` write the folder (check the words). Then check what it wrote (if it made
+    with the sheet's `Relay address:` in place of `RELAY ADDRESS`, both times. `verify` and `restore`
+    each read the groups as `check-sheet` did (type them from a copy; the screen shows them). You
+    should see `verify` print the file's name and `verified:`, and `restore` print `restored to seq`
+    with a state hash. Then check what it wrote (if it made
     a `taskdeck_data` folder inside `restored`, give that one):
 
 ```sh
@@ -352,7 +356,13 @@ ditto -x -k ~/TaskDeck-before-cutover/mac-data-STAMP.zip "$HOME/Library/Applicat
 ## What only your machines can do
 
 Every step above runs on your PC, your Mac and your phone, with your accounts: deploying the relay,
-your release key and its tag, installing and signing, the sheet and the pairing. Before this
-runbook was written an agent ran, in a container, what does not need them: the tag checks with a
-throwaway key, `gh attestation verify`'s flags, `deploy.sh --dry-run`, `apk-sign.sh` with a
-throwaway key, and `--import-check` on a made-up folder.
+your release key and its tag, installing and signing, the sheet and the pairing. What needs none
+of them was run literally in a container on 2026-11-30 (`docs/sync/status/hardening.md`, "The
+cutover runbook's container steps"): `deploy-relay.md` steps 4 and 6 to 9 (`deploy.sh --dry-run`
+ended with `--dry-run: exiting now.` and its three files), step 19's `--import-check` twice on a
+copy of a made-up folder (the same `genesis sha256:` both times, the folder unchanged), step 14's
+tag check (`install-macos.md` R1, by `scripts/tests/test-release-verify-tag.sh` with a throwaway
+key), and the recovery tool's commands, which found that steps 25 and 32 lacked `--address` (fixed
+here). `apk-sign.sh` with a throwaway key runs in the release workflow's dry run, after it builds
+the APK; `gh attestation verify` needs a release that was attested, so its first run is yours, in
+step 14.
