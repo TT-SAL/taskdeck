@@ -89,7 +89,10 @@ class SyncJobService : JobService() {
         }
         val zone = ZoneBuilder.text(ZoneId.systemDefault().rules, System.currentTimeMillis())
         Native.call("set_zone", "{\"zone\":$zone}")
-        debugTrace(app, "background_sync: " + Native.call("background_sync", "{\"budget_ms\":$budget}"))
+        val outcome = Native.call("background_sync", "{\"budget_ms\":$budget}")
+        // Debug builds: the job's own status after the run (its session, its relay requests, the
+        // head it knows), so the end-to-end step can say whether the run reached the relay.
+        debugTrace(app, "background_sync: $outcome\nstatus: " + if (BuildConfig.DEBUG) Native.call("status", "{}").take(1500) else "")
         // §15.7, then §15.3 at the end of every job run.
         try {
             SyncProblems.check(app)
@@ -108,7 +111,7 @@ class SyncJobService : JobService() {
     private fun debugTrace(app: Context, what: String) {
         if (!BuildConfig.DEBUG) return
         try {
-            java.io.File(app.filesDir, "e2e-job.txt").writeText(what.take(400))
+            java.io.File(app.filesDir, "e2e-job.txt").writeText(what.take(2000))
         } catch (e: Exception) {
             // Diagnostics only.
         }

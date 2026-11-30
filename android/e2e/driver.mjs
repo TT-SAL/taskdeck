@@ -325,7 +325,7 @@ async function runPeriodicJob(deskHead) {
       trace = adb(['shell', 'run-as', APP, 'cat', 'files/e2e-job.txt'], { allowFail: true });
     }
     if (!/^(background_sync|open):/m.test(trace)) throw new Error('the forced job wrote no outcome in 400 s');
-    answers.push(trace.trim().slice(0, 200));
+    answers.push(trace.trim().slice(0, 1800));
     log(`  the job ended (attempt ${attempt}, the desk at ${deskHead}): ${answers[answers.length - 1]}`);
     const head = Number((/"head":(\d+)/.exec(trace) || [])[1] || 0);
     if (head >= deskHead) return;
