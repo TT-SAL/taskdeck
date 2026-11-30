@@ -273,3 +273,5 @@ TT-SAL/taskdeck#65 (`actions/upload-artifact`).
   outside the repository>`
 - Tokens of a finished workflow: `python3 docs/sync/status/foundation/tools/tokens.py
   <transcript dir>/journal.jsonl`
+
+- **H17 (builder E2, 2026-11-30), changes from the second outsider review in this stage's paths:** the vendored platform-verifier AAR, its Gradle repository, dependency and verification entries and the `initPlatform` entry are removed, and the shell passes `bundled` at every API level (finding H3; `bridge.md` §12.6, `android/vendor/README.md`); `ttHtml` refuses an `on*` attribute after a slash or a quote (unverified lows 26 and 30); the phone's default device name is `Build.MODEL` only (L9). Tests: `scripts/tests/test-android-no-platform-verifier.sh`, `OpenConfigTest`, `NativeSurfaceTest`, the vectors `tt-policy.json`. Details: `hardening.md`, H17-E, builder E2.

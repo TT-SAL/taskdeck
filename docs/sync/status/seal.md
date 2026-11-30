@@ -1234,3 +1234,5 @@ whole-crate clauses and fixes the set of dependencies. SEAL-GEN-007 is guarded b
 `chain`, `keys` and `pair`; the commitment comparisons of `receipt.rs` and `backup.rs` are
 constant-time and no scan names them (a low finding, listed). The low findings left as they are
 stand in their section above; none is a defect an honest board meets.
+
+- **H17 (builder E2, 2026-11-30), spec text only:** `docs/sync/spec/seal.md` §17.3 states what the relay sees of a joining device in slot B (name, rules, HPKE public key); the format is unchanged (L9, accepted by the owner). Details: `hardening.md`, H17-E, builder E2.
