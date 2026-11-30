@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod address;
+pub mod online;
 pub mod ops;
 pub mod sheet;
 
@@ -127,6 +128,73 @@ pub fn check_output(out: &Path) -> Result<(), ToolError> {
             format!("{}: {e}", out.display()),
         )),
     }
+}
+
+/// The files of a restore, verified and chained, before the replay.
+pub struct Prepared {
+    pub start: FileSummary,
+    pub segments: Vec<FileSummary>,
+    pub restore: Restore,
+}
+
+/// Verifies the nightly file `start` and the segments with the sheet and
+/// chains them (`taskdeck_backup::restore::Restore::new`).
+pub fn prepare(
+    start: &[u8],
+    segments: &[Vec<u8>],
+    board: &BoardId,
+    recovery: &RecoveryKeys,
+) -> Result<Prepared, ToolError> {
+    let start = verify(start, board, recovery)?;
+    if start.file_type != 1 {
+        return Err(ToolError::new(
+            taskdeck_backup::restore::NOT_NIGHTLY,
+            "the start file is a segment",
+        ));
+    }
+    let start_summary = summary(&start);
+    let mut segs = Vec::with_capacity(segments.len());
+    let mut seg_summaries = Vec::with_capacity(segments.len());
+    for bytes in segments {
+        let v = verify(bytes, board, recovery)?;
+        if v.file_type != 2 {
+            return Err(ToolError::new(
+                "recovery/not_segment",
+                "a file after the start is a nightly file",
+            ));
+        }
+        seg_summaries.push(summary(&v));
+        segs.push(v);
+    }
+    let restore = Restore::new(start, segs).map_err(|e| ToolError::new(e.code, e.to_string()))?;
+    Ok(Prepared {
+        start: start_summary,
+        segments: seg_summaries,
+        restore,
+    })
+}
+
+/// The replay of a prepared restore written into `out` (new or empty) as
+/// a local-only data folder (device.md §15.8 step 3).
+pub fn replay_to_folder(
+    out: &Path,
+    p: Prepared,
+    recovery: &RecoveryKeys,
+) -> Result<RestoreReport, ToolError> {
+    check_output(out)?;
+    let unused = p.restore.unused().to_vec();
+    let restored = p
+        .restore
+        .replay(recovery)
+        .map_err(|e| ToolError::new(e.code, e.to_string()))?;
+    taskdeck_device::store::write_legacy_files(out, &restored.board, &FixedZone(0))
+        .map_err(|e| ToolError::new(e.code, format!("writing {}", out.display())))?;
+    Ok(RestoreReport {
+        start: p.start,
+        segments: p.segments,
+        unused,
+        restored,
+    })
 }
 
 /// A restore (device.md §15.8 step 3): the nightly file `start` and the
