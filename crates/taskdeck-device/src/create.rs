@@ -662,18 +662,28 @@ pub(crate) fn save_token(rt: &mut Runtime, token: RelayToken) -> Result<(), Devi
 /// active (§18.2).
 pub(crate) fn activate(rt: &mut Runtime, token: RelayToken, set_aside: bool) -> Result<(), DeviceError> {
     let Some(mut store) = rt.pending_create.take() else { return Err(err("device/wrong_mode")) };
+    let now = rt.wall_ms();
     let mut settings = store.settings().clone();
     settings.put_token(token);
+    // The folder's name is durable with the identity, so that the user is
+    // told it until they acknowledge it (§18.2, `ack_set_aside`).
+    if set_aside {
+        settings.set_aside = Some(crate::local::pre_sync_name(now, rt.zone.zone()));
+    }
     store.write_settings(settings)?;
     let d = store::read_store_descriptor(&*rt.files, store.dir())?;
     drop(store);
     store::activate(&*rt.files, &rt.data_dir, &d.board_id, &d.dev)?;
     let aside = if set_aside {
-        crate::local::set_aside_pre_sync(&*rt.files, &rt.data_dir, rt.wall_ms(), rt.zone.zone()).map(|_| ())
+        crate::local::set_aside_pre_sync(&*rt.files, &rt.data_dir, now, rt.zone.zone()).map(|_| ())
     } else {
         Ok(())
     };
     rt.reopen()?;
+    if aside.is_err() {
+        // Every move was undone: no folder to name.
+        let _ = rt.change_settings(crate::runtime::SettingsChange::AckSetAside);
+    }
     aside
 }
 
@@ -723,7 +733,11 @@ pub(crate) fn persist_join(
         let from = rp.old_dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| err("device/write_failed"))?;
         settings.resubmit = Some(crate::store::Resubmit { from: from.to_string(), order: None });
     }
-    let descriptor = StoreDescriptor { board_id: board, dev, key_store: rt.key_store.kind(), created_ms: rt.wall_ms() };
+    // §18.4: the folder the plain files go to, named in `device.tdk` until
+    // the user acknowledges it (`ack_set_aside`).
+    let now = rt.wall_ms();
+    settings.set_aside = crate::local::set_aside_name(&*rt.files, &rt.data_dir, now, rt.zone.zone());
+    let descriptor = StoreDescriptor { board_id: board, dev, key_store: rt.key_store.kind(), created_ms: now };
     let new = NewIdentity { descriptor, identity: &identity, settings, bootstrap: &bootstrap, genesis_blob: None, history: &history };
     let mut store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
     if let Some(rp) = repair {
@@ -732,7 +746,7 @@ pub(crate) fn persist_join(
     drop(store);
     // §18.4: a local board is never overwritten; a failed move leaves the
     // new directory inactive (ignored by `open`) and the join not activated.
-    crate::local::set_aside(&*rt.files, &rt.data_dir, rt.wall_ms(), rt.zone.zone())?;
+    crate::local::set_aside(&*rt.files, &rt.data_dir, now, rt.zone.zone())?;
     store::activate(&*rt.files, &rt.data_dir, &board, &dev)?;
     rt.reopen()
 }

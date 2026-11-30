@@ -293,6 +293,8 @@ pub(crate) enum SettingsChange {
     ReminderLeads(taskdeck_core::reminders::ReminderDefaults),
     /// `set_look_dials` (§14.2, §16): `look`, each dial at most 100.
     Look(u8, u8),
+    /// `ack_set_aside` (§18.2, §18.4): `set_aside` removed.
+    AckSetAside,
 }
 
 /// Where a submit's answer goes.
@@ -1089,6 +1091,12 @@ impl Runtime {
                     settings.other.insert("look".into(), json!({"blur": blur, "light": light}));
                 }
             }
+            SettingsChange::AckSetAside => {
+                if settings.set_aside.is_none() {
+                    return Ok(());
+                }
+                settings.set_aside = None;
+            }
             SettingsChange::ReminderLeads(l) => {
                 let clamp = |m: u32| m.min(1_440);
                 let (event, block, due) = (clamp(l.event_lead_minutes), clamp(l.block_lead_minutes), clamp(l.due_lead_minutes));
@@ -1228,6 +1236,7 @@ impl Runtime {
                 };
                 crate::draft::settings_into(&mut p, s.store.settings());
                 p.device_name = s.store.settings().device_name.clone();
+                p.set_aside.clone_from(&s.store.settings().set_aside);
                 p.picture.clone_from(&s.own_picture);
                 p.overlay = if d.overlay || old.mode != Mode::Synced { Arc::new(s.overlay.clone()) } else { old.overlay.clone() };
                 p.purge_preview = s.engine.purge_preview();

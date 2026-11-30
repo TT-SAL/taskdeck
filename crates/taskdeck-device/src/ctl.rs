@@ -884,6 +884,7 @@ impl Ctl {
                 answer(self.device.set_foreground(visible).map(|()| Map::new()))
             }
             "resume" if empty(&a) => answer(self.device.notify_resume().map(|()| Map::new())),
+            "ack_set_aside" if empty(&a) => answer(self.device.ack_set_aside().map(|()| Map::new())),
             "set_weather_place" => {
                 let source = match a.string("source").as_deref() {
                     Some("home") => crate::WeatherSource::Home,
@@ -1179,6 +1180,9 @@ fn status_json(s: &DeviceStatus) -> Value {
     m.insert("pairing".into(), pair_json(&s.pairing));
     m.insert("backup".into(), backup_json(&s.backup));
     m.insert("device_name".into(), json!(s.device_name));
+    if let Some(a) = &s.set_aside {
+        m.insert("set_aside".into(), json!(a));
+    }
     let picture = match s.picture {
         crate::PictureStatus::None => "none",
         crate::PictureStatus::Ready => "ready",

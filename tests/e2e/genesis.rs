@@ -80,6 +80,21 @@ fn a_board_created_from_this_folder_pairs() {
         assert!(left.contains(&f.to_string()) && aside.join(f).exists(), "{f} copied");
     }
 
+    // §18.2 (fit f4-14, desktop b4-3): the status names the folder until the
+    // user acknowledges it, across a restart; then never again.
+    let folder = aside.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(desk.status()["set_aside"], json!(folder), "the status names the folder");
+    assert_eq!(desk.shutdown(), 0);
+    desk.restart();
+    settle(&mut desk, 30_000, "after a restart", |s, _| synced(s, None));
+    assert_eq!(desk.status()["set_aside"], json!(folder), "still named after a restart");
+    desk.call_ok("ack_set_aside", json!({}));
+    assert!(desk.status().get("set_aside").is_none(), "acknowledged");
+    assert_eq!(desk.shutdown(), 0);
+    desk.restart();
+    settle(&mut desk, 30_000, "after a second restart", |s, _| synced(s, None));
+    assert!(desk.status().get("set_aside").is_none(), "acknowledged for good");
+
     // A laptop pairs and holds the same board.
     let mut laptop = crate::first_sync::start(dir.path(), "laptop");
     let ps = desk.pair_start();

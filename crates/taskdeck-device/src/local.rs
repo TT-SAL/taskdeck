@@ -744,6 +744,14 @@ pub(crate) fn set_aside(
     now_ms: i64,
     zone: &dyn Zone,
 ) -> Result<Option<String>, DeviceError> {
+    let Some(name) = set_aside_name(files, dir, now_ms, zone) else { return Ok(None) };
+    move_aside(files, dir, &name, &[])?;
+    Ok(Some(name))
+}
+
+/// The folder `set_aside` moves the plain files into at `now_ms`, `None`
+/// when none of them holds data (§18.4).
+pub(crate) fn set_aside_name(files: &dyn FileLayer, dir: &Path, now_ms: i64, zone: &dyn Zone) -> Option<String> {
     let holds = [ITEMS, ARCHIVE, NOTES, SUBSCRIPTIONS].iter().any(|n| {
         let p = dir.join(n);
         match size_of(files, &p) {
@@ -752,12 +760,12 @@ pub(crate) fn set_aside(
             Some(_) => files.read(&p).map_or(true, |b| holds_data(&b)),
         }
     });
-    if !holds {
-        return Ok(None);
-    }
-    let name = format!("local-{}", local_stamp(now_ms, zone));
-    move_aside(files, dir, &name, &[])?;
-    Ok(Some(name))
+    holds.then(|| format!("local-{}", local_stamp(now_ms, zone)))
+}
+
+/// The folder `set_aside_pre_sync` moves the plain files into at `now_ms`.
+pub(crate) fn pre_sync_name(now_ms: i64, zone: &dyn Zone) -> String {
+    format!("pre-sync-{}", local_stamp(now_ms, zone))
 }
 
 /// "Create board from this folder" (§18.2, DEV-CREATE-004), after
@@ -772,7 +780,7 @@ pub(crate) fn set_aside_pre_sync(
     now_ms: i64,
     zone: &dyn Zone,
 ) -> Result<String, DeviceError> {
-    let name = format!("pre-sync-{}", local_stamp(now_ms, zone));
+    let name = pre_sync_name(now_ms, zone);
     move_aside(files, dir, &name, &[CONFIG, COLORSCHEMES])?;
     Ok(name)
 }

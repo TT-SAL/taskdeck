@@ -540,7 +540,15 @@ impl Device {
             pairing: p.pairing.clone(),
             device_name: p.device_name.clone(),
             reminder_leads: p.leads,
+            set_aside: p.set_aside.clone(),
         }
+    }
+
+    /// The user has seen where their local board was kept (device.md §18.2,
+    /// §18.4): `status().set_aside` is `None` from now on, across restarts.
+    pub fn ack_set_aside(&self) -> Result<(), DeviceError> {
+        let change = runtime::SettingsChange::AckSetAside;
+        runtime::ask(&self.inner.tx, |reply| runtime::Call::Settings { change, reply })?
     }
 
     // ---------- notes (§17.6)
@@ -1161,6 +1169,8 @@ pub struct Published {
     pub(crate) dials: taskdeck_core::snapshot::Dials,
     /// `device.tdk`'s `reminders` (§16).
     pub(crate) leads: taskdeck_core::reminders::ReminderDefaults,
+    /// `device.tdk`'s `set_aside` (§16, §18.2, §18.4).
+    pub(crate) set_aside: Option<String>,
     /// `device.tdk`'s `weather_source` and `own_place` (§16).
     pub(crate) weather_place: (WeatherSource, Option<taskdeck_core::board::Home>),
     pub(crate) draft: Option<Draft>,
@@ -1199,6 +1209,7 @@ impl Published {
             notices: Vec::new(),
             dials: taskdeck_core::snapshot::Dials { blur: 11, light: 39 },
             leads: taskdeck_core::reminders::ReminderDefaults::default(),
+            set_aside: None,
             weather_place: (WeatherSource::Home, None),
             draft: None,
             merge: None,
@@ -1429,6 +1440,10 @@ pub struct DeviceStatus {
     /// `device.tdk`'s (or `device.json`'s) `reminders` (§16): the leads
     /// `set_reminder_leads` stored, the defaults when unset.
     pub reminder_leads: taskdeck_core::reminders::ReminderDefaults,
+    /// The folder of the data folder that a join or a "Create board from
+    /// this folder" moved the local board into (`local-<stamp>` or
+    /// `pre-sync-<stamp>`), until `ack_set_aside` (§18.2, §18.4).
+    pub set_aside: Option<String>,
 }
 
 /// The state of the shared picture (device.md §17.8, §14.2).
