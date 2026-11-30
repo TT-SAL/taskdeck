@@ -500,6 +500,16 @@ Each builder fills its own part; the lead fills the pull request rows.
   made after the stop go with re-pair and resubmit). The same cell names the two duplicate cases the
   changes above leave: a re-seal after a rejoin the user confirmed over the frame's seq (H1), and a
   resubmit of a frame whose answer never came (M3).
+- **Lows met, not caused here (both also fail on 9ff6b53):** simulator seed 7008 (`gate`
+  configuration, `SIM_SEEDS=300 TD_SIM_BASE=7000`; invariant 3, enqueued entries left in their
+  outboxes that no relay acknowledged, after a run with a fork, a withhold and a move): the same
+  violations on the base commit; and the e2e test `backups::nightly_files_segments_retention_and_the_restore_drill`
+  fails now and then at "a nightly file at the desk's head" (1 of 4 runs on the base commit, 1 of 3
+  here). The other 299 seeds of that run and every default run passed.
+- **Question for the owner:** none needed for these fixes. One choice was made without you: after a
+  rejoin you confirm, a command whose frame the relay no longer holds is still sealed again (the
+  alternative, dropping it with a notice, would lose an edit a copy of the device had displaced),
+  so it can apply twice when it had been sequenced in the skipped part; SYNC.md §7 says so.
 
 ### H17-P: the supply chain and the release tools (builder P, branch `h17-supply`)
 
