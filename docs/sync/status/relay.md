@@ -394,3 +394,7 @@ it; every other check stands before the operation's first write.
   without it the dry run is as before. The deploy, `--open` and `--close` modes are unchanged and
   still refuse CI and a cloud session. The README's "CI never runs it" now reads that CI's release
   workflow runs only the dry run, which uploads nothing and needs no account.
+- **2026-11-30, by stage `hardening` (security finding s3-1, builder X3): `relay/relay-core.js`, its tests
+  and vectors.** RELAY-BUDGET-004: at most 16 MiB of frame bytes per author per UTC day (`429
+  relay/budget`), and RELAY-STORE-008's `devices.app_bytes` with its migration; S3's reproduction
+  became `relay/test/storage-fill.test.mjs`. A relay change, due before the cutover's deploy.

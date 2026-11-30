@@ -91,6 +91,8 @@ pub struct DeviceRow {
     pub last_seq: u64,
     pub app_day: i64,
     pub app_count: u32,
+    /// Frame bytes stored for this author on `app_day` (RELAY-BUDGET-004).
+    pub app_bytes: u64,
     pub added_at: i64,
     /// `first_epoch` and the wraps of the latest `reinstate` (§12.5).
     pub wraps: Option<(u32, Vec<[u8; 96]>)>,

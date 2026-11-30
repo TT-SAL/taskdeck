@@ -1201,7 +1201,7 @@ impl World {
                     (want, Some(row)) => {
                         let row = json!({"dev": hex(&row.dev), "sign_pk": hex(&row.sign_pk), "role": row.role, "state": row.state,
                             "gen": row.generation, "last_ctr": row.last_ctr, "last_seq": row.last_seq, "app_day": row.app_day,
-                            "app_count": row.app_count, "added_at": row.added_at,
+                            "app_count": row.app_count, "app_bytes": row.app_bytes, "added_at": row.added_at,
                             "wraps": row.wraps.as_ref().map(|(f, w)| {
                                 let mut b = f.to_be_bytes().to_vec();
                                 b.extend((w.len() as u16).to_be_bytes());

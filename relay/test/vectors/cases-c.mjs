@@ -218,6 +218,7 @@ export const compactF = [
 
 // ---------- relay-budget.json (§14)
 const U = NEXT_DAY;
+const BIG = { body_len: 262144 - 48 - 64 }; // a frame of the 262,144-byte cap
 export const budgetF = [
   kase('budget', 'a device stores 3,000 new frames in a UTC day of the relay clock, and no more', ['RELAY-BUDGET-001', 'RELAY-BUDGET-002', 'RELAY-HELLO-001', 'RELAY-ENC-006'], [
     step(req('hello', T('alice')), { status: 200, json: { head: '$any', last_ctr: 2999, last_seq: 3000, appends_left: 1, relay_now: '$any', floor: 1, purge_floor: 1, state: 'open', door: '$any', push: '$push' } }),
@@ -233,6 +234,14 @@ export const budgetF = [
     append(T('alice'), [F('alice', 3001)], [N(3003)], 200, { rows_written: 3, storage: { devices: { alice: { app_count: 1, app_day: Math.floor(NOW / DAY) + 1 } } } }),
     step(req('hello', T('alice')), { status: 200, json: { head: '$any', last_ctr: 3001, last_seq: 3003, appends_left: 2999, relay_now: U, floor: 1, purge_floor: 1, state: 'open', door: '$any', push: '$push' } }),
   ], { targets: LOCAL, state: [fillLog('alice', T('alice'), 1, 2999)] }),
+  kase('budget', 'a device stores at most 16 MiB of frames in a UTC day of the relay clock', ['RELAY-BUDGET-004', 'RELAY-BUDGET-002', 'RELAY-SEQ-011'], [
+    append(T('alice'), [F('alice', 64, BIG), F('alice', 65), F('alice', 66)], [N(65), REF(429, 'relay/budget'), 'skipped'], 429, { rows_written: 3, storage: { devices: { alice: { app_count: 64, app_bytes: 64 * 262144, app_day: Math.floor(NOW / DAY) } } } }),
+    append(T('alice'), [F('alice', 65)], [REF(429, 'relay/budget')], 429, { rows_written: 0 }),
+    append(T('alice'), [F('rec', 2, BIG)], [N(66)], 200, { rows_written: 3 }),
+    step(req('hello', T('alice')), { status: 200, json: { head: '$any', last_ctr: 64, last_seq: 65, appends_left: 2936, relay_now: '$any', floor: 1, purge_floor: 1, state: 'open', door: '$any', push: '$push' } }),
+    at(U - 1, append(T('alice'), [F('alice', 65)], [REF(429, 'relay/budget')], 429, { rows_written: 0 })),
+    at(U, append(T('alice'), [F('alice', 65, BIG)], [N(67)], 200, { rows_written: 3, storage: { devices: { alice: { app_count: 1, app_bytes: 262144, app_day: Math.floor(NOW / DAY) + 1 } } } })),
+  ], { targets: LOCAL, state: [{ fill_log: { board: 'main', cred: T('alice'), author: 'alice', from_ctr: 1, count: 63, frame: BIG } }] }),
   kase('budget', 'a storage call that throws rolls the request back', ['RELAY-BUDGET-003', 'RELAY-OBJ-006', 'RELAY-OBJ-007'], [
     { storage_fault: 'UPDATE devices' },
     append(T('alice'), [F('alice', 1), F('alice', 2)], undefined, 507, { ...err(507, 'relay/storage_refused'), results: undefined, storage: { log: [1], devices: { alice: { last_ctr: 0, last_seq: 0, app_count: 0 } } } }),
