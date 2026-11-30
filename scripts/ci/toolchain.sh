@@ -5,6 +5,11 @@
 #
 #   bash scripts/ci/toolchain.sh             install, print versions, verify
 #   bash scripts/ci/toolchain.sh --dry-run   print what it would run, change nothing
+#   bash scripts/ci/toolchain.sh --verify [channel]
+#                                            install nothing: check an installed
+#                                            toolchain against the pins (the repository's
+#                                            toolchain, or the named channel's, say a
+#                                            dated nightly)
 #
 # Works on GitHub's Linux, Windows (Git Bash) and macOS runners whatever rustup
 # they carry. It does not rely on rustup installing the override by itself
@@ -12,6 +17,16 @@
 # that toolchain by name. It never runs `rustup default` or `rustup update`,
 # and it fails unless `rustc --version`, run in the repository, reports the
 # channel the file names.
+#
+# Verification (second outsider review, finding H5): rustup trusts the
+# manifest it fetches over TLS. Every installed component and target must have
+# the archive hashes that scripts/ci/rust-dist-pins.txt pins for the channel,
+# read from the manifest rustup stored in the toolchain
+# ($(rustc --print sysroot)/lib/rustlib/multirust-channel-manifest.toml, the one
+# it checked the archives against); a hash that differs, an installed
+# component or target without a pin, or a channel without pins fails the
+# script. The pins come from the distribution manifest of static.rust-lang.org
+# (scripts/ci/rust-dist-pins.sh writes them).
 #
 # The file is read with a small parser of our own (no python or toml tool is
 # assumed on every runner). It understands what rust-toolchain.toml uses: a
@@ -121,6 +136,61 @@ install_args() {
     for t in ${TC_TARGETS[@]+"${TC_TARGETS[@]}"}; do echo --target; echo "$t"; done
 }
 
+# verify_dist_pins <channel> <sysroot> <pins file>: see "Verification" above.
+# The manifest is read with scripts/ci/dist-manifest.awk (POSIX awk).
+verify_dist_pins() {
+    local channel="$1" sysroot="$2" pins="$3"
+    local here manifest components tmp out
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    manifest="$sysroot/lib/rustlib/multirust-channel-manifest.toml"
+    components="$sysroot/lib/rustlib/components"
+    [[ -r "$pins" ]] || die "cannot read the pins $pins"
+    [[ -r "$manifest" ]] || die "$manifest is missing: rustup did not store the manifest it installed from"
+    [[ -r "$components" ]] || die "$components is missing"
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/toolchain-pins.XXXXXX")"
+    awk -v ch="$channel" '$1 == ch { print }' "$pins" >"$tmp/pins"
+    [[ -s "$tmp/pins" ]] || { rm -rf "$tmp"; die "no pins for channel $channel in $pins (scripts/ci/rust-dist-pins.sh writes them)"; }
+    awk -f "$here/dist-manifest.awk" "$manifest" >"$tmp/stored"
+    tr -d '\r' <"$components" >"$tmp/components"
+    out="$(awk -v P="$tmp/pins" -v S="$tmp/stored" '
+        FILENAME == P { pin[$2 "-" $3] = $4 " " $5; next }
+        FILENAME == S { st[$1 "-" $2] = $3 " " $4; next }
+        $0 == "" { next }
+        {
+            n++
+            if (!($0 in st)) { print "  " $0 ": not in the manifest rustup stored"; bad++; next }
+            if (!($0 in pin)) { print "  " $0 ": installed, but no pin for it"; bad++; next }
+            if (st[$0] != pin[$0]) { print "  " $0 ": the archive hash is not the pinned one"; bad++; next }
+            ok++
+        }
+        END {
+            if (n == 0) { print "  no installed components"; exit 1 }
+            if (bad == 0) printf "%d components and targets match their pins\n", ok
+            exit (bad > 0)
+        }' "$tmp/pins" "$tmp/stored" "$tmp/components")" && out_status=0 || out_status=$?
+    rm -rf "$tmp"
+    if [[ "$out_status" -ne 0 ]]; then
+        echo "toolchain: the installed toolchain does not match scripts/ci/rust-dist-pins.txt for $channel:" >&2
+        printf '%s\n' "$out" >&2
+        die "the toolchain is not the pinned one"
+    fi
+    echo "toolchain: $out for $channel"
+}
+
+# sysroot_of <channel or empty>: rustc's sysroot as a path bash can read
+# (Git Bash on Windows prints C:\...).
+sysroot_of() {
+    local sr
+    if [[ -n "$1" ]]; then
+        sr="$(cd "${HOME:-/}" 2>/dev/null || cd /; rustup run "$1" rustc --print sysroot)" || die "cannot ask toolchain $1 for its sysroot"
+    else
+        sr="$(rustc --print sysroot)" || die "rustc --print sysroot failed"
+    fi
+    sr="${sr%$'\r'}"
+    if command -v cygpath >/dev/null 2>&1; then sr="$(cygpath -u "$sr")"; fi
+    echo "$sr"
+}
+
 cpu_count() {
     nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-unknown}"
 }
@@ -130,7 +200,21 @@ main() {
     case "${1:-}" in
         "") ;;
         --dry-run) dry=1 ;;
-        *) echo "usage: bash scripts/ci/toolchain.sh [--dry-run]" >&2; exit 2 ;;
+        --verify)
+            [[ $# -le 2 ]] || { echo "usage: bash scripts/ci/toolchain.sh --verify [channel]" >&2; exit 2; }
+            local vroot vchan="${2:-}"
+            vroot="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+            [[ -z "$vchan" ]] || [[ "$vchan" =~ ^[A-Za-z0-9._-]+$ ]] || die "unexpected channel '$vchan'"
+            if [[ -z "$vchan" ]]; then
+                parse_toolchain_file "$vroot/rust-toolchain.toml"
+                vchan="$TC_CHANNEL"
+                cd "$vroot"
+                verify_dist_pins "$vchan" "$(sysroot_of "")" "$vroot/scripts/ci/rust-dist-pins.txt"
+            else
+                verify_dist_pins "$vchan" "$(sysroot_of "$vchan")" "$vroot/scripts/ci/rust-dist-pins.txt"
+            fi
+            return 0 ;;
+        *) echo "usage: bash scripts/ci/toolchain.sh [--dry-run | --verify [channel]]" >&2; exit 2 ;;
     esac
     local root
     root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -150,6 +234,7 @@ main() {
         if [[ ${#TC_TARGETS[@]} -gt 0 ]]; then
             echo "toolchain: would run: rustup target add --toolchain $TC_CHANNEL ${TC_TARGETS[*]}"
         fi
+        echo "toolchain: would then check every installed component and target against scripts/ci/rust-dist-pins.txt"
         return 0
     fi
 
@@ -184,6 +269,7 @@ main() {
         die "rustc reports '$rustc_v', but rust-toolchain.toml pins channel $TC_CHANNEL"
     fi
     echo "toolchain: ok, rustc matches channel $TC_CHANNEL"
+    verify_dist_pins "$TC_CHANNEL" "$(sysroot_of "")" "$root/scripts/ci/rust-dist-pins.txt"
 }
 
 # Sourcing the file (as scripts/tests/test-ci-toolchain.sh does) defines the

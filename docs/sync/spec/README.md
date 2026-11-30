@@ -605,7 +605,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §7 | row 1 updates: Release tags are signed after a diff review | stage: release |
 | §7 | row 1 updates: Release builds are cache-free and secret-free | stage: release |
 | §7 | row 1 updates: Artifacts pass strict attestation checks | stage: release |
-| §7 | row 1 updates: Release artifacts are rebuilt reproducibly | stage: release |
+| §7 | row 1 updates: The release compiler is pinned by the SHA-256 of every archive and checked after installation (a second build is not built: residual 7) | stage: foundation, stage: release |
 | §7 | row 1 updates: The APK is signed offline, so Android accepts updates only from the same certificate | stage: release |
 | §7 | row 2 dependencies: Builds and tests use --locked | stage: foundation |
 | §7 | row 2 dependencies: cargo-deny and cargo-audit run on lockfile changes | stage: foundation |
@@ -716,8 +716,8 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §8 | CI: Every artifact is built with actions/attest-build-provenance, with immutable releases | stage: release |
 | §8 | CI: Tools come from cargo install --locked --version or from verified binaries | stage: foundation |
 | §8 | verify: Verify every artifact with gh attestation verify and the signer-workflow, source-ref, source-digest and deny-self-hosted-runners flags | stage: release |
-| §8 | verify: libtaskdeck.so and taskdeck-recover are built reproducibly with a pinned container, --remap-path-prefix and SOURCE_DATE_EPOCH | stage: android, stage: recovery, stage: release |
-| §8 | verify: One of them is rebuilt locally per release and compared by hash | stage: release |
+| §8 | verify: The compiler is pinned by version and by the SHA-256 of every archive CI and the release builds install, compared with rustup's stored manifest after installation; builds take SOURCE_DATE_EPOCH | stage: foundation, stage: release |
+| §8 | verify: There is no pinned build container and no second build compared by hash; accepted residual 7 of SYNC.md §7 | stage: release |
 | §8 | Windows: Verify, then unzip to %LOCALAPPDATA%\Programs\TaskDeck, never into OneDrive | stage: release |
 | §8 | macOS: scripts/mac-bundle.sh signs with the self-signed "TaskDeck Local" identity, kept in its own keychain, locked outside releases and never granted "Always Allow" | stage: release |
 | §8 | macOS: Clear the quarantine attribute and move the app to ~/Applications | stage: release |

@@ -328,7 +328,7 @@ The relay protocol `/v1` has eight operation families (create, login, socket, re
 
 | Threat | Controls | Residual |
 |---|---|---|
-| **Malware via updates** | no updater; signed tags after a diff review; cache-free, secret-free release builds; strict attestation checks; reproducible rebuilds; the APK signed offline, and Android accepts updates only from the same certificate [V R2] (§8) | a malicious commit you approve |
+| **Malware via updates** | no updater; signed tags after a diff review; cache-free, secret-free release builds; strict attestation checks; the compiler pinned by the SHA-256 of every archive (§8); the APK signed offline, and Android accepts updates only from the same certificate [V R2] (§8) | a malicious commit you approve |
 | **Malware via dependencies or build tools** | `--locked`; cargo-deny and cargo-audit on lockfile changes; a 7-day cooldown; cargo-vet on the seal and core crates; locked tool installs; Gradle verification; no npm on personal machines; no compiles where TaskDeck keys live (V1-8, V3-8); AI-agent PRs reviewed like any other | an xz-style backdoor that passes review |
 | **Malware via the relay** | no code served; the receipt checks of §4.2, refusals instead of halts, Skip; fuzzed decoders; `catch_unwind`. Synced pictures decode as JPEG only, in Rust under `image::Limits`, and are re-encoded before the WebView sees them; the upload path guesses formats today (phone.rs:1534 [V]) (V1-14, V3-12) | a memory-safety bug in a Rust dependency |
 | **Malware via ICS feeds** | kept: https only, ≤ 3 redirects, 20 s, 8 MiB, the bounded parser. New: redirects followed by hand and re-checked, without a Referer (reqwest 0.12.28 sends the previous URL with its query: client.rs:312, redirect.rs:293-303 [V]); a pinning resolver refusing IP literals and private, loopback, link-local, CGNAT, ULA, IPv4-mapped, NAT64, 6to4, 0.0.0.0/8, multicast and broadcast addresses (V1-15); no ATTACH or URL fetches; errors without the URL (subscriptions.rs:545-550 leaks it today [V]); a feed's own name adopted once, by the device that added it (ui.rs:2753-2765 renames on every device today [V]) | a contained parser crash or a wrong overlay; publishers see IPs |
@@ -351,6 +351,7 @@ Residual risks, plainly:
 4. **Quota DoS** by anyone who learns the hostname.
 5. **No paid audit** of our envelope code (§5.1).
 6. **Until M2**, edits apply only while the hub runs, and local copies stay plaintext behind disk encryption. M1 is safer than today (no plaintext HTTP, no tokens in URLs) but not as safe as M2 (V3-5).
+7. **The release compiler is checked by hash, not rebuilt.** The pins of `scripts/ci/rust-dist-pins.txt` were taken from the distribution manifest over TLS when they were written, and a reviewer re-checks them when the toolchain changes; nothing compares a second build of any release binary, and the C compilers that build `ring` and `mimalloc`, the linkers, the SDKs and rustup itself come from the runner images and are not pinned. A compiler or runner image that is compromised below these checks puts silent code into every release binary, below the diff review.
 
 ## 8. Build, distribution and updates
 
@@ -360,7 +361,7 @@ Residual risks, plainly:
 
 **CI** runs on ephemeral GitHub runners without secrets, with `contents: read` and SHA-pinned actions. Every push runs the Linux suite (locked tests, two-`TZ` determinism, golden logs and hashes, deny, audit, vet, `node --test`, a fuzz smoke run, the unsigned APK); Windows and macOS golden logs run nightly and on tags (V3-11). The release workflow runs only on tag push and neither restores nor saves any cache, and no test job writes a cache a release could read, closing the Cacheract pattern (V1-4). It builds every artifact with `actions/attest-build-provenance` and immutable releases. Tools come from `cargo install --locked --version …` or verified binaries.
 
-**Verify every artifact** with `gh attestation verify <file> --repo O/R --signer-workflow O/R/.github/workflows/release.yml --source-ref refs/tags/vX --source-digest <commit from git verify-tag> --deny-self-hosted-runners`; without those flags only the repository and predicate type are enforced [V cli.github.com manual]. `libtaskdeck.so` and `taskdeck-recover` are built reproducibly (a pinned container, `--remap-path-prefix`, `SOURCE_DATE_EPOCH`), and one of them is rebuilt locally per release and compared by hash.
+**Verify every artifact** with `gh attestation verify <file> --repo O/R --signer-workflow O/R/.github/workflows/release.yml --source-ref refs/tags/vX --source-digest <commit from git verify-tag> --deny-self-hosted-runners`; without those flags only the repository and predicate type are enforced [V cli.github.com manual]. The compiler is pinned by version (`rust-toolchain.toml`) and by the SHA-256 of every archive that CI and the release builds install (`scripts/ci/rust-dist-pins.txt`, from the manifest on static.rust-lang.org); after rustup installs it, `scripts/ci/toolchain.sh` compares the pins with the manifest rustup stored in the toolchain, for every installed component and target, and fails on any difference, and the desktop release builds check it again just before they compile. Builds take their date from `SOURCE_DATE_EPOCH`. There is no pinned build container, no `--remap-path-prefix` and no second build compared by hash (§7, residual 7).
 
 **Windows**: verify; unzip to `%LOCALAPPDATA%\Programs\TaskDeck`, never into OneDrive. SmartScreen warns on every new unsigned release; Smart App Control, if on, blocks unsigned executables [A V3] (V3-16).
 
@@ -478,7 +479,7 @@ No critical path: nothing delivers code, and a relay alone cannot read or forge 
 | 1 high | Login challenge was a signing oracle | per-use contexts; fixed login message; signed bad frames refused (§4.2) |
 | 2 high | One device could swap the recovery key | old sheet, or two members and 72 h; banners; pinned fingerprints; per-writer tokens (§5.5) |
 | 3 high | Rotation kept compromised keys | "Replace device" (§5.4) |
-| 4 high | Loose attestation checks; shared caches | strict flags; cache-free releases; diff review; reproducible rebuilds (§8) |
+| 4 high | Loose attestation checks; shared caches | strict flags; cache-free releases; diff review; a pinned compiler (§8) |
 | 5 | One device or token could lock out the rest | signed admin operations; recovery override; BIOMETRIC_STRONG (§5) |
 | 6 | Vague SAS transcript, compare-and-confirm, code on the wall | explicit transcript; copy-and-enter; capture-excluded window (§5.3) |
 | 7 | M1 replies unbound; volatile replay window | pairwise sealing; persisted counters and replies (§10.1) |
@@ -534,7 +535,7 @@ V3 compiled the crate set, confirmed the citations, the quota arithmetic and the
 - **V2-13, notes as a separately keyed blob overwritten in place: not adopted.** Notes would become the one mutation outside the command log, against the ground rules; retention limits and "Purge history" give real deletion instead.
 - **V2-5, refusing stale edits by age: deferred** to open question 8. The structural fixes and notices are adopted; a deterministic age would rest on origin clocks, and refusal would drop legitimate offline work.
 - **V1-12, a separate raise-only `MinCryptoVer` control: folded into RulesUpgrade.** A separately signed floor would be another lever for wedging devices, the reason `MinSchema` was dropped; the fleet gate now covers envelope versions.
-- **V1-4, a local rebuild per release: scoped** to `libtaskdeck.so` and `taskdeck-recover`, which can be made reproducible; bit-for-bit MSVC and Apple builds across machines are a project of their own [A].
+- **V1-4, a local rebuild per release: not built.** It was scoped to `libtaskdeck.so` and `taskdeck-recover`, which can be made reproducible (bit-for-bit MSVC and Apple builds across machines are a project of their own [A]); no pinned container or second build exists. The compiler's archives are pinned by SHA-256 instead (§8), and the missing second build is a residual (§7, residual 7).
 - **V1-9, the two-app split: kept as the fallback**, since it doubles the APKs, signing and IPC; it becomes the plan if the Phase 3 harness finds a channel that cannot be closed.
 - **V1-5, no PIN fallback: Android only.** The desktops keep Windows Hello and Touch ID with their usual fallbacks; they stay at home, and the Windows Hello PIN is TPM-bound [A].
 - **V3-5, a paid review: not budgeted by default**, as it conflicts with EUR 0; the spec-and-vectors path is adopted, and a paid review is open question 9.

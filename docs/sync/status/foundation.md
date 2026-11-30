@@ -688,3 +688,11 @@ Changes to this stage's paths after its exit, each in a small pull request of it
 - **2026-11-30, by stage `hardening` (builder P, H17, finding H2): `scripts/tests/test-release-apk-sign.sh`.**
   New: `apk-sign.sh` against a fake build-tools folder (needs a JDK; skipped locally without one,
   a failure in CI), run by `scripts/tests/run.sh` like the others.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding H5): `scripts/ci/toolchain.sh`,
+  `scripts/ci/dist-manifest.awk`, `scripts/ci/rust-dist-pins.sh`, `scripts/ci/rust-dist-pins.txt`,
+  `scripts/dev-setup.sh`, `scripts/tests/lib.sh`, `scripts/tests/test-ci-toolchain.sh`.** After
+  installing, `toolchain.sh` compares every installed component and target with the SHA-256 pins of
+  the channel and fails closed (`--verify [channel]` does it alone); `dev-setup.sh` checks the fuzz
+  nightly the same way; `lib.sh` gets `make_fake_sysroot` for the tests. Bumping the toolchain now
+  means regenerating the pins (`bash scripts/ci/rust-dist-pins.sh <channel>`, `scripts/ci/README.md`).

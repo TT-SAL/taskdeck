@@ -468,6 +468,30 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
   `sdkmanager` for CI builds (a throwaway runner; the signing happens only on the owner's machine,
   with the pinned files).
 
+- **H5 (high): the release compiler.** `scripts/ci/rust-dist-pins.txt` pins the `xz_hash` and the gzip
+  hash of every Rust archive that CI and the release jobs install: `rustc`, `cargo`, `clippy-preview`,
+  `rustfmt-preview` and `rust-std` for the four hosts (Linux, Windows MSVC, Apple silicon, Intel Mac)
+  and `rust-std` for the five targets of `rust-toolchain.toml`, for 1.97.0, and `rustc`, `cargo`
+  and `rust-std` of the fuzz nightly (`nightly-2026-11-20`). They were written by
+  `scripts/ci/rust-dist-pins.sh`, which fetches the distribution manifest from `static.rust-lang.org`
+  and checks it against its `.sha256` file (1.97.0: `3804d266...`). After rustup installs, `scripts/ci/toolchain.sh`
+  reads `$(rustc --print sysroot)/lib/rustlib/multirust-channel-manifest.toml` (the manifest rustup
+  verified the archives against, read by `scripts/ci/dist-manifest.awk`, POSIX awk) and fails unless every
+  installed component and target has a pin and the same hashes; `toolchain.sh --verify [channel]`
+  checks without installing, and runs in `build-desktop.sh` just before a release compile and in
+  `dev-setup.sh` after the fuzz nightly installs. Every CI and release job already calls
+  `toolchain.sh`. Tests: `scripts/tests/test-ci-toolchain.sh` (a fake sysroot made of the pins:
+  a changed `xz_hash` or gzip hash of `rustc`, an installed target without a pin, a component missing
+  from the manifest, no stored manifest, a channel without pins, another channel's hashes; the old
+  script passes none of them) and `test-release-features.sh` (a release build with a changed hash
+  stops before `cargo` runs). Run here: the whole `toolchain.sh` against a fresh `RUSTUP_HOME` (9 components and
+  targets match); `--verify` on this container's own toolchain fails closed on an extra
+  `rust-std-x86_64-pc-windows-gnu` that no job installs. Not run: the Windows and macOS runners'
+  shells (the script uses POSIX awk, `cygpath` when present and bash 3.2 syntax; no job there
+  has been run). SYNC.md §8 (the pinned container and the hash-compared rebuild did not exist) and
+  `docs/sync/spec/README.md` (the requirement map) now say what exists; SYNC.md §7 residual 7:
+  no second build, and the C compilers, linkers and SDKs come from the runner images.
+
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 
 #### The relay (builder E1, branch `h17-relay`)

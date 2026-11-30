@@ -83,16 +83,62 @@ cat >"$TMP/fake/rustup" <<'EOF'
 [[ "$1 $2" == "$FAKE_FAIL" ]] && { echo "fake rustup: $1 $2 failed" >&2; exit 1; }
 exit 0
 EOF
-printf '#!/bin/sh\necho "rustc %s (fake)"\n' "$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$REPO_DIR/rust-toolchain.toml")" >"$TMP/fake/rustc"
+printf '#!/bin/sh\n[ "$1 $2" = "--print sysroot" ] && { echo "$FAKE_SYSROOT"; exit 0; }\necho "rustc %s (fake)"\n' "$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$REPO_DIR/rust-toolchain.toml")" >"$TMP/fake/rustc"
 printf '#!/bin/sh\necho "cargo 0.0.0 (fake)"\n' >"$TMP/fake/cargo"
 chmod +x "$TMP/fake/rustup" "$TMP/fake/rustc" "$TMP/fake/cargo"
+# A fake sysroot as rustup leaves it: the manifest (every pinned package and target
+# of the channel, written from the pins) and the list of installed components.
+CHANNEL="$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$REPO_DIR/rust-toolchain.toml")"
+PINS="$REPO_DIR/scripts/ci/rust-dist-pins.txt"
+make_fake_sysroot "$TMP/sysroot"
+export FAKE_SYSROOT="$TMP/sysroot"
 expect "every rustup step passes: ok" 0 env FAKE_FAIL=none PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN"
+output_has "the pins are checked" "components and targets match their pins for $CHANNEL"
 output_has "the success line" "toolchain: ok, rustc matches channel"
 for step in "toolchain install" "component add" "target add"; do
     expect "a failed '$step' fails" 1 env FAKE_FAIL="$step" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN"
     output_has "a failed '$step' is named" "rustup could not install toolchain"
     output_lacks "a failed '$step' never reports ok" "toolchain: ok"
 done
+
+echo "-- the installed toolchain must be the pinned one (H5)"
+expect "--verify passes on the fake sysroot" 0 env PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN" --verify
+# one hash of the stored manifest changed (the xz hash, then the gz hash)
+for field in xz_hash hash; do
+    make_fake_sysroot "$TMP/bad-$field"
+    # change rustc's own hash
+    awk -v f="$field" '/^\[pkg.rustc.target.x86_64-unknown-linux-gnu\]/ { on = 1 } on && $1 == f { $3 = "\"0000000000000000000000000000000000000000000000000000000000000000\""; on = 0 } { print }' \
+        "$TMP/sysroot/lib/rustlib/multirust-channel-manifest.toml" >"$TMP/bad-$field/lib/rustlib/multirust-channel-manifest.toml"
+    expect "a changed $field of rustc fails" 1 env FAKE_SYSROOT="$TMP/bad-$field" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN"
+    output_has "  and names rustc" "rustc-x86_64-unknown-linux-gnu: the archive hash is not the pinned one"
+    output_lacks "  and never reports the pins as matching" "match their pins"
+done
+# a component or target nobody pinned
+make_fake_sysroot "$TMP/extra"
+echo "rust-std-x86_64-pc-windows-gnu" >>"$TMP/extra/lib/rustlib/components"
+printf '\n[pkg.rust-std.target.x86_64-pc-windows-gnu]\navailable = true\nhash = "%064d"\nxz_hash = "%064d"\n' 1 2 >>"$TMP/extra/lib/rustlib/multirust-channel-manifest.toml"
+expect "an installed target without a pin fails" 1 env FAKE_SYSROOT="$TMP/extra" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN" --verify
+output_has "  and names it" "rust-std-x86_64-pc-windows-gnu: installed, but no pin for it"
+# a component the stored manifest does not have
+make_fake_sysroot "$TMP/nomanifest-entry"
+echo "rust-src" >>"$TMP/nomanifest-entry/lib/rustlib/components"
+expect "a component absent from the stored manifest fails" 1 env FAKE_SYSROOT="$TMP/nomanifest-entry" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN" --verify
+output_has "  and names it" "rust-src: not in the manifest rustup stored"
+# no manifest at all
+make_fake_sysroot "$TMP/nomanifest"
+rm "$TMP/nomanifest/lib/rustlib/multirust-channel-manifest.toml"
+expect "a toolchain without its stored manifest fails" 1 env FAKE_SYSROOT="$TMP/nomanifest" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN" --verify
+# a channel without pins
+printf '[toolchain]\nchannel = "1.0.0"\n' >"$TMP/nopins.toml"
+verdict "a channel without pins fails" "$(bash -c 'source "$1"; verify_dist_pins 1.0.0 "$2" "$3"' _ "$TOOLCHAIN" "$TMP/sysroot" "$PINS" 2>&1 >/dev/null | grep -c 'no pins for channel 1.0.0')" 1
+# a manifest of another channel's hashes (the second build of a trojaned toolchain is not this one)
+make_fake_sysroot "$TMP/swapped" nightly-2026-11-20
+expect "a toolchain whose hashes are another channel's fails" 1 env FAKE_SYSROOT="$TMP/swapped" PATH="$TMP/fake:$PATH" bash "$TOOLCHAIN" --verify
+echo "-- the pins' own shape"
+verdict "every pin line has five fields with 64-hex hashes" \
+    "$(grep -v '^#' "$PINS" | grep -v '^$' | grep -cvE '^[0-9a-z.-]+ [a-z-]+ [a-z0-9_-]+ [0-9a-f]{64} [0-9a-f]{64}$')" 0
+verdict "the channel of rust-toolchain.toml has pins for its targets" \
+    "$(for t in $(sed -n '/^targets/,/\]/p' "$REPO_DIR/rust-toolchain.toml" | grep -o '"[^"]*"' | tr -d '"'); do grep -c "^$CHANNEL rust-std $t " "$PINS"; done | sort -u | tr -d '\n')" 1
 
 echo "-- rustc must report the pinned channel"
 m() { if rustc_matches_channel "$1" "$2"; then echo yes; else echo no; fi; }
