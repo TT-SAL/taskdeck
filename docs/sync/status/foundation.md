@@ -684,3 +684,7 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   the workflow are unchanged (the workflow calls it without a pipe).
 - **2026-11-30, by stage `hardening` (builder R, H10): `scripts/dev-setup.sh`.** It installs the fuzz
   toolchain (a nightly pinned by date) and `cargo-fuzz` for `nightly.yml`.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding H2): `scripts/tests/test-release-apk-sign.sh`.**
+  New: `apk-sign.sh` against a fake build-tools folder (needs a JDK; skipped locally without one,
+  a failure in CI), run by `scripts/tests/run.sh` like the others.

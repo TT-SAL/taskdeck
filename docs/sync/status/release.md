@@ -470,6 +470,15 @@ Flagged, for the owner to keep or reverse:
 Told: the engine's simulator seeds (e-1) hold `gate` red on about half the runs of the pull requests
 that mark every area; the hardening stage, or the engine's session, settles them.
 
+## Changes by later stages
+
+Changes to this stage's paths after its exit.
+
+- **2026-11-30, by stage `hardening` (builder P, H17, finding H2): `scripts/release/apk-sign.sh`,
+  `scripts/release/ApkCompare.java`.** The build-tools are Google's archive, pinned by SHA-256; every
+  signing checks the files it runs against pinned hashes and compares the signed APK with the
+  unsigned one. `install-android.md` updated. Test: `scripts/tests/test-release-apk-sign.sh`.
+
 ## Commands
 
 - The scripts' tests: `bash scripts/tests/run.sh`

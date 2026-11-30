@@ -444,7 +444,29 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
 
 ### H17-P: the supply chain and the release tools (builder P, branch `h17-supply`)
 
-Not yet filled: builder P writes here what changed, for which finding, and the test that shows it.
+- **H2 (high): the phone's signing tools.** `scripts/release/apk-sign.sh tools` no longer runs
+  `sdkmanager` (which trusts a SHA-1 from the manifest it fetches over TLS): it downloads Google's
+  build-tools 37.0.0 archive for the system (`build-tools_r37_linux.zip`, `build-tools_r37_macosx.zip`,
+  from `dl.google.com`) and checks its SHA-256, pinned in the script (computed from the archive after
+  its SHA-1 matched the one in Google's `repository2-3.xml`); the owner accepts Google's licence at
+  a prompt. The pinned SHA-256 of each file `sign` runs (`apksigner`, `lib/apksigner.jar`,
+  `zipalign`, `aapt2` and the libraries `zipalign` loads, `source.properties`) is checked before
+  every signing, so a changed, missing or symlinked file stops the script before the keystore
+  password is asked. After signing, `scripts/release/ApkCompare.java` (run by the owner's JDK, not a
+  build-tools program) compares the signed APK with the unsigned input: the same entry names, the
+  same bytes in every entry outside `META-INF/MANIFEST.MF` and `META-INF/*.SF|RSA|EC|DSA`, no
+  doubled name; a difference deletes the output and fails. Test:
+  `scripts/tests/test-release-apk-sign.sh` (run by `scripts/tests/run.sh`, the foundation job),
+  with a fake build-tools folder whose apksigner alters, adds or removes an entry (each refused,
+  output deleted), whose files are changed, deleted or replaced by a link (each refused with no
+  build-tools program run), and an archive that is not the pinned one (`tools` installs nothing);
+  35 of its 52 cases fail on the old script. `test-apk-sign.sh` (real tools, release.yml's android
+  job) passes against the pinned archive's files here. The runbook
+  `docs/sync/runbooks/install-android.md` says what the owner now sees. Not covered by a test: the
+  macOS pins (taken from the macOS archive, which cannot run here) and the download from Google
+  (run once here by hand). Residual: `scripts/dev-setup.sh` still installs build-tools through
+  `sdkmanager` for CI builds (a throwaway runner; the signing happens only on the owner's machine,
+  with the pinned files).
 
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 
