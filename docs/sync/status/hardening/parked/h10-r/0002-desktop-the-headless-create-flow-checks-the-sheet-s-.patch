@@ -1,0 +1,32 @@
+From 56195eb892151a8e006656f2cef2d434fda65cd5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:08:19 +0000
+Subject: [PATCH 2/7] desktop: the headless create flow checks the sheet's
+ release key
+
+The sheet of "Create board" shows the build's TASKDECK_RELEASE_FP, "none" in
+every build but a signed tag's (crates/taskdeck-device/src/release_key.rs).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ tests/desktop/headless_flows.rs | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/tests/desktop/headless_flows.rs b/tests/desktop/headless_flows.rs
+index db40fe8..d849c1b 100644
+--- a/tests/desktop/headless_flows.rs
++++ b/tests/desktop/headless_flows.rs
+@@ -393,6 +393,9 @@ fn create_with(root: &Path, standby: &Standby, report: impl FnOnce(Option<&taskd
+     report(flow.import_report());
+     let sheet = flow.sheet();
+     assert!(sheet.relay_address.starts_with("127.0.0.1:"), "the sheet names the relay: {}", sheet.relay_address);
++    // The release key's fingerprint of SYNC.md §5: the build's
++    // TASKDECK_RELEASE_FP, "none" in every build but a signed tag's.
++    assert_eq!(sheet.release_fp, option_env!("TASKDECK_RELEASE_FP").map_or("none", str::trim), "the sheet's release key");
+     deck_sync::confirm_sheet(&mut flow, Zeroizing::new(sheet.seed_groups.to_string())).expect("the sheet retyped");
+     a.flows.finish_create(flow);
+     let address = match a.flows.wait(Duration::from_secs(120)) {
+-- 
+2.43.0
+

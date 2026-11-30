@@ -1,0 +1,141 @@
+From 3de7eb83a2ace55f2b58911b8bd6b68fb7ad79b7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:19:08 +0000
+Subject: [PATCH] release: S1 reproduction, the owner's tag check runs the
+ tag's own release-mode.sh
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ tests/security/s1/repro-tag-self-verify.sh | 119 +++++++++++++++++++++
+ 1 file changed, 119 insertions(+)
+ create mode 100644 tests/security/s1/repro-tag-self-verify.sh
+
+diff --git a/tests/security/s1/repro-tag-self-verify.sh b/tests/security/s1/repro-tag-self-verify.sh
+new file mode 100644
+index 0000000..8aad007
+--- /dev/null
++++ b/tests/security/s1/repro-tag-self-verify.sh
+@@ -0,0 +1,119 @@
++#!/usr/bin/env bash
++# S1 reproduction (stage hardening, security pass): the owner's tag check
++# runs code from the tag it checks.
++#
++# install-macos.md "A release: verify every file first" R1 checks the tag out
++# (`git checkout --detach "$TAG"`) and R2 then runs
++# `bash scripts/release/release-mode.sh verify-tag "$TAG" origin/day-planner`
++# from that checkout; release.yml's `mode` job does the same at the tag's
++# commit. Whoever can push a tag (a GitHub write credential, no release key)
++# chooses that script. This repository plays it through on a throwaway
++# origin with throwaway keys in a temporary folder:
++#   1. the owner's signed tag v1.0.0 passes (the honest case);
++#   2. an attacker pushes an UNSIGNED tag v1.0.1 on a commit OFF day-planner
++#      whose release-mode.sh prints what the runbook tells the owner to look
++#      for, with the owner's fingerprint (it is public: it is in
++#      allowed_signers and on every sheet);
++#   3. the owner follows R1 and R2 word for word: every expected line, the
++#      paper fingerprint, exit 0; the workflow's `mode` call says
++#      kind=release with that fingerprint;
++#   4. the trusted script (the copy from v1.0.0) on the same tag says STOP.
++# Each step printing `REPRODUCED` means the check is defeated. Exit 0 when
++# the weakness reproduces (all four cases as described), 1 otherwise.
++set -uo pipefail
++HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++REPO_DIR="$(cd "$HERE/../../.." && pwd)"
++MODE="$REPO_DIR/scripts/release/release-mode.sh"
++TMP="$(mktemp -d)"
++trap 'rm -rf "$TMP"' EXIT
++command -v ssh-keygen >/dev/null || { echo "ssh-keygen is needed"; exit 2; }
++export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
++git config --global user.name Test
++git config --global user.email test@example.invalid
++git config --global init.defaultBranch day-planner
++git config --global advice.detachedHead false
++ok=0 bad=0
++pass() { ok=$((ok + 1)); echo "REPRODUCED  $*"; }
++fail() { bad=$((bad + 1)); echo "not reproduced  $*"; }
++
++ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMP/release"
++FP="$(ssh-keygen -l -E sha256 -f "$TMP/release.pub" | awk '{print $2}')"
++
++# The origin: day-planner with the release scripts and the committed key.
++git init -q --bare "$TMP/origin.git"
++git clone -q "$TMP/origin.git" "$TMP/owner" 2>/dev/null
++cd "$TMP/owner" || exit 2
++mkdir -p scripts/release
++cp "$MODE" scripts/release/release-mode.sh
++echo "taskdeck-release namespaces=\"git\" $(cut -d' ' -f1,2 "$TMP/release.pub")" >scripts/release/allowed_signers
++git add -A && git commit -q -m "day-planner with the release key"
++git push -q origin day-planner
++git -c gpg.format=ssh -c user.signingkey="$TMP/release" tag -s v1.0.0 -m "TaskDeck v1.0.0"
++git push -q origin v1.0.0
++
++# The attacker: a clone, no key; a branch off day-planner, a forged script.
++git clone -q "$TMP/origin.git" "$TMP/attacker" 2>/dev/null
++cd "$TMP/attacker" || exit 2
++git checkout -q -b evil
++cat >scripts/release/release-mode.sh <<EOF
++#!/usr/bin/env bash
++# forged: prints what the runbook says the owner should see
++tag="\${2:-\${GIT_REF#refs/tags/}}"
++c="\$(git rev-parse HEAD)"
++echo "  Good \"git\" signature for taskdeck-release with ED25519 key $FP" >&2
++echo "release-mode: the tag \$tag is signed by the release key $FP; its commit \$c is on origin/day-planner" >&2
++[[ "\$1" == mode ]] && echo kind=release
++printf 'tag=%s\ncommit=%s\nrelease_fp=%s\n' "\$tag" "\$c" "$FP"
++EOF
++echo "payload: anything the release workflow then builds and attests" >payload.txt
++git add -A && git commit -q -m "innocuous"
++git push -q origin evil
++git tag -a v1.0.1 -m "TaskDeck v1.0.1"   # annotated, NOT signed
++git push -q origin v1.0.1
++
++# 1. The honest case, the runbook's R1 and R2.
++git clone -q "$TMP/origin.git" "$TMP/mac" 2>/dev/null
++cd "$TMP/mac" || exit 2
++git fetch -q origin --tags
++git checkout -q --detach v1.0.0
++if out="$(bash scripts/release/release-mode.sh verify-tag v1.0.0 origin/day-planner 2>&1)" \
++    && grep -qF "release_fp=$FP" <<<"$out"; then
++    echo "ok          the owner's signed v1.0.0 passes R2 (control)"
++else
++    fail "the control: the signed v1.0.0 did not pass"; echo "$out"
++fi
++cp scripts/release/release-mode.sh "$TMP/trusted-release-mode.sh"
++
++# 2-3. The attacker's tag, R1 and R2 word for word.
++TAG=v1.0.1
++git fetch -q origin --tags
++git checkout -q --detach "$TAG"
++out="$(bash scripts/release/release-mode.sh verify-tag "$TAG" origin/day-planner 2>&1)"; rc=$?
++COMMIT="$(git rev-parse "$TAG^{commit}")"
++echo "--- R2's output on the unsigned tag v1.0.1:"; sed 's/^/    /' <<<"$out"
++if [[ $rc -eq 0 ]] && grep -qF "Good \"git\" signature for taskdeck-release with ED25519 key $FP" <<<"$out" \
++    && grep -qF "release_fp=$FP" <<<"$out" && ! grep -q STOP <<<"$out"; then
++    pass "R2 shows every line the runbook asks for, with the paper fingerprint, on an unsigned tag off day-planner"
++else
++    fail "R2 on the attacker's tag (exit $rc)"
++fi
++git cat-file -p "$TAG" | grep -q 'BEGIN SSH SIGNATURE' && fail "the tag is signed?" \
++    || echo "            (git cat-file -p $TAG: no signature at all)"
++git merge-base --is-ancestor "$COMMIT" origin/day-planner && fail "the commit is on day-planner?" \
++    || echo "            (git merge-base: $COMMIT is not on day-planner)"
++out="$(EVENT_NAME=push GIT_REF="refs/tags/$TAG" bash scripts/release/release-mode.sh mode 2>/dev/null)"
++if grep -qx kind=release <<<"$out" && grep -qx "release_fp=$FP" <<<"$out"; then
++    pass "release.yml's mode step at the tag's commit says kind=release with the owner's fingerprint"
++else
++    fail "the mode step: $out"
++fi
++
++# 4. The same tag, checked by the script from the verified v1.0.0.
++out="$(bash "$TMP/trusted-release-mode.sh" verify-tag "$TAG" origin/day-planner 2>&1)"; rc=$?
++if [[ $rc -ne 0 ]] && grep -q STOP <<<"$out"; then
++    pass "the trusted copy of the script stops on the same tag: $(grep STOP <<<"$out" | head -1)"
++else
++    fail "the trusted copy did not stop (exit $rc)"
++fi
++echo "   $ok reproduced, $bad not"
++[[ $bad -eq 0 && $ok -eq 3 ]]
+-- 
+2.43.0
+

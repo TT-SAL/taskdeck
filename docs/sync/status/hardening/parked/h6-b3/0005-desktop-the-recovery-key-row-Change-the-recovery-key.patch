@@ -1,0 +1,361 @@
+From 8866685289c66c9604b6051f1b1cf71a231ad02b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:30:37 +0000
+Subject: [PATCH 5/8] =?UTF-8?q?desktop:=20the=20recovery-key=20row:=20Chan?=
+ =?UTF-8?q?ge=20the=20recovery=20key=20behind=20device=20authentication,?=
+ =?UTF-8?q?=20the=20current=20sheet=20typed,=20the=20new=20one=20printed?=
+ =?UTF-8?q?=20and=20retyped,=20capture=20excluded=20(device.md=20=C2=A718.?=
+ =?UTF-8?q?5)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ src/deck_sync.rs                |  41 +++++++++-
+ src/ui.rs                       | 130 ++++++++++++++++++++++++++++++--
+ tests/desktop/headless_flows.rs |  53 +++++++++++++
+ 3 files changed, 214 insertions(+), 10 deletions(-)
+
+diff --git a/src/deck_sync.rs b/src/deck_sync.rs
+index 3a5906b..59a186f 100644
+--- a/src/deck_sync.rs
++++ b/src/deck_sync.rs
+@@ -122,6 +122,11 @@ pub enum Done {
+     OpEnded { op: SyncOp, result: Result<(), DeviceError> },
+     /// A backup row's call ended (`device.md` §17.11): the line to show.
+     Backup { act: BackupAct, result: Result<String, DeviceError> },
++    /// `begin_recovery_change` answered (`device.md` §18.5): the flow holds
++    /// the new recovery sheet, shown once the current one is typed.
++    ChangeBegun(Result<taskdeck_device::RecoveryChangeFlow, DeviceError>),
++    /// `RecoveryChangeFlow::finish` answered: the seq of the accepted entry.
++    KeyChanged(Result<u64, DeviceError>),
+ }
+ 
+ /// The backup rows' "auth" calls (`device.md` §17.11, DEV-FACADE-003).
+@@ -231,6 +236,8 @@ impl std::fmt::Debug for Done {
+             Done::ResetBegun(r) => write!(f, "ResetBegun({:?})", code(r.as_ref().map(|_| ()))),
+             Done::OpEnded { op, result } => write!(f, "OpEnded({op:?}, {:?})", code(result.as_ref().copied())),
+             Done::Backup { act, result } => write!(f, "Backup({act:?}, {:?})", code(result.as_ref().map(|_| ()))),
++            Done::ChangeBegun(r) => write!(f, "ChangeBegun({:?})", code(r.as_ref().map(|_| ()))),
++            Done::KeyChanged(r) => write!(f, "KeyChanged({:?})", r.as_ref().map_err(|e| e.code)),
+         }
+     }
+ }
+@@ -454,6 +461,37 @@ impl SyncFlows {
+         drop(create_secret);
+         self.spawn(move || Done::ResetBegun(verifier.verify("reset the board's trust").and_then(|()| device.reset_trust(request))));
+     }
++
++    /// "Change the recovery key" (§18.5): device authentication (Windows
++    /// Hello, Touch ID), then `begin_recovery_change`.
++    pub fn begin_recovery_change(&self, device: &Device) {
++        let (device, verifier) = (device.clone(), self.verifier.clone());
++        self.spawn(move || Done::ChangeBegun(verifier.verify("change the recovery key").and_then(|()| device.begin_recovery_change())));
++    }
++
++    /// Both sheets checked: `finish` (long: the append, this device's
++    /// classification, `recovery_register`).
++    pub fn finish_recovery_change(&self, flow: taskdeck_device::RecoveryChangeFlow) {
++        self.spawn(move || Done::KeyChanged(flow.finish()));
++    }
++}
++
++/// The current recovery sheet as typed (§18.5): `device/sheet_mismatch`
++/// when it is not the board's current recovery key.
++pub fn confirm_current_sheet(flow: &mut taskdeck_device::RecoveryChangeFlow, typed: Zeroizing<String>) -> Result<(), DeviceError> {
++    flow.confirm_current_sheet(&typed)
++}
++
++/// The new recovery sheet retyped (§18.5, as §18.1 step 6).
++pub fn confirm_new_sheet(flow: &mut taskdeck_device::RecoveryChangeFlow, typed: Zeroizing<String>) -> Result<(), DeviceError> {
++    flow.confirm_sheet(&typed)
++}
++
++/// What the SYNC section says once the recovery key changed.
++pub fn key_changed_line(seq: u64) -> String {
++    format!(
++        "The recovery key was changed (entry {seq}). Keep the new sheet and destroy the old one. Every other desktop that writes backups asks to confirm the new fingerprint."
++    )
+ }
+ 
+ /// `wait_op` until the operation ends, or [`OP_TIMEOUT`].
+@@ -1030,9 +1068,6 @@ pub fn move_code_line(status: &taskdeck_device::MoveStatus) -> Option<String> {
+     Some(line)
+ }
+ 
+-/// What is not offered by the facade yet (the recovery key change).
+-pub const NOT_YET: &[(&str, &str)] = &[("Recovery key", "changing the recovery key is not available yet")];
+-
+ /* ─────────────────────────────── backups ─────────────────────────────── */
+ 
+ /// "Back up now" (`device.md` §17.11): short, evaluates the schedule.
+diff --git a/src/ui.rs b/src/ui.rs
+index 753222a..977308b 100644
+--- a/src/ui.rs
++++ b/src/ui.rs
+@@ -1406,6 +1406,10 @@ struct SyncUi {
+     flow: Option<taskdeck_device::CreateFlow>,
+     /// A pairing started here: the code sheet shows.
+     pair_sheet: Option<taskdeck_device::PairSheet>,
++    /// A recovery-key change (`device.md` §18.5): the current sheet typed
++    /// first (`change_current_ok`), then the new sheet shows and is retyped.
++    change: Option<taskdeck_device::RecoveryChangeFlow>,
++    change_current_ok: bool,
+     /// A worker thread is running this.
+     busy: Option<&'static str>,
+     message: Option<String>,
+@@ -1462,6 +1466,7 @@ enum SyncPending {
+     Purge,
+     Move,
+     Reset,
++    ChangeRecovery,
+ }
+ 
+ impl SyncPending {
+@@ -1484,6 +1489,7 @@ impl SyncPending {
+             SyncPending::Purge => "Purge the board's old history now?".into(),
+             SyncPending::Move => "Move the board to the new relay?".into(),
+             SyncPending::Reset => "Reset trust? A new board starts from this one, and every other device must pair again.".into(),
++            SyncPending::ChangeRecovery => "Change the recovery key? You need the current recovery sheet.".into(),
+         }
+     }
+ }
+@@ -3494,6 +3500,15 @@ impl TaskApp {
+                     self.sync_ui.sheet_checked = false;
+                     self.sync_ui.flow = Some(flow);
+                 }
++                deck_sync::Done::ChangeBegun(Ok(flow)) => {
++                    self.sync_ui.sheet_typed = zeroize::Zeroizing::new(String::new());
++                    self.sync_ui.sheet_checked = false;
++                    self.sync_ui.change_current_ok = false;
++                    self.sync_ui.change = Some(flow);
++                }
++                deck_sync::Done::ChangeBegun(Err(e)) => self.sync_ui.message = Some(sync_error("The recovery key change did not start", &e)),
++                deck_sync::Done::KeyChanged(Ok(seq)) => self.sync_ui.message = Some(deck_sync::key_changed_line(seq)),
++                deck_sync::Done::KeyChanged(Err(e)) => self.sync_ui.message = Some(sync_error("The recovery key was not changed", &e)),
+                 deck_sync::Done::ResetBegun(Err(e)) => {
+                     self.sync_ui.resetting = false;
+                     self.sync_ui.message = Some(sync_error("Trust was not reset", &e));
+@@ -3540,7 +3555,7 @@ impl TaskApp {
+ 
+     /// Whether a pairing code or a recovery seed is on screen (DEV-PAIR-001).
+     pub fn wants_capture_excluded(&self) -> bool {
+-        self.sync_ui.flow.is_some() || self.sync_ui.pair_sheet.is_some()
++        self.sync_ui.flow.is_some() || self.sync_ui.pair_sheet.is_some() || self.sync_ui.change.is_some()
+     }
+ 
+     /// Excludes the window from capture while a code or seed shows, and lets
+@@ -3625,6 +3640,10 @@ impl TaskApp {
+                 self.sync_flows.reset_trust(&device, &self.sync_ui.relay_host, secret, &self.sync_ui.device_name);
+                 self.sync_ui.busy = Some("Resetting trust…");
+             }
++            SyncPending::ChangeRecovery => {
++                self.sync_flows.begin_recovery_change(&device);
++                self.sync_ui.busy = Some("Starting the recovery-key change…");
++            }
+         }
+     }
+ 
+@@ -4095,10 +4114,14 @@ impl TaskApp {
+             }
+         });
+ 
+-        // Not offered by the facade yet (device tasks 7 and 11).
+-        for (label, line) in deck_sync::NOT_YET {
+-            settings_row(ui, label, |ui| settings_note(ui, *line));
+-        }
++        // The recovery-key change (§18.5): desktops only, behind device
++        // authentication, with the current sheet.
++        settings_row(ui, "Recovery key", |ui| {
++            if ui.add_enabled(idle, Button::new("Change the recovery key")).clicked() {
++                self.sync_ask(SyncPending::ChangeRecovery);
++            }
++            settings_note(ui, "needs the current recovery sheet; prints a new one");
++        });
+     }
+ 
+     /// The Backups rows (`device.md` §15, §17.11): the overall line, the
+@@ -4310,7 +4333,7 @@ impl TaskApp {
+     /// The recovery sheet and the pairing code, full screen over everything,
+     /// with the window excluded from capture while either shows.
+     fn show_sync_sheets(&mut self, ctx: &Context) {
+-        if self.sync_ui.flow.is_none() && self.sync_ui.pair_sheet.is_none() {
++        if self.sync_ui.flow.is_none() && self.sync_ui.pair_sheet.is_none() && self.sync_ui.change.is_none() {
+             return;
+         }
+         let screen = ctx.content_rect();
+@@ -4322,7 +4345,9 @@ impl TaskApp {
+                 ui.set_min_size(screen.size());
+                 ui.vertical_centered(|ui| {
+                     ui.add_space(screen.height() * 0.12);
+-                    if self.sync_ui.flow.is_some() {
++                    if self.sync_ui.change.is_some() {
++                        self.recovery_change_sheet(ui);
++                    } else if self.sync_ui.flow.is_some() {
+                         self.recovery_sheet(ui);
+                     } else {
+                         self.pairing_sheet(ui);
+@@ -4405,6 +4430,97 @@ impl TaskApp {
+         }
+     }
+ 
++    /// The recovery-key change (`device.md` §18.5): the current sheet typed
++    /// and checked, then the new sheet shown (printed through the system's
++    /// dialog, never a file) and retyped, then the change; the window is
++    /// excluded from capture throughout (DEV-PAIR-001's rule).
++    fn recovery_change_sheet(&mut self, ui: &mut Ui) {
++        ui.label(RichText::new("Change the recovery key").size(22.0));
++        ui.add_space(8.0);
++        if !self.sync_ui.change_current_ok {
++            ui.label("Type the groups of the current recovery sheet:");
++            ui.add(egui::TextEdit::multiline(&mut *self.sync_ui.sheet_typed).desired_width(560.0).desired_rows(3));
++            ui.horizontal(|ui| {
++                if ui.button("Check").clicked() {
++                    let typed = std::mem::replace(&mut self.sync_ui.sheet_typed, zeroize::Zeroizing::new(String::new()));
++                    match self.sync_ui.change.as_mut().map(|f| deck_sync::confirm_current_sheet(f, typed)) {
++                        Some(Ok(())) => {
++                            self.sync_ui.change_current_ok = true;
++                            self.sync_ui.message = None;
++                        }
++                        Some(Err(e)) => self.sync_ui.message = Some(sync_error("This is not the current recovery sheet", &e)),
++                        None => {}
++                    }
++                }
++                if ui.button("Cancel").clicked() {
++                    self.sync_ui.change = None;
++                }
++            });
++            if let Some(message) = &self.sync_ui.message {
++                ui.label(RichText::new(message.clone()).color(PLANNER_BEHIND_COLOR));
++            }
++            return;
++        }
++        let Some(flow) = self.sync_ui.change.as_ref() else { return };
++        let sheet = flow.sheet();
++        let big = FontId::new(30.0, FontFamily::Name("space".into()));
++        ui.label("The new recovery sheet. Print it twice or write it down; the old sheet stops working once the change is done.");
++        ui.add_space(16.0);
++        ui.add(egui::Label::new(RichText::new(sheet.seed_groups.as_str()).font(big)).selectable(false));
++        ui.add_space(12.0);
++        ui.label(format!("Relay address: {}", sheet.relay_address));
++        ui.label(format!("Recovery key: {}", sheet.recovery_fp));
++        ui.label(format!("Date: {}", sheet.date));
++        ui.add_space(12.0);
++        if crate::sheet_print::available() {
++            if ui.button("Print…").clicked()
++                && let Err(e) = crate::sheet_print::print(&sheet)
++            {
++                self.sync_ui.message = Some(e);
++            }
++        } else {
++            ui.label(RichText::new("This system offers no print dialog to TaskDeck: copy the sheet by hand.").color(Color32::from_white_alpha(160)));
++        }
++        drop(sheet);
++        ui.add_space(20.0);
++        if !self.sync_ui.sheet_checked {
++            ui.label("Type the new sheet's groups back to check you have them:");
++            ui.add(egui::TextEdit::multiline(&mut *self.sync_ui.sheet_typed).desired_width(560.0).desired_rows(3));
++            ui.horizontal(|ui| {
++                if ui.button("Check").clicked() {
++                    let typed = std::mem::replace(&mut self.sync_ui.sheet_typed, zeroize::Zeroizing::new(String::new()));
++                    match self.sync_ui.change.as_mut().map(|f| deck_sync::confirm_new_sheet(f, typed)) {
++                        Some(Ok(())) => self.sync_ui.sheet_checked = true,
++                        Some(Err(e)) => self.sync_ui.message = Some(sync_error("The typed sheet does not match", &e)),
++                        None => {}
++                    }
++                }
++                if ui.button("Cancel").clicked() {
++                    self.sync_ui.change = None;
++                }
++            });
++        } else {
++            ui.label("The sheet matches.");
++            ui.horizontal(|ui| {
++                if ui.button("Change the recovery key").clicked()
++                    && let Some(flow) = self.sync_ui.change.take()
++                {
++                    self.sync_ui.message = None;
++                    self.sync_ui.sheet_checked = false;
++                    self.sync_flows.finish_recovery_change(flow);
++                    self.sync_ui.busy = Some("Changing the recovery key…");
++                }
++                if ui.button("Cancel").clicked() {
++                    self.sync_ui.change = None;
++                    self.sync_ui.sheet_checked = false;
++                }
++            });
++        }
++        if let Some(message) = &self.sync_ui.message {
++            ui.label(RichText::new(message.clone()).color(PLANNER_BEHIND_COLOR));
++        }
++    }
++
+     fn pairing_sheet(&mut self, ui: &mut Ui) {
+         let Some(device) = self.board.device().cloned() else { return };
+         let state = device.status().pairing;
+diff --git a/tests/desktop/headless_flows.rs b/tests/desktop/headless_flows.rs
+index 1b9f90f..2e4dcd4 100644
+--- a/tests/desktop/headless_flows.rs
++++ b/tests/desktop/headless_flows.rs
+@@ -748,3 +748,56 @@ fn restore_to_a_point_on_two_desktops() {
+     a.deck.shutdown().expect("A shuts down");
+     b.deck.shutdown().expect("B shuts down");
+ }
++
++/// The recovery-key row (`device.md` §18.5): "Change the recovery key"
++/// after device authentication, the current sheet typed (a wrong one
++/// refused), the new sheet shown and retyped, the change made; afterwards
++/// the board's recovery key is the new sheet's and this desktop's backups
++/// take it.
++#[test]
++fn change_the_recovery_key_from_the_sync_section() {
++    let standby = Standby::start();
++    let root = tempfile::tempdir().expect("a temporary folder");
++    let mut a = Node::open(root.path(), "desk", real_now_ms());
++    a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk", false);
++    let mut flow = match a.flows.wait(Duration::from_secs(60)) {
++        Some(Done::CreateBegun(Ok(flow))) => flow,
++        other => panic!("begin_create: {other:?}"),
++    };
++    let current = Zeroizing::new(flow.sheet().seed_groups.to_string());
++    deck_sync::confirm_sheet(&mut flow, current.clone()).expect("the sheet retyped");
++    a.flows.finish_create(flow);
++    assert!(matches!(a.flows.wait(Duration::from_secs(120)), Some(Done::Created(Ok(_)))));
++    settle(&mut [&mut a], 30_000, "the genesis", |n| synced(&n[0].status()));
++
++    a.flows.begin_recovery_change(a.device());
++    let mut change = match a.flows.wait(Duration::from_secs(30)) {
++        Some(Done::ChangeBegun(Ok(c))) => c,
++        other => panic!("begin_recovery_change: {other:?}"),
++    };
++    let wrong = deck_sync::confirm_current_sheet(&mut change, Zeroizing::new("0".repeat(56))).expect_err("not the sheet");
++    assert!(wrong.code.starts_with("seal/sheet_") || wrong.code == "device/sheet_mismatch", "{}", wrong.code);
++    deck_sync::confirm_current_sheet(&mut change, current).expect("the current sheet");
++    let new = change.sheet();
++    assert_ne!(new.seed_groups.as_str(), "");
++    let new_fp = new.recovery_fp.clone();
++    deck_sync::confirm_new_sheet(&mut change, Zeroizing::new(new.seed_groups.to_string())).expect("the new sheet retyped");
++    drop(new);
++    a.flows.finish_recovery_change(change);
++    let mut done = None;
++    for _ in 0..600 {
++        a.clock.advance(1_000);
++        if let Some(d) = a.flows.wait(Duration::from_millis(100)) {
++            done = Some(d);
++            break;
++        }
++    }
++    let seq = match done {
++        Some(Done::KeyChanged(Ok(seq))) => seq,
++        other => panic!("finish: {other:?}"),
++    };
++    assert!(deck_sync::key_changed_line(seq).contains("The recovery key was changed"));
++    settle(&mut [&mut a], 1_000, "the new key in the status", |n| n[0].status().backup.pin_needed.is_none());
++    assert_eq!(a.status().backup.pin_needed, None, "this desktop took the new key ({new_fp})");
++    a.deck.shutdown().expect("a clean shutdown");
++}
+-- 
+2.43.0
+

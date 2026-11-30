@@ -1,0 +1,765 @@
+From 850ec20cf3ac93c380b95038ea36b87789305814 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:56:59 +0000
+Subject: [PATCH 02/14] =?UTF-8?q?device:=20a=20re-pair's=20resubmit=20dura?=
+ =?UTF-8?q?ble=20and=20resumed=20at=20open,=20exactly=20once:=20unsent.tdk?=
+ =?UTF-8?q?=20in=20the=20new=20identity,=20device.tdk's=20resubmit=20with?=
+ =?UTF-8?q?=20the=20outbox=20order,=20the=20resubmit's=20records=20written?=
+ =?UTF-8?q?=20as=20one;=20devicectl=20--abort-at=20(device.md=20=C2=A718.4?=
+ =?UTF-8?q?,=20L17)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-device/src/create.rs          | 13 ++-
+ crates/taskdeck-device/src/ctl.rs             |  5 +
+ crates/taskdeck-device/src/flows.rs           |  2 +-
+ crates/taskdeck-device/src/lib.rs             | 25 +++++
+ crates/taskdeck-device/src/ops.rs             | 65 +++++++++++++
+ crates/taskdeck-device/src/runtime.rs         | 92 +++++++++++++-----
+ crates/taskdeck-device/src/store.rs           |  4 +-
+ .../taskdeck-device/src/store/identity_dir.rs | 94 ++++++++++++++++++-
+ crates/taskdeck-device/src/store/settings.rs  | 93 ++++++++++++++++++
+ tests/e2e/operations.rs                       | 67 +++++++++++++
+ 10 files changed, 430 insertions(+), 30 deletions(-)
+
+diff --git a/crates/taskdeck-device/src/create.rs b/crates/taskdeck-device/src/create.rs
+index d0b701e..25890a0 100644
+--- a/crates/taskdeck-device/src/create.rs
++++ b/crates/taskdeck-device/src/create.rs
+@@ -715,9 +715,20 @@ pub(crate) fn persist_join(
+         added_seq: bundle.added_seq,
+         relay: RelayTarget { host: bundle.host.clone(), door: bundle.door, home_gen },
+     };
++    // §18.4: a re-pair's unsent commands go into the new directory too,
++    // with `resubmit` naming the old one, before it is made active: the
++    // resubmit resumes at `open` after a restart (DEV-PAIR-005).
++    let repair = rt.repair.as_ref().filter(|r| !r.sent);
++    if let Some(rp) = repair {
++        let from = rp.old_dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| err("device/write_failed"))?;
++        settings.resubmit = Some(crate::store::Resubmit { from: from.to_string(), order: None });
++    }
+     let descriptor = StoreDescriptor { board_id: board, dev, key_store: rt.key_store.kind(), created_ms: rt.wall_ms() };
+     let new = NewIdentity { descriptor, identity: &identity, settings, bootstrap: &bootstrap, genesis_blob: None, history: &history };
+-    let store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
++    let mut store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
++    if let Some(rp) = repair {
++        store.write_unsent(rp.from_device_no, &rp.origin_state, &rp.commands)?;
++    }
+     drop(store);
+     // §18.4: a local board is never overwritten; a failed move leaves the
+     // new directory inactive (ignored by `open`) and the join not activated.
+diff --git a/crates/taskdeck-device/src/ctl.rs b/crates/taskdeck-device/src/ctl.rs
+index 6052582..beea513 100644
+--- a/crates/taskdeck-device/src/ctl.rs
++++ b/crates/taskdeck-device/src/ctl.rs
+@@ -86,6 +86,8 @@ pub struct RunOptions {
+     /// The fetchers' test hooks (`--resolve`, `--weather-origin`,
+     /// `--ics-panic`; §11.1 item 8).
+     pub hooks: crate::TestHooks,
++    /// `--abort-at <point>`: the process aborts at that named point.
++    pub abort_at: Option<String>,
+ }
+ 
+ /// Parses the arguments after `run`.
+@@ -100,6 +102,7 @@ pub fn parse_run(args: &[String]) -> Result<RunOptions, String> {
+         manual_start: None,
+         build_id: "devicectl".into(),
+         hooks: crate::TestHooks::default(),
++        abort_at: None,
+     };
+     let (mut data, mut keys) = (None, None);
+     let mut it = args.iter();
+@@ -152,6 +155,7 @@ pub fn parse_run(args: &[String]) -> Result<RunOptions, String> {
+             }
+             "--weather-origin" => o.hooks.weather_origin = Some(val()?),
+             "--ics-panic" => o.hooks.panic_url = Some(val()?),
++            "--abort-at" => o.abort_at = Some(val()?),
+             "--trust-pem" | "--crash-at" => return Err(format!("{a} is not built yet")),
+             _ => return Err(format!("unknown option {a}")),
+         }
+@@ -185,6 +189,7 @@ pub fn run(o: RunOptions) -> i32 {
+     let clock = Arc::new(ManualClock::new(o.manual_start.unwrap_or(host_ms)));
+     // The fetchers run in devicectl, with its hooks (fit.md x1-4).
+     crate::set_test_hooks(o.hooks.clone());
++    crate::set_abort_at(o.abort_at.clone());
+     let options = OpenOptions {
+         data_dir: o.data,
+         platform: o.platform,
+diff --git a/crates/taskdeck-device/src/flows.rs b/crates/taskdeck-device/src/flows.rs
+index 469d914..9d0b484 100644
+--- a/crates/taskdeck-device/src/flows.rs
++++ b/crates/taskdeck-device/src/flows.rs
+@@ -263,7 +263,7 @@ impl Runtime {
+             return;
+         }
+         let old_dir = s.store.dir().to_path_buf();
+-        self.repair = Some(crate::ops::RePair { commands, from_device_no, old_dir, sent: false });
++        self.repair = Some(crate::ops::RePair { commands, from_device_no, origin_state, old_dir, sent: false, order: None });
+     }
+ 
+     /// A re-pair whose join ended without joining goes back to the old
+diff --git a/crates/taskdeck-device/src/lib.rs b/crates/taskdeck-device/src/lib.rs
+index 1bb5eeb..fc6cf70 100644
+--- a/crates/taskdeck-device/src/lib.rs
++++ b/crates/taskdeck-device/src/lib.rs
+@@ -1860,6 +1860,31 @@ pub use adapt::{CoreMachine, SealSealer};
+ /// The fetchers' test hooks (device.md §11.1 item 8).
+ #[cfg(feature = "test-trust")]
+ pub use fetch::{TestHooks, set_test_hooks};
++/// devicectl's `--abort-at <point>`: the process aborts when it reaches
++/// that named point, as a power cut would stop it there.
++#[cfg(feature = "test-trust")]
++static ABORT_AT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
++
++/// Sets the point of `--abort-at` for this process.
++#[cfg(feature = "test-trust")]
++pub fn set_abort_at(point: Option<String>) {
++    if let Ok(mut g) = ABORT_AT.lock() {
++        *g = point;
++    }
++}
++
++/// Aborts the process at `point` when `--abort-at` names it (test-trust
++/// builds only; nothing otherwise).
++#[inline]
++pub(crate) fn crash_point(point: &str) {
++    #[cfg(feature = "test-trust")]
++    if ABORT_AT.lock().is_ok_and(|g| g.as_deref() == Some(point)) {
++        std::process::abort();
++    }
++    #[cfg(not(feature = "test-trust"))]
++    let _ = point;
++}
++
+ /// The marker every build with `test-trust` contains (device.md §11.1 item 7, DEV-TRUST-002).
+ #[cfg(feature = "test-trust")]
+ pub const TEST_TRUST_MARKER: &str = "taskdeck-test-trust-enabled-6f1c2a";
+diff --git a/crates/taskdeck-device/src/ops.rs b/crates/taskdeck-device/src/ops.rs
+index 6dbed1b..d72d96b 100644
+--- a/crates/taskdeck-device/src/ops.rs
++++ b/crates/taskdeck-device/src/ops.rs
+@@ -39,8 +39,12 @@ pub(crate) struct MoveSecret {
+ pub(crate) struct RePair {
+     pub(crate) commands: Vec<Vec<u8>>,
+     pub(crate) from_device_no: u16,
++    /// The old identity's, as `unsent.tdk` holds it (kept, not used).
++    pub(crate) origin_state: Vec<u8>,
+     pub(crate) old_dir: std::path::PathBuf,
+     pub(crate) sent: bool,
++    /// `device.tdk`'s `resubmit.order` (§16, §18.4), once handed to the engine.
++    pub(crate) order: Option<u64>,
+ }
+ 
+ /// The facade's names of the engine's operation kinds (§17.8 `OpView`).
+@@ -167,6 +171,25 @@ impl Runtime {
+         }
+         let Some(s) = self.synced.as_mut() else { return };
+         let Some(device_no) = s.engine.device_no() else { return };
++        // Exactly once across a restart (§18.4): `resubmit.order` is made
++        // durable before the commands go to the engine, whose records of
++        // them are written as one (`coalesce`). A record above that order
++        // after a restart means they are in the outbox: only the cleanup is
++        // left. None means none reached it: they go again.
++        let now = s.store.outbox_order_max();
++        crate::crash_point("resubmit_start");
++        match rp.order {
++            Some(o) if now > o => return self.resubmit_done(),
++            Some(_) => {}
++            None => {
++                let mut settings = s.store.settings().clone();
++                let Some(r) = settings.resubmit.as_mut() else { return };
++                r.order = Some(now);
++                if s.store.write_settings(settings).is_err() {
++                    return;
++                }
++            }
++        }
+         let mut commands = Vec::with_capacity(rp.commands.len());
+         for c in &rp.commands {
+             match taskdeck_core::command::parse_command(c) {
+@@ -189,10 +212,14 @@ impl Runtime {
+         }
+         if let Some(rp) = self.repair.as_mut() {
+             rp.sent = true;
++            rp.order = Some(now);
+         }
+         let ticket = self.ticket();
+         self.repair_ticket = Some(ticket);
++        self.coalesce = true;
+         self.feed(Event::Resubmit { ticket, commands, from_device_no: from, origin_state });
++        self.coalesce = false;
++        crate::crash_point("resubmit_sent");
+     }
+ 
+     /// `ResubmitReport` (§18.4): `unsent.tdk` of the old identity removed.
+@@ -201,6 +228,12 @@ impl Runtime {
+             return;
+         }
+         self.repair_ticket = None;
++        self.resubmit_done();
++    }
++
++    /// The resubmit is in the outbox (§18.4): `unsent.tdk` of the old
++    /// identity removed, then this identity's copy, then `resubmit`.
++    pub(crate) fn resubmit_done(&mut self) {
+         if let Some(rp) = self.repair.take() {
+             let p = rp.old_dir.join(crate::store::UNSENT_TDK);
+             if self.files.exists(&p) {
+@@ -208,6 +241,38 @@ impl Runtime {
+                 let _ = self.files.sync_dir(&rp.old_dir);
+             }
+         }
++        if let Some(s) = self.synced.as_mut()
++            && s.store.remove_unsent().is_ok()
++            && s.store.settings().resubmit.is_some()
++        {
++            let mut settings = s.store.settings().clone();
++            settings.resubmit = None;
++            let _ = s.store.write_settings(settings);
++        }
+         self.dirty.status = true;
+     }
++
++    /// At the start of synced mode (§18.4): a resubmit `device.tdk` names
++    /// and this directory's `unsent.tdk` holds is resumed; a `resubmit`
++    /// whose `unsent.tdk` is gone was done.
++    pub(crate) fn resume_resubmit(&mut self) {
++        let Some(s) = self.synced.as_mut() else { return };
++        let Some(m) = s.store.settings().resubmit.clone() else { return };
++        let Some(u) = s.store.unsent().cloned() else {
++            let mut settings = s.store.settings().clone();
++            settings.resubmit = None;
++            let _ = s.store.write_settings(settings);
++            return;
++        };
++        let old_dir = s.store.dir().parent().map_or_else(|| s.store.dir().to_path_buf(), |p| p.join(&m.from));
++        self.repair = Some(RePair {
++            commands: u.commands,
++            from_device_no: u.from_device_no,
++            origin_state: u.origin_state,
++            old_dir,
++            sent: false,
++            order: m.order,
++        });
++        self.repair_ticket = None;
++    }
+ }
+diff --git a/crates/taskdeck-device/src/runtime.rs b/crates/taskdeck-device/src/runtime.rs
+index 48fdc15..4fe2baa 100644
+--- a/crates/taskdeck-device/src/runtime.rs
++++ b/crates/taskdeck-device/src/runtime.rs
+@@ -431,6 +431,9 @@ pub(crate) struct Runtime {
+     /// A re-pair's unsent commands, until resubmitted (§18.4).
+     pub(crate) repair: Option<crate::ops::RePair>,
+     pub(crate) repair_ticket: Option<u64>,
++    /// The next `handle` call's writes are made as one (§18.4: a
++    /// resubmit's records durable together or not at all).
++    pub(crate) coalesce: bool,
+     /// The picture calls waiting behind the running one (§17.12).
+     pub(crate) picture_queue: VecDeque<crate::picture::PictureCall>,
+     pub(crate) picture_job: Option<crate::picture::PictureJob>,
+@@ -513,6 +516,7 @@ impl Runtime {
+             foreground: s.desktop,
+             repair: None,
+             repair_ticket: None,
++            coalesce: false,
+             picture_queue: VecDeque::new(),
+             picture_job: None,
+             fetch: crate::fetchers::Fetchers::new(s.fetch),
+@@ -586,6 +590,7 @@ impl Runtime {
+         self.draft = None;
+         self.feed(Event::Start(loaded));
+         self.restore_draft(draft);
++        self.resume_resubmit();
+         // Tickets are unique across restarts: an operation or a pairing
+         // record the engine resumes keeps the ticket it was given
+         // (ENG-OPS-003), so new tickets start above it and above the clock.
+@@ -707,33 +712,74 @@ impl Runtime {
+         self.perform(fx);
+     }
+ 
+-    /// The effects of one `handle` call (§8.2), in emission order.
+-    fn perform(&mut self, effects: Vec<Effect>) {
+-        for fx in effects {
+-            let Some(s) = self.synced.as_mut() else { return };
+-            match fx {
+-                Effect::Persist { id, ops } => {
+-                    let history = s.engine.sealer().history();
+-                    // The relay address follows `Meta.relay` once it is durable: a move
+-                    // (`engine.md` §28.3 stage 5) or a followed move code changes it
+-                    // (finding f7-2).
+-                    let meta_relay = ops.iter().rev().find_map(|o| match o {
+-                        PersistOp::WriteMeta(m) => Some(m.relay.clone()),
+-                        _ => None,
+-                    });
+-                    match s.store.persist(&ops, &history) {
+-                        Ok(()) => {
+-                            if let Some(r) = meta_relay {
+-                                let board = s.board;
+-                                self.relay_address = Some(crate::net::wire::address_text(&r.host, &board, &r.door));
+-                                s.relay = Some(r);
+-                                self.dirty.status = true;
++    /// Writes `ops` and answers each of `ids` (§8.2).
++    fn persist(&mut self, ids: &[u64], ops: &[PersistOp]) {
++        let Some(s) = self.synced.as_mut() else { return };
++        let history = s.engine.sealer().history();
++        // The relay address follows `Meta.relay` once it is durable: a move
++        // (`engine.md` §28.3 stage 5) or a followed move code changes it
++        // (finding f7-2).
++        let meta_relay = ops.iter().rev().find_map(|o| match o {
++            PersistOp::WriteMeta(m) => Some(m.relay.clone()),
++            _ => None,
++        });
++        match s.store.persist(ops, &history) {
++            Ok(()) => {
++                if let Some(r) = meta_relay {
++                    let board = s.board;
++                    self.relay_address = Some(crate::net::wire::address_text(&r.host, &board, &r.door));
++                    s.relay = Some(r);
++                    self.dirty.status = true;
++                }
++                for id in ids {
++                    self.local.push_back(Event::Persisted { id: *id });
++                }
++            }
++            Err(_) => {
++                for id in ids {
++                    self.local.push_back(Event::PersistFailed { id: *id });
++                }
++            }
++        }
++    }
++
++    /// The effects of one `handle` call (§8.2), in emission order. Under
++    /// `coalesce`, every write of the call is made at the first one's place,
++    /// as one, adjacent outbox operations in one append (§18.4).
++    fn perform(&mut self, mut effects: Vec<Effect>) {
++        if std::mem::take(&mut self.coalesce) {
++            let mut ids = Vec::new();
++            let mut all: Vec<PersistOp> = Vec::new();
++            let mut first = None;
++            let mut rest = Vec::with_capacity(effects.len());
++            for fx in effects {
++                match fx {
++                    Effect::Persist { id, ops } => {
++                        first.get_or_insert(rest.len());
++                        ids.push(id);
++                        for op in ops {
++                            match (all.last_mut(), op) {
++                                (Some(PersistOp::Outbox(a)), PersistOp::Outbox(b)) => a.extend(b),
++                                (_, op) => all.push(op),
+                             }
+-                            self.local.push_back(Event::Persisted { id })
+                         }
+-                        Err(_) => self.local.push_back(Event::PersistFailed { id }),
+                     }
++                    other => rest.push(other),
+                 }
++            }
++            if let Some(at) = first {
++                let after = rest.split_off(at);
++                self.perform(rest);
++                self.persist(&ids, &all);
++                self.perform(after);
++                return;
++            }
++            effects = rest;
++        }
++        for fx in effects {
++            let Some(s) = self.synced.as_mut() else { return };
++            match fx {
++                Effect::Persist { id, ops } => self.persist(&[id], &ops),
+                 Effect::ReadLog { req, from, to } => {
+                     let result = s.store.read_log(from, to);
+                     self.local.push_back(Event::LocalRead { req, result });
+diff --git a/crates/taskdeck-device/src/store.rs b/crates/taskdeck-device/src/store.rs
+index f6c321f..f1ef9ed 100644
+--- a/crates/taskdeck-device/src/store.rs
++++ b/crates/taskdeck-device/src/store.rs
+@@ -50,9 +50,9 @@ pub use folder::{
+     FolderState, IdentityName, Lock, activate, lock_held_elsewhere, create_identity, identities, identity_dir, is_cloud_folder, open_folder,
+     read_active, read_pending, read_store_descriptor, sync_dir, take_lock, write_pending,
+ };
+-pub use identity_dir::{IdentityStore, NewIdentity, Opened, UNSENT_TDK, base_name, segment_name};
++pub use identity_dir::{IdentityStore, NewIdentity, Opened, UNSENT_TDK, Unsent, base_name, segment_name};
+ pub(crate) use identity_dir::StoreReader;
+-pub use settings::{DeviceSettings, ReadToken, RelayToken};
++pub use settings::{DeviceSettings, ReadToken, RelayToken, Resubmit};
+ 
+ /// `sync/active.tds`, `sync/pending.tds` and an identity's `store.tds`
+ /// (device.md §6.1, §6.2).
+diff --git a/crates/taskdeck-device/src/store/identity_dir.rs b/crates/taskdeck-device/src/store/identity_dir.rs
+index 415b6c3..8a5b655 100644
+--- a/crates/taskdeck-device/src/store/identity_dir.rs
++++ b/crates/taskdeck-device/src/store/identity_dir.rs
+@@ -258,6 +258,46 @@ pub struct IdentityStore {
+     /// The element-wise maximum of every `Put`'s origin state in
+     /// `outbox.tdo` (device.md §8.3).
+     outbox_minter: Option<IdMinter>,
++    /// The `order` of every live record of `outbox.tdo`, by entry id.
++    outbox_orders: BTreeMap<[u8; 16], u64>,
++    /// `unsent.tdk` of this directory, when present (§18.4).
++    unsent: Option<Unsent>,
++}
++
++/// The contents of `unsent.tdk` (device.md §18.4, kind 18).
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Unsent {
++    pub from_device_no: u16,
++    pub origin_state: Vec<u8>,
++    pub commands: Vec<Vec<u8>>,
++}
++
++/// Decodes kind 18: `from_device_no u16 ‖ vb32(origin_state) ‖ n u32 ‖ n ×
++/// vb32(command payload)`, every length checked before it is used.
++fn decode_unsent(b: &[u8]) -> Result<Unsent, DeviceError> {
++    let bad = || err(codec::RECORD_FORMAT);
++    let mut at = 0usize;
++    let mut take = |n: usize| -> Result<&[u8], DeviceError> {
++        let end = at.checked_add(n).filter(|e| *e <= b.len()).ok_or_else(bad)?;
++        let r = &b[at..end];
++        at = end;
++        Ok(r)
++    };
++    let u32_of = |x: &[u8]| u32::from_be_bytes([x[0], x[1], x[2], x[3]]) as usize;
++    let f = take(2)?;
++    let from_device_no = u16::from_be_bytes([f[0], f[1]]);
++    let n = u32_of(take(4)?);
++    let origin_state = take(n)?.to_vec();
++    let count = u32_of(take(4)?);
++    let mut commands = Vec::with_capacity(count.min(b.len() / 4));
++    for _ in 0..count {
++        let n = u32_of(take(4)?);
++        commands.push(take(n)?.to_vec());
++    }
++    if at != b.len() {
++        return Err(bad());
++    }
++    Ok(Unsent { from_device_no, origin_state, commands })
+ }
+ 
+ /// What `IdentityStore::open` read (device.md §7.4).
+@@ -319,6 +359,24 @@ impl IdentityStore {
+         max_minter(self.settings.minter, self.outbox_minter)
+     }
+ 
++    /// The highest `order` among the live records of `outbox.tdo`, 0 when
++    /// none: the engine gives a new record the next one (§18.4).
++    pub fn outbox_order_max(&self) -> u64 {
++        self.outbox_orders.values().copied().max().unwrap_or(0)
++    }
++
++    /// `unsent.tdk` of this directory, when present (§18.4).
++    pub fn unsent(&self) -> Option<&Unsent> {
++        self.unsent.as_ref()
++    }
++
++    /// Removes `unsent.tdk` of this directory (§18.4).
++    pub fn remove_unsent(&mut self) -> Result<(), DeviceError> {
++        self.remove(UNSENT_TDK)?;
++        self.unsent = None;
++        Ok(())
++    }
++
+     /// The last seq `history.tdk` holds, 0 when none.
+     pub fn history_last(&self) -> u64 {
+         self.history_last
+@@ -461,7 +519,9 @@ impl IdentityStore {
+         for c in commands {
+             vb32(&mut b, c)?;
+         }
+-        self.replace_sealed(UNSENT_TDK, crate::store::KIND_UNSENT, &[&b[..]]).map(|_| ())
++        self.replace_sealed(UNSENT_TDK, crate::store::KIND_UNSENT, &[&b[..]])?;
++        self.unsent = Some(Unsent { from_device_no, origin_state: origin_state.to_vec(), commands: commands.to_vec() });
++        Ok(())
+     }
+ 
+     /// Writes `own-picture.tdk` (device.md §6.4.14, §14.3 step 5) by the
+@@ -614,8 +674,14 @@ impl IdentityStore {
+                 let enc = ops.iter().map(codec::encode_outbox_op).collect::<Result<Vec<_>, _>>()?;
+                 self.append_sealed(OUTBOX, 5, &codec::pack_ops(&enc))?;
+                 for o in ops {
+-                    if let OutboxOp::Put(r) = o {
+-                        self.outbox_minter = max_minter(self.outbox_minter, CoreMachine::minter(&r.origin_state));
++                    match o {
++                        OutboxOp::Put(r) => {
++                            self.outbox_minter = max_minter(self.outbox_minter, CoreMachine::minter(&r.origin_state));
++                            self.outbox_orders.insert(r.entry_id, r.order);
++                        }
++                        OutboxOp::Drop(id) => {
++                            self.outbox_orders.remove(id);
++                        }
+                     }
+                 }
+             }
+@@ -739,6 +805,7 @@ impl IdentityStore {
+             .collect::<Result<Vec<_>, _>>()?;
+         self.rewrite_append(OUTBOX, 5, &codec::pack_ops(&enc))?;
+         self.outbox_minter = records.iter().fold(None, |m, r| max_minter(m, CoreMachine::minter(&r.origin_state)));
++        self.outbox_orders = records.iter().map(|r| (r.entry_id, r.order)).collect();
+         Ok(())
+     }
+ 
+@@ -830,6 +897,8 @@ impl IdentityStore {
+             history_last: 0,
+             settings: new.settings,
+             outbox_minter: None,
++            outbox_orders: BTreeMap::new(),
++            unsent: None,
+         };
+         store.replace_sealed(IDENTITY, 7, &[new.identity])?;
+         store.put_settings()?;
+@@ -998,6 +1067,23 @@ impl IdentityStore {
+             OutboxOp::Put(r) => max_minter(m, CoreMachine::minter(&r.origin_state)),
+             OutboxOp::Drop(_) => m,
+         });
++        let mut outbox_orders = BTreeMap::new();
++        for o in &outbox {
++            match o {
++                OutboxOp::Put(r) => {
++                    outbox_orders.insert(r.entry_id, r.order);
++                }
++                OutboxOp::Drop(id) => {
++                    outbox_orders.remove(id);
++                }
++            }
++        }
++        // unsent.tdk (kind 18, §18.4): one that does not open is corrupt (§7.4).
++        let unsent = match rd.replace_file(UNSENT_TDK, crate::store::KIND_UNSENT).and_then(|b| b.map(|b| decode_unsent(&b)).transpose()) {
++            Ok(u) => u,
++            Err(e) if e.code == WRITE_FAILED => return Err(e),
++            Err(_) => return Err(corrupt(crate::store::KIND_UNSENT)),
++        };
+         // notices.tdk
+         let mut notices: Vec<NoticeOp> = Vec::new();
+         match rd.append_file(NOTICES, 8).and_then(|g| decode_all(g, codec::decode_notice_ops)) {
+@@ -1148,6 +1234,8 @@ impl IdentityStore {
+             history_last,
+             settings,
+             outbox_minter,
++            outbox_orders,
++            unsent,
+         };
+         Ok(Opened { store, loaded, history, identity, warnings: rd.warnings, draft, own_picture, overlay, weather, feeds })
+     }
+diff --git a/crates/taskdeck-device/src/store/settings.rs b/crates/taskdeck-device/src/store/settings.rs
+index 7846a9e..c6d8eff 100644
+--- a/crates/taskdeck-device/src/store/settings.rs
++++ b/crates/taskdeck-device/src/store/settings.rs
+@@ -86,10 +86,32 @@ pub struct DeviceSettings {
+     /// `backup.read_token` (§15.4), kept out of `other` so that it is held
+     /// zeroizing; the rest of `backup` is in `other`.
+     pub read_token: Option<ReadToken>,
++    /// `resubmit` (§18.4): a re-pair's resubmit into this identity, until
++    /// its report is durable.
++    pub resubmit: Option<Resubmit>,
++    /// `set_aside` (§18.2, §18.4): the folder the local board was moved
++    /// into, until the user has acknowledged it.
++    pub set_aside: Option<String>,
++    /// `last_synced_ms` (§17.4): the wall clock of the newest confirmed sync.
++    pub last_synced_ms: Option<u64>,
+     /// Every other field of the table, by name, as written.
+     pub other: BTreeMap<String, Value>,
+ }
+ 
++/// `device.tdk`'s `resubmit` (device.md §16, §18.4): the old identity's
++/// directory name, and, once the commands of this directory's `unsent.tdk`
++/// were handed to the engine, the outbox's highest `order` just before.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Resubmit {
++    pub from: String,
++    pub order: Option<u64>,
++}
++
++/// A folder name written by the device itself: 1 to 96 bytes of `[a-z0-9-]`.
++pub(crate) fn dir_name_ok(n: &str) -> bool {
++    (1..=96).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
++}
++
+ impl DeviceSettings {
+     /// A new identity's settings: the name, `log_floor` 1, no floor chain.
+     pub fn new(device_name: &str) -> DeviceSettings {
+@@ -101,6 +123,9 @@ impl DeviceSettings {
+             history_complete: false,
+             tokens: Vec::new(),
+             read_token: None,
++            resubmit: None,
++            set_aside: None,
++            last_synced_ms: None,
+             other: BTreeMap::new(),
+         }
+     }
+@@ -177,6 +202,29 @@ impl DeviceSettings {
+             o.insert("item".into(), Value::Number(Number::from(mi.next_item)));
+             m.insert("minter".into(), Value::Object(o));
+         }
++        if let Some(r) = &self.resubmit {
++            if !dir_name_ok(&r.from) || r.order.is_some_and(|o| o > MAX_INT) {
++                return Err(err(RECORD_RANGE));
++            }
++            let mut o = Map::new();
++            o.insert("from".into(), Value::String(r.from.clone()));
++            if let Some(n) = r.order {
++                o.insert("order".into(), Value::Number(Number::from(n)));
++            }
++            m.insert("resubmit".into(), Value::Object(o));
++        }
++        if let Some(a) = &self.set_aside {
++            if !dir_name_ok(a) {
++                return Err(err(RECORD_RANGE));
++            }
++            m.insert("set_aside".into(), Value::String(a.clone()));
++        }
++        if let Some(t) = self.last_synced_ms {
++            if t > MAX_INT {
++                return Err(err(RECORD_RANGE));
++            }
++            m.insert("last_synced_ms".into(), Value::Number(Number::from(t)));
++        }
+         if !self.tokens.is_empty() {
+             if self.tokens.len() > TOKENS_MAX || self.tokens.windows(2).any(|w| w[0].host >= w[1].host) {
+                 return Err(err(RECORD_RANGE));
+@@ -314,6 +362,24 @@ impl DeviceSettings {
+                         s.other.insert("backup".into(), Value::Object(b));
+                     }
+                 }
++                "resubmit" => {
++                    let o = v.as_object().ok_or_else(fmt)?;
++                    let from = o.get("from").and_then(Value::as_str).filter(|f| dir_name_ok(f)).ok_or_else(fmt)?.to_string();
++                    let order = match o.get("order") {
++                        None => None,
++                        Some(n) => Some(n.as_u64().filter(|n| *n <= MAX_INT).ok_or_else(fmt)?),
++                    };
++                    if o.len() != 1 + usize::from(order.is_some()) {
++                        return Err(fmt());
++                    }
++                    s.resubmit = Some(Resubmit { from, order });
++                }
++                "set_aside" => {
++                    s.set_aside = Some(v.as_str().filter(|a| dir_name_ok(a)).ok_or_else(fmt)?.to_string());
++                }
++                "last_synced_ms" => {
++                    s.last_synced_ms = Some(v.as_u64().filter(|n| *n <= MAX_INT).ok_or_else(fmt)?);
++                }
+                 k if OTHER_FIELDS.contains(&k) => {
+                     s.other.insert(k.to_string(), v.clone());
+                 }
+@@ -379,6 +445,33 @@ mod requests_tests {
+         assert_eq!(DeviceSettings::from_bytes(&t.to_bytes().unwrap()).unwrap(), t);
+     }
+ 
++    /// §16 `resubmit`, `set_aside`, `last_synced_ms` (§18.4, §18.2, §17.4):
++    /// written and read back; a shape the table lacks is refused.
++    #[test]
++    fn resubmit_set_aside_last_synced_round_trip() {
++        let mut s = DeviceSettings::new("phone");
++        s.resubmit = Some(Resubmit { from: "id-00ff-11ee".into(), order: None });
++        s.set_aside = Some("local-20261130-101500".into());
++        s.last_synced_ms = Some(1_796_000_000_000);
++        let back = DeviceSettings::from_bytes(&s.to_bytes().unwrap()).unwrap();
++        assert_eq!(back.resubmit, s.resubmit);
++        assert_eq!(back.set_aside, s.set_aside);
++        assert_eq!(back.last_synced_ms, s.last_synced_ms);
++        s.resubmit = Some(Resubmit { from: "id-00ff-11ee".into(), order: Some(7) });
++        let back = DeviceSettings::from_bytes(&s.to_bytes().unwrap()).unwrap();
++        assert_eq!(back.resubmit.unwrap().order, Some(7));
++        s.set_aside = Some("../up".into());
++        assert!(s.to_bytes().is_err(), "a folder name the device does not write");
++        for bad in [
++            &br#"{"device_name":"p","resubmit":{"from":"a","x":1}}"#[..],
++            br#"{"device_name":"p","resubmit":{"order":1}}"#,
++            br#"{"device_name":"p","set_aside":"a/b"}"#,
++            br#"{"device_name":"p","last_synced_ms":-1}"#,
++        ] {
++            assert!(DeviceSettings::from_bytes(bad).is_err(), "{}", String::from_utf8_lossy(bad));
++        }
++    }
++
+     /// §16 `requests`, §10.8: `(utc_day, count)` written and read back in
+     /// the record's canonical encoding; a value not of the table's form reads
+     /// as absent.
+diff --git a/tests/e2e/operations.rs b/tests/e2e/operations.rs
+index 3e34d97..ea3e647 100644
+--- a/tests/e2e/operations.rs
++++ b/tests/e2e/operations.rs
+@@ -76,6 +76,73 @@ fn revoked_stop(s: &Value) -> bool {
+     s["engine"]["stops"].as_array().is_some_and(|st| st.iter().any(|k| k.as_str().is_some_and(|k| k.starts_with("Revoked"))))
+ }
+ 
++/// Waits until `dev`'s process has ended (an `--abort-at` point reached).
++fn until_aborted(dev: &mut Ctl, what: &str) {
++    let end = Instant::now() + Duration::from_secs(60);
++    while dev.is_running() {
++        assert!(Instant::now() < end, "{what}: the process did not abort\n{}", dev.context());
++        // The manual clock moves, so that the engine's timers run.
++        let _ = dev.try_call("clock", json!({"advance_ms": 1_000}), Duration::from_secs(2));
++        std::thread::sleep(Duration::from_millis(50));
++    }
++}
++
++/// §18.4, DEV-PAIR-005 (L17, "Shortcuts left"): a re-pair's resubmit
++/// survives the process dying twice: once between the join and the
++/// resubmit, once after the resubmitted records were written and before the
++/// report's cleanup. The edit reaches the desk exactly once.
++#[test]
++fn re_pair_resubmit_survives_a_restart() {
++    let standby = Standby::start();
++    let dir = tempfile::tempdir().unwrap();
++    let mut desk = start(dir.path(), "desk");
++    create(&mut desk, &standby, "desk");
++    crate::first_sync::settle(&mut desk, 30_000, "genesis", |s, _| synced(s, None));
++    let mut phone = start(dir.path(), "phone");
++    pair(&mut desk, &mut phone, "phone");
++    settle_both(&mut desk, &mut phone, 30_000, "the phone holds the board", |a, _, b, _| converged(a, b));
++    let phone_dev = dev_of(&desk.status(), "phone");
++    let ticket = desk.call_ok("revoke", json!({"dev": phone_dev, "replace": true}))["ticket"].as_u64().unwrap();
++    settle_both(&mut desk, &mut phone, 30_000, "the revocation", |a, _, b, _| {
++        device_status(a, "phone") == "revoked" && revoked_stop(b)
++    });
++    assert_eq!(desk.call_ok("wait_op", json!({"ticket": ticket, "timeout_ms": 1000}))["done"], json!(true));
++    let queued = phone.call("submit", json!({"intent": add("Written once while removed")}));
++    assert_eq!(queued["ok"], json!(true), "{queued}");
++    assert_eq!(phone.shutdown(), 0);
++
++    // The first process dies once the new identity has joined, before the resubmit.
++    phone.restart_with(|o| o.extra_args = vec!["--abort-at".into(), "resubmit_start".into()]);
++    let sheet = desk.pair_start();
++    phone.call_ok("re_pair", json!({"address": sheet.address, "code": sheet.code, "name": "phone again"}));
++    let (se, _) = settle_both(&mut desk, &mut phone, 2_000, "the six digits", |a, _, b, _| {
++        pairing(a) == "show_sas" && pairing(b) == "ask_sas"
++    });
++    phone.join_sas(se["pairing"]["sas"].as_str().unwrap());
++    desk.pair_confirm();
++    // The desk's side goes on while the phone joins and dies.
++    for _ in 0..5 {
++        desk.clock_advance(1_000);
++    }
++    until_aborted(&mut phone, "before the resubmit");
++
++    // The second dies after the resubmitted records are written, before the cleanup.
++    phone.restart_with(|o| o.extra_args = vec!["--abort-at".into(), "resubmit_sent".into()]);
++    until_aborted(&mut phone, "after the resubmit");
++
++    // The third goes on: the records are in the outbox, nothing is sent twice.
++    phone.restart_with(|o| o.extra_args.clear());
++    settle_both(&mut desk, &mut phone, 30_000, "the resubmitted edit reaches the desk", |a, ba, b, bb| {
++        converged(a, b) && ba.contains("Written once while removed") && bb.contains("Written once while removed")
++    });
++    let board = text(&desk.board().canonical);
++    assert_eq!(board.matches("Written once while removed").count(), 1, "exactly once: {board}");
++    let s = phone.status();
++    assert_eq!(s["engine"]["queued"], json!(0), "nothing left to send: {s}");
++    assert_eq!(desk.shutdown(), 0);
++    assert_eq!(phone.shutdown(), 0);
++}
++
+ /// The required test of W3: revoke with three devices, the first epoch
+ /// rotation with the real seal (ENG-OPS-002, ENG-OPS-009, relay.md §12.4).
+ #[test]
+-- 
+2.43.0
+

@@ -1,0 +1,1512 @@
+From 3d1421954f952efac6249ba8f082ccc2da6d82b1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:09:17 +0000
+Subject: [PATCH 4/7] release: the real release on a signed v* tag, and
+ nightly.yml
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+release.yml keeps the rehearsal's builds and the pull request's dry run, and
+adds a release for a pushed v* tag only (SYNC.md §8, SYNC_PLAN.md §6.11):
+- a first job, `mode` (scripts/release/release-mode.sh), checks that the tag
+  is annotated and signed by the one key of scripts/release/allowed_signers
+  as day-planner's tip holds it, that its commit is the checked-out one and
+  on day-planner. The file holds no key until the owner commits it at the
+  cutover, so until then every tag fails there, closed, and builds nothing;
+- a release's apps are TaskDeck (app.taskdeck.desktop) with the default data
+  folder, and carry the release key's fingerprint for the recovery sheet
+  (TASKDECK_RELEASE_FP); the rehearsal's stay TaskDeck Rehearsal, "none";
+- taskdeck-recover is built for Windows, macOS and Linux, feature-checked,
+  shape-checked and scanned like the rest (builds.sh, scan-markers.py);
+- `publish`, after `verify` and for a release only, is the one job with
+  contents: write, id-token: write and attestations: write: it lays the
+  artifacts out flat (scripts/release/assets.sh), attests every file with
+  actions/attest-build-provenance v4.2.2 and makes the tag's GitHub release
+  with SHA256SUMS. No caches anywhere.
+
+nightly.yml (schedule and dispatch only, contents: read): the simulator at
+10,000 seeds from a base taken from the date, in a release build; every fuzz
+target of crates/taskdeck-core and crates/taskdeck-seal for a bounded time on
+the dated nightly (scripts/release/fuzz-nightly.sh), a crash printing the
+input's base64, SHA-256 and replay command.
+
+test-mac-sign.sh takes the app's name and identifier for a release's bundle.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ .github/workflows/nightly.yml          | 110 +++++++++
+ .github/workflows/release.yml          | 296 +++++++++++++++++++++----
+ scripts/release/allowed_signers        |  12 +
+ scripts/release/assets.sh              |  64 ++++++
+ scripts/release/build-desktop.sh       |  18 +-
+ scripts/release/builds.sh              |   8 +-
+ scripts/release/fuzz-nightly.sh        |  86 +++++++
+ scripts/release/release-mode.sh        | 142 ++++++++++++
+ scripts/release/scan-markers.py        |  27 ++-
+ scripts/release/test-mac-sign.sh       |  18 +-
+ scripts/tests/test-release-assets.sh   |  71 ++++++
+ scripts/tests/test-release-features.sh |   9 +
+ scripts/tests/test-release-fuzz.sh     |  66 ++++++
+ scripts/tests/test-release-mode.sh     | 129 +++++++++++
+ scripts/tests/test-release-scan.sh     |  12 +
+ 15 files changed, 1010 insertions(+), 58 deletions(-)
+ create mode 100644 .github/workflows/nightly.yml
+ create mode 100644 scripts/release/allowed_signers
+ create mode 100755 scripts/release/assets.sh
+ create mode 100755 scripts/release/fuzz-nightly.sh
+ create mode 100755 scripts/release/release-mode.sh
+ create mode 100755 scripts/tests/test-release-assets.sh
+ mode change 100644 => 100755 scripts/tests/test-release-features.sh
+ create mode 100755 scripts/tests/test-release-fuzz.sh
+ create mode 100755 scripts/tests/test-release-mode.sh
+ mode change 100644 => 100755 scripts/tests/test-release-scan.sh
+
+diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
+new file mode 100644
+index 0000000..a36898e
+--- /dev/null
++++ b/.github/workflows/nightly.yml
+@@ -0,0 +1,110 @@
++# The nightly jobs (SYNC_PLAN.md §6.11 item 2; stage `hardening`, task 7):
++# - the simulator at 10,000 seeds (engine.md §31; ENG-SIM-004 is CI's 1,000),
++#   a release build, `base` from the date so that each night runs new seeds:
++#   the UTC date YYYYMMDD times 100,000 (a dispatched run may give its own).
++#   A failing seed prints its violations and the JSON of its regression file
++#   (crates/taskdeck-sync/tests/regress/<seed>.json, engine.md §31.8);
++# - every fuzz target of the repository (crates/*/fuzz/) for a bounded time,
++#   with cargo-fuzz on a nightly toolchain pinned by date and used nowhere
++#   else (scripts/dev-setup.sh, stage `nightly`). A crash prints the input's
++#   base64, its SHA-256 and the command that replays it
++#   (scripts/release/fuzz-nightly.sh), and the run keeps fuzz/artifacts/.
++#
++# It runs on a schedule and on demand, never on a pull request or a push. The
++# rules of .github/workflows/ci.yml hold here too: read-only token, no
++# secrets, no caches, actions pinned by commit, a timeout on every job, the
++# toolchain step before any cargo, no ${{ }} inside shell text.
++name: nightly
++
++on:
++  schedule:
++    # 02:17 UTC, off the hour.
++    - cron: "17 2 * * *"
++  workflow_dispatch:
++    inputs:
++      sim_base:
++        description: "The simulator's first seed (digits; empty: from the date)"
++        required: false
++        default: ""
++      fuzz_seconds:
++        description: "Seconds of fuzzing per crate, shared by its targets"
++        required: false
++        default: "1500"
++
++permissions:
++  contents: read
++
++concurrency:
++  group: nightly-${{ github.ref }}
++  cancel-in-progress: false
++
++env:
++  CARGO_TERM_COLOR: always
++
++jobs:
++  simulator:
++    name: Simulator, 10,000 seeds
++    runs-on: ubuntu-latest
++    # 1,000 seeds took 103 to 149 s in a release build (four-CPU container,
++    # 2026-11-30): 10,000 are about 20 minutes, the build about 5.
++    timeout-minutes: 120
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - name: Toolchain
++        shell: bash
++        run: bash scripts/ci/toolchain.sh
++      - name: The simulator at 10,000 seeds
++        shell: bash
++        env:
++          SIM_SEEDS: "10000"
++          SIM_BASE_INPUT: ${{ github.event.inputs.sim_base }}
++        run: |
++          if [[ -n "$SIM_BASE_INPUT" ]]; then
++            [[ "$SIM_BASE_INPUT" =~ ^[0-9]{1,19}$ ]] || { echo "sim_base must be digits"; exit 2; }
++            base="$SIM_BASE_INPUT"
++          else
++            base=$(( $(date -u +%Y%m%d) * 100000 ))
++          fi
++          echo "TD_SIM_BASE=$base, SIM_SEEDS=$SIM_SEEDS"
++          TD_SIM_BASE="$base" cargo test --locked --release -p taskdeck-sync --test simulator \
++            seeds_hold_every_invariant -- --nocapture
++
++  fuzz:
++    name: Fuzz targets of ${{ matrix.crate }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 90
++    strategy:
++      fail-fast: false
++      matrix:
++        crate: [taskdeck-core, taskdeck-seal]
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - name: Toolchain
++        shell: bash
++        run: bash scripts/ci/toolchain.sh
++      # The dated nightly and cargo-fuzz (built from its crates.io source with
++      # its own Cargo.lock, checked against the pinned SHA-256).
++      - name: The fuzz toolchain and cargo-fuzz
++        shell: bash
++        run: bash scripts/dev-setup.sh nightly
++      - name: Fuzz
++        shell: bash
++        env:
++          CRATE: ${{ matrix.crate }}
++          FUZZ_SECONDS_INPUT: ${{ github.event.inputs.fuzz_seconds }}
++        run: |
++          seconds="${FUZZ_SECONDS_INPUT:-1500}"
++          [[ "$seconds" =~ ^[0-9]{1,5}$ ]] || { echo "fuzz_seconds must be digits"; exit 2; }
++          bash scripts/release/fuzz-nightly.sh "crates/$CRATE" "$seconds"
++      - name: Keep the crash inputs
++        if: failure()
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: fuzz-artifacts-${{ matrix.crate }}
++          path: crates/${{ matrix.crate }}/fuzz/artifacts/
++          retention-days: 30
++          if-no-files-found: ignore
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index f2a3692..89b13dc 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -1,40 +1,58 @@
+-# The rehearsal's release builds (SYNC_PLAN.md §6.11 item 1; stage `release`,
+-# decisions R3, R5 and R6): the Windows app, the macOS app bundle, the
+-# unsigned release APK and the relay bundle, each proved to lack the test-only
+-# trust as docs/sync/spec/device.md §11.2 says (DEV-TRUST-003).
++# The release builds (SYNC_PLAN.md §6.11 item 1; SYNC.md §8; stage `release`,
++# decisions R3, R5 and R6; stage `hardening`, task 7): the Windows app, the
++# macOS app bundle, the unsigned release APK, the relay bundle and
++# taskdeck-recover for Windows, macOS and Linux, each proved to lack the
++# test-only trust as docs/sync/spec/device.md §11.2 says (DEV-TRUST-003).
+ #
+-# It builds and checks on pushes to day-planner, on demand, and on pull
+-# requests that change the release scripts (the dry run: the same builds and
+-# checks). It publishes nothing: no release, no tag, no attestation. The owner
+-# downloads the four artifacts of the newest green run on day-planner.
++# Two kinds of run, chosen by the first job, `mode`
++# (scripts/release/release-mode.sh):
++# - The rehearsal's builds, on pushes to day-planner, on demand, and on pull
++#   requests that change the release scripts (the dry run: the same builds
++#   and checks). The apps are `TaskDeck Rehearsal` with their own data folder
++#   (decision R2); the sheet's release key reads "none". They publish
++#   nothing: no release, no tag, no attestation. The owner downloads the
++#   artifacts of the newest green run on day-planner.
++# - A release, on a pushed v* tag only. `mode` first checks that the tag is
++#   an annotated tag signed by the release key committed in
++#   scripts/release/allowed_signers (as day-planner's tip holds it), that its
++#   commit is the one checked out, and that it is on day-planner; anything
++#   else fails that job, and nothing builds (until the owner commits the key,
++#   every tag fails here). The apps are `TaskDeck` (app.taskdeck.desktop) with
++#   the default data folder, so the cutover opens the legacy folder, and the
++#   recovery sheet shows the release key's fingerprint (TASKDECK_RELEASE_FP).
++#   After `verify`, `publish` attests every file (actions/attest-build-provenance)
++#   and makes the tag's GitHub release with the files and SHA256SUMS. Only
++#   `publish` has a token that can write; every other job reads.
+ #
+ # The build jobs hand their files to `verify` as intermediate artifacts (kept
+ # a day). Only `verify` uploads what the owner downloads, and only after it
+ # has scanned every file of every artifact for both markers and passed both
+ # positive controls in the same run: a run whose check failed leaves nothing
+-# to take. Each build job first runs the feature check with the arguments of
+-# its build (scripts/release/builds.sh holds them for both).
++# to take, and publishes nothing. Each build job first runs the feature check
++# with the arguments of its build (scripts/release/builds.sh holds them).
+ #
+-# The rules of .github/workflows/ci.yml hold here too: read-only token, no
+-# secrets, no caches, actions pinned by commit, a timeout on every job, the
+-# toolchain step before any cargo, no ${{ }} inside shell text.
++# The rules of .github/workflows/ci.yml hold here too: read-only token (but
++# `publish`'s), no secrets, no caches, actions pinned by commit, a timeout on
++# every job, the toolchain step before any cargo, no ${{ }} inside shell text.
+ name: release
+ 
+ on:
+   push:
+     branches: [day-planner]
++    tags: ["v*"]
+   workflow_dispatch:
+   pull_request:
+     paths:
+       - .github/workflows/release.yml
+       - scripts/release/**
+       - scripts/mac-bundle.sh
++      - crates/taskdeck-device/src/release_key.rs
+ 
+ permissions:
+   contents: read
+ 
+-# A newer run of a pull request cancels the older; a push or a dispatched run
+-# has a group of its own and is never cancelled.
++# A newer run of a pull request cancels the older; a push (a tag's included)
++# or a dispatched run has a group of its own and is never cancelled.
+ concurrency:
+   group: release-${{ github.event_name }}-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
+   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+@@ -43,8 +61,37 @@ env:
+   CARGO_TERM_COLOR: always
+ 
+ jobs:
++  mode:
++    name: Release or rehearsal (a v* tag must be signed by the release key)
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    outputs:
++      kind: ${{ steps.mode.outputs.kind }}
++      tag: ${{ steps.mode.outputs.tag }}
++      commit: ${{ steps.mode.outputs.commit }}
++      release_fp: ${{ steps.mode.outputs.release_fp }}
++    steps:
++      # The whole history and every tag: the tag object itself, and
++      # day-planner to check the commit against.
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++          fetch-depth: 0
++      - name: The kind of run
++        id: mode
++        shell: bash
++        env:
++          EVENT_NAME: ${{ github.event_name }}
++          GIT_REF: ${{ github.ref }}
++          BRANCH_REF: refs/remotes/origin/day-planner
++        run: |
++          bash scripts/release/release-mode.sh mode >"$RUNNER_TEMP/mode"
++          cat "$RUNNER_TEMP/mode"
++          cat "$RUNNER_TEMP/mode" >>"$GITHUB_OUTPUT"
++
+   windows:
+     name: Windows app
++    needs: mode
+     runs-on: windows-latest
+     timeout-minutes: 90
+     steps:
+@@ -57,19 +104,26 @@ jobs:
+       - name: The commit's time for every build
+         shell: bash
+         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >>"$GITHUB_ENV"
++      - name: The build's names (release or rehearsal)
++        shell: bash
++        env:
++          KIND: ${{ needs.mode.outputs.kind }}
++          RELEASE_FP: ${{ needs.mode.outputs.release_fp }}
++        run: bash scripts/release/release-mode.sh names "$KIND" "$RELEASE_FP" | tee -a "$GITHUB_ENV"
+       - name: Feature check (device.md §11.2 item 1)
+         shell: bash
+-        run: bash scripts/release/feature-check.sh windows
++        run: bash scripts/release/feature-check.sh windows recover-windows
+       - name: Build
+         shell: bash
+-        env:
+-          TASKDECK_USER_DIR_NAME: TaskDeck Rehearsal
+-        run: bash scripts/release/build-desktop.sh windows
++        run: |
++          bash scripts/release/build-desktop.sh windows
++          bash scripts/release/build-desktop.sh recover-windows
+       - name: Stage
+         shell: bash
+         run: |
+-          mkdir -p "dist/TaskDeck Rehearsal"
+-          cp target/x86_64-pc-windows-msvc/release/TaskDeck.exe "dist/TaskDeck Rehearsal/TaskDeck.exe"
++          mkdir -p "dist/$APP_NAME" dist-recover
++          cp target/x86_64-pc-windows-msvc/release/TaskDeck.exe "dist/$APP_NAME/TaskDeck.exe"
++          cp target/x86_64-pc-windows-msvc/release/taskdeck-recover.exe dist-recover/taskdeck-recover.exe
+       # The release build has no console; its output is read through a pipe,
+       # as the owner reads it in PowerShell. Unzipped into a folder of its own,
+       # the app keeps its data there (the portable layout) and creates nothing
+@@ -77,11 +131,11 @@ jobs:
+       - name: Smoke run of --data-folder
+         shell: bash
+         run: |
+-          dir="dist/TaskDeck Rehearsal"
++          dir="dist/$APP_NAME"
+           text="$("$dir/TaskDeck.exe" --data-folder | tr -d '\r')"
+           printf '%s\n' "$text"
+           root="$(sed -n 's/^root: //p' <<<"$text")"
+-          [[ "$root" == *"TaskDeck Rehearsal" ]] || { echo "the root is not the app's own folder"; exit 1; }
++          [[ "$root" == *"\\$APP_NAME" || "$root" == *"/$APP_NAME" ]] || { echo "the root is not the app's own folder"; exit 1; }
+           [[ "$(ls -A "$dir")" == TaskDeck.exe ]] || { echo "--data-folder created something:"; ls -A "$dir"; exit 1; }
+       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+@@ -89,9 +143,16 @@ jobs:
+           path: dist/
+           retention-days: 1
+           if-no-files-found: error
++      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: build-recover-windows
++          path: dist-recover/
++          retention-days: 1
++          if-no-files-found: error
+ 
+   macos:
+     name: macOS app bundle
++    needs: mode
+     runs-on: macos-latest
+     timeout-minutes: 90
+     steps:
+@@ -104,14 +165,20 @@ jobs:
+       - name: The commit's time for every build
+         shell: bash
+         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >>"$GITHUB_ENV"
++      - name: The build's names (release or rehearsal)
++        shell: bash
++        env:
++          KIND: ${{ needs.mode.outputs.kind }}
++          RELEASE_FP: ${{ needs.mode.outputs.release_fp }}
++        run: bash scripts/release/release-mode.sh names "$KIND" "$RELEASE_FP" | tee -a "$GITHUB_ENV"
+       - name: Feature check (device.md §11.2 item 1)
+         shell: bash
+-        run: bash scripts/release/feature-check.sh macos
++        run: bash scripts/release/feature-check.sh macos recover-macos
+       - name: Build
+         shell: bash
+-        env:
+-          TASKDECK_USER_DIR_NAME: TaskDeck Rehearsal
+-        run: bash scripts/release/build-desktop.sh macos
++        run: |
++          bash scripts/release/build-desktop.sh macos
++          bash scripts/release/build-desktop.sh recover-macos
+       - name: Bundle
+         shell: bash
+         env:
+@@ -119,46 +186,57 @@ jobs:
+         run: |
+           mkdir -p out
+           bash scripts/mac-bundle.sh target/aarch64-apple-darwin/release/TaskDeck out \
+-            "TaskDeck Rehearsal" app.taskdeck.desktop.rehearsal "$BUILD_NUMBER"
+-      # A bundle always ends at the per-user folder, which this build names
+-      # TaskDeck Rehearsal (stage release, R2): never the legacy app's folder.
++            "$APP_NAME" "$APP_ID" "$BUILD_NUMBER"
++          mkdir -p dist-recover
++          cp target/aarch64-apple-darwin/release/taskdeck-recover dist-recover/taskdeck-recover
++      # A bundle always ends at the per-user folder, which the rehearsal's
++      # build names TaskDeck Rehearsal (stage release, R2): never the legacy
++      # app's folder. A release's is the default, TaskDeck: the legacy folder.
+       - name: Smoke run of the bundle's binary
+         shell: bash
+         run: |
+-          bin="out/TaskDeck Rehearsal.app/Contents/MacOS/TaskDeck"
+-          want="$HOME/Library/Application Support/TaskDeck Rehearsal"
++          bin="out/$APP_NAME.app/Contents/MacOS/TaskDeck"
++          want="$HOME/Library/Application Support/$APP_NAME"
+           [[ ! -e "$want" ]] || { echo "$want exists before the smoke run"; exit 1; }
+           text="$("$bin" --data-folder)"
+           printf '%s\n' "$text"
+           root="$(sed -n 's/^root: //p' <<<"$text")"
+-          [[ "$root" == "$want" && "$root" == *"Application Support/TaskDeck Rehearsal" ]] \
++          [[ "$root" == "$want" && "$root" == *"Application Support/$APP_NAME" ]] \
+             || { echo "the root is not $want"; exit 1; }
+           [[ ! -e "$want" ]] || { echo "--data-folder created $want"; exit 1; }
+           "$bin" --import-check fixtures/legacy-main/small
+           [[ ! -e "$want" ]] || { echo "--import-check created $want"; exit 1; }
+-          codesign --verify --strict "out/TaskDeck Rehearsal.app"
++          codesign --verify --strict "out/$APP_NAME.app"
+       # An artifact upload drops file modes; the zip keeps the executable bit.
+       - name: Zip
+         shell: bash
+         run: |
+           mkdir -p dist
+-          ditto -c -k --keepParent "out/TaskDeck Rehearsal.app" "dist/TaskDeck-Rehearsal-macos.zip"
++          ditto -c -k --keepParent "out/$APP_NAME.app" "dist/$MAC_ZIP"
+       # The owner's signing script (scripts/release/mac-sign.sh) in its CI-only
+       # test mode, on a copy of the zip: throwaway identities in temporary
+       # keychains, deleted at the end. It also measures what the Keychain does
+       # after an update (three lines for the runbook).
+       - name: Self-test of the signing script, and the Keychain measurement
+         shell: bash
+-        run: bash scripts/release/test-mac-sign.sh dist/TaskDeck-Rehearsal-macos.zip
++        run: bash scripts/release/test-mac-sign.sh "dist/$MAC_ZIP" "$APP_NAME" "$APP_ID"
+       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+           name: build-macos
+           path: dist/
+           retention-days: 1
+           if-no-files-found: error
++      # An artifact upload drops file modes: the runbooks say chmod +x.
++      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: build-recover-macos
++          path: dist-recover/
++          retention-days: 1
++          if-no-files-found: error
+ 
+   android:
+     name: Unsigned release APK
++    needs: mode
+     runs-on: ubuntu-latest
+     timeout-minutes: 60
+     steps:
+@@ -171,6 +249,12 @@ jobs:
+       - name: The commit's time for every build
+         shell: bash
+         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >>"$GITHUB_ENV"
++      - name: The build's names (release or rehearsal)
++        shell: bash
++        env:
++          KIND: ${{ needs.mode.outputs.kind }}
++          RELEASE_FP: ${{ needs.mode.outputs.release_fp }}
++        run: bash scripts/release/release-mode.sh names "$KIND" "$RELEASE_FP" | tee -a "$GITHUB_ENV"
+       # Gradle starts the APK's Rust build itself; builds.sh mirrors its arguments.
+       - name: Feature check (device.md §11.2 item 1), each ABI
+         shell: bash
+@@ -198,6 +282,7 @@ jobs:
+ 
+   relay:
+     name: Relay bundle
++    needs: mode
+     runs-on: ubuntu-latest
+     timeout-minutes: 20
+     steps:
+@@ -235,13 +320,54 @@ jobs:
+           retention-days: 1
+           if-no-files-found: error
+ 
++  recover-linux:
++    name: taskdeck-recover for Linux
++    needs: mode
++    runs-on: ubuntu-latest
++    timeout-minutes: 60
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - name: Toolchain
++        shell: bash
++        run: bash scripts/ci/toolchain.sh
++      - name: The commit's time for every build
++        shell: bash
++        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >>"$GITHUB_ENV"
++      - name: The build's names (release or rehearsal)
++        shell: bash
++        env:
++          KIND: ${{ needs.mode.outputs.kind }}
++          RELEASE_FP: ${{ needs.mode.outputs.release_fp }}
++        run: bash scripts/release/release-mode.sh names "$KIND" "$RELEASE_FP" | tee -a "$GITHUB_ENV"
++      - name: Feature check (device.md §11.2 item 1)
++        shell: bash
++        run: bash scripts/release/feature-check.sh recover-linux
++      - name: Build
++        shell: bash
++        run: bash scripts/release/build-desktop.sh recover-linux
++      - name: Stage
++        shell: bash
++        run: |
++          mkdir -p dist-recover
++          cp target/x86_64-unknown-linux-gnu/release/taskdeck-recover dist-recover/taskdeck-recover
++      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: build-recover-linux
++          path: dist-recover/
++          retention-days: 1
++          if-no-files-found: error
++
+   verify:
+     name: Scan, controls, and the owner's artifacts
+     needs:
++      - mode
+       - windows
+       - macos
+       - android
+       - relay
++      - recover-linux
+     runs-on: ubuntu-latest
+     timeout-minutes: 60
+     steps:
+@@ -261,10 +387,15 @@ jobs:
+           python3 -I scripts/release/scan-markers.py shape windows in/build-windows
+           python3 -I scripts/release/scan-markers.py shape macos in/build-macos
+           python3 -I scripts/release/scan-markers.py shape android in/build-android
++          python3 -I scripts/release/scan-markers.py shape recover-windows in/build-recover-windows
++          python3 -I scripts/release/scan-markers.py shape recover-macos in/build-recover-macos
++          python3 -I scripts/release/scan-markers.py shape recover-linux in/build-recover-linux
+       # device.md §11.2 item 2: every file of every artifact, archives opened.
+       - name: Marker scan
+         shell: bash
+-        run: python3 -I scripts/release/scan-markers.py absent in/build-windows in/build-macos in/build-android in/build-relay
++        run: |
++          python3 -I scripts/release/scan-markers.py absent in/build-windows in/build-macos in/build-android \
++            in/build-relay in/build-recover-windows in/build-recover-macos in/build-recover-linux
+       # device.md §11.2 item 3, in this run: a broken scan cannot pass.
+       - name: Positive controls
+         shell: bash
+@@ -273,13 +404,23 @@ jobs:
+         shell: bash
+         env:
+           COMMIT: ${{ github.sha }}
++          KIND: ${{ needs.mode.outputs.kind }}
++          TAG: ${{ needs.mode.outputs.tag }}
++          RELEASE_FP: ${{ needs.mode.outputs.release_fp }}
+         run: |
+           {
+-            echo "## Release builds"
++            if [[ "$KIND" == release ]]; then
++              echo "## Release $TAG"
++              echo
++              echo "Release key \`$RELEASE_FP\` (the recovery sheet's \"Release key:\")."
++            else
++              echo "## Release builds (the rehearsal's; nothing is published)"
++            fi
+             echo
+             echo "Commit \`$COMMIT\`. Every file was scanned for both test-only markers, and both positive controls passed in this run."
+           } >>"$GITHUB_STEP_SUMMARY"
+-          for pair in windows:build-windows macos:build-macos android-unsigned:build-android relay:build-relay; do
++          for pair in windows:build-windows macos:build-macos android-unsigned:build-android relay:build-relay \
++            recover-windows:build-recover-windows recover-macos:build-recover-macos recover-linux:build-recover-linux; do
+             name="taskdeck-${pair%%:*}"
+             mkdir -p "out/$name"
+             cp -R "in/${pair#*:}/." "out/$name/"
+@@ -320,3 +461,80 @@ jobs:
+           path: out/taskdeck-relay/
+           retention-days: 30
+           if-no-files-found: error
++      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: taskdeck-recover-windows
++          path: out/taskdeck-recover-windows/
++          retention-days: 30
++          if-no-files-found: error
++      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: taskdeck-recover-macos
++          path: out/taskdeck-recover-macos/
++          retention-days: 30
++          if-no-files-found: error
++      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: taskdeck-recover-linux
++          path: out/taskdeck-recover-linux/
++          retention-days: 30
++          if-no-files-found: error
++
++  # A signed v* tag only (`mode` said so): every file of the run's artifacts,
++  # renamed to one flat list, gets a provenance attestation, and the tag's
++  # GitHub release is made with them and SHA256SUMS. The only job that can
++  # write; it builds nothing and runs no cargo.
++  publish:
++    name: Attest and publish (a signed v* tag only)
++    needs:
++      - mode
++      - verify
++    if: needs.mode.outputs.kind == 'release'
++    runs-on: ubuntu-latest
++    timeout-minutes: 30
++    permissions:
++      contents: write
++      id-token: write
++      attestations: write
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
++        with:
++          pattern: taskdeck-*
++          path: in
++      - name: The release's files
++        shell: bash
++        run: bash scripts/release/assets.sh in assets
++      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
++        with:
++          subject-path: assets/*
++      - name: The GitHub release
++        shell: bash
++        env:
++          GH_TOKEN: ${{ github.token }}
++          TAG: ${{ needs.mode.outputs.tag }}
++          COMMIT: ${{ needs.mode.outputs.commit }}
++          RELEASE_FP: ${{ needs.mode.outputs.release_fp }}
++        run: |
++          [[ "$COMMIT" == "$GITHUB_SHA" ]] || { echo "the tag's commit $COMMIT is not this run's $GITHUB_SHA"; exit 1; }
++          {
++            echo "Built from commit \`$COMMIT\` by .github/workflows/release.yml, from the signed tag $TAG."
++            echo
++            echo "Release key: \`$RELEASE_FP\` (printed on every recovery sheet this release makes)."
++            echo
++            echo "Verify each file before use (docs/sync/runbooks/install-*.md, \"Verify a release\"):"
++            echo
++            echo '```'
++            echo "gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref refs/tags/$TAG --source-digest $COMMIT --deny-self-hosted-runners"
++            echo '```'
++            echo
++            echo 'SHA256SUMS:'
++            echo
++            echo '```'
++            cat assets/SHA256SUMS
++            echo '```'
++          } >notes.md
++          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "TaskDeck $TAG" \
++            --notes-file notes.md assets/*
+diff --git a/scripts/release/allowed_signers b/scripts/release/allowed_signers
+new file mode 100644
+index 0000000..29b1e2c
+--- /dev/null
++++ b/scripts/release/allowed_signers
+@@ -0,0 +1,12 @@
++# The release-signing key (SYNC.md §8): the one public key whose signature on a
++# v* tag lets .github/workflows/release.yml build and publish a release
++# (scripts/release/release-mode.sh verify-tag). Its fingerprint is printed on
++# every recovery sheet of a release build (SYNC.md §5, "Release key:").
++#
++# Empty until the cutover: the owner adds the one line below through a pull
++# request (docs/sync/runbooks/cutover.md, part B). Until then a pushed tag
++# fails in the workflow's first job and builds nothing.
++#
++# The line's form (git's gpg.ssh.allowedSignersFile, ssh-keygen ALLOWED SIGNERS):
++#   taskdeck-release namespaces="git" ssh-ed25519 AAAA...
++# The public key only. Never the private key, which stays on the owner's Mac.
+diff --git a/scripts/release/assets.sh b/scripts/release/assets.sh
+new file mode 100755
+index 0000000..480d2d9
+--- /dev/null
++++ b/scripts/release/assets.sh
+@@ -0,0 +1,64 @@
++#!/usr/bin/env bash
++# The files of a release (release.yml's `publish` job; SYNC.md §8): the
++# artifacts `verify` uploaded, renamed to one flat folder, with SHA256SUMS.
++#
++#   bash scripts/release/assets.sh <in> <out>
++#
++# <in> holds one folder per artifact, as actions/download-artifact writes
++# them; each folder's SHA256SUMS is checked first. <out> must not exist. It
++# receives exactly:
++#   TaskDeck.exe                           taskdeck-windows: TaskDeck/TaskDeck.exe
++#   TaskDeck-macos.zip                     taskdeck-macos
++#   TaskDeck-unsigned.apk                  taskdeck-android-unsigned
++#   taskdeck-relay-<file>                  taskdeck-relay, each file (worker.js among them)
++#   taskdeck-recover-windows-x86_64.exe    taskdeck-recover-windows: taskdeck-recover.exe
++#   taskdeck-recover-macos-arm64           taskdeck-recover-macos: taskdeck-recover
++#   taskdeck-recover-linux-x86_64          taskdeck-recover-linux: taskdeck-recover
++#   SHA256SUMS                             of every file above, sorted by name
++# Anything else in <in> (another artifact, another file, a folder in the
++# relay's) is an error: what is published is exactly what was scanned.
++set -euo pipefail
++die() { echo "assets: $*" >&2; exit 1; }
++[[ $# -eq 2 ]] || { echo "usage: bash scripts/release/assets.sh <in> <out>" >&2; exit 2; }
++in="$1" out="$2"
++[[ -d "$in" ]] || die "no folder $in"
++[[ ! -e "$out" ]] || die "$out exists"
++
++want="taskdeck-android-unsigned taskdeck-macos taskdeck-recover-linux taskdeck-recover-macos taskdeck-recover-windows taskdeck-relay taskdeck-windows"
++got="$(find "$in" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
++[[ "$got" == "$want" ]] || die "the artifacts are '$got', wanted '$want'"
++
++# Each artifact's own list: exactly its files, each with its hash.
++for d in $want; do
++    [[ -f "$in/$d/SHA256SUMS" ]] || die "$d has no SHA256SUMS"
++    listed="$(awk '{print $2}' "$in/$d/SHA256SUMS" | LC_ALL=C sort)"
++    present="$(cd "$in/$d" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort)"
++    [[ "$listed" == "$present" ]] || die "$d: SHA256SUMS lists other files than it holds"
++    (cd "$in/$d" && sha256sum --quiet --strict -c SHA256SUMS) || die "$d: a file does not match its SHA-256"
++    if find "$in/$d" -mindepth 1 ! -type f ! -type d | grep -q .; then die "$d holds something that is not a file"; fi
++done
++
++# one <source file> <published name>: the file must be its artifact's only one.
++mkdir -p "$out"
++take() {
++    local dir="$1" file="$2" name="$3"
++    [[ "$(cd "$in/$dir" && find . -type f ! -name SHA256SUMS | sed 's|^\./||')" == "$file" ]] \
++        || die "$dir must hold exactly $file"
++    cp "$in/$dir/$file" "$out/$name"
++}
++take taskdeck-windows TaskDeck/TaskDeck.exe TaskDeck.exe
++take taskdeck-macos TaskDeck-macos.zip TaskDeck-macos.zip
++take taskdeck-android-unsigned TaskDeck-unsigned.apk TaskDeck-unsigned.apk
++take taskdeck-recover-windows taskdeck-recover.exe taskdeck-recover-windows-x86_64.exe
++take taskdeck-recover-macos taskdeck-recover taskdeck-recover-macos-arm64
++take taskdeck-recover-linux taskdeck-recover taskdeck-recover-linux-x86_64
++if find "$in/taskdeck-relay" -mindepth 1 -type d | grep -q .; then die "taskdeck-relay holds a folder"; fi
++[[ -f "$in/taskdeck-relay/worker.js" ]] || die "taskdeck-relay has no worker.js"
++while IFS= read -r f; do
++    [[ "$f" =~ ^[A-Za-z0-9._-]+$ ]] || die "taskdeck-relay: the name '$f' is not plain"
++    cp "$in/taskdeck-relay/$f" "$out/taskdeck-relay-$f"
++done < <(cd "$in/taskdeck-relay" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort)
++
++sums="$(cd "$out" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; done)"
++printf '%s\n' "$sums" >"$out/SHA256SUMS"
++cat "$out/SHA256SUMS"
+diff --git a/scripts/release/build-desktop.sh b/scripts/release/build-desktop.sh
+index ac997b9..e0594fa 100755
+--- a/scripts/release/build-desktop.sh
++++ b/scripts/release/build-desktop.sh
+@@ -3,20 +3,24 @@
+ # feature check resolved (device.md §11.2 item 1):
+ #
+ #   bash scripts/release/build-desktop.sh windows|macos|linux
++#   bash scripts/release/build-desktop.sh recover-windows|recover-macos|recover-linux
+ #
+-# cargo build --release --locked <builds.sh arguments> --bin TaskDeck. The
+-# environment carries the rest (TASKDECK_USER_DIR_NAME, SOURCE_DATE_EPOCH).
+-# The binary is target/<triple>/release/TaskDeck[.exe].
++# cargo build --release --locked <builds.sh arguments> --bin TaskDeck (the
++# app) or --bin taskdeck-recover (the recovery tool). The environment carries
++# the rest (TASKDECK_USER_DIR_NAME or TASKDECK_RELEASE_FP, SOURCE_DATE_EPOCH;
++# release-mode.sh names). The binary is target/<triple>/release/TaskDeck[.exe]
++# or taskdeck-recover[.exe].
+ set -euo pipefail
+ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ # shellcheck source=builds.sh
+ source "$here/builds.sh"
+ case "${1:-}" in
+-    windows | macos | linux) ;;
+-    *) echo "usage: bash scripts/release/build-desktop.sh windows|macos|linux" >&2; exit 2 ;;
++    windows | macos | linux) bin=TaskDeck ;;
++    recover-windows | recover-macos | recover-linux) bin=taskdeck-recover ;;
++    *) echo "usage: bash scripts/release/build-desktop.sh windows|macos|linux|recover-windows|recover-macos|recover-linux" >&2; exit 2 ;;
+ esac
+ args=()
+ while IFS= read -r a; do args+=("$a"); done < <(release_args "$1")
+ cd "$here/../.."
+-echo "build-desktop: cargo build --release --locked ${args[*]} --bin TaskDeck"
+-exec cargo build --release --locked "${args[@]}" --bin TaskDeck
++echo "build-desktop: cargo build --release --locked ${args[*]} --bin $bin"
++exec cargo build --release --locked "${args[@]}" --bin "$bin"
+diff --git a/scripts/release/builds.sh b/scripts/release/builds.sh
+index 9654667..95712d5 100755
+--- a/scripts/release/builds.sh
++++ b/scripts/release/builds.sh
+@@ -19,11 +19,14 @@
+ #             arguments: `features.set(if (isRelease) emptyList() ...)`).
+ #             cargo ndk maps each ABI to the triple below. A change there is a
+ #             change here.
++#   recover-windows | recover-macos | recover-linux
++#             taskdeck-recover, the offline recovery tool, for each desktop
++#             (device.md §11.2 item 2 scans it; stage `hardening`, task 7)
+ #
+ # No build passes a feature argument: every release build takes the default
+ # features of its package. RELEASE_BUILDS lists them all.
+ 
+-RELEASE_BUILDS="windows macos linux android-arm64-v8a android-armeabi-v7a android-x86_64"
++RELEASE_BUILDS="windows macos linux android-arm64-v8a android-armeabi-v7a android-x86_64 recover-windows recover-macos recover-linux"
+ 
+ release_args() {
+     case "$1" in
+@@ -33,6 +36,9 @@ release_args() {
+         android-arm64-v8a) printf '%s\n' -p taskdeck-android --target aarch64-linux-android ;;
+         android-armeabi-v7a) printf '%s\n' -p taskdeck-android --target armv7-linux-androideabi ;;
+         android-x86_64) printf '%s\n' -p taskdeck-android --target x86_64-linux-android ;;
++        recover-windows) printf '%s\n' -p taskdeck-recover --target x86_64-pc-windows-msvc ;;
++        recover-macos) printf '%s\n' -p taskdeck-recover --target aarch64-apple-darwin ;;
++        recover-linux) printf '%s\n' -p taskdeck-recover --target x86_64-unknown-linux-gnu ;;
+         *) echo "builds.sh: unknown build '$1' (one of: $RELEASE_BUILDS)" >&2; return 2 ;;
+     esac
+ }
+diff --git a/scripts/release/fuzz-nightly.sh b/scripts/release/fuzz-nightly.sh
+new file mode 100755
+index 0000000..9609812
+--- /dev/null
++++ b/scripts/release/fuzz-nightly.sh
+@@ -0,0 +1,86 @@
++#!/usr/bin/env bash
++# Runs every fuzz target of one crate for a bounded time (the fuzz job of
++# .github/workflows/nightly.yml; SYNC_PLAN.md §6.11 item 2):
++#
++#   bash scripts/release/fuzz-nightly.sh <crate folder> <seconds for the crate>
++#
++# <crate folder> holds fuzz/ (crates/taskdeck-core, crates/taskdeck-seal). The
++# targets are what `cargo fuzz list` names there; each runs for <seconds> /
++# <number of targets> (at least 30) with `cargo +<toolchain> fuzz run <target>
++# -- -max_total_time=<s>`, the toolchain being scripts/dev-setup.sh's
++# FUZZ_TOOLCHAIN (a nightly pinned by date, used nowhere else). Every target
++# runs even after one fails.
++#
++# A crash prints what a regression test needs: the crate, the target, the
++# input's file under fuzz/artifacts/<target>/, its size, SHA-256 and base64,
++# and the command that replays it (`cargo fuzz run <target> <file>`). Exit 0
++# when every target ran clean, 1 when one crashed or failed, 2 on an error
++# (no target found: never a pass).
++set -uo pipefail
++here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++root="$(cd "$here/../.." && pwd)"
++
++[[ $# -eq 2 && "$2" =~ ^[0-9]+$ ]] || { echo "usage: bash scripts/release/fuzz-nightly.sh <crate folder> <seconds>" >&2; exit 2; }
++crate="$1" budget="$2"
++[[ -d "$crate/fuzz" ]] || { echo "fuzz-nightly: $crate has no fuzz/ folder" >&2; exit 2; }
++# shellcheck source=../dev-setup.sh
++source "$root/scripts/dev-setup.sh"
++# dev-setup.sh sets -e; a failing target must not stop the others.
++set +e
++toolchain="${TASKDECK_FUZZ_TOOLCHAIN:-$FUZZ_TOOLCHAIN}"
++cd "$crate" || exit 2
++name="$(basename "$PWD")"
++
++# cargo fuzz has no --locked: the lockfile is checked first (a fuzz package
++# whose Cargo.lock would change is an error) and compared after the runs.
++if ! out="$(cargo "+$toolchain" metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml 2>&1 >/dev/null)"; then
++    printf '%s\n' "$out" | sed 's/^/  /'
++    echo "fuzz-nightly: $name: ERROR fuzz/Cargo.lock is not up to date (cargo metadata --locked; an error is never a pass)"
++    exit 2
++fi
++lock_before="$(sha256sum fuzz/Cargo.lock)"
++if ! list="$(cargo "+$toolchain" fuzz list 2>&1)"; then
++    printf '%s\n' "$list" | sed 's/^/  /'
++    echo "fuzz-nightly: $name: ERROR cargo fuzz list failed (an error is never a pass)"
++    exit 2
++fi
++targets=()
++while IFS= read -r t; do
++    [[ "$t" =~ ^[A-Za-z0-9_]+$ ]] && targets+=("$t")
++done <<<"$list"
++[[ ${#targets[@]} -gt 0 ]] || { echo "fuzz-nightly: $name: ERROR no fuzz target listed (an error is never a pass)"; exit 2; }
++each=$((budget / ${#targets[@]}))
++[[ $each -ge 30 ]] || each=30
++echo "fuzz-nightly: $name: ${#targets[@]} targets, $each s each, toolchain $toolchain"
++
++status=0
++for t in "${targets[@]}"; do
++    echo "::group::$name $t"
++    before="$(find fuzz/artifacts/"$t" -type f 2>/dev/null | LC_ALL=C sort)"
++    cargo "+$toolchain" fuzz run "$t" -- -max_total_time="$each"
++    code=$?
++    echo "::endgroup::"
++    if [[ $code -eq 0 ]]; then
++        echo "fuzz-nightly: $name $t: clean ($each s)"
++        continue
++    fi
++    status=1
++    echo "fuzz-nightly: $name $t: FAILED (exit $code)"
++    new="$(comm -13 <(printf '%s\n' "$before") <(find fuzz/artifacts/"$t" -type f 2>/dev/null | LC_ALL=C sort) | sed '/^$/d')"
++    if [[ -z "$new" ]]; then
++        echo "  no input was saved under fuzz/artifacts/$t (a build or tool failure; its output is above)"
++        continue
++    fi
++    while IFS= read -r f; do
++        echo "  regression input for crates/$name/fuzz, target $t:"
++        echo "    file:    crates/$name/$f ($(wc -c <"$f") bytes)"
++        echo "    sha256:  $(sha256sum "$f" | cut -d' ' -f1)"
++        echo "    base64:  $(base64 -w0 "$f")"
++        echo "    replay:  (cd crates/$name && cargo +$toolchain fuzz run $t $f)"
++    done <<<"$new"
++done
++if [[ "$(sha256sum fuzz/Cargo.lock)" != "$lock_before" ]]; then
++    echo "fuzz-nightly: $name: ERROR the runs changed fuzz/Cargo.lock (an error is never a pass)"
++    exit 2
++fi
++exit "$status"
+diff --git a/scripts/release/release-mode.sh b/scripts/release/release-mode.sh
+new file mode 100755
+index 0000000..8320ed0
+--- /dev/null
++++ b/scripts/release/release-mode.sh
+@@ -0,0 +1,142 @@
++#!/usr/bin/env bash
++# The release key's checks and the two kinds of build of release.yml (SYNC.md
++# §8 and §5; stage `hardening`, task 7).
++#
++#   bash scripts/release/release-mode.sh fingerprint [<allowed_signers file>]
++#       the release key's fingerprint, `SHA256:` and 43 base64 characters, as
++#       `ssh-keygen -l` prints it, of the one key in the file (default
++#       scripts/release/allowed_signers). It fails when the file holds no key
++#       (the owner commits it at the cutover), more than one, or a key that is
++#       not ed25519 (`ssh-ed25519` or `sk-ssh-ed25519@openssh.com`) limited to
++#       `namespaces="git"`.
++#   bash scripts/release/release-mode.sh verify-tag <tag> <branch ref>
++#       the tag must be an annotated `v*` tag signed by that key, the key as
++#       the branch's tip holds it (`git show <branch ref>:scripts/release/
++#       allowed_signers`: a key removed there is no longer trusted); the tag's
++#       commit must be HEAD (the checked-out tree is what gets built) and on
++#       <branch ref>. Prints `tag=`, `commit=` and `release_fp=` lines.
++#   bash scripts/release/release-mode.sh mode
++#       for the workflow's first job, from EVENT_NAME (github.event_name),
++#       GIT_REF (github.ref) and BRANCH_REF (default
++#       refs/remotes/origin/day-planner): a pushed tag runs verify-tag and
++#       prints `kind=release` with its lines; anything else prints
++#       `kind=rehearsal`, an empty `release_fp=` and `commit=` HEAD.
++#   bash scripts/release/release-mode.sh names <kind> [<release fp>]
++#       the environment of a build job (lines for $GITHUB_ENV): the app's name,
++#       bundle identifier and zip name, and either TASKDECK_USER_DIR_NAME (a
++#       rehearsal: `TaskDeck Rehearsal`, decision R2) or TASKDECK_RELEASE_FP
++#       (a release: the default data folder, and the fingerprint on the
++#       recovery sheet; crates/taskdeck-device/src/release_key.rs).
++#
++# Status goes to standard error; standard output carries only the lines named.
++# Exit 0 on success, 1 when a check fails, 2 on a usage error. Needs git and
++# ssh-keygen (OpenSSH 8.2 or later; the runners and macOS have them).
++set -euo pipefail
++here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++SIGNERS_PATH="scripts/release/allowed_signers"
++
++say() { echo "release-mode: $*" >&2; }
++stop() { echo "release-mode: STOP: $*" >&2; exit 1; }
++usage() { sed -n '4,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
++
++SIGNERS_TMP=""
++trap 'rm -f "$SIGNERS_TMP"' EXIT
++
++FP_RE='^SHA256:[A-Za-z0-9+/]{43}$'
++
++# fingerprint <file>: the one key's fingerprint, on standard output.
++fingerprint() {
++    local file="$1" entries line principal opts type blob tmp out fp
++    [[ -f "$file" ]] || stop "$file does not exist"
++    # Comment and blank lines aside, exactly one entry.
++    entries="$(grep -Ev '^[[:space:]]*(#|$)' "$file" || true)"
++    [[ -n "$entries" ]] || stop "$file holds no release key yet: the owner commits the public key first (docs/sync/runbooks/cutover.md, part B)"
++    [[ "$(wc -l <<<"$entries")" -eq 1 ]] || stop "$file holds more than one key; it must hold exactly one"
++    line="$entries"
++    # <principal> namespaces="git" <type> <base64> [comment]
++    read -r principal opts type blob _ <<<"$line"
++    [[ "$principal" =~ ^[A-Za-z0-9._@-]{1,64}$ ]] || stop "$file: the principal '$principal' is not a plain name"
++    [[ "$opts" == 'namespaces="git"' ]] || stop "$file: the key must be limited to namespaces=\"git\" (found '$opts')"
++    case "$type" in
++        ssh-ed25519 | sk-ssh-ed25519@openssh.com) ;;
++        *) stop "$file: the key type '$type' is not ed25519" ;;
++    esac
++    [[ "$blob" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || stop "$file: the key is not base64"
++    tmp="$(mktemp)"
++    printf '%s %s\n' "$type" "$blob" >"$tmp"
++    if ! out="$(ssh-keygen -l -E sha256 -f "$tmp" 2>&1)"; then
++        rm -f "$tmp"
++        stop "$file: ssh-keygen cannot read the key: $out"
++    fi
++    rm -f "$tmp"
++    fp="$(awk '{print $2}' <<<"$out")"
++    [[ "$fp" =~ $FP_RE ]] || stop "$file: unexpected fingerprint '$fp'"
++    printf '%s\n' "$fp"
++}
++
++verify_tag() {
++    local tag="$1" branch="$2" signers fp kind out commit head
++    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
++        || stop "the tag '$tag' is not a release tag (v<major>.<minor>.<patch>, optionally -<suffix>)"
++    git rev-parse --verify --quiet "$branch^{commit}" >/dev/null || stop "no branch $branch to check the tag against"
++    signers="$(mktemp)"
++    SIGNERS_TMP="$signers"
++    git show "$branch:$SIGNERS_PATH" >"$signers" 2>/dev/null \
++        || stop "$branch has no $SIGNERS_PATH: the owner commits the release key's public key first (docs/sync/runbooks/cutover.md, part B)"
++    fp="$(fingerprint "$signers")"
++    kind="$(git cat-file -t "refs/tags/$tag" 2>/dev/null || true)"
++    [[ "$kind" == tag ]] || stop "refs/tags/$tag is not an annotated tag (git cat-file -t: '${kind:-none}'); sign it with git tag -s"
++    # The signature must be an SSH one by the committed key: git picks the
++    # verifier from the signature, and only ssh-keygen is given a trust file.
++    if ! out="$(git -c gpg.ssh.allowedSignersFile="$signers" -c gpg.ssh.program=ssh-keygen \
++        -c gpg.program=/nonexistent-gpg -c gpg.x509.program=/nonexistent-gpgsm \
++        verify-tag "refs/tags/$tag" 2>&1)"; then
++        printf '%s\n' "$out" | sed 's/^/  /' >&2
++        stop "the tag $tag is not signed by the release key $fp"
++    fi
++    printf '%s\n' "$out" | sed 's/^/  /' >&2
++    grep -qF 'Good "git" signature' <<<"$out" && grep -qF "$fp" <<<"$out" \
++        || stop "git verify-tag passed without naming the release key $fp"
++    commit="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
++    head="$(git rev-parse --verify HEAD)"
++    [[ "$commit" == "$head" ]] || stop "the tag's commit $commit is not the checked-out $head"
++    git merge-base --is-ancestor "$commit" "$branch" || stop "the tag's commit $commit is not on $branch"
++    say "the tag $tag is signed by the release key $fp; its commit $commit is on $branch"
++    printf 'tag=%s\ncommit=%s\nrelease_fp=%s\n' "$tag" "$commit" "$fp"
++}
++
++cmd_mode() {
++    local event="${EVENT_NAME:-}" ref="${GIT_REF:-}" branch="${BRANCH_REF:-refs/remotes/origin/day-planner}" lines
++    [[ -n "$event" && -n "$ref" ]] || stop "mode needs EVENT_NAME and GIT_REF"
++    if [[ "$ref" == refs/tags/* ]]; then
++        [[ "$event" == push ]] || stop "a tag builds only when it is pushed (event '$event')"
++        lines="$(verify_tag "${ref#refs/tags/}" "$branch")"
++        printf 'kind=release\n%s\n' "$lines"
++        return
++    fi
++    say "not a tag ($event, $ref): the rehearsal's build, nothing published"
++    printf 'kind=rehearsal\ntag=\ncommit=%s\nrelease_fp=\n' "$(git rev-parse --verify HEAD)"
++}
++
++cmd_names() {
++    local kind="${1:-}" fp="${2:-}"
++    case "$kind" in
++        rehearsal)
++            [[ -z "$fp" ]] || stop "a rehearsal's build carries no release key"
++            printf '%s\n' "APP_NAME=TaskDeck Rehearsal" "APP_ID=app.taskdeck.desktop.rehearsal" \
++                "MAC_ZIP=TaskDeck-Rehearsal-macos.zip" "TASKDECK_USER_DIR_NAME=TaskDeck Rehearsal" ;;
++        release)
++            [[ "$fp" =~ $FP_RE ]] || stop "a release needs the release key's fingerprint (got '$fp')"
++            printf '%s\n' "APP_NAME=TaskDeck" "APP_ID=app.taskdeck.desktop" \
++                "MAC_ZIP=TaskDeck-macos.zip" "TASKDECK_RELEASE_FP=$fp" ;;
++        *) stop "the kind must be rehearsal or release (got '$kind')" ;;
++    esac
++}
++
++case "${1:-}" in
++    fingerprint) [[ $# -le 2 ]] || usage; fingerprint "${2:-$here/allowed_signers}" ;;
++    verify-tag) [[ $# -eq 3 ]] || usage; verify_tag "$2" "$3" ;;
++    mode) [[ $# -eq 1 ]] || usage; cmd_mode ;;
++    names) [[ $# -ge 2 && $# -le 3 ]] || usage; cmd_names "$2" "${3:-}" ;;
++    *) usage ;;
++esac
+diff --git a/scripts/release/scan-markers.py b/scripts/release/scan-markers.py
+index 43dbdcb..0b69bdc 100755
+--- a/scripts/release/scan-markers.py
++++ b/scripts/release/scan-markers.py
+@@ -7,11 +7,13 @@
+     python3 -I scripts/release/scan-markers.py present trust|entropy <path>...
+         Every file must hold the named marker: the positive controls. Exit 0
+         when each does, 1 when one does not.
+-    python3 -I scripts/release/scan-markers.py shape windows|macos|android <path>...
++    python3 -I scripts/release/scan-markers.py shape windows|macos|android|recover-<os> <path>...
+         The artifact holds the binary the scan is for: TaskDeck.exe (a PE
+         file); <name>.app/Contents/MacOS/TaskDeck (a Mach-O file) inside a
+         zip; an APK whose lib/ holds exactly the three ABIs, each with its
+-        libtaskdeck.so (an ELF file). Exit 0 when it does, 1 when not.
++        libtaskdeck.so (an ELF file); for recover-windows, recover-macos and
++        recover-linux, exactly one file, taskdeck-recover.exe (PE) or
++        taskdeck-recover (Mach-O, ELF). Exit 0 when it does, 1 when not.
+ 
+ A <path> is a file or a folder; a folder stands for every file under it. Each
+ file is searched as bytes, and when its content (not its name) is a zip archive
+@@ -40,6 +42,12 @@ MARKERS = {
+ }
+ MAX_DEPTH = 8
+ ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
++# The recovery tool's artifacts: the one file each holds, and its kind.
++RECOVER = {
++    "recover-windows": ("taskdeck-recover.exe", "pe"),
++    "recover-macos": ("taskdeck-recover", "macho"),
++    "recover-linux": ("taskdeck-recover", "elf"),
++}
+ 
+ # Archives this scan cannot open, by their first bytes (tar by its magic at 257).
+ OTHER_ARCHIVES = (
+@@ -213,8 +221,19 @@ def cmd_shape(kind, paths):
+             return 1
+         print(f"shape: {exes[0]} ({os.path.getsize(exes[0])} bytes, PE)")
+         return 0
++    if kind in RECOVER:
++        name, magic = RECOVER[kind]
++        if len(files) != 1 or os.path.basename(files[0]) != name:
++            print(f"shape: wanted exactly one file, {name}; found {[os.path.basename(f) for f in files]}")
++            return 1
++        if not magic_ok(magic, read(files[0])):
++            print(f"shape: {files[0]} is not a {magic} file")
++            return 1
++        print(f"shape: {files[0]} ({os.path.getsize(files[0])} bytes, {magic})")
++        return 0
+     if kind not in ("macos", "android"):
+-        raise ScanError(f"unknown shape '{kind}' (windows, macos or android)")
++        raise ScanError(f"unknown shape '{kind}' (windows, macos, android, recover-windows, "
++                        f"recover-macos or recover-linux)")
+     if len(files) != 1:
+         print(f"shape: wanted exactly one {'zip' if kind == 'macos' else 'APK'}, found {len(files)} files")
+         return 1
+@@ -256,7 +275,7 @@ def cmd_shape(kind, paths):
+ 
+ 
+ USAGE = ("usage: scan-markers.py absent <path>... | present trust|entropy <path>... | "
+-         "shape windows|macos|android <path>...")
++         "shape windows|macos|android|recover-windows|recover-macos|recover-linux <path>...")
+ 
+ 
+ def main(argv):
+diff --git a/scripts/release/test-mac-sign.sh b/scripts/release/test-mac-sign.sh
+index ed51938..5d9a7a1 100755
+--- a/scripts/release/test-mac-sign.sh
++++ b/scripts/release/test-mac-sign.sh
+@@ -3,6 +3,8 @@
+ # of the macOS zip, with throwaway identities in temporary keychains:
+ #
+ #   bash scripts/release/test-mac-sign.sh <TaskDeck-Rehearsal-macos.zip>
++#   bash scripts/release/test-mac-sign.sh <zip> <app name> <bundle identifier>
++#       (a release's build: TaskDeck-macos.zip TaskDeck app.taskdeck.desktop)
+ #
+ # Run by release.yml's macos job after the bundle is zipped; CI only
+ # (mac-sign.sh's test mode needs CI=true). It checks `identity` and `sign`,
+@@ -20,7 +22,9 @@
+ # once).
+ set -euo pipefail
+ 
+-[ "$#" -eq 1 ] || { echo "usage: bash scripts/release/test-mac-sign.sh <zip>" >&2; exit 2; }
++[ "$#" -eq 1 ] || [ "$#" -eq 3 ] || { echo "usage: bash scripts/release/test-mac-sign.sh <zip> [<app name> <bundle identifier>]" >&2; exit 2; }
++APP_NAME="${2:-TaskDeck Rehearsal}"
++APP_ID="${3:-app.taskdeck.desktop.rehearsal}"
+ [ "$(uname -s)" = Darwin ] || { echo "test-mac-sign: macOS only" >&2; exit 2; }
+ [ "${CI:-}" = true ] || { echo "test-mac-sign: CI only (CI=true)" >&2; exit 2; }
+ root="$(cd "$(dirname "$0")/../.." && pwd -P)"
+@@ -92,15 +96,15 @@ echo "ok: refused"
+ 
+ step "sign the copy"
+ bash "$script" sign "$work/copy.zip" --sha256 "$sum" --into "$into"
+-app="$into/TaskDeck Rehearsal.app"
++app="$into/$APP_NAME.app"
+ codesign --verify --strict --verbose=2 "$app"
+ codesign -d --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|CodeDirectory|Authority|TeamIdentifier|Signature)'
+ codesign -d -r- "$app" 2>&1 | grep '^designated'
+-codesign --verify --strict -R "=identifier \"app.taskdeck.desktop.rehearsal\" and certificate leaf = H\"$sha1\"" "$app"
++codesign --verify --strict -R "=identifier \"$APP_ID\" and certificate leaf = H\"$sha1\"" "$app"
+ spctl --assess --type execute -vv "$app" 2>&1 || echo "(spctl rejects it, as it does any app not signed by an Apple-issued certificate)"
+ 
+ step "the signed binary runs (hardened runtime)"
+-data="$HOME/Library/Application Support/TaskDeck Rehearsal"
++data="$HOME/Library/Application Support/$APP_NAME"
+ "$app/Contents/MacOS/TaskDeck" --data-folder
+ (cd "$root" && "$app/Contents/MacOS/TaskDeck" --import-check fixtures/legacy-main/small)
+ [ ! -e "$data" ] || fail "the runs created $data"
+@@ -109,15 +113,15 @@ step "sign again: the same app is replaced"
+ bash "$script" sign "$work/copy.zip" --into "$into"
+ 
+ step "sign refuses to replace another app of the same name"
+-mkdir -p "$work/other/TaskDeck Rehearsal.app/Contents"
+-cat >"$work/other/TaskDeck Rehearsal.app/Contents/Info.plist" <<'EOF'
++mkdir -p "$work/other/$APP_NAME.app/Contents"
++cat >"$work/other/$APP_NAME.app/Contents/Info.plist" <<'EOF'
+ <?xml version="1.0" encoding="UTF-8"?>
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.other</string></dict></plist>
+ EOF
+ if bash "$script" sign "$work/copy.zip" --into "$work/other" >"$work/out.txt" 2>&1; then fail "sign replaced another app"; fi
+ grep -q 'left untouched' "$work/out.txt" || fail "the refusal: $(cat "$work/out.txt")"
+-grep -q com.example.other "$work/other/TaskDeck Rehearsal.app/Contents/Info.plist" || fail "the other app was touched"
++grep -q com.example.other "$work/other/$APP_NAME.app/Contents/Info.plist" || fail "the other app was touched"
+ echo "ok: refused, left untouched"
+ 
+ step "status"
+diff --git a/scripts/tests/test-release-assets.sh b/scripts/tests/test-release-assets.sh
+new file mode 100755
+index 0000000..3c55d1c
+--- /dev/null
++++ b/scripts/tests/test-release-assets.sh
+@@ -0,0 +1,71 @@
++#!/usr/bin/env bash
++# scripts/release/assets.sh, the flat list of a release's files (release.yml's
++# `publish`): from artifacts laid out as `verify` uploads them, exactly the
++# named files and their SHA256SUMS; a file that does not match its artifact's
++# SHA256SUMS, an extra file or artifact, or a missing one is an error.
++set -uo pipefail
++# shellcheck source=lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
++
++ASSETS="$REPO_DIR/scripts/release/assets.sh"
++
++# make <in>: the seven artifacts of a release, each with its SHA256SUMS
++# written the way verify writes it.
++make() {
++    local in="$1"
++    mkdir -p "$in/taskdeck-windows/TaskDeck" "$in/taskdeck-macos" "$in/taskdeck-android-unsigned" \
++        "$in/taskdeck-relay" "$in/taskdeck-recover-windows" "$in/taskdeck-recover-macos" "$in/taskdeck-recover-linux"
++    echo pe >"$in/taskdeck-windows/TaskDeck/TaskDeck.exe"
++    echo zip >"$in/taskdeck-macos/TaskDeck-macos.zip"
++    echo apk >"$in/taskdeck-android-unsigned/TaskDeck-unsigned.apk"
++    echo js >"$in/taskdeck-relay/worker.js"
++    echo map >"$in/taskdeck-relay/worker.js.map"
++    echo readme >"$in/taskdeck-relay/README.md"
++    echo rw >"$in/taskdeck-recover-windows/taskdeck-recover.exe"
++    echo rm >"$in/taskdeck-recover-macos/taskdeck-recover"
++    echo rl >"$in/taskdeck-recover-linux/taskdeck-recover"
++    sums "$in"
++}
++sums() {
++    local d
++    for d in "$1"/*/; do
++        (cd "$d" && rm -f SHA256SUMS && find . -type f | sed 's|^\./||' | LC_ALL=C sort |
++            while IFS= read -r f; do sha256sum "$f"; done >"$TMP/sums" && mv "$TMP/sums" SHA256SUMS)
++    done
++}
++
++make "$TMP/a"
++expect "a release's artifacts give its files" 0 bash "$ASSETS" "$TMP/a" "$TMP/a-out"
++expect "  exactly these" 0 diff - <(cd "$TMP/a-out" && ls -1 | LC_ALL=C sort) <<'EOF'
++SHA256SUMS
++TaskDeck-macos.zip
++TaskDeck-unsigned.apk
++TaskDeck.exe
++taskdeck-recover-linux-x86_64
++taskdeck-recover-macos-arm64
++taskdeck-recover-windows-x86_64.exe
++taskdeck-relay-README.md
++taskdeck-relay-worker.js
++taskdeck-relay-worker.js.map
++EOF
++expect "  and SHA256SUMS checks" 0 bash -c "cd '$TMP/a-out' && sha256sum --strict -c SHA256SUMS"
++output_has "  every file" "taskdeck-recover-windows-x86_64.exe: OK"
++expect "  SHA256SUMS lists nine files" 0 test "$(wc -l <"$TMP/a-out/SHA256SUMS")" -eq 9
++expect "an existing output folder is refused" 1 bash "$ASSETS" "$TMP/a" "$TMP/a-out"
++
++make "$TMP/b" && echo changed >"$TMP/b/taskdeck-macos/TaskDeck-macos.zip"
++expect "a file that does not match its artifact's SHA-256 is refused" 1 bash "$ASSETS" "$TMP/b" "$TMP/b-out"
++make "$TMP/c" && echo extra >"$TMP/c/taskdeck-macos/extra" && sums "$TMP/c"
++expect "an extra file in an artifact is refused" 1 bash "$ASSETS" "$TMP/c" "$TMP/c-out"
++make "$TMP/d" && echo unlisted >"$TMP/d/taskdeck-macos/unlisted"
++expect "a file SHA256SUMS does not list is refused" 1 bash "$ASSETS" "$TMP/d" "$TMP/d-out"
++make "$TMP/e" && mkdir -p "$TMP/e/taskdeck-other" && echo x >"$TMP/e/taskdeck-other/x" && sums "$TMP/e"
++expect "an extra artifact is refused" 1 bash "$ASSETS" "$TMP/e" "$TMP/e-out"
++make "$TMP/f" && rm -rf "$TMP/f/taskdeck-recover-linux"
++expect "a missing artifact is refused" 1 bash "$ASSETS" "$TMP/f" "$TMP/f-out"
++make "$TMP/g" && mkdir -p "$TMP/g/taskdeck-relay/sub" && echo x >"$TMP/g/taskdeck-relay/sub/x" && sums "$TMP/g"
++expect "a folder in the relay's artifact is refused" 1 bash "$ASSETS" "$TMP/g" "$TMP/g-out"
++make "$TMP/h" && rm "$TMP/h/taskdeck-relay/worker.js" && sums "$TMP/h"
++expect "a relay artifact without worker.js is refused" 1 bash "$ASSETS" "$TMP/h" "$TMP/h-out"
++
++finish
+diff --git a/scripts/tests/test-release-features.sh b/scripts/tests/test-release-features.sh
+old mode 100644
+new mode 100755
+index b9bf4b4..57f7eef
+--- a/scripts/tests/test-release-features.sh
++++ b/scripts/tests/test-release-features.sh
+@@ -91,6 +91,9 @@ tree -e features --locked -p task_deck --target x86_64-unknown-linux-gnu
+ tree -e features --locked -p taskdeck-android --target aarch64-linux-android
+ tree -e features --locked -p taskdeck-android --target armv7-linux-androideabi
+ tree -e features --locked -p taskdeck-android --target x86_64-linux-android
++tree -e features --locked -p taskdeck-recover --target x86_64-pc-windows-msvc
++tree -e features --locked -p taskdeck-recover --target aarch64-apple-darwin
++tree -e features --locked -p taskdeck-recover --target x86_64-unknown-linux-gnu
+ EOF
+ expect "  and the three inverted trees of each" 0 diff - <(grep -F -- ' -i ' "$FAKE_LOG" | sed -n '1,3p;16,18p') <<'EOF'
+ tree -e features --locked -p task_deck --target x86_64-pc-windows-msvc -i taskdeck-device
+@@ -110,6 +113,12 @@ expect "the desktop build runs with the stand-in" 0 env FAKE_TREE=clean PATH="$T
+ expect "  with the feature check's package, target and features" 0 diff - "$FAKE_LOG" <<'EOF'
+ build --release --locked -p task_deck --target aarch64-apple-darwin --bin TaskDeck
+ EOF
++: >"$FAKE_LOG"
++expect "the recovery tool's build runs with the stand-in" 0 env FAKE_TREE=clean PATH="$TMP/bin:$PATH" \
++    bash "$REPO_DIR/scripts/release/build-desktop.sh" recover-linux
++expect "  with the feature check's package and target, and its own binary" 0 diff - "$FAKE_LOG" <<'EOF'
++build --release --locked -p taskdeck-recover --target x86_64-unknown-linux-gnu --bin taskdeck-recover
++EOF
+ expect "the desktop build refuses an Android build" 2 bash "$REPO_DIR/scripts/release/build-desktop.sh" android-x86_64
+ 
+ finish
+diff --git a/scripts/tests/test-release-fuzz.sh b/scripts/tests/test-release-fuzz.sh
+new file mode 100755
+index 0000000..e88ba95
+--- /dev/null
++++ b/scripts/tests/test-release-fuzz.sh
+@@ -0,0 +1,66 @@
++#!/usr/bin/env bash
++# scripts/release/fuzz-nightly.sh, the nightly job's fuzz runs, against a
++# stand-in `cargo` on PATH: every target runs for its share of the time on the
++# pinned nightly, even after one crashed; a crash prints what a regression
++# test needs (the input's base64 and SHA-256, the replay command) and fails
++# the run; no target, a stale lockfile or a lockfile the runs changed is an
++# error (exit 2), never a pass.
++set -uo pipefail
++# shellcheck source=lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
++
++FUZZ="$REPO_DIR/scripts/release/fuzz-nightly.sh"
++mkdir -p "$TMP/bin"
++cat >"$TMP/bin/cargo" <<'EOF'
++#!/usr/bin/env bash
++printf '%s\n' "$*" >>"$FAKE_LOG"
++tc="$1"; shift
++case "$1" in
++    metadata) [[ "${FAKE:-}" == stale ]] && { echo "error: the lock file needs to be updated" >&2; exit 101; }; echo '{}' ;;
++    fuzz)
++        case "$2" in
++            list) [[ "${FAKE:-}" == none ]] || printf 'alpha\nbeta\n' ;;
++            run)
++                [[ "${FAKE:-}" == relock ]] && echo changed >>fuzz/Cargo.lock
++                if [[ "$3" == alpha && "${FAKE:-}" == crash ]]; then
++                    mkdir -p fuzz/artifacts/alpha
++                    printf 'boom' >fuzz/artifacts/alpha/crash-0123
++                    exit 77
++                fi ;;
++        esac ;;
++esac
++exit 0
++EOF
++chmod +x "$TMP/bin/cargo"
++export FAKE_LOG="$TMP/log"
++
++crate() { rm -rf "$TMP/crates/demo"; mkdir -p "$TMP/crates/demo/fuzz"; echo lock >"$TMP/crates/demo/fuzz/Cargo.lock"; }
++run() { FAKE="$1" PATH="$TMP/bin:$PATH" bash "$FUZZ" "$TMP/crates/demo" "$2"; }
++
++crate; : >"$FAKE_LOG"
++expect "clean targets pass" 0 run clean 600
++output_has "  each target its share" "2 targets, 300 s each, toolchain nightly-"
++output_has "  alpha ran" "demo alpha: clean (300 s)"
++output_has "  beta ran" "demo beta: clean (300 s)"
++expect "  on the pinned nightly, the lockfile checked first" 0 grep -qE '^\+nightly-[0-9]{4}-[0-9]{2}-[0-9]{2} metadata --locked' "$FAKE_LOG"
++expect "  with -max_total_time" 0 grep -qF 'fuzz run beta -- -max_total_time=300' "$FAKE_LOG"
++
++crate; : >"$FAKE_LOG"
++expect "a crash fails the run" 1 run crash 60
++output_has "  at least 30 s each" "30 s each"
++output_has "  names the target" "demo alpha: FAILED (exit 77)"
++output_has "  prints the input's base64" "base64:  $(printf boom | base64)"
++output_has "  and its SHA-256" "sha256:  $(printf boom | sha256sum | cut -d' ' -f1)"
++output_has "  and how to replay it" "fuzz run alpha fuzz/artifacts/alpha/crash-0123"
++output_has "  the other target still ran" "demo beta: clean"
++
++crate
++expect "no target listed is an error" 2 run none 60
++crate
++expect "a stale lockfile is an error" 2 run stale 60
++crate
++expect "a lockfile the runs changed is an error" 2 run relock 60
++expect "a folder without fuzz/ is an error" 2 bash "$FUZZ" "$TMP" 60
++expect "seconds must be digits" 2 bash "$FUZZ" "$TMP/crates/demo" 1m
++
++finish
+diff --git a/scripts/tests/test-release-mode.sh b/scripts/tests/test-release-mode.sh
+new file mode 100755
+index 0000000..a0a72cb
+--- /dev/null
++++ b/scripts/tests/test-release-mode.sh
+@@ -0,0 +1,129 @@
++#!/usr/bin/env bash
++# scripts/release/release-mode.sh, the release key's checks of release.yml
++# (SYNC.md §8): on a throwaway repository with throwaway SSH keys (made in a
++# temporary folder, deleted at the end), a v* tag signed by the committed key
++# and on the branch passes and yields its commit and the key's fingerprint;
++# every other tag (another key, no signature, a lightweight tag, a commit off
++# the branch, a key removed at the branch's tip, no key committed) fails
++# closed and says why; a run that is not a pushed tag is the rehearsal's; and
++# the build environments of both kinds are what the apps need.
++set -uo pipefail
++# shellcheck source=lib.sh
++source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
++
++MODE="$REPO_DIR/scripts/release/release-mode.sh"
++command -v ssh-keygen >/dev/null || { echo "FAIL  ssh-keygen is needed (OpenSSH)"; exit 1; }
++
++export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
++git config --global user.name "Test"
++git config --global user.email "test@example.invalid"
++git config --global init.defaultBranch day-planner
++git config --global gpg.format ssh
++
++ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMP/release"
++ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMP/other"
++ssh-keygen -q -t rsa -b 2048 -N '' -C '' -f "$TMP/rsa"
++want_fp="$(ssh-keygen -l -E sha256 -f "$TMP/release.pub" | awk '{print $2}')"
++signer_line() { echo "taskdeck-release namespaces=\"git\" $(cut -d' ' -f1,2 "$1")"; }
++
++# fingerprint
++cp "$REPO_DIR/scripts/release/allowed_signers" "$TMP/as-committed"
++expect "the committed file holds no key yet: fails closed" 1 bash "$MODE" fingerprint "$TMP/as-committed"
++output_has "  and says what the owner does" "holds no release key yet"
++{ cat "$TMP/as-committed"; signer_line "$TMP/release.pub"; } >"$TMP/as-one"
++expect "one key: its fingerprint" 0 bash "$MODE" fingerprint "$TMP/as-one"
++[[ "$OUT" == "$want_fp" ]] && { PASSES=$((PASSES + 1)); echo "ok    the fingerprint is ssh-keygen's"; } \
++    || { FAILS=$((FAILS + 1)); echo "FAIL  the fingerprint: '$OUT', wanted '$want_fp'"; }
++{ signer_line "$TMP/release.pub"; signer_line "$TMP/other.pub"; } >"$TMP/as-two"
++expect "two keys are refused" 1 bash "$MODE" fingerprint "$TMP/as-two"
++signer_line "$TMP/rsa.pub" >"$TMP/as-rsa"
++expect "an RSA key is refused" 1 bash "$MODE" fingerprint "$TMP/as-rsa"
++echo "taskdeck-release $(cut -d' ' -f1,2 "$TMP/release.pub")" >"$TMP/as-nons"
++expect "a key without namespaces=\"git\" is refused" 1 bash "$MODE" fingerprint "$TMP/as-nons"
++echo 'taskdeck-release namespaces="git" ssh-ed25519 AAAAnotakey' >"$TMP/as-bad"
++expect "a damaged key is refused" 1 bash "$MODE" fingerprint "$TMP/as-bad"
++expect "a missing file is refused" 1 bash "$MODE" fingerprint "$TMP/nothing-here"
++
++# A throwaway repository: day-planner holds the key; v1.0.0 is signed by it.
++R="$TMP/repo"
++git init -q "$R"
++mkdir -p "$R/scripts/release"
++cp "$TMP/as-one" "$R/scripts/release/allowed_signers"
++echo one >"$R/file"
++git -C "$R" add -A && git -C "$R" commit -q -m one
++git -C "$R" -c user.signingkey="$TMP/release" tag -s v1.0.0 -m v1.0.0
++git -C "$R" -c user.signingkey="$TMP/other" tag -s v1.0.1 -m v1.0.1
++git -C "$R" tag -a -m unsigned v1.0.2
++git -C "$R" tag v1.0.3
++git -C "$R" -c user.signingkey="$TMP/release" tag -s release-1 -m release-1
++git -C "$R" switch -q -c elsewhere
++echo two >"$R/file" && git -C "$R" commit -q -am two
++git -C "$R" -c user.signingkey="$TMP/release" tag -s v2.0.0 -m v2.0.0
++git -C "$R" switch -q day-planner
++git -C "$R" checkout -q v1.0.0
++
++vt() { (cd "$R" && bash "$MODE" verify-tag "$@"); }
++expect "a tag signed by the release key, on the branch: passes" 0 vt v1.0.0 day-planner
++output_has "  its commit" "commit=$(git -C "$R" rev-parse v1.0.0^{commit})"
++output_has "  the key's fingerprint" "release_fp=$want_fp"
++expect "a tag signed by another key fails" 1 vt v1.0.1 day-planner
++output_has "  and says so" "is not signed by the release key"
++expect "an unsigned annotated tag fails" 1 vt v1.0.2 day-planner
++expect "a lightweight tag fails" 1 vt v1.0.3 day-planner
++output_has "  and says so" "not an annotated tag"
++expect "a tag whose name is not v<n>.<n>.<n> fails" 1 vt release-1 day-planner
++expect "a branch that does not exist fails" 1 vt v1.0.0 nonexistent-branch
++git -C "$R" checkout -q v2.0.0
++expect "a signed tag whose commit is not on the branch fails" 1 vt v2.0.0 day-planner
++output_has "  and says so" "is not on day-planner"
++expect "a tag that is not HEAD fails" 1 vt v1.0.0 day-planner
++output_has "  and says so" "is not the checked-out"
++git -C "$R" checkout -q v1.0.0
++
++# The key as the branch's tip holds it: replaced there, the old tag fails.
++git -C "$R" switch -q day-planner
++signer_line "$TMP/other.pub" >"$R/scripts/release/allowed_signers"
++git -C "$R" commit -q -am "another key"
++git -C "$R" checkout -q v1.0.0
++expect "a key replaced at the branch's tip is no longer trusted" 1 vt v1.0.0 day-planner
++git -C "$R" switch -q day-planner
++cp "$TMP/as-committed" "$R/scripts/release/allowed_signers"
++git -C "$R" commit -q -am "no key"
++git -C "$R" checkout -q v1.0.0
++expect "no key at the branch's tip: fails closed" 1 vt v1.0.0 day-planner
++output_has "  and says what the owner does" "holds no release key yet"
++git -C "$R" switch -q day-planner
++cp "$TMP/as-one" "$R/scripts/release/allowed_signers"
++git -C "$R" commit -q -am "the key again"
++git -C "$R" checkout -q v1.0.0
++
++# mode
++md() { (cd "$R" && env EVENT_NAME="$1" GIT_REF="$2" BRANCH_REF=day-planner bash "$MODE" mode); }
++expect "a pushed signed tag is a release" 0 md push refs/tags/v1.0.0
++output_has "  kind=release" "kind=release"
++output_has "  with its fingerprint" "release_fp=$want_fp"
++expect "a pushed tag of another key builds nothing" 1 md push refs/tags/v1.0.1
++expect "a tag not pushed (dispatched on a tag) builds nothing" 1 md workflow_dispatch refs/tags/v1.0.0
++expect "a pull request is the rehearsal's build" 0 md pull_request refs/pull/7/merge
++output_has "  kind=rehearsal" "kind=rehearsal"
++grep -qx 'release_fp=' <<<"$OUT" && { PASSES=$((PASSES + 1)); echo "ok    a rehearsal's release_fp is empty"; } \
++    || { FAILS=$((FAILS + 1)); echo "FAIL  a rehearsal's release_fp is not empty"; }
++expect "a push to the branch is the rehearsal's build" 0 md push refs/heads/day-planner
++output_has "  kind=rehearsal" "kind=rehearsal"
++
++# names
++expect "a rehearsal's names" 0 bash "$MODE" names rehearsal
++output_has "  its own data folder" "TASKDECK_USER_DIR_NAME=TaskDeck Rehearsal"
++output_has "  its own bundle identifier" "APP_ID=app.taskdeck.desktop.rehearsal"
++output_lacks "  no release key" "TASKDECK_RELEASE_FP"
++expect "a release's names" 0 bash "$MODE" names release "$want_fp"
++output_has "  the release key on the sheet" "TASKDECK_RELEASE_FP=$want_fp"
++output_has "  the app TaskDeck" "APP_NAME=TaskDeck"
++output_has "  app.taskdeck.desktop" "APP_ID=app.taskdeck.desktop"
++output_lacks "  the default data folder" "TASKDECK_USER_DIR_NAME"
++expect "a release without a fingerprint is refused" 1 bash "$MODE" names release ""
++expect "a fingerprint with a second line is refused" 1 bash "$MODE" names release "$want_fp"$'\nTASKDECK_USER_DIR_NAME=x'
++expect "a rehearsal with a fingerprint is refused" 1 bash "$MODE" names rehearsal "$want_fp"
++expect "an unknown kind is refused" 1 bash "$MODE" names nightly
++
++finish
+diff --git a/scripts/tests/test-release-scan.sh b/scripts/tests/test-release-scan.sh
+old mode 100644
+new mode 100755
+index 46771c1..f8e3da7
+--- a/scripts/tests/test-release-scan.sh
++++ b/scripts/tests/test-release-scan.sh
+@@ -142,5 +142,17 @@ expect "shape: an APK with a fourth ABI is refused" 1 scan shape android "$d/fou
+ mkzip "$d/nolib.apk" "${libs[0]}" "${libs[1]}" "lib/x86_64/libother.so=$d/elf.bin"
+ expect "shape: an APK whose ABI lacks libtaskdeck.so is refused" 1 scan shape android "$d/nolib.apk"
+ expect "shape: an empty input is an error" 2 scan shape android "$d/empty-dir"
++mkdir -p "$d/rw" "$d/rm" "$d/rl" "$d/rl2"
++cp "$d/pe.bin" "$d/rw/taskdeck-recover.exe"
++cp "$d/macho.bin" "$d/rm/taskdeck-recover"
++cp "$d/elf.bin" "$d/rl/taskdeck-recover"
++expect "shape: the recovery tool for Windows (PE)" 0 scan shape recover-windows "$d/rw"
++expect "shape: the recovery tool for macOS (Mach-O)" 0 scan shape recover-macos "$d/rm"
++expect "shape: the recovery tool for Linux (ELF)" 0 scan shape recover-linux "$d/rl"
++expect "shape: a Linux tool that is a Mach-O file is refused" 1 scan shape recover-linux "$d/rm"
++expect "shape: a Windows tool without .exe is refused" 1 scan shape recover-windows "$d/rl"
++cp "$d/elf.bin" "$d/rl2/taskdeck-recover" && cp "$d/elf.bin" "$d/rl2/extra"
++expect "shape: a second file beside the tool is refused" 1 scan shape recover-linux "$d/rl2"
++expect "shape: an unknown kind is an error" 2 scan shape recover-plan9 "$d/rl"
+ 
+ finish
+-- 
+2.43.0
+

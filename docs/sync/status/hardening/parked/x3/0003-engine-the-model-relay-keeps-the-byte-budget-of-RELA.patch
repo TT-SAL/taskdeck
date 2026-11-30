@@ -1,0 +1,126 @@
+From caa10cb6712e922423b7e779c8518ddd0786b06f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 04:11:40 +0000
+Subject: [PATCH 3/3] engine: the model relay keeps the byte budget of
+ RELAY-BUDGET-004
+
+sim/relay counts app_bytes beside app_count and refuses a frame past
+16 MiB of the author's day with relay/budget, as relay-core.js does, so
+relay_conformance passes the new relay-budget.json case.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-sync/src/sim/relay.rs           |  2 ++
+ crates/taskdeck-sync/src/sim/relay/seq.rs       | 14 ++++++++++----
+ crates/taskdeck-sync/src/sim/relay/util.rs      |  2 ++
+ crates/taskdeck-sync/tests/relay_conformance.rs |  2 +-
+ 4 files changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/crates/taskdeck-sync/src/sim/relay.rs b/crates/taskdeck-sync/src/sim/relay.rs
+index 0571a53..51612f5 100644
+--- a/crates/taskdeck-sync/src/sim/relay.rs
++++ b/crates/taskdeck-sync/src/sim/relay.rs
+@@ -91,6 +91,8 @@ pub struct DeviceRow {
+     pub last_seq: u64,
+     pub app_day: i64,
+     pub app_count: u32,
++    /// Frame bytes stored for this author on `app_day` (RELAY-BUDGET-004).
++    pub app_bytes: u64,
+     pub added_at: i64,
+     /// `first_epoch` and the wraps of the latest `reinstate` (§12.5).
+     pub wraps: Option<(u32, Vec<[u8; 96]>)>,
+diff --git a/crates/taskdeck-sync/src/sim/relay/seq.rs b/crates/taskdeck-sync/src/sim/relay/seq.rs
+index 4fc728c..906218b 100644
+--- a/crates/taskdeck-sync/src/sim/relay/seq.rs
++++ b/crates/taskdeck-sync/src/sim/relay/seq.rs
+@@ -27,6 +27,7 @@ pub(crate) struct Author {
+     pub last_seq: u64,
+     pub app_day: i64,
+     pub app_count: u32,
++    pub app_bytes: u64,
+ }
+ 
+ /// The outcome of T1 to T4 for one frame, before any write.
+@@ -72,6 +73,7 @@ impl ModelRelay {
+                     last_seq: r.last_seq,
+                     app_day: r.app_day,
+                     app_count: r.app_count,
++                    app_bytes: r.app_bytes,
+                 },
+             );
+         }
+@@ -98,8 +100,8 @@ impl ModelRelay {
+         if f.ctr > a.last_ctr + 1 {
+             return Decision::Gap(a.last_ctr, a.last_seq);
+         }
+-        let count = if a.app_day == day { a.app_count } else { 0 };
+-        if a.role == 1 && count >= util::APPEND_BUDGET {
++        let (count, bytes) = if a.app_day == day { (a.app_count, a.app_bytes) } else { (0, 0) };
++        if a.role == 1 && (count >= util::APPEND_BUDGET || bytes + f.frame.len() as u64 > util::APPEND_BYTES) {
+             return Decision::Refused("relay/budget");
+         }
+         Decision::Store
+@@ -111,12 +113,15 @@ impl ModelRelay {
+         let at = now.max(head.at);
+         let chain = util::chain_step(&head.chain, seq, &f.hash);
+         let day = now.div_euclid(DAY);
++        let len = f.frame.len() as u64;
+         self.dev_ctr.insert((f.dev, f.ctr), seq);
+         self.log.insert(seq, LogRow { seq, dev: f.dev, ctr: f.ctr, hash: f.hash, chain, at, frame: f.frame });
+         a.last_ctr = f.ctr;
+         a.last_seq = seq;
+         if budget && a.role == 1 {
+-            a.app_count = if a.app_day == day { a.app_count } else { 0 } + 1;
++            let today = a.app_day == day;
++            a.app_count = if today { a.app_count } else { 0 } + 1;
++            a.app_bytes = if today { a.app_bytes } else { 0 } + len;
+             a.app_day = day;
+         }
+         HeadAt { seq, chain, at }
+@@ -130,6 +135,7 @@ impl ModelRelay {
+                 r.last_seq = a.last_seq;
+                 r.app_day = a.app_day;
+                 r.app_count = a.app_count;
++                r.app_bytes = a.app_bytes;
+             }
+         }
+     }
+@@ -407,7 +413,7 @@ impl ModelRelay {
+ /// A new `devices` row with zero day counters and no wraps.
+ #[allow(clippy::too_many_arguments)]
+ pub(crate) fn new_device(dev: Dev, sign_pk: Hash32, role: u8, state: u8, generation: u32, last_ctr: u64, last_seq: u64, now: i64) -> DeviceRow {
+-    DeviceRow { dev, sign_pk, role, state, generation, last_ctr, last_seq, app_day: 0, app_count: 0, added_at: now, wraps: None }
++    DeviceRow { dev, sign_pk, role, state, generation, last_ctr, last_seq, app_day: 0, app_count: 0, app_bytes: 0, added_at: now, wraps: None }
+ }
+ 
+ /// A refused result of §9.6 with its code's status.
+diff --git a/crates/taskdeck-sync/src/sim/relay/util.rs b/crates/taskdeck-sync/src/sim/relay/util.rs
+index a38853b..8786b1b 100644
+--- a/crates/taskdeck-sync/src/sim/relay/util.rs
++++ b/crates/taskdeck-sync/src/sim/relay/util.rs
+@@ -15,6 +15,8 @@ pub(crate) const MAX_SAFE: u64 = (1 << 53) - 1;
+ pub(crate) const MAX_GEN: u32 = u32::MAX;
+ /// New frames per role-1 author per UTC day (`relay.md` §14.1).
+ pub(crate) const APPEND_BUDGET: u32 = 3_000;
++/// RELAY-BUDGET-004: frame bytes per role-1 author per UTC day.
++pub(crate) const APPEND_BYTES: u64 = 16 * 1_048_576;
+ /// Log rows compaction and purge may delete per UTC day (`relay.md` §14.2).
+ pub(crate) const DELETE_BUDGET: u64 = 5_000;
+ 
+diff --git a/crates/taskdeck-sync/tests/relay_conformance.rs b/crates/taskdeck-sync/tests/relay_conformance.rs
+index bd9506c..640bc6e 100644
+--- a/crates/taskdeck-sync/tests/relay_conformance.rs
++++ b/crates/taskdeck-sync/tests/relay_conformance.rs
+@@ -1201,7 +1201,7 @@ impl World {
+                     (want, Some(row)) => {
+                         let row = json!({"dev": hex(&row.dev), "sign_pk": hex(&row.sign_pk), "role": row.role, "state": row.state,
+                             "gen": row.generation, "last_ctr": row.last_ctr, "last_seq": row.last_seq, "app_day": row.app_day,
+-                            "app_count": row.app_count, "added_at": row.added_at,
++                            "app_count": row.app_count, "app_bytes": row.app_bytes, "added_at": row.added_at,
+                             "wraps": row.wraps.as_ref().map(|(f, w)| {
+                                 let mut b = f.to_be_bytes().to_vec();
+                                 b.extend((w.len() as u16).to_be_bytes());
+-- 
+2.43.0
+

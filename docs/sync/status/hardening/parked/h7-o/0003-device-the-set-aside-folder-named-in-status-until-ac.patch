@@ -1,0 +1,261 @@
+From a60ca2ec6644886c46356f24a690d23b2bf7f751 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:59:19 +0000
+Subject: [PATCH 03/14] =?UTF-8?q?device:=20the=20set-aside=20folder=20name?=
+ =?UTF-8?q?d=20in=20status()=20until=20ack=5Fset=5Faside,=20durable=20in?=
+ =?UTF-8?q?=20device.tdk's=20set=5Faside,=20for=20a=20join=20and=20a=20cre?=
+ =?UTF-8?q?ate=20from=20this=20folder=20(fit=20f4-14,=20desktop=20b2-3,=20?=
+ =?UTF-8?q?b4-3;=20device.md=20=C2=A718.2,=20=C2=A718.4)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-device/src/create.rs  | 20 +++++++++++++++++---
+ crates/taskdeck-device/src/ctl.rs     |  4 ++++
+ crates/taskdeck-device/src/lib.rs     | 15 +++++++++++++++
+ crates/taskdeck-device/src/local.rs   | 22 +++++++++++++++-------
+ crates/taskdeck-device/src/runtime.rs |  9 +++++++++
+ tests/e2e/genesis.rs                  | 15 +++++++++++++++
+ 6 files changed, 75 insertions(+), 10 deletions(-)
+
+diff --git a/crates/taskdeck-device/src/create.rs b/crates/taskdeck-device/src/create.rs
+index 25890a0..7969d84 100644
+--- a/crates/taskdeck-device/src/create.rs
++++ b/crates/taskdeck-device/src/create.rs
+@@ -662,18 +662,28 @@ pub(crate) fn save_token(rt: &mut Runtime, token: RelayToken) -> Result<(), Devi
+ /// active (§18.2).
+ pub(crate) fn activate(rt: &mut Runtime, token: RelayToken, set_aside: bool) -> Result<(), DeviceError> {
+     let Some(mut store) = rt.pending_create.take() else { return Err(err("device/wrong_mode")) };
++    let now = rt.wall_ms();
+     let mut settings = store.settings().clone();
+     settings.put_token(token);
++    // The folder's name is durable with the identity, so that the user is
++    // told it until they acknowledge it (§18.2, `ack_set_aside`).
++    if set_aside {
++        settings.set_aside = Some(crate::local::pre_sync_name(now, rt.zone.zone()));
++    }
+     store.write_settings(settings)?;
+     let d = store::read_store_descriptor(&*rt.files, store.dir())?;
+     drop(store);
+     store::activate(&*rt.files, &rt.data_dir, &d.board_id, &d.dev)?;
+     let aside = if set_aside {
+-        crate::local::set_aside_pre_sync(&*rt.files, &rt.data_dir, rt.wall_ms(), rt.zone.zone()).map(|_| ())
++        crate::local::set_aside_pre_sync(&*rt.files, &rt.data_dir, now, rt.zone.zone()).map(|_| ())
+     } else {
+         Ok(())
+     };
+     rt.reopen()?;
++    if aside.is_err() {
++        // Every move was undone: no folder to name.
++        let _ = rt.change_settings(crate::runtime::SettingsChange::AckSetAside);
++    }
+     aside
+ }
+ 
+@@ -723,7 +733,11 @@ pub(crate) fn persist_join(
+         let from = rp.old_dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| err("device/write_failed"))?;
+         settings.resubmit = Some(crate::store::Resubmit { from: from.to_string(), order: None });
+     }
+-    let descriptor = StoreDescriptor { board_id: board, dev, key_store: rt.key_store.kind(), created_ms: rt.wall_ms() };
++    // §18.4: the folder the plain files go to, named in `device.tdk` until
++    // the user acknowledges it (`ack_set_aside`).
++    let now = rt.wall_ms();
++    settings.set_aside = crate::local::set_aside_name(&*rt.files, &rt.data_dir, now, rt.zone.zone());
++    let descriptor = StoreDescriptor { board_id: board, dev, key_store: rt.key_store.kind(), created_ms: now };
+     let new = NewIdentity { descriptor, identity: &identity, settings, bootstrap: &bootstrap, genesis_blob: None, history: &history };
+     let mut store = store::create_identity(rt.files.clone(), &rt.data_dir, &*rt.key_store, &l_d, new)?;
+     if let Some(rp) = repair {
+@@ -732,7 +746,7 @@ pub(crate) fn persist_join(
+     drop(store);
+     // §18.4: a local board is never overwritten; a failed move leaves the
+     // new directory inactive (ignored by `open`) and the join not activated.
+-    crate::local::set_aside(&*rt.files, &rt.data_dir, rt.wall_ms(), rt.zone.zone())?;
++    crate::local::set_aside(&*rt.files, &rt.data_dir, now, rt.zone.zone())?;
+     store::activate(&*rt.files, &rt.data_dir, &board, &dev)?;
+     rt.reopen()
+ }
+diff --git a/crates/taskdeck-device/src/ctl.rs b/crates/taskdeck-device/src/ctl.rs
+index beea513..8f15983 100644
+--- a/crates/taskdeck-device/src/ctl.rs
++++ b/crates/taskdeck-device/src/ctl.rs
+@@ -884,6 +884,7 @@ impl Ctl {
+                 answer(self.device.set_foreground(visible).map(|()| Map::new()))
+             }
+             "resume" if empty(&a) => answer(self.device.notify_resume().map(|()| Map::new())),
++            "ack_set_aside" if empty(&a) => answer(self.device.ack_set_aside().map(|()| Map::new())),
+             "set_weather_place" => {
+                 let source = match a.string("source").as_deref() {
+                     Some("home") => crate::WeatherSource::Home,
+@@ -1179,6 +1180,9 @@ fn status_json(s: &DeviceStatus) -> Value {
+     m.insert("pairing".into(), pair_json(&s.pairing));
+     m.insert("backup".into(), backup_json(&s.backup));
+     m.insert("device_name".into(), json!(s.device_name));
++    if let Some(a) = &s.set_aside {
++        m.insert("set_aside".into(), json!(a));
++    }
+     let picture = match s.picture {
+         crate::PictureStatus::None => "none",
+         crate::PictureStatus::Ready => "ready",
+diff --git a/crates/taskdeck-device/src/lib.rs b/crates/taskdeck-device/src/lib.rs
+index fc6cf70..eccee22 100644
+--- a/crates/taskdeck-device/src/lib.rs
++++ b/crates/taskdeck-device/src/lib.rs
+@@ -540,9 +540,17 @@ impl Device {
+             pairing: p.pairing.clone(),
+             device_name: p.device_name.clone(),
+             reminder_leads: p.leads,
++            set_aside: p.set_aside.clone(),
+         }
+     }
+ 
++    /// The user has seen where their local board was kept (device.md §18.2,
++    /// §18.4): `status().set_aside` is `None` from now on, across restarts.
++    pub fn ack_set_aside(&self) -> Result<(), DeviceError> {
++        let change = runtime::SettingsChange::AckSetAside;
++        runtime::ask(&self.inner.tx, |reply| runtime::Call::Settings { change, reply })?
++    }
++
+     // ---------- notes (§17.6)
+ 
+     /// The notes draft (device.md §17.6), from the published view.
+@@ -1161,6 +1169,8 @@ pub struct Published {
+     pub(crate) dials: taskdeck_core::snapshot::Dials,
+     /// `device.tdk`'s `reminders` (§16).
+     pub(crate) leads: taskdeck_core::reminders::ReminderDefaults,
++    /// `device.tdk`'s `set_aside` (§16, §18.2, §18.4).
++    pub(crate) set_aside: Option<String>,
+     /// `device.tdk`'s `weather_source` and `own_place` (§16).
+     pub(crate) weather_place: (WeatherSource, Option<taskdeck_core::board::Home>),
+     pub(crate) draft: Option<Draft>,
+@@ -1199,6 +1209,7 @@ impl Published {
+             notices: Vec::new(),
+             dials: taskdeck_core::snapshot::Dials { blur: 11, light: 39 },
+             leads: taskdeck_core::reminders::ReminderDefaults::default(),
++            set_aside: None,
+             weather_place: (WeatherSource::Home, None),
+             draft: None,
+             merge: None,
+@@ -1429,6 +1440,10 @@ pub struct DeviceStatus {
+     /// `device.tdk`'s (or `device.json`'s) `reminders` (§16): the leads
+     /// `set_reminder_leads` stored, the defaults when unset.
+     pub reminder_leads: taskdeck_core::reminders::ReminderDefaults,
++    /// The folder of the data folder that a join or a "Create board from
++    /// this folder" moved the local board into (`local-<stamp>` or
++    /// `pre-sync-<stamp>`), until `ack_set_aside` (§18.2, §18.4).
++    pub set_aside: Option<String>,
+ }
+ 
+ /// The state of the shared picture (device.md §17.8, §14.2).
+diff --git a/crates/taskdeck-device/src/local.rs b/crates/taskdeck-device/src/local.rs
+index 3bd019f..51ed05a 100644
+--- a/crates/taskdeck-device/src/local.rs
++++ b/crates/taskdeck-device/src/local.rs
+@@ -744,6 +744,14 @@ pub(crate) fn set_aside(
+     now_ms: i64,
+     zone: &dyn Zone,
+ ) -> Result<Option<String>, DeviceError> {
++    let Some(name) = set_aside_name(files, dir, now_ms, zone) else { return Ok(None) };
++    move_aside(files, dir, &name, &[])?;
++    Ok(Some(name))
++}
++
++/// The folder `set_aside` moves the plain files into at `now_ms`, `None`
++/// when none of them holds data (§18.4).
++pub(crate) fn set_aside_name(files: &dyn FileLayer, dir: &Path, now_ms: i64, zone: &dyn Zone) -> Option<String> {
+     let holds = [ITEMS, ARCHIVE, NOTES, SUBSCRIPTIONS].iter().any(|n| {
+         let p = dir.join(n);
+         match size_of(files, &p) {
+@@ -752,12 +760,12 @@ pub(crate) fn set_aside(
+             Some(_) => files.read(&p).map_or(true, |b| holds_data(&b)),
+         }
+     });
+-    if !holds {
+-        return Ok(None);
+-    }
+-    let name = format!("local-{}", local_stamp(now_ms, zone));
+-    move_aside(files, dir, &name, &[])?;
+-    Ok(Some(name))
++    holds.then(|| format!("local-{}", local_stamp(now_ms, zone)))
++}
++
++/// The folder `set_aside_pre_sync` moves the plain files into at `now_ms`.
++pub(crate) fn pre_sync_name(now_ms: i64, zone: &dyn Zone) -> String {
++    format!("pre-sync-{}", local_stamp(now_ms, zone))
+ }
+ 
+ /// "Create board from this folder" (§18.2, DEV-CREATE-004), after
+@@ -772,7 +780,7 @@ pub(crate) fn set_aside_pre_sync(
+     now_ms: i64,
+     zone: &dyn Zone,
+ ) -> Result<String, DeviceError> {
+-    let name = format!("pre-sync-{}", local_stamp(now_ms, zone));
++    let name = pre_sync_name(now_ms, zone);
+     move_aside(files, dir, &name, &[CONFIG, COLORSCHEMES])?;
+     Ok(name)
+ }
+diff --git a/crates/taskdeck-device/src/runtime.rs b/crates/taskdeck-device/src/runtime.rs
+index 4fe2baa..66531c4 100644
+--- a/crates/taskdeck-device/src/runtime.rs
++++ b/crates/taskdeck-device/src/runtime.rs
+@@ -293,6 +293,8 @@ pub(crate) enum SettingsChange {
+     ReminderLeads(taskdeck_core::reminders::ReminderDefaults),
+     /// `set_look_dials` (§14.2, §16): `look`, each dial at most 100.
+     Look(u8, u8),
++    /// `ack_set_aside` (§18.2, §18.4): `set_aside` removed.
++    AckSetAside,
+ }
+ 
+ /// Where a submit's answer goes.
+@@ -1089,6 +1091,12 @@ impl Runtime {
+                     settings.other.insert("look".into(), json!({"blur": blur, "light": light}));
+                 }
+             }
++            SettingsChange::AckSetAside => {
++                if settings.set_aside.is_none() {
++                    return Ok(());
++                }
++                settings.set_aside = None;
++            }
+             SettingsChange::ReminderLeads(l) => {
+                 let clamp = |m: u32| m.min(1_440);
+                 let (event, block, due) = (clamp(l.event_lead_minutes), clamp(l.block_lead_minutes), clamp(l.due_lead_minutes));
+@@ -1228,6 +1236,7 @@ impl Runtime {
+                 };
+                 crate::draft::settings_into(&mut p, s.store.settings());
+                 p.device_name = s.store.settings().device_name.clone();
++                p.set_aside.clone_from(&s.store.settings().set_aside);
+                 p.picture.clone_from(&s.own_picture);
+                 p.overlay = if d.overlay || old.mode != Mode::Synced { Arc::new(s.overlay.clone()) } else { old.overlay.clone() };
+                 p.purge_preview = s.engine.purge_preview();
+diff --git a/tests/e2e/genesis.rs b/tests/e2e/genesis.rs
+index cc1135d..1f0e9aa 100644
+--- a/tests/e2e/genesis.rs
++++ b/tests/e2e/genesis.rs
+@@ -80,6 +80,21 @@ fn a_board_created_from_this_folder_pairs() {
+         assert!(left.contains(&f.to_string()) && aside.join(f).exists(), "{f} copied");
+     }
+ 
++    // §18.2 (fit f4-14, desktop b4-3): the status names the folder until the
++    // user acknowledges it, across a restart; then never again.
++    let folder = aside.file_name().unwrap().to_string_lossy().into_owned();
++    assert_eq!(desk.status()["set_aside"], json!(folder), "the status names the folder");
++    assert_eq!(desk.shutdown(), 0);
++    desk.restart();
++    settle(&mut desk, 30_000, "after a restart", |s, _| synced(s, None));
++    assert_eq!(desk.status()["set_aside"], json!(folder), "still named after a restart");
++    desk.call_ok("ack_set_aside", json!({}));
++    assert!(desk.status().get("set_aside").is_none(), "acknowledged");
++    assert_eq!(desk.shutdown(), 0);
++    desk.restart();
++    settle(&mut desk, 30_000, "after a second restart", |s, _| synced(s, None));
++    assert!(desk.status().get("set_aside").is_none(), "acknowledged for good");
++
+     // A laptop pairs and holds the same board.
+     let mut laptop = crate::first_sync::start(dir.path(), "laptop");
+     let ps = desk.pair_start();
+-- 
+2.43.0
+
