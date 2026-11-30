@@ -588,7 +588,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 self.sess.pause_append_until = Some(super::sess::next_utc_midnight(self.wall));
                 self.status_dirty = true;
             }
-            (403, "relay/revoked") => self.set_revoked(false),
+            (403, "relay/revoked") => self.relay_revoked(),
             (507, "relay/storage_refused") => {
                 self.sess.pause_writes_until = Some(self.wall + 60_000);
             }

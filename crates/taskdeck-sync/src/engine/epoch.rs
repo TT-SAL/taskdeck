@@ -25,6 +25,26 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.add_stop(StopKind::Revoked { by_log }, None);
     }
 
+    /// §11.9, §24.4 case 2: `403 relay/revoked`. The relay's claim alone; while it holds, this
+    /// device reads nothing, so an own entry a relay acknowledged that the log does not hold yet
+    /// can no longer be confirmed: the evidence `relay_behind` first, as for `401` (§11.9), so
+    /// that its loss is never silent; it resolves at the next welcome whose relay holds it.
+    pub(crate) fn relay_revoked(&mut self) {
+        let ack = self.outbox.iter().filter(|r| r.r.seen.is_none()).filter_map(|r| r.r.ack).max_by_key(|a| a.0);
+        if ack.is_some() && !self.has_unresolved(AlarmKind::RelayBehind) {
+            let local_head = self.log_head();
+            let relay_head = self.sess.relay_head.unwrap_or(local_head);
+            self.raise_evidence(
+                AlarmKind::RelayBehind,
+                None,
+                None,
+                Some("relay/revoked"),
+                Evidence::RelayBehind { relay_head, relay_last_ctr: None, local_head, ack },
+            );
+        }
+        self.set_revoked(false);
+    }
+
     pub(crate) fn clear_revoked(&mut self) {
         self.end_stops(|s| matches!(s.kind, StopKind::Revoked { .. }));
         self.sess.paused_root = false;

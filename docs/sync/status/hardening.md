@@ -471,6 +471,17 @@ Each builder fills its own part; the lead fills the pull request rows.
   epoch-1 wrap; a device revoked at epoch 2 reinstated at the model relay with wraps that do not
   open: on the old code it halts with `Commitment`), `fake::tests::a_missed_wrap_that_does_not_open_is_dropped_on_the_rotation`,
   and e2e `recovery::top_up_reinstate_and_a_truncated_top_up` (the real reinstatement still works).
+- **M3 (medium): a resubmit never queues an acknowledged command again.** `export_unsent`
+  (`engine/outbox.rs`) exports only `cmd` records that hold no acknowledgement and are not `seen`;
+  `403 relay/revoked` (`relay_revoked` in `engine/epoch.rs`, from both the request and the frame
+  refusal paths) first raises `relay_behind` with `relay/revoked` when an acknowledged record is not
+  yet in the log, as `401` already did, so an acknowledged edit the relay then lost is never lost
+  silently (it resolves at the next welcome of a relay that holds it). Spec: ENG-EPOCH-007, §11.9,
+  §24.5 step 1. Neither the desktop nor the phone page lists the exported items (both only say
+  that unsent changes are sent after the re-pair), so no screen changed. Left as it is: a frame
+  sent whose answer never came is still exported, because the device cannot tell whether the relay
+  stored it (written in SYNC.md §7). Test: `outsider_tests::an_acknowledged_edit_is_never_exported_for_resubmit`
+  (on the old code the export carries the acknowledged command and no alarm is raised).
 
 ### H17-P: the supply chain and the release tools (builder P, branch `h17-supply`)
 

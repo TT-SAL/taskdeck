@@ -638,7 +638,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 self.sess.fenced = true;
                 self.status_dirty = true;
             }
-            (403, "relay/revoked") => self.set_revoked(false),
+            (403, "relay/revoked") => self.relay_revoked(),
             (429, "relay/budget") => {
                 let until = refusal.until.unwrap_or_else(|| next_utc_midnight(self.wall));
                 self.sess.pause_append_until = Some(until);

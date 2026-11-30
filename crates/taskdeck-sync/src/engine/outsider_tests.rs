@@ -270,3 +270,51 @@ fn relay_wraps_that_do_not_open_never_halt() {
     assert!(wraps_alarm(&b));
     assert!(wraps_alarm(&d), "a wrap of an epoch before D's is the relay's fault");
 }
+
+/// M3: the relay acknowledges x, then answers `403 relay/revoked` before the device has read
+/// x back; the user exports the unsent edits to re-pair. The export used to carry x, so the
+/// new identity queued it again and x applied twice. Now only y, never acknowledged, is
+/// exported, and the acknowledgement the log cannot confirm is the evidence `relay_behind`.
+// spec: ENG-EPOCH-007 ENG-SESS-005
+#[test]
+fn an_acknowledged_edit_is_never_exported_for_resubmit() {
+    use crate::{Notification, StateMachine, UserAction};
+    let (mut a, f1) = creator(191);
+    let mut hub = Hub::with_genesis(&a, &f1);
+    let mut b = join(&mut hub, &mut a, 192, "Laptop");
+    a.set(1, 1, 10);
+    hub.settle(&mut [&mut a, &mut b]);
+
+    // x: stored and acknowledged; the read that would bring it back is refused.
+    a.enqueue(2, ToyCommand::Add { key: 1, delta: 1 });
+    let Some(Effect::Append { req, frames }) = a.fx.pop_front() else { panic!("x was sent") };
+    let results = hub.append(a.e.sealer(), frames);
+    a.feed(Event::AppendResults { req, results });
+    assert!(a.e.outbox[0].r.ack.is_some());
+    a.fx.clear();
+    a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    // y: queued offline, never sent.
+    a.set(3, 2, 5);
+    a.feed(revoked_claim());
+    assert!(a.e.revoked());
+    assert!(
+        a.e.meta.alarms.iter().any(|x| x.kind == AlarmKind::RelayBehind && x.code.as_deref() == Some("relay/revoked")),
+        "an acknowledgement the log cannot confirm is evidence"
+    );
+
+    a.feed(Event::User(UserAction::ExportUnsent));
+    let commands = a
+        .notes
+        .iter()
+        .find_map(|n| match n {
+            Notification::Unsent { commands, .. } => Some(commands.clone()),
+            _ => None,
+        })
+        .expect("the export");
+    let toy = crate::toy::ToyMachine::new(false);
+    assert_eq!(commands, vec![toy.encode(&ToyCommand::Set { key: 2, value: 5 })], "only y is exported");
+
+    // B applies x once from the log.
+    hub.settle(&mut [&mut b]);
+    assert_eq!(b.e.confirmed().0.keys[&1].0, 11);
+}

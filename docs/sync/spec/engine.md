@@ -1060,7 +1060,7 @@ The runtime classifies every relay exchange (`relay.md` §14.5 through `device.m
 | Event | Action |
 |---|---|
 | `RelayRefused` `403 relay/fenced` | the relay reads only: stop sending to it (no append, admin operation or blob upload goes to it; an operation or duty that needs one waits until the device has followed the `Fence`; the moving device's own calls of §28.3 go on); read to its head and look for the `Fence` (§28.3); a fenced relay whose log holds no accepted `Fence` raises `RelayProtocol` with `relay/fenced` and the status shows "re-home needed" |
-| `RelayRefused` `403 relay/revoked` | §24.4, source `relay` |
+| `RelayRefused` `403 relay/revoked` | §24.4, source `relay`. When an outbox record holds an acknowledgement and is not `seen`, first the evidence `relay_behind` with the code `relay/revoked` (unless one is unresolved), as for `401` below: the device reads nothing while the claim holds, so the acknowledged entry can no longer be confirmed, and its loss is never silent; the evidence resolves at the next welcome whose relay holds it (§21.3 step 5) |
 | `RelayRefused` `429 relay/budget` (with `until`) | no `Append` until `until` (§10.4) |
 | `RelayRefused` `404 relay/no_board` | the status shows the board missing at this relay; reconnect at most once per 3,600,000 ms of `mono_ms`; nothing is deleted |
 | `RelayRefused` `409 relay/seeding` | retry after 60,000 ms of `mono_ms` |
@@ -1721,10 +1721,11 @@ A revoked device sends nothing, takes no duty, keeps every record, and shows "th
 
 For a revoked device, a commitment halt, a stranded rejoin, or a closed board (§28.7, the stop `Closed` of §11.9):
 
-1. `UserAction::ExportUnsent` makes the engine emit `Notify(Unsent { commands, from_device_no, origin_state })` with every `cmd` record that is not yet accepted, in `order`.
+1. `UserAction::ExportUnsent` makes the engine emit `Notify(Unsent { commands, from_device_no, origin_state })` with every `cmd` record that holds no acknowledgement and is not `seen`, in `order`. A record a relay acknowledged, or one the log holds, is never exported: the board has it or will have it, and a resubmit would apply it twice. An acknowledged record the relay then lost is not lost silently: the evidence `relay_behind` names it (§11.9, §11.2). A record sealed and sent whose answer never came is exported (the device cannot know whether the relay stored it; SYNC.md §7).
 2. The runtime pairs this machine as a new device (new keys, new `dev`, new `device_no`; `seal.md` §17) and starts a new engine for it. The old identity's files stay until the user removes them (`device.md`).
 3. Once the new engine has joined (ENG-BOOT-003), the runtime sends `Resubmit { ticket, commands, from_device_no, origin_state }`, where `origin_state` is the new identity's current origin state (the `origin_state` of its newest `cmd` outbox record, or the initial one for its own `device_no` when it has none, `device.md` §18.4), never the old identity's. The engine calls `SM::rebind(commands, from_device_no, d, view, origin_state)` with `d` its own `device_no` and `view` its pending view; a `rebind` error refuses every command with that code. Then it runs §9.1 steps 3 to 5 for each rebound command in order, with `at_ms` the `wall_ms` of the `Resubmit` input and `based_on = (B, C_B)` in the trial apply's `Ctx` and in the record, and with the origin state `rebind` returned as each record's `origin_state`. The commands' own instants (`complete.at` and the like) keep their compiled values; their original `at_ms` and `based_on` are not known (`Unsent` carries payloads only, §30.3). It answers `Notify(ResubmitReport { ticket, queued, refused: Vec<(index, code)> })`.
 
+- **ENG-EPOCH-007** (engine) `ExportUnsent` MUST export exactly the `cmd` records that hold no acknowledgement and are not `seen`, in `order`; on `403 relay/revoked` while a record holds an acknowledgement and is not `seen`, the engine MUST raise `relay_behind` unless one is unresolved.
 - **ENG-EPOCH-003** (engine) The engine MUST resubmit imported commands in their original order, rebound by `SM::rebind` to its own `device_no` from the new identity's current origin state, each through the trial apply of §9.1 with `at_ms` the `wall_ms` of the `Resubmit` and `based_on = (B, C_B)`, and MUST report every command it refused.
 
 ## 25. Rules upgrades
