@@ -455,6 +455,11 @@ class E2eSteps {
         val renamed = arg("e2e_text")
         Bridge.open()
         assertTrue("no activity started yet", !Foreground.visible)
+        // The view a fresh process serves right after `open` can still lag the log tail the engine
+        // replays from disk; the network is cut already, so whatever appears within 30 s came from
+        // what the job stored, nothing else.
+        val until = SystemClock.elapsedRealtime() + 30_000
+        while (renamed !in Bridge.itemNames() && SystemClock.elapsedRealtime() < until) Thread.sleep(500)
         if (renamed !in Bridge.itemNames()) {
             // What the job left behind, for the host's log: whether it made any relay request
             // (`requests_today` survives a restart, device.md §10.8) and the engine's session.
