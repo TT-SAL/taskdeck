@@ -738,6 +738,7 @@ pub fn board_error(error: &DeviceError) -> BoardError {
         "device/write_failed" | "device/shutdown_timeout" | "engine/trial_panic" => 500,
         "device/closed" | "device/legacy_unreadable" => 503,
         "device/needs_sync" | "device/wrong_mode" | "device/not_on_this_platform" => 400,
+        "device/create_in_progress" => 409,
         code if code.starts_with("core/") => 409,
         _ => 500,
     });
@@ -751,6 +752,10 @@ pub fn board_error(error: &DeviceError) -> BoardError {
                 subscriptions::SUBSCRIPTIONS_FILE
             ),
             "device/needs_sync" => "That needs a synced board.".to_string(),
+            // fit f6-9: this folder's files are what the create sets aside.
+            "device/create_in_progress" => "Not changed: a board is being created from this folder. Finish or cancel the \
+                Create in the SYNC section first (an interrupted one: resume or abandon it there)."
+                .to_string(),
             code => match &error.message {
                 Some(message) => format!("That change could not be made ({code}): {message}"),
                 None => format!("That change could not be made ({code})."),
@@ -825,6 +830,9 @@ mod tests {
         assert!(board_error(&refusal).is_rejection());
         let frozen = DeviceError { code: "device/subscriptions_frozen", status: None, message: None };
         assert!(board_error(&frozen).message.contains(subscriptions::SUBSCRIPTIONS_FILE));
+        let creating = DeviceError { code: "device/create_in_progress", status: None, message: None };
+        assert_eq!(board_error(&creating).status, 409);
+        assert!(board_error(&creating).message.contains("being created from this folder"), "the desktop says why");
     }
 
     #[test]
