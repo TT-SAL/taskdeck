@@ -567,6 +567,11 @@ Not yet filled: builder S writes here what changed, for which finding, and the t
   the owner: a pull request that edits `ci.yml` or this script still runs its own workflow; CODEOWNERS and
   branch protection are what close that (SYNC.md section 7, residual 11; question below).
 
+- **Low 34: fork pull requests and release-named artifacts.** The seven owner-facing uploads of `release.yml`
+  (`taskdeck-windows` and the rest) and the two of `ci.yml`'s android job (`taskdeck-release-unsigned`,
+  `taskdeck-rehearsal`) carry `if: github.event_name != 'pull_request' || the head repository is this one`; the builds
+  and checks still run for a fork. Test: `scripts/tests/test-workflow-fork-uploads.sh` (fails on the old files).
+
 ### H17-E: the relay, the content paths and the phone (builders E1 and E2)
 
 #### The relay (builder E1, branch `h17-relay`)

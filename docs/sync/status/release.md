@@ -487,6 +487,9 @@ Changes to this stage's paths after its exit.
   deploy runbook installs wrangler with `npm ci --ignore-scripts` and says why. Test: the npm cooldown's
   `scripts/tests/test-npm-cooldown.sh`; the runbook itself cannot be driven by a test.
 
+- **2026-11-30, by stage `hardening` (builder P, H17, low 34): `.github/workflows/release.yml`.** The seven
+  owner-facing uploads are skipped for a pull request from a fork. Test: `scripts/tests/test-workflow-fork-uploads.sh`.
+
 ## Commands
 
 - The scripts' tests: `bash scripts/tests/run.sh`
