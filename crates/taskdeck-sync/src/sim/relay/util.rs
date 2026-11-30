@@ -15,6 +15,8 @@ pub(crate) const MAX_SAFE: u64 = (1 << 53) - 1;
 pub(crate) const MAX_GEN: u32 = u32::MAX;
 /// New frames per role-1 author per UTC day (`relay.md` §14.1).
 pub(crate) const APPEND_BUDGET: u32 = 3_000;
+/// RELAY-BUDGET-004: frame bytes per role-1 author per UTC day.
+pub(crate) const APPEND_BYTES: u64 = 16 * 1_048_576;
 /// Log rows compaction and purge may delete per UTC day (`relay.md` §14.2).
 pub(crate) const DELETE_BUDGET: u64 = 5_000;
 

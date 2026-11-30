@@ -385,7 +385,8 @@ CREATE TABLE IF NOT EXISTS devices (
   app_day  INTEGER NOT NULL,              -- UTC day of app_count
   app_count INTEGER NOT NULL,             -- new frames stored for this author on app_day
   added_at INTEGER NOT NULL,              -- relay clock
-  wraps    BLOB                           -- or NULL: u32 first_epoch ‖ u16 n ‖ n × wrap[96] of the latest reinstate (§12.5), until the next revoke
+  wraps    BLOB,                          -- or NULL: u32 first_epoch ‖ u16 n ‖ n × wrap[96] of the latest reinstate (§12.5), until the next revoke
+  app_bytes INTEGER NOT NULL DEFAULT 0    -- frame bytes of the new frames stored for this author on app_day (RELAY-BUDGET-004)
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS log (
@@ -447,6 +448,7 @@ Every table except `log` and `parts` is `WITHOUT ROWID` with no secondary index,
 
 - **RELAY-STORE-001** (relay) The object's database MUST have exactly the tables, columns, keys and index of §7.1, and no other.
 - **RELAY-STORE-002** (relay) The core MUST run `SQL.schema` before it handles the first event of an object instance (in the Worker inside `ctx.blockConcurrencyWhile` in the constructor), and running it on a database that already has the schema MUST write no row.
+- **RELAY-STORE-008** (relay) After `SQL.schema`, when the `devices` table has no column `app_bytes` (a board created before RELAY-BUDGET-004), the core MUST add it with `ALTER TABLE devices ADD COLUMN app_bytes INTEGER NOT NULL DEFAULT 0` (`SQL.devColumns` reads the columns, `SQL.devAddBytes` adds it), so that every existing row reads 0; on a database that has the column it MUST run no `ALTER`.
 - **RELAY-STORE-003** (relay) Every `log` row MUST satisfy `hash = H(frame)` and `chain = H(ctx("chain") ‖ C_{seq−1} ‖ u64 seq ‖ hash)` where `C_{seq−1}` is the `chain` of row `seq − 1`, or `base_chain` when `seq − 1 = base_seq` (SEAL-CHAIN-001).
 - **RELAY-STORE-004** (relay) The object MUST store `at` as `max(now, at of the row at seq − 1)` (`max(now, created_at)` for the first stored row), so that `at` never decreases with seq.
 - **RELAY-STORE-005** (relay) The seqs of the `log` rows at or above `floor` MUST be contiguous up to the relay head; below `floor` only rows kept by compaction (§12.8) may remain, and below `purge_floor` none MUST be served.
@@ -569,8 +571,8 @@ One transaction then runs for frames `0` up to, but not including, the frame tha
 | T3b | found and its `hash` differs | result `conflict` with that row's `seq` and `frame`; stop |
 | T3c | not found (compacted, purged, or before the board's `base_seq`) | result `conflict` with `seq = 0` and no frame; stop |
 | T3d | `ctr > last_ctr + 1` | result `gap` with the author row's `last_ctr` and `last_seq`; stop |
-| T4 | for an author with `role = 1`: let `count = app_count` if `app_day` is today's UTC day, else 0; `count < 3,000` | else refused `429 relay/budget`; stop |
-| T5 | store: `seq = head_seq + 1`; `at` as RELAY-STORE-004; `chain = H(ctx("chain") ‖ head_chain ‖ u64 seq ‖ H(frame))`; insert the `log` row; the author's `last_ctr = ctr`, `last_seq = seq`, and for `role = 1` `app_day` = today, `app_count = count + 1`; the head becomes `(seq, chain)` | result `new` with `seq` and `chain` |
+| T4 | for an author with `role = 1`: let `count = app_count` and `bytes = app_bytes` if `app_day` is today's UTC day, else 0 and 0; `count < 3,000` and `bytes + len(frame) ≤ 16,777,216` | else refused `429 relay/budget`; stop |
+| T5 | store: `seq = head_seq + 1`; `at` as RELAY-STORE-004; `chain = H(ctx("chain") ‖ head_chain ‖ u64 seq ‖ H(frame))`; insert the `log` row; the author's `last_ctr = ctr`, `last_seq = seq`, and for `role = 1` `app_day` = today, `app_count = count + 1`, `app_bytes = bytes + len(frame)`; the head becomes `(seq, chain)` | result `new` with `seq` and `chain` |
 
 "Stop" means no later frame of the batch is examined; their results are `skipped`. The frames stored before the stop stay stored: each was valid in order. Each author row is written once per batch, after its last frame, with its final values.
 
@@ -679,7 +681,7 @@ Creates a board on an empty object: the Genesis frame as seq 1, the recovery ide
 4. `verifyStrict(rsign_pk, ctx("frame") ‖ frame[0..48 + len], sig)`; else `400 relay/bad_genesis`.
 5. `dev` differs from `dev_R` and `sign_pk` from `rsign_pk`; else `400 relay/bad_genesis`.
 
-**Effects**, in one transaction: the board row (`schema = 1`, `state = 1`, `created_at = now`, `base_seq = 0`, `base_chain = C_0 = H(ctx("chain") ‖ board_id)`, `compact_floor = 1`, `purge_floor = 1`, `purge_done = 1`, `compact_snap` NULL, `del_day = 0`, `del_count = 0`, `read_epoch = 1`, `home_gen = 1`, fence and seed columns NULL); the devices row of `dev_R` (`role = 2`, `state = 1`, `gen = 0`, `last_ctr = 1`, `last_seq = 1`); the devices row of `dev` (`role = 1`, `state = 1`, `gen = 1`, `last_ctr = 0`, `last_seq = 0`); the `log` row at seq 1 with `chain = C_1`. The counters columns `app_day`, `app_count` are 0 and `added_at = now`.
+**Effects**, in one transaction: the board row (`schema = 1`, `state = 1`, `created_at = now`, `base_seq = 0`, `base_chain = C_0 = H(ctx("chain") ‖ board_id)`, `compact_floor = 1`, `purge_floor = 1`, `purge_done = 1`, `compact_snap` NULL, `del_day = 0`, `del_count = 0`, `read_epoch = 1`, `home_gen = 1`, fence and seed columns NULL); the devices row of `dev_R` (`role = 2`, `state = 1`, `gen = 0`, `last_ctr = 1`, `last_seq = 1`); the devices row of `dev` (`role = 1`, `state = 1`, `gen = 1`, `last_ctr = 0`, `last_seq = 0`); the `log` row at seq 1 with `chain = C_1`. The counters columns `app_day`, `app_count`, `app_bytes` are 0 and `added_at = now`.
 
 The relay cannot see that the Genesis item names the same first device; a mismatch harms only its creator, whose device then cannot append.
 
@@ -1345,8 +1347,11 @@ A compaction relies on the complete purpose-1 snapshot `blob_id` at `S ≥ below
 
 Each role-1 author may store at most 3,000 new frames per UTC day of the relay clock (SYNC.md §6.2). The count lives in the author's devices row (`app_day`, `app_count`), which every stored frame updates anyway, so counting costs no row; a new day is noticed when a frame arrives and resets the count in the same write (no timer). `dup`, `conflict` and `gap` results, refused frames, the frames of `restore_tail` and `seed-tail`, and frames authored by a recovery identity do not count. At the budget, a frame gets the refused result `429 relay/budget` (§9.4 T4), and `hello` and the welcome show `appends_left = 0`. Reads go on.
 
+The same author may also store at most 16,777,216 bytes of frames (16 MiB, the sum of `len(frame)` of the frames counted above) per UTC day, kept in `app_bytes` of the same row and reset in the same write. Without it, 3,000 frames of the 262,144-byte cap (§9.1) store 750 MiB a day, and one member device fills the free plan's 5 GB of storage (SYNC.md §6.2) in about a week, longer than compaction and purge can free (§14.2); at 16 MiB it takes about 300 days. A frame that would take the day past 16 MiB gets the same refused result `429 relay/budget`, so the device pauses its appends until 00:00 UTC as for the frame count; `appends_left` counts frames only. The typical day of §16.2 stores far less than 16 MiB.
+
 - **RELAY-BUDGET-001** (relay) The object MUST refuse with `429 relay/budget` a new frame of a role-1 author that has already stored 3,000 new frames in the current UTC day of the relay clock, counting as §14.1 states.
-- **RELAY-BUDGET-002** (relay) The object MUST keep the append count only in the author's devices row and MUST reset it only when a frame of that author is stored on a later UTC day.
+- **RELAY-BUDGET-002** (relay) The object MUST keep the append count and the append bytes only in the author's devices row and MUST reset them only when a frame of that author is stored on a later UTC day.
+- **RELAY-BUDGET-004** (relay) The object MUST refuse with `429 relay/budget` (the answer of RELAY-BUDGET-001) a new frame of a role-1 author whose length, added to the frame bytes that author has already stored as new frames in the current UTC day of the relay clock (`app_bytes`), would exceed 16,777,216 bytes, counting the frames §14.1 counts.
 
 ### 14.2 The delete budget
 
@@ -1667,6 +1672,7 @@ HTTP refusals carry the JSON body of §4.2; per-frame refusals are results of §
 | snapshots kept | newest 3, each author's newest, `compact_snap` | blobs | RELAY-BLOB-005 |
 | other blobs kept | 2 per author | blobs | RELAY-BLOB-005 |
 | append budget | 3,000 | new frames per role-1 author per UTC day | RELAY-BUDGET-001 |
+| append bytes | 16,777,216 | frame bytes of new frames per role-1 author per UTC day | RELAY-BUDGET-004 |
 | delete budget | 5,000 | `log` rows per board per UTC day | RELAY-COMPACT-005 |
 | compaction age | 31,536,000,000 | ms (365 days) of relay clock | RELAY-COMPACT-003 |
 | compaction keep list | 131,072 | seqs | RELAY-COMPACT-001 |

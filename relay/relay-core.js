@@ -70,6 +70,7 @@ const E = (code, extra) => new RelayError(ERRORS[code], code, extra);
 const MAX = Number.MAX_SAFE_INTEGER;
 const MAXGEN = 4294967295;
 const DAY = 86400000;
+const APPEND_BYTES = 16777216; // RELAY-BUDGET-004: frame bytes per role-1 author per UTC day
 const MIB = 1048576;
 const te = new TextEncoder();
 const EMPTY = new Uint8Array(0);
@@ -589,7 +590,8 @@ export const SQL = Object.freeze({
   app_day  INTEGER NOT NULL,
   app_count INTEGER NOT NULL,
   added_at INTEGER NOT NULL,
-  wraps    BLOB
+  wraps    BLOB,
+  app_bytes INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS log (
   seq   INTEGER PRIMARY KEY NOT NULL,
@@ -649,7 +651,9 @@ export const SQL = Object.freeze({
   devAll: 'SELECT dev, sign_pk, role, state, gen FROM devices',
   devInsert: 'INSERT INTO devices (dev, sign_pk, role, state, gen, last_ctr, last_seq, app_day, app_count, added_at, wraps) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, NULL)',
   devGen: 'UPDATE devices SET gen = ? WHERE dev = ?',
-  devCounters: 'UPDATE devices SET last_ctr = ?, last_seq = ?, app_day = ?, app_count = ? WHERE dev = ?',
+  devCounters: 'UPDATE devices SET last_ctr = ?, last_seq = ?, app_day = ?, app_count = ?, app_bytes = ? WHERE dev = ?',
+  devColumns: 'PRAGMA table_info(devices)',
+  devAddBytes: 'ALTER TABLE devices ADD COLUMN app_bytes INTEGER NOT NULL DEFAULT 0',
   devRevoke: 'UPDATE devices SET state = 2, gen = ?, wraps = NULL WHERE dev = ?',
   devReinstate: 'UPDATE devices SET state = 1, wraps = ? WHERE dev = ?',
   devRetire: 'UPDATE devices SET state = 2 WHERE role = 2 AND state = 1',
@@ -898,6 +902,8 @@ export class BoardCore {
 
   migrate() {
     for (const q of SQL.schema) this.s.run(q);
+    // A board created before RELAY-BUDGET-004 gains the column, 0 in every row (§7.1).
+    if (!this.s.all(SQL.devColumns).some((c) => c.name === 'app_bytes')) this.s.run(SQL.devAddBytes);
   }
 
   // One request of §10.1 that passed the gate: a Reply, or { socket: true, reply } for an accepted upgrade.
@@ -1034,7 +1040,7 @@ export class BoardCore {
     let a = authors.get(f.key);
     if (a === undefined) {
       const row = this.one(SQL.devGet, f.dev);
-      a = row ? { row, last_ctr: row.last_ctr, last_seq: row.last_seq, app_day: row.app_day, app_count: row.app_count, dirty: false } : null;
+      a = row ? { row, last_ctr: row.last_ctr, last_seq: row.last_seq, app_day: row.app_day, app_count: row.app_count, app_bytes: row.app_bytes, dirty: false } : null;
       authors.set(f.key, a);
     }
     return a;
@@ -1049,7 +1055,10 @@ export class BoardCore {
       return { t: 2, seq: row.seq, frame: this.one(SQL.logFrame, row.seq).frame };
     }
     if (f.ctr > a.last_ctr + 1) return { t: 3, last_ctr: a.last_ctr, last_seq: a.last_seq };
-    if (a.row.role === 1 && (a.app_day === day ? a.app_count : 0) >= 3000) return refused('relay/budget');
+    if (a.row.role === 1) { // RELAY-BUDGET-001 (frames) and RELAY-BUDGET-004 (bytes)
+      const today = a.app_day === day;
+      if ((today ? a.app_count : 0) >= 3000 || (today ? a.app_bytes : 0) + f.frame.length > APPEND_BYTES) return refused('relay/budget');
+    }
     return { t: 0 };
   }
   // T5 of §9.4: the log row at head + 1; the author row is written by flush().
@@ -1057,16 +1066,19 @@ export class BoardCore {
     const seq = head.seq + 1, at = Math.max(now, head.at), chain = chainStep(head.chain, seq, f.hash);
     this.run(SQL.logInsert, seq, f.dev, f.ctr, f.hash, chain, at, f.frame);
     a.last_ctr = f.ctr; a.last_seq = seq; a.dirty = true;
-    if (budget && a.row.role === 1) { a.app_count = (a.app_day === day ? a.app_count : 0) + 1; a.app_day = day; }
+    if (budget && a.row.role === 1) {
+      const today = a.app_day === day;
+      a.app_count = (today ? a.app_count : 0) + 1; a.app_bytes = (today ? a.app_bytes : 0) + f.frame.length; a.app_day = day;
+    }
     return { seq, chain, at, frame: f.frame };
   }
   flush(authors) {
-    for (const a of authors.values()) if (a && a.dirty) this.run(SQL.devCounters, a.last_ctr, a.last_seq, a.app_day, a.app_count, a.row.dev);
+    for (const a of authors.values()) if (a && a.dirty) this.run(SQL.devCounters, a.last_ctr, a.last_seq, a.app_day, a.app_count, a.app_bytes, a.row.dev);
   }
   // §9.4 for a batch whose frames passed §9.3 up to pre.stop.
   sequence(board, pre, total, now, own) {
     const results = [], stored = [], authors = new Map(), day = Math.floor(now / DAY);
-    if (own) authors.set(hex(own.dev), { row: own, last_ctr: own.last_ctr, last_seq: own.last_seq, app_day: own.app_day, app_count: own.app_count, dirty: false });
+    if (own) authors.set(hex(own.dev), { row: own, last_ctr: own.last_ctr, last_seq: own.last_seq, app_day: own.app_day, app_count: own.app_count, app_bytes: own.app_bytes, dirty: false });
     let head = this.head(board), stopped = false;
     for (const f of pre.ok) {
       const a = this.author(authors, f);
