@@ -455,7 +455,12 @@ class E2eSteps {
             // What the job left behind, for the host's log: whether it made any relay request
             // (`requests_today` survives a restart, device.md §10.8) and the engine's session.
             val st = Bridge.call("status").optJSONObject("value")
-            fail("the job carried the rename: $renamed; requests_today ${st?.opt("requests_today")}, ${st?.let { summary(it) }}")
+            val job = try {
+                java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "e2e-job.txt").readText()
+            } catch (e: Exception) {
+                "no trace (the job never got past its start)"
+            }
+            fail("the job carried the rename: $renamed; job: $job; requests_today ${st?.opt("requests_today")}, ${st?.let { summary(it) }}")
         }
         report("background_rename", "yes")
 

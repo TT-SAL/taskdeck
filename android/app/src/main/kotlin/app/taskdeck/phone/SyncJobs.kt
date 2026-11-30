@@ -83,12 +83,13 @@ class SyncJobService : JobService() {
     private fun run(app: Context, params: JobParameters, budget: Int) {
         val state = CoreHost.ensureOpen(app)
         if (state != CoreState.Open) {
+            debugTrace(app, "open: $state")
             jobFinished(params, true)
             return
         }
         val zone = ZoneBuilder.text(ZoneId.systemDefault().rules, System.currentTimeMillis())
         Native.call("set_zone", "{\"zone\":$zone}")
-        Native.call("background_sync", "{\"budget_ms\":$budget}")
+        debugTrace(app, "background_sync: " + Native.call("background_sync", "{\"budget_ms\":$budget}"))
         // §15.7, then §15.3 at the end of every job run.
         try {
             SyncProblems.check(app)
@@ -97,6 +98,20 @@ class SyncJobService : JobService() {
             // An unwritable store: the next event reschedules.
         }
         jobFinished(params, false)
+    }
+
+    /**
+     * Debug builds only (the emulator's end-to-end steps): the job's last outcome in
+     * `files/e2e-job.txt`, codes and counts only, so a step in a later process can say what the job
+     * did. Release builds write nothing (no log line, bridge.md §12).
+     */
+    private fun debugTrace(app: Context, what: String) {
+        if (!BuildConfig.DEBUG) return
+        try {
+            java.io.File(app.filesDir, "e2e-job.txt").writeText(what.take(400))
+        } catch (e: Exception) {
+            // Diagnostics only.
+        }
     }
 
     /** The worker's call ends by its own budget (§14.2). */

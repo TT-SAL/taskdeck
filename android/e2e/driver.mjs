@@ -333,6 +333,9 @@ async function runPeriodicJob() {
   log(seen ? '  the job runs' : '  the job was not seen running (ended already?)');
   while (seen && active()) await sleep(1000);
   await sleep(2000);
+  // What the scheduler recorded of the run (its stop reason, if any), for the log.
+  const dump = adb(['shell', 'dumpsys', 'jobscheduler', APP], { allowFail: true });
+  for (const l of dump.split('\n').filter((x) => /SyncJobService|stop|reason|Last|completed/i.test(x)).slice(0, 12)) log(`  jobscheduler: ${l.trim().slice(0, 160)}`);
 }
 
 /**
