@@ -83,6 +83,7 @@ mod pairing;
 mod picture;
 mod platform;
 pub mod recovery_online;
+mod recovery_change;
 mod runtime;
 pub mod store;
 mod strict_json;
@@ -930,19 +931,13 @@ impl Device {
         })?
     }
 
-    /// Begins the recovery-key change (device.md §17.10, §18.5).
+    /// Begins the recovery-key change (device.md §17.10, §18.5): desktops
+    /// only, after the shell's own authentication; `engine/op_busy` while
+    /// an operation runs.
     pub fn begin_recovery_change(&self) -> Result<RecoveryChangeFlow, DeviceError> {
-        unimplemented!()
-    }
-
-    /// Confirms the new recovery key; the result is a ticket (device.md §17.10, §18.5).
-    pub fn confirm_recovery_key(&self) -> Result<u64, DeviceError> {
-        unimplemented!()
-    }
-
-    /// Cancels the recovery-key change; the result is a ticket (device.md §17.10, §18.5).
-    pub fn cancel_recovery_key(&self) -> Result<u64, DeviceError> {
-        unimplemented!()
+        self.desktop_only()?;
+        let flow = recovery_change::begin(&self.inner)?;
+        Ok(RecoveryChangeFlow { flow: Some(Box::new(flow)) })
     }
 
     // ---------- backups (§17.11)
@@ -1569,24 +1564,49 @@ pub struct CreatedBoard {
     pub address: String,
 }
 
-/// A recovery-key change in progress (device.md §18.5).
-#[derive(zeroize::ZeroizeOnDrop)]
-pub struct RecoveryChangeFlow {}
+/// A recovery-key change in progress (device.md §18.5): the current and
+/// the new seed live inside it, in types that erase themselves, and are
+/// gone when `finish` returns or the flow is dropped (DEV-SHEET-001).
+pub struct RecoveryChangeFlow {
+    flow: Option<Box<recovery_change::Flow>>,
+}
 
 impl RecoveryChangeFlow {
+    fn flow(&self) -> Result<&recovery_change::Flow, DeviceError> {
+        self.flow.as_deref().ok_or_else(|| derr("device/pair_state"))
+    }
+
+    /// The current sheet as typed: its keys must be the membership's
+    /// current recovery record's (`device/sheet_mismatch`, device.md §18.5).
+    pub fn confirm_current_sheet(&mut self, typed: &str) -> Result<(), DeviceError> {
+        self.flow.as_deref_mut().ok_or_else(|| derr("device/pair_state"))?.confirm_current_sheet(typed)
+    }
+
     /// The new recovery sheet (device.md §18.5).
     pub fn sheet(&self) -> SheetData {
-        unimplemented!()
+        match self.flow() {
+            Ok(f) => f.sheet(),
+            Err(_) => SheetData {
+                seed_groups: zeroize::Zeroizing::new(String::new()),
+                relay_address: String::new(),
+                recovery_fp: String::new(),
+                release_fp: String::new(),
+                date: chrono::NaiveDate::default(),
+            },
+        }
     }
 
-    /// Checks the typed sheet (device.md §18.5).
+    /// Checks the retyped new sheet, then the test backup (device.md §18.5).
     pub fn confirm_sheet(&mut self, typed: &str) -> Result<(), DeviceError> {
-        unimplemented!()
+        self.flow.as_deref_mut().ok_or_else(|| derr("device/pair_state"))?.confirm_sheet(typed)
     }
 
-    /// Proposes the change; the result is the proposal's ticket (device.md §18.5).
-    pub fn finish(self) -> Result<u64, DeviceError> {
-        unimplemented!()
+    /// Seals and appends the `K`-shape entry, then `recovery_register` once
+    /// this device accepted it; the seq of the accepted entry (device.md
+    /// §18.5). Both seeds are erased when it returns.
+    pub fn finish(mut self) -> Result<u64, DeviceError> {
+        let f = self.flow.take().ok_or_else(|| derr("device/pair_state"))?;
+        f.finish()
     }
 }
 

@@ -19,5 +19,10 @@ taskdeck-device = { workspace = true }
 # The typed seed is held in `Zeroizing` buffers (SYNC_PLAN.md §3.4).
 zeroize = { workspace = true }
 
+[features]
+# Test-only: the device's `test-trust`, so that the online steps reach the
+# end-to-end suite's standby over loopback http (device.md §11.1 item 1).
+test-trust = ["taskdeck-device/test-trust"]
+
 [dev-dependencies]
 tempfile = { workspace = true }

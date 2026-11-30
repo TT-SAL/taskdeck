@@ -15,6 +15,7 @@ mod genesis;
 mod notes;
 mod operations;
 mod picture;
+mod recovery;
 mod smoke;
 mod transport;
 mod wire;

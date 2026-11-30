@@ -25,7 +25,7 @@ use std::time::Duration;
 const DAY: u64 = 86_400_000;
 
 /// Creates a board on `standby` and returns the recovery sheet.
-fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> Sheet {
+pub(crate) fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> Sheet {
     dev.create(standby.url(), standby.create_secret(), Source::Empty, name);
     let sheet = dev.sheet();
     dev.confirm_sheet(&sheet.sheet);
@@ -34,16 +34,16 @@ fn create(dev: &mut Ctl, standby: &Standby, name: &str) -> Sheet {
     sheet
 }
 
-fn notes(i: usize) -> Value {
+pub(crate) fn notes(i: usize) -> Value {
     json!({"op": "set_notes", "text": format!("note {i}")})
 }
 
-fn backup(dev: &mut Ctl) -> Value {
+pub(crate) fn backup(dev: &mut Ctl) -> Value {
     dev.call_ok("backup_status", json!({}))
 }
 
 /// The writer tag of a device: the first 4 bytes of its `dev` in hex (§2).
-fn tag_of(s: &Value) -> String {
+pub(crate) fn tag_of(s: &Value) -> String {
     let dev = s["engine"]["devices"]
         .as_array()
         .and_then(|d| d.iter().find(|r| r["is_self"] == json!(true)))
@@ -59,11 +59,11 @@ fn names(dir: &Path) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-fn own(dir: &Path, tag: &str) -> BTreeSet<String> {
+pub(crate) fn own(dir: &Path, tag: &str) -> BTreeSet<String> {
     names(dir).into_iter().filter(|n| n.starts_with("TaskDeck-") && n.ends_with(&format!("-{tag}.tdbk"))).collect()
 }
 
-fn nightly(set: &BTreeSet<String>) -> Vec<String> {
+pub(crate) fn nightly(set: &BTreeSet<String>) -> Vec<String> {
     set.iter().filter(|n| !n.contains("-seg-")).cloned().collect()
 }
 
@@ -72,7 +72,7 @@ fn segments(set: &BTreeSet<String>) -> Vec<String> {
 }
 
 /// `(date, seq)` of a nightly name `TaskDeck-<YYYYMMDD>-<seq>-<tag>.tdbk`.
-fn nightly_key(n: &str) -> (String, u64) {
+pub(crate) fn nightly_key(n: &str) -> (String, u64) {
     let p: Vec<&str> = n.trim_end_matches(".tdbk").split('-').collect();
     (p[1].to_string(), p[2].parse().unwrap())
 }
@@ -84,7 +84,7 @@ fn segment_key(n: &str) -> (u64, u64) {
 }
 
 /// Runs the backup schedule now and waits until `done` accepts the status.
-fn backup_until(standby: &mut Standby, devs: &mut [&mut Ctl], who: usize, what: &str, mut done: impl FnMut(&Value) -> bool) -> Value {
+pub(crate) fn backup_until(standby: &mut Standby, devs: &mut [&mut Ctl], who: usize, what: &str, mut done: impl FnMut(&Value) -> bool) -> Value {
     devs[who].call_ok("backup_now", json!({}));
     let mut last = Value::Null;
     drive(standby, devs, 1_000, Duration::from_secs(90), what, |_, s, _| {
@@ -343,7 +343,7 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
 /// so that a skew measured in the middle of a long step (the relay's clock
 /// moved, the device's not yet) no longer blocks composing (`engine.md`
 /// §27.2).
-fn resettle(standby: &mut Standby, devs: &mut [&mut Ctl]) {
+pub(crate) fn resettle(standby: &mut Standby, devs: &mut [&mut Ctl]) {
     align(standby, devs);
     drive(standby, devs, 30_000, Duration::from_secs(60), "synced again", |_, s, _| s.iter().all(|x| synced(x, None)));
     drive(standby, devs, 30_000, Duration::from_secs(60), "a fresh measurement", {

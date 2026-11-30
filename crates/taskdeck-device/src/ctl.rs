@@ -220,7 +220,7 @@ pub fn run(o: RunOptions) -> i32 {
             }
         })
     };
-    let mut ctl = Ctl { device, clock: o.manual.then_some(clock), flow: None };
+    let mut ctl = Ctl { device, clock: o.manual.then_some(clock), flow: None, change: None };
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut buf = Vec::new();
@@ -269,6 +269,9 @@ pub struct Ctl {
     pub device: Device,
     clock: Option<Arc<ManualClock>>,
     flow: Option<CreateFlow>,
+    /// A recovery-key change (§18.5): `sheet` and `confirm_sheet` act on it
+    /// while it is open.
+    change: Option<crate::RecoveryChangeFlow>,
 }
 
 fn refused(id: u64, code: &str) -> Value {
@@ -333,15 +336,12 @@ impl Args {
 
 /// The commands of §19.2's table this build does not answer yet.
 const NOT_BUILT: &[&str] = &[
-    "begin_recovery_change",
-    "finish_recovery_change",
-    "confirm_current_sheet",
     "fetch_now",
 ];
 
 impl Ctl {
     pub fn new(device: Device, clock: Option<Arc<ManualClock>>) -> Ctl {
-        Ctl { device, clock, flow: None }
+        Ctl { device, clock, flow: None, change: None }
     }
 
     /// One request line (§19.2, DEV-CTL-004): a line that is not a strict
@@ -467,22 +467,71 @@ impl Ctl {
                     Err(e) => answer(Err(e)),
                 }
             }
-            "sheet" if empty(&a) => match &self.flow {
+            "sheet" if empty(&a) => {
                 // Test only: the one place the seed leaves a flow (DEV-CTL-002).
-                Some(f) => {
-                    let s = f.sheet();
-                    answer(Ok(obj(json!({"sheet": s.seed_groups.as_str(), "address": s.relay_address, "recovery_fp": s.recovery_fp}))))
+                let s = match (&self.change, &self.flow) {
+                    (Some(c), _) => c.sheet(),
+                    (None, Some(f)) => f.sheet(),
+                    (None, None) => return answer(Err(crate::derr("device/pair_state"))),
+                };
+                answer(Ok(obj(json!({"sheet": s.seed_groups.as_str(), "address": s.relay_address, "recovery_fp": s.recovery_fp}))))
+            }
+            "begin_recovery_change" if empty(&a) => match self.device.begin_recovery_change() {
+                Ok(c) => {
+                    self.change = Some(c);
+                    answer(Ok(Map::new()))
                 }
-                None => answer(Err(crate::derr("device/pair_state"))),
+                Err(e) => answer(Err(e)),
             },
+            "confirm_current_sheet" => {
+                let Some(text) = a.string("text").map(Zeroizing::new) else { return bad() };
+                if !a.done() {
+                    return bad();
+                }
+                match self.change.as_mut() {
+                    Some(c) => answer(c.confirm_current_sheet(&text).map(|()| Map::new())),
+                    None => answer(Err(crate::derr("device/pair_state"))),
+                }
+            }
+            "finish_recovery_change" => {
+                // As `finish_create`: `clock_step_ms` runs the manual clock
+                // while the change waits for this device's classification.
+                let step = a.u53("clock_step_ms");
+                if !a.done() || step.is_some_and(|s| s == 0 || s > 60_000) {
+                    return bad();
+                }
+                let Some(c) = self.change.take() else { return answer(Err(crate::derr("device/pair_state"))) };
+                let runner = match (step, self.clock.clone()) {
+                    (Some(step), Some(clock)) => {
+                        let stop = Arc::new(AtomicBool::new(false));
+                        let flag = Arc::clone(&stop);
+                        let h = std::thread::spawn(move || {
+                            while !flag.load(Ordering::Relaxed) {
+                                clock.advance(step);
+                                std::thread::sleep(std::time::Duration::from_millis(20));
+                            }
+                        });
+                        Some((stop, h))
+                    }
+                    (Some(_), None) => return bad(),
+                    _ => None,
+                };
+                let r = c.finish();
+                if let Some((stop, h)) = runner {
+                    stop.store(true, Ordering::Relaxed);
+                    let _ = h.join();
+                }
+                answer(r.map(|seq| obj(json!({"seq": seq}))))
+            }
             "confirm_sheet" => {
                 let Some(text) = a.string("text").map(Zeroizing::new) else { return bad() };
                 if !a.done() {
                     return bad();
                 }
-                match self.flow.as_mut() {
-                    Some(f) => answer(f.confirm_sheet(&text).map(|()| Map::new())),
-                    None => answer(Err(crate::derr("device/pair_state"))),
+                match (self.change.as_mut(), self.flow.as_mut()) {
+                    (Some(c), _) => answer(c.confirm_sheet(&text).map(|()| Map::new())),
+                    (None, Some(f)) => answer(f.confirm_sheet(&text).map(|()| Map::new())),
+                    (None, None) => answer(Err(crate::derr("device/pair_state"))),
                 }
             }
             "finish_create" => {
