@@ -788,8 +788,9 @@ impl Device {
 
     /// Syncs within a budget (device.md §17.9, §10.9): a background run lets
     /// one `Connect` through over HTTPS only, and returns when the engine is
-    /// `Live` with nothing queued, or when `budget_ms` (at most 600,000) has
-    /// passed (DEV-NET-014); then `Connect` is held again.
+    /// `Live` with nothing queued after a sync confirmed during the run, or
+    /// when `budget_ms` (at most 600,000) has passed (DEV-NET-014); then
+    /// `Connect` is held again.
     pub fn background_sync(&self, budget_ms: u32) -> Result<BackgroundOutcome, DeviceError> {
         let budget = std::time::Duration::from_millis(u64::from(budget_ms.min(600_000)));
         let deadline = std::time::Instant::now() + budget;
@@ -802,10 +803,17 @@ impl Device {
     }
 
     fn background_wait(&self, deadline: std::time::Instant) -> Result<BackgroundOutcome, DeviceError> {
+        // TT-SAL/taskdeck#82: synced only on a sync confirmed during this run
+        // (a welcome or a page that showed the relay's head at or below `L`),
+        // never on a session's state from before it.
+        let start = self.inner.clock.wall_ms();
         self.notify_resume()?;
         let outcome = |s: &Option<taskdeck_sync::Status>| match s {
             Some(st) => BackgroundOutcome {
-                synced: st.session == taskdeck_sync::SessionState::Live && st.queued == 0 && st.board_seq == st.head.seq,
+                synced: st.session == taskdeck_sync::SessionState::Live
+                    && st.queued == 0
+                    && st.board_seq == st.head.seq
+                    && st.last_synced_ms.is_some_and(|t| t >= start),
                 queued: st.queued,
                 head: st.head.seq,
             },

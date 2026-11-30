@@ -354,6 +354,7 @@ impl Worker {
             Job::Background(on) => {
                 if on {
                     self.bg = Some(1);
+                    self.fresh_session();
                 } else if self.bg.take().is_some() {
                     self.quiet();
                 }
@@ -374,6 +375,22 @@ impl Worker {
         self.close_socket();
         let conn = self.conn;
         self.link.end(conn, self.clock.mono_ms());
+        self.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
+    }
+
+    /// §10.9 (TT-SAL/taskdeck#82): a background run syncs on a session of
+    /// its own. A session that had its welcome before the run (kept from an
+    /// earlier foreground) only polls every 30,000 ms, so the head it shows
+    /// is old: it ends `Disconnected { unreachable: false }`, not counted
+    /// against the backoff, and the run's `Connect` brings a fresh welcome.
+    /// A session still waiting for its welcome is left: that welcome is new.
+    fn fresh_session(&mut self) {
+        let conn = self.conn;
+        if conn == 0 || self.pending.is_some() || self.link.is_dead(conn) || !self.link.backoff().welcomed(conn) {
+            return;
+        }
+        self.close_socket();
+        self.link.retire(conn);
         self.send(conn, Event::Disconnected { unreachable: false, paused_until_ms: None });
     }
 
