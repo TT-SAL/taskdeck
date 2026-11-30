@@ -1,7 +1,7 @@
 # Brief D: the desktops' rehearsal fixes (task 2, milestone H3)
 
 Agent D, `opus` at `medium`. Worktree `/home/user/taskdeck-d` (branch `hard-d`),
-`CARGO_TARGET_DIR=/home/user/target-2`. Read `README.md` beside this file first. Commits: `desktop:`
+`CARGO_TARGET_DIR=/home/user/target-3`. Read `README.md` beside this file first. Commits: `desktop:`
 for `src/` and the root package's tests, `release:` for DOCUMENTATION.md, the root `Cargo.toml` (and
 `Cargo.lock` if it moves) in a commit of its own.
 

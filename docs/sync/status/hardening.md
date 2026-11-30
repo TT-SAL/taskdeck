@@ -116,7 +116,7 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   owner's "this stage may change any path" and "one pull request per milestone"). No new dependency
   that plan §3.4 does not pre-approve.
 - **H4. Builds.** Each running agent has its own `CARGO_TARGET_DIR` (`/home/user/target-<slot>`,
-  two slots reused in turn, so that later builders start warm and the disk holds).
+  reused in turn by later builders, so that they start warm and the disk holds).
 - **H5. The budget guard.** The lead books each workflow when it ends; while one runs, the lead
   reads its agents' transcripts (`tokens.py`) and stops an agent that passes 150% of its planned
   share, then integrates what it committed.
