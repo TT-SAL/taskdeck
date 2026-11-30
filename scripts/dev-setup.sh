@@ -54,6 +54,9 @@ set -euo pipefail
 #                container image carries it, SYNC_PLAN.md §5)
 #   android-shell, android   the SDK, its platform and build-tools, the NDK, cargo-ndk
 #   release      everything: it builds every artifact in its dry run
+#   nightly      the fuzz targets' own nightly toolchain and cargo-fuzz: the
+#                fuzz job of .github/workflows/nightly.yml (SYNC_PLAN.md §6.11
+#                item 2). Not in `all`: that toolchain is used nowhere else
 # ---------------------------------------------------------------------------
 ALL_TOOLS="rust-toolchain cargo-deny cargo-audit android-cmdline-tools android-sdk-packages android-ndk cargo-ndk node wrangler"
 ANDROID_TOOLS="rust-toolchain android-cmdline-tools android-sdk-packages android-ndk cargo-ndk"
@@ -72,6 +75,7 @@ declare -A STAGE_TOOLS=(
     [android]="$ANDROID_TOOLS"
     [release]="$ALL_TOOLS"
     [rc]="$ALL_TOOLS"
+    [nightly]="rust-toolchain fuzz-toolchain cargo-fuzz"
     [all]="$ALL_TOOLS"
 )
 
@@ -143,6 +147,21 @@ CARGO_NDK_CRATE_SHA256="903cc87cda6ab7a2ff82a74065e1c2ae5baa869546b32eb4aacabcc6
 # No install scripts run (--ignore-scripts).
 WRANGLER_VERSION="4.166.0"
 WRANGLER_INTEGRITY="sha512-qMz0sHGXqEC0Va8T6dAaG0ggp9tCcuHHYMUQzRKbtZg6+MPAPb6oBu1757IaeugNJHPAz+twHiA+zDyXWQLsLw=="
+
+# The fuzz targets' toolchain (SYNC_PLAN.md §6.11 item 2: "a nightly
+# toolchain used nowhere else"): the nightly of 2026-11-20 (cargo-fuzz needs a
+# nightly for -Zsanitizer), installed by rustup by its
+# dated name with the minimal profile. Only the nightly job's fuzz runs use it;
+# rust-toolchain.toml and every other job stay on the pinned stable.
+FUZZ_TOOLCHAIN="nightly-2026-11-20"
+
+# cargo-fuzz 0.13.2, 2026-06-09, built like cargo-ndk: from its crates.io source
+# with the Cargo.lock it ships (`cargo install --locked`), by the pinned stable
+# toolchain. The SHA-256 is the crate file's, as crates.io's index records it.
+# It must report the pinned version.
+CARGO_FUZZ_VERSION="0.13.2"
+CARGO_FUZZ_URL="https://static.crates.io/crates/cargo-fuzz/cargo-fuzz-0.13.2.crate"
+CARGO_FUZZ_CRATE_SHA256="5acfd01930e49823e58c30dd8012d3338a620377d7c7d4cc140ca4b2169400e2"
 
 # Node: checked, not installed.
 NODE_MAJOR_MIN="22"
@@ -340,7 +359,7 @@ env_lines() {
     local b ndk
     case ":$PATH:" in
         *":$TOOLS_DIR:"*) ;;
-        *) for b in cargo-deny cargo-audit cargo-ndk; do
+        *) for b in cargo-deny cargo-audit cargo-ndk cargo-fuzz; do
                if [[ -x "$TOOLS_DIR/$b" ]]; then echo "export PATH=\"$TOOLS_DIR:\$PATH\""; break; fi
            done ;;
     esac
@@ -539,6 +558,56 @@ tool_cargo_ndk_install() {
     say "installed cargo-ndk $CARGO_NDK_VERSION into $TOOLS_DIR (built in $((SECONDS - t0)) s)"
 }
 tool_cargo_ndk_version() { echo "$CARGO_NDK_VERSION"; }
+
+tool_fuzz_toolchain_check() {
+    command -v rustup >/dev/null || { echo missing; return; }
+    if rustup toolchain list 2>/dev/null | grep -q "^$FUZZ_TOOLCHAIN"; then echo ok; else echo missing; fi
+}
+tool_fuzz_toolchain_install() {
+    if [[ "$(tool_fuzz_toolchain_check)" == ok ]]; then
+        say "fuzz toolchain $FUZZ_TOOLCHAIN already installed"
+        return 0
+    fi
+    command -v rustup >/dev/null || die "fuzz-toolchain: rustup is needed"
+    rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal --no-self-update \
+        || die "fuzz-toolchain: rustup could not install $FUZZ_TOOLCHAIN"
+    [[ "$(tool_fuzz_toolchain_check)" == ok ]] || die "fuzz-toolchain: $FUZZ_TOOLCHAIN is not listed after its install"
+    say "installed the fuzz toolchain $FUZZ_TOOLCHAIN ($(rustup run "$FUZZ_TOOLCHAIN" rustc --version))"
+}
+tool_fuzz_toolchain_version() { echo "$FUZZ_TOOLCHAIN"; }
+
+tool_cargo_fuzz_check() {
+    local path="$TOOLS_DIR/cargo-fuzz"
+    if [[ ! -x "$path" ]]; then
+        echo missing
+    elif [[ "$("$path" --version 2>/dev/null | head -n 1)" == "cargo-fuzz $CARGO_FUZZ_VERSION" ]]; then
+        echo ok
+    else
+        echo differs
+    fi
+}
+tool_cargo_fuzz_install() {
+    if [[ "$(tool_cargo_fuzz_check)" == ok ]]; then
+        say "cargo-fuzz $CARGO_FUZZ_VERSION already installed in $TOOLS_DIR"
+        return 0
+    fi
+    local work="${WORK_DIR:?}/cargo-fuzz"
+    rm -rf "$work"
+    mkdir -p "$work/src"
+    fetch_verified cargo-fuzz "$CARGO_FUZZ_VERSION" "$CARGO_FUZZ_URL" "$CARGO_FUZZ_CRATE_SHA256" "" "$work/crate.tar.gz"
+    tar -xzf "$work/crate.tar.gz" -C "$work/src" || die "cargo-fuzz: cannot unpack the crate"
+    local ch t0=$SECONDS
+    ch="$(toolchain_field channel)"
+    say "building cargo-fuzz $CARGO_FUZZ_VERSION with its Cargo.lock (cargo install --locked, toolchain $ch)"
+    (cd "$work" && rustup run "$ch" cargo install --locked --quiet --root "$work/root" \
+        --path "$work/src/cargo-fuzz-$CARGO_FUZZ_VERSION") || die "cargo-fuzz: cargo install failed"
+    mkdir -p "$TOOLS_DIR"
+    install -m 0755 "$work/root/bin/cargo-fuzz" "$TOOLS_DIR/cargo-fuzz.tmp.$$"
+    mv -f "$TOOLS_DIR/cargo-fuzz.tmp.$$" "$TOOLS_DIR/cargo-fuzz"
+    [[ "$(tool_cargo_fuzz_check)" == ok ]] || die "cargo-fuzz: the built binary does not report version $CARGO_FUZZ_VERSION"
+    say "installed cargo-fuzz $CARGO_FUZZ_VERSION into $TOOLS_DIR (built in $((SECONDS - t0)) s)"
+}
+tool_cargo_fuzz_version() { echo "$CARGO_FUZZ_VERSION"; }
 
 tool_node_check() {
     command -v node >/dev/null || { echo missing; return; }

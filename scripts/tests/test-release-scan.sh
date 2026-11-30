@@ -142,5 +142,17 @@ expect "shape: an APK with a fourth ABI is refused" 1 scan shape android "$d/fou
 mkzip "$d/nolib.apk" "${libs[0]}" "${libs[1]}" "lib/x86_64/libother.so=$d/elf.bin"
 expect "shape: an APK whose ABI lacks libtaskdeck.so is refused" 1 scan shape android "$d/nolib.apk"
 expect "shape: an empty input is an error" 2 scan shape android "$d/empty-dir"
+mkdir -p "$d/rw" "$d/rm" "$d/rl" "$d/rl2"
+cp "$d/pe.bin" "$d/rw/taskdeck-recover.exe"
+cp "$d/macho.bin" "$d/rm/taskdeck-recover"
+cp "$d/elf.bin" "$d/rl/taskdeck-recover"
+expect "shape: the recovery tool for Windows (PE)" 0 scan shape recover-windows "$d/rw"
+expect "shape: the recovery tool for macOS (Mach-O)" 0 scan shape recover-macos "$d/rm"
+expect "shape: the recovery tool for Linux (ELF)" 0 scan shape recover-linux "$d/rl"
+expect "shape: a Linux tool that is a Mach-O file is refused" 1 scan shape recover-linux "$d/rm"
+expect "shape: a Windows tool without .exe is refused" 1 scan shape recover-windows "$d/rl"
+cp "$d/elf.bin" "$d/rl2/taskdeck-recover" && cp "$d/elf.bin" "$d/rl2/extra"
+expect "shape: a second file beside the tool is refused" 1 scan shape recover-linux "$d/rl2"
+expect "shape: an unknown kind is an error" 2 scan shape recover-plan9 "$d/rl"
 
 finish

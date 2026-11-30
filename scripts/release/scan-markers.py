@@ -7,11 +7,13 @@
     python3 -I scripts/release/scan-markers.py present trust|entropy <path>...
         Every file must hold the named marker: the positive controls. Exit 0
         when each does, 1 when one does not.
-    python3 -I scripts/release/scan-markers.py shape windows|macos|android <path>...
+    python3 -I scripts/release/scan-markers.py shape windows|macos|android|recover-<os> <path>...
         The artifact holds the binary the scan is for: TaskDeck.exe (a PE
         file); <name>.app/Contents/MacOS/TaskDeck (a Mach-O file) inside a
         zip; an APK whose lib/ holds exactly the three ABIs, each with its
-        libtaskdeck.so (an ELF file). Exit 0 when it does, 1 when not.
+        libtaskdeck.so (an ELF file); for recover-windows, recover-macos and
+        recover-linux, exactly one file, taskdeck-recover.exe (PE) or
+        taskdeck-recover (Mach-O, ELF). Exit 0 when it does, 1 when not.
 
 A <path> is a file or a folder; a folder stands for every file under it. Each
 file is searched as bytes, and when its content (not its name) is a zip archive
@@ -40,6 +42,12 @@ MARKERS = {
 }
 MAX_DEPTH = 8
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
+# The recovery tool's artifacts: the one file each holds, and its kind.
+RECOVER = {
+    "recover-windows": ("taskdeck-recover.exe", "pe"),
+    "recover-macos": ("taskdeck-recover", "macho"),
+    "recover-linux": ("taskdeck-recover", "elf"),
+}
 
 # Archives this scan cannot open, by their first bytes (tar by its magic at 257).
 OTHER_ARCHIVES = (
@@ -213,8 +221,19 @@ def cmd_shape(kind, paths):
             return 1
         print(f"shape: {exes[0]} ({os.path.getsize(exes[0])} bytes, PE)")
         return 0
+    if kind in RECOVER:
+        name, magic = RECOVER[kind]
+        if len(files) != 1 or os.path.basename(files[0]) != name:
+            print(f"shape: wanted exactly one file, {name}; found {[os.path.basename(f) for f in files]}")
+            return 1
+        if not magic_ok(magic, read(files[0])):
+            print(f"shape: {files[0]} is not a {magic} file")
+            return 1
+        print(f"shape: {files[0]} ({os.path.getsize(files[0])} bytes, {magic})")
+        return 0
     if kind not in ("macos", "android"):
-        raise ScanError(f"unknown shape '{kind}' (windows, macos or android)")
+        raise ScanError(f"unknown shape '{kind}' (windows, macos, android, recover-windows, "
+                        f"recover-macos or recover-linux)")
     if len(files) != 1:
         print(f"shape: wanted exactly one {'zip' if kind == 'macos' else 'APK'}, found {len(files)} files")
         return 1
@@ -256,7 +275,7 @@ def cmd_shape(kind, paths):
 
 
 USAGE = ("usage: scan-markers.py absent <path>... | present trust|entropy <path>... | "
-         "shape windows|macos|android <path>...")
+         "shape windows|macos|android|recover-windows|recover-macos|recover-linux <path>...")
 
 
 def main(argv):

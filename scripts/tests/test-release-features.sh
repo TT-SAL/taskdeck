@@ -91,6 +91,9 @@ tree -e features --locked -p task_deck --target x86_64-unknown-linux-gnu
 tree -e features --locked -p taskdeck-android --target aarch64-linux-android
 tree -e features --locked -p taskdeck-android --target armv7-linux-androideabi
 tree -e features --locked -p taskdeck-android --target x86_64-linux-android
+tree -e features --locked -p taskdeck-recover --target x86_64-pc-windows-msvc
+tree -e features --locked -p taskdeck-recover --target aarch64-apple-darwin
+tree -e features --locked -p taskdeck-recover --target x86_64-unknown-linux-gnu
 EOF
 expect "  and the three inverted trees of each" 0 diff - <(grep -F -- ' -i ' "$FAKE_LOG" | sed -n '1,3p;16,18p') <<'EOF'
 tree -e features --locked -p task_deck --target x86_64-pc-windows-msvc -i taskdeck-device
@@ -109,6 +112,12 @@ expect "the desktop build runs with the stand-in" 0 env FAKE_TREE=clean PATH="$T
     bash "$REPO_DIR/scripts/release/build-desktop.sh" macos
 expect "  with the feature check's package, target and features" 0 diff - "$FAKE_LOG" <<'EOF'
 build --release --locked -p task_deck --target aarch64-apple-darwin --bin TaskDeck
+EOF
+: >"$FAKE_LOG"
+expect "the recovery tool's build runs with the stand-in" 0 env FAKE_TREE=clean PATH="$TMP/bin:$PATH" \
+    bash "$REPO_DIR/scripts/release/build-desktop.sh" recover-linux
+expect "  with the feature check's package and target, and its own binary" 0 diff - "$FAKE_LOG" <<'EOF'
+build --release --locked -p taskdeck-recover --target x86_64-unknown-linux-gnu --bin taskdeck-recover
 EOF
 expect "the desktop build refuses an Android build" 2 bash "$REPO_DIR/scripts/release/build-desktop.sh" android-x86_64
 

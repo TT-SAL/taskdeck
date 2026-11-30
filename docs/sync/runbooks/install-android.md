@@ -100,6 +100,27 @@ the password prompt, `signed and verified: the signer is` and your key's SHA-256
 **Stop** if you see anything else; if it says `not the build the run lists; nothing signed`, you
 downloaded another build than the page lists.
 
+## A release
+
+From the cutover on, the phone's APK comes from a **release** (`cutover.md`), verified on the Mac
+first: do `install-macos.md`, "A release: verify every file first" (steps R1 to R4). Then sign it
+with the same release key (steps 4 to 6 are once only; reuse the rehearsal's key if you kept it):
+
+R1. Show the APK's SHA-256 from the verified list:
+
+```sh
+grep ' TaskDeck-unsigned.apk$' ~/Downloads/taskdeck-$TAG/SHA256SUMS
+```
+
+R2. Sign it, with that value in place of `PASTE_THE_SHA256_HERE`:
+
+```sh
+bash scripts/release/apk-sign.sh sign ~/Downloads/taskdeck-$TAG/TaskDeck-unsigned.apk --sha256 PASTE_THE_SHA256_HERE
+```
+
+You should see what step 10 says; the signed file is
+`~/Downloads/taskdeck-$TAG/TaskDeck-signed.apk`. Install it with steps 11 to 13, using that path.
+
 ## Install on the phone
 
 Before the first install on a **Samsung** phone: open **Settings, Security and privacy, Auto

@@ -1,0 +1,12 @@
+# The release-signing key (SYNC.md §8): the one public key whose signature on a
+# v* tag lets .github/workflows/release.yml build and publish a release
+# (scripts/release/release-mode.sh verify-tag). Its fingerprint is printed on
+# every recovery sheet of a release build (SYNC.md §5, "Release key:").
+#
+# Empty until the cutover: the owner adds the one line below through a pull
+# request (docs/sync/runbooks/cutover.md, part B). Until then a pushed tag
+# fails in the workflow's first job and builds nothing.
+#
+# The line's form (git's gpg.ssh.allowedSignersFile, ssh-keygen ALLOWED SIGNERS):
+#   taskdeck-release namespaces="git" ssh-ed25519 AAAA...
+# The public key only. Never the private key, which stays on the owner's Mac.
