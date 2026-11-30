@@ -1,0 +1,342 @@
+From 75c005e398d73ae8cad2de47aebf93d6b25e8f3b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:33:44 +0000
+Subject: [PATCH 7/8] recovery: the online steps over a Relay trait; tests of
+ the chain check, the truncated page and the undo over a scripted relay
+ (DEV-BKP-012, DEV-BKP-013, DEV-BKP-016)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-recover/src/online.rs   |  77 +++++++++--
+ crates/taskdeck-recover/tests/online.rs | 168 ++++++++++++++++++++++++
+ 2 files changed, 231 insertions(+), 14 deletions(-)
+ create mode 100644 crates/taskdeck-recover/tests/online.rs
+
+diff --git a/crates/taskdeck-recover/src/online.rs b/crates/taskdeck-recover/src/online.rs
+index 4e8b173..401a22e 100644
+--- a/crates/taskdeck-recover/src/online.rs
++++ b/crates/taskdeck-recover/src/online.rs
+@@ -13,11 +13,60 @@
+ //! The offline halves (the sealed entries, the wraps) are `crate::ops`.
+ 
+ use taskdeck_backup::restore::{Restore, Restored};
++use taskdeck_device::DeviceError;
+ use taskdeck_device::recovery_online::{AppendAnswer, FenceAnswer, RecoveryLink};
+ use taskdeck_seal::{Chain, DevId, Head, OsEntropy, RecoveryKeys, chain_step};
+ 
+ use crate::{ToolError, hex, ops};
+ 
++/// One page of the relay's log as the steps read it (relay.md §10.5).
++pub struct PageView {
++    pub head: Head,
++    pub relay_now: i64,
++    pub floor: u64,
++    pub truncated: bool,
++    /// `(seq, frame)`, ascending.
++    pub entries: Vec<(u64, Vec<u8>)>,
++}
++
++/// What the steps send: `RecoveryLink`'s calls (device.md §15.8, §25).
++pub trait Relay {
++    fn read_token(&mut self, backup_token: Option<&str>) -> Result<(), DeviceError>;
++    fn read_after(&mut self, after: u64) -> Result<PageView, DeviceError>;
++    fn fence(&mut self, frame: Vec<u8>, host: &str, door: [u8; 5], home_gen: u32) -> Result<FenceAnswer, DeviceError>;
++    fn reinstate(&mut self, dev: [u8; 16], first_epoch: u32, wraps: Vec<[u8; 96]>) -> Result<(), DeviceError>;
++    fn append(&mut self, frame: Vec<u8>) -> Result<AppendAnswer, DeviceError>;
++    fn revoke(&mut self, dev: [u8; 16]) -> Result<(), DeviceError>;
++}
++
++impl Relay for RecoveryLink<'_> {
++    fn read_token(&mut self, backup_token: Option<&str>) -> Result<(), DeviceError> {
++        RecoveryLink::read_token(self, backup_token)
++    }
++    fn read_after(&mut self, after: u64) -> Result<PageView, DeviceError> {
++        let p = RecoveryLink::read_after(self, after)?;
++        Ok(PageView {
++            head: Head { seq: p.head.seq, chain: Chain(p.head.chain) },
++            relay_now: p.relay_now,
++            floor: p.floor,
++            truncated: p.truncated,
++            entries: p.entries.into_iter().map(|e| (e.seq, e.frame)).collect(),
++        })
++    }
++    fn fence(&mut self, frame: Vec<u8>, host: &str, door: [u8; 5], home_gen: u32) -> Result<FenceAnswer, DeviceError> {
++        RecoveryLink::fence(self, frame, host, door, home_gen)
++    }
++    fn reinstate(&mut self, dev: [u8; 16], first_epoch: u32, wraps: Vec<[u8; 96]>) -> Result<(), DeviceError> {
++        RecoveryLink::reinstate(self, dev, first_epoch, wraps)
++    }
++    fn append(&mut self, frame: Vec<u8>) -> Result<AppendAnswer, DeviceError> {
++        RecoveryLink::append(self, frame)
++    }
++    fn revoke(&mut self, dev: [u8; 16]) -> Result<(), DeviceError> {
++        RecoveryLink::revoke(self, dev)
++    }
++}
++
+ /// §15.8 step 2: a page after the backup's head is `truncated`.
+ pub const TRUNCATED: &str = "device/recovery_truncated";
+ /// §15.8 step 2: the chain breaks, or the head chain differs.
+@@ -31,7 +80,7 @@ pub struct ReadToHead {
+     pub relay_now: i64,
+ }
+ 
+-fn dev_err(e: taskdeck_device::DeviceError) -> ToolError {
++fn dev_err(e: DeviceError) -> ToolError {
+     let mut m = String::from("the relay's answer");
+     if let Some(s) = e.status {
+         m = format!("HTTP {s}");
+@@ -52,7 +101,7 @@ fn restore_err(e: taskdeck_backup::restore::RestoreError) -> ToolError {
+ /// recomputed one, is `device/recovery_chain` (DEV-BKP-012); a page with
+ /// `truncated` set is `device/recovery_truncated`, naming its `floor`
+ /// (DEV-BKP-013). Nothing is handed on before the whole read checks out.
+-pub fn read_to_head(link: &mut RecoveryLink<'_>, from: Head) -> Result<ReadToHead, ToolError> {
++pub fn read_to_head(link: &mut dyn Relay, from: Head) -> Result<ReadToHead, ToolError> {
+     let mut frames = Vec::new();
+     let mut cur = from;
+     loop {
+@@ -67,15 +116,15 @@ pub fn read_to_head(link: &mut RecoveryLink<'_>, from: Head) -> Result<ReadToHea
+             ));
+         }
+         let had = page.entries.len();
+-        for en in page.entries {
+-            if en.seq != cur.seq + 1 {
+-                return Err(ToolError::new(CHAIN, format!("seq {} follows {}", en.seq, cur.seq)));
++        for (seq, frame) in page.entries {
++            if seq != cur.seq + 1 {
++                return Err(ToolError::new(CHAIN, format!("seq {seq} follows {}", cur.seq)));
+             }
+-            let chain = chain_step(&cur.chain, en.seq, &en.frame);
+-            cur = Head { seq: en.seq, chain };
+-            frames.push((en.seq, en.frame));
++            let chain = chain_step(&cur.chain, seq, &frame);
++            cur = Head { seq, chain };
++            frames.push((seq, frame));
+         }
+-        let head = Head { seq: page.head.seq, chain: Chain(page.head.chain) };
++        let head = page.head;
+         if cur.seq == head.seq {
+             if cur.chain != head.chain {
+                 return Err(ToolError::new(CHAIN, format!("the relay's chain at seq {} differs", head.seq)));
+@@ -91,14 +140,14 @@ pub fn read_to_head(link: &mut RecoveryLink<'_>, from: Head) -> Result<ReadToHea
+ /// Steps 1 and 2 on a restore: the read token (the backup's or minted for
+ /// `dev_R`), then the frames after the restore's head pushed into it (the
+ /// replay of step 3 is the caller's). Returns the relay's clock.
+-pub fn top_up(link: &mut RecoveryLink<'_>, restore: &mut Restore) -> Result<i64, ToolError> {
++pub fn top_up(link: &mut dyn Relay, restore: &mut Restore) -> Result<i64, ToolError> {
+     link.read_token(restore.read_token()).map_err(dev_err)?;
+     read_more(link, restore)
+ }
+ 
+ /// Step 2 again (steps 5, 10 and 11): the frames after the restore's
+ /// head, with the token the link holds.
+-pub fn read_more(link: &mut RecoveryLink<'_>, restore: &mut Restore) -> Result<i64, ToolError> {
++pub fn read_more(link: &mut dyn Relay, restore: &mut Restore) -> Result<i64, ToolError> {
+     let r = read_to_head(link, restore.head())?;
+     let reached = restore.push_frames(r.frames).map_err(restore_err)?;
+     if reached != r.head {
+@@ -124,7 +173,7 @@ pub struct Fenced {
+ /// `relay/conflict` the log is read again and the entry re-sealed once with
+ /// `ctr = last_ctr + 1`. A second refusal is the relay's code.
+ pub fn fence(
+-    link: &mut RecoveryLink<'_>,
++    link: &mut dyn Relay,
+     restore: &mut Restore,
+     keys: &RecoveryKeys,
+     host: &str,
+@@ -170,7 +219,7 @@ pub struct Reinstated {
+ /// sequenced or was refused, after `reinstate` returned the device to
+ /// current (step 11 follows); `Err` ended before anything changed, or
+ /// with the relay's code.
+-fn attempt(link: &mut RecoveryLink<'_>, restore: &mut Restore, keys: &RecoveryKeys, dev: DevId, relay_now: i64) -> Result<Option<u64>, ToolError> {
++fn attempt(link: &mut dyn Relay, restore: &mut Restore, keys: &RecoveryKeys, dev: DevId, relay_now: i64) -> Result<Option<u64>, ToolError> {
+     let r: Restored = restore.replay(keys).map_err(restore_err)?;
+     // 6. The offer (DEV-BKP-014): nothing is sent otherwise.
+     let offer = ops::reinstate_offer(&r, dev)?;
+@@ -207,7 +256,7 @@ fn attempt(link: &mut RecoveryLink<'_>, restore: &mut Restore, keys: &RecoveryKe
+ /// tool reads to the head and starts again once; after a second undo, or
+ /// when `revoke` is refused, it ends with `device/recovery_reinstate`
+ /// (DEV-BKP-016).
+-pub fn reinstate(link: &mut RecoveryLink<'_>, restore: &mut Restore, keys: &RecoveryKeys, dev: DevId, relay_now: i64) -> Result<Reinstated, ToolError> {
++pub fn reinstate(link: &mut dyn Relay, restore: &mut Restore, keys: &RecoveryKeys, dev: DevId, relay_now: i64) -> Result<Reinstated, ToolError> {
+     let mut now = relay_now;
+     for undone in 0..2 {
+         if let Some(seq) = attempt(link, restore, keys, dev, now)? {
+diff --git a/crates/taskdeck-recover/tests/online.rs b/crates/taskdeck-recover/tests/online.rs
+new file mode 100644
+index 0000000..639a8c8
+--- /dev/null
++++ b/crates/taskdeck-recover/tests/online.rs
+@@ -0,0 +1,168 @@
++//! The online steps' decisions (device.md §15.8) over a scripted relay
++//! (`online::Relay`), with backups of a made-up board: the chain of a
++//! top-up recomputed for every entry (DEV-BKP-012), a `truncated` page
++//! stopping it with its own code (DEV-BKP-013), both without changing the
++//! restore; a reinstatement whose entry is not sequenced undone with
++//! `revoke`, started again once, and ended after the second undo
++//! (DEV-BKP-016). The relay side is the e2e suite's (`tests/e2e/recovery.rs`).
++
++mod common;
++
++use common::{Fx, busy};
++use taskdeck_backup::restore::Restore;
++use taskdeck_device::DeviceError;
++use taskdeck_device::recovery_online::{AppendAnswer, FenceAnswer};
++use taskdeck_recover::online::{self, CHAIN, PageView, Relay, TRUNCATED};
++use taskdeck_recover::ops::REINSTATE;
++use taskdeck_seal::Head;
++
++/// A relay holding the made-up board's log, answering as scripted.
++struct Fake {
++    log: Vec<(u64, Vec<u8>)>,
++    head: Head,
++    now: i64,
++    truncated: bool,
++    /// A byte of the frame at this seq is changed in every page.
++    tamper: Option<u64>,
++    appends: Vec<Result<AppendAnswer, DeviceError>>,
++    calls: Vec<&'static str>,
++}
++
++fn fake(fx: &Fx) -> Fake {
++    Fake {
++        log: fx.frames.iter().enumerate().map(|(i, f)| (i as u64 + 1, f.clone())).collect(),
++        head: fx.head(),
++        now: fx.now,
++        truncated: false,
++        tamper: None,
++        appends: Vec::new(),
++        calls: Vec::new(),
++    }
++}
++
++impl Relay for Fake {
++    fn read_token(&mut self, _: Option<&str>) -> Result<(), DeviceError> {
++        self.calls.push("read_token");
++        Ok(())
++    }
++    fn read_after(&mut self, after: u64) -> Result<PageView, DeviceError> {
++        self.calls.push("read");
++        let entries = self
++            .log
++            .iter()
++            .filter(|(s, _)| *s > after)
++            .map(|(s, f)| {
++                let mut f = f.clone();
++                if self.tamper == Some(*s) {
++                    let i = f.len() - 1;
++                    f[i] ^= 1;
++                }
++                (*s, f)
++            })
++            .collect();
++        Ok(PageView { head: self.head, relay_now: self.now, floor: 1, truncated: self.truncated, entries })
++    }
++    fn fence(&mut self, _: Vec<u8>, _: &str, _: [u8; 5], _: u32) -> Result<FenceAnswer, DeviceError> {
++        self.calls.push("fence");
++        Err(DeviceError { code: "relay/forbidden", status: Some(403), message: None })
++    }
++    fn reinstate(&mut self, _: [u8; 16], _: u32, _: Vec<[u8; 96]>) -> Result<(), DeviceError> {
++        self.calls.push("reinstate");
++        Ok(())
++    }
++    fn append(&mut self, _: Vec<u8>) -> Result<AppendAnswer, DeviceError> {
++        self.calls.push("append");
++        if self.appends.is_empty() {
++            return Ok(AppendAnswer::Conflict { seq: self.head.seq });
++        }
++        self.appends.remove(0)
++    }
++    fn revoke(&mut self, _: [u8; 16]) -> Result<(), DeviceError> {
++        self.calls.push("revoke");
++        Ok(())
++    }
++}
++
++fn restore_at(fx: &Fx, s: u64) -> Restore {
++    Restore::new(fx.read(&fx.nightly(0, s)).expect("verifies"), Vec::new()).expect("chains")
++}
++
++/// DEV-BKP-012: an old nightly file topped up to the relay head replays to
++/// the board's state hash; a changed frame breaks the recomputed chain and
++/// stops the top-up with `device/recovery_chain`, the restore unchanged.
++#[test]
++fn a_top_up_recomputes_the_chain_dev_bkp_012() {
++    let fx = busy();
++    let keys = fx.typed_keys();
++    let b = fx.seq() - 10;
++    let mut r = restore_at(&fx, b);
++    let mut relay = fake(&fx);
++    online::top_up(&mut relay, &mut r).expect("topped up");
++    assert_eq!(r.head(), fx.head());
++    assert_eq!(r.replay(&keys).expect("replays").state_hash, fx.state_hash_at(fx.seq()));
++
++    let mut r = restore_at(&fx, b);
++    let mut relay = fake(&fx);
++    relay.tamper = Some(b + 3);
++    let e = online::top_up(&mut relay, &mut r).expect_err("refused");
++    assert_eq!(e.code, CHAIN);
++    assert_eq!(r.head().seq, b, "nothing pushed");
++}
++
++/// DEV-BKP-013: a `truncated` page stops the top-up with
++/// `device/recovery_truncated`, never `device/recovery_chain`, and the
++/// restore stays as it was.
++#[test]
++fn a_truncated_page_stops_the_top_up_dev_bkp_013() {
++    let fx = busy();
++    let b = fx.seq() - 10;
++    let mut r = restore_at(&fx, b);
++    let mut relay = fake(&fx);
++    relay.truncated = true;
++    relay.log.retain(|(s, _)| *s > b + 4);
++    let e = online::top_up(&mut relay, &mut r).expect_err("refused");
++    assert_eq!(e.code, TRUNCATED);
++    assert_ne!(e.code, CHAIN);
++    assert_eq!(r.head().seq, b, "the restore is unchanged");
++}
++
++/// DEV-BKP-016: when the reinstating entry is not sequenced, the tool sends
++/// `revoke` for the device before it starts again, starts again once, and
++/// after the second undo ends with `device/recovery_reinstate`; `reinstate`
++/// always precedes its entry (DEV-BKP-015).
++#[test]
++fn an_unsequenced_reinstatement_is_undone_once_and_ends_dev_bkp_016() {
++    let fx = busy();
++    let keys = fx.typed_keys();
++    let laptop = fx.dev(2);
++    let mut r = restore_at(&fx, fx.seq());
++    let mut relay = fake(&fx);
++    online::top_up(&mut relay, &mut r).expect("at the head");
++    relay.calls.clear();
++    let e = online::reinstate(&mut relay, &mut r, &keys, laptop, fx.now).err().expect("ends");
++    assert_eq!(e.code, REINSTATE);
++    assert_eq!(
++        relay.calls,
++        ["reinstate", "append", "revoke", "read_token", "read", "reinstate", "append", "revoke"],
++        "undo, read to the head, start again once, undo again"
++    );
++
++    // A `gap` is re-sealed once; a second `gap` leads to the undo as well.
++    let mut r = restore_at(&fx, fx.seq());
++    let mut relay = fake(&fx);
++    online::top_up(&mut relay, &mut r).expect("at the head");
++    relay.calls.clear();
++    relay.appends = vec![
++        Ok(AppendAnswer::Gap { last_ctr: 7, last_seq: 3 }),
++        Ok(AppendAnswer::Gap { last_ctr: 8, last_seq: 3 }),
++    ];
++    let e = online::reinstate(&mut relay, &mut r, &keys, laptop, fx.now).err().expect("ends");
++    assert_eq!(e.code, REINSTATE);
++    assert_eq!(relay.calls[..4], ["reinstate", "append", "append", "revoke"]);
++
++    // A device that is not revoked is not offered: nothing is sent (DEV-BKP-014).
++    let mut relay = fake(&fx);
++    let e = online::reinstate(&mut relay, &mut r, &keys, fx.dev(1), fx.now).err().expect("not offered");
++    assert_eq!(e.code, REINSTATE);
++    assert!(relay.calls.is_empty(), "{:?}", relay.calls);
++}
+-- 
+2.43.0
+

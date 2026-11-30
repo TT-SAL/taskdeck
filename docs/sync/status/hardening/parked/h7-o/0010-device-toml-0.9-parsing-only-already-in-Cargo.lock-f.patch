@@ -1,0 +1,42 @@
+From 26e05b995ec60bf8287e4e074ba955b18b2d53e9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 04:22:03 +0000
+Subject: [PATCH 10/14] device: toml (0.9, parsing only, already in Cargo.lock)
+ for reading userconfig.toml (fit f4-1)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ Cargo.lock                        | 1 +
+ crates/taskdeck-device/Cargo.toml | 3 +++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 93c5857..562c7bf 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3938,6 +3938,7 @@ dependencies = [
+  "taskdeck-seal",
+  "taskdeck-sync",
+  "tempfile",
++ "toml 0.9.12+spec-1.1.0",
+  "tungstenite",
+  "ureq",
+  "url",
+diff --git a/crates/taskdeck-device/Cargo.toml b/crates/taskdeck-device/Cargo.toml
+index b6045be..862407a 100644
+--- a/crates/taskdeck-device/Cargo.toml
++++ b/crates/taskdeck-device/Cargo.toml
+@@ -56,6 +56,9 @@ rustls-platform-verifier = { workspace = true }
+ # `TrustRoots::Bundled` (device.md §10.1, DEV-NET-002; bridge.md §12.6).
+ webpki-roots = { workspace = true }
+ url = { workspace = true }
++# `userconfig.toml` read as TOML, as today's desktop reads it (fit f4-1;
++# device.md §9.2): parsing only, the version the desktop already locks.
++toml = { version = "0.9.5", default-features = false, features = ["std", "parse", "serde"] }
+ 
+ # DPAPI and the replace step of the file layer (device.md §12.3, §7.1;
+ # DEV-GEN-001: CryptProtectData, CryptUnprotectData, LocalFree, MoveFileExW).
+-- 
+2.43.0
+

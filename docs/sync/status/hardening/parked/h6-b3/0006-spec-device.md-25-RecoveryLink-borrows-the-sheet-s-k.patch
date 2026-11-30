@@ -1,0 +1,71 @@
+From 25e2302581fa4fb15bbefc7ae2a3990d0e381624 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:31:22 +0000
+Subject: [PATCH 6/8] =?UTF-8?q?spec:=20device.md=20=C2=A725:=20RecoveryLin?=
+ =?UTF-8?q?k=20borrows=20the=20sheet's=20keys,=20recovery=5Fonline::home?=
+ =?UTF-8?q?=5Fgen;=20=C2=A74.1:=20taskdeck-recover's=20test-trust=20featur?=
+ =?UTF-8?q?e=20(CHANGES.md)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ docs/sync/spec/CHANGES.md |  1 +
+ docs/sync/spec/device.md  | 11 ++++++-----
+ 2 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/docs/sync/spec/CHANGES.md b/docs/sync/spec/CHANGES.md
+index 9e5d2ca..8bc3316 100644
+--- a/docs/sync/spec/CHANGES.md
++++ b/docs/sync/spec/CHANGES.md
+@@ -37,3 +37,4 @@ Every change to a spec in this folder after stage `foundation` merges gets one r
+ | 2026-11-29 | device | error code `device/ics_parse` (§13.1.2, §21); the devicectl commands `overlay`, `weather`, `set_weather_place` and the `run` options `--resolve`, `--weather-origin`, `--ics-panic` (§19.1, §19.2) | §13.1.2 step 7 (the parser's `Err` is `device/ics_parse`) | none | Raised by stage `device` (milestone M3, the fetchers; `docs/sync/status/device/fit.md` x1-2, x1-4, x1-5). The parser's refusal had no fixed text, and DEV-ICS-006 allows no other; the end-to-end suite reads the overlay and the weather and drives the fetchers' test hooks through devicectl. | `device` (built here); `desktop`, `android` (one more `why` text in the overlay) |
+ | 2026-11-30 | device | none | §25 (`store::write_legacy_files`: what it writes, where, and its codes) | none | Raised by stage `hardening` (task 3, builder B1). A cross-crate API: the recovery tool (`taskdeck-recover`) writes a restored board as a local-only data folder with it (§15.8 step 3). §25 named the function without saying what it writes; it now writes exactly the six files of `export_legacy` (§18.7) into a new or empty directory (`device/export_target` otherwise), so that a desktop opens the folder and "Create board from this folder" (§18.2) reads one format. No format changes. | `device`, `recovery` |
+ | 2026-11-30 | device | none | none in text: §15.6 (the status lists `pin_needed`, `purge_before_ms`, `segment_gap`), §16 (`backup` gains `last_nightly_ms` and `purge_before_ms`), §19.1 (`import-check`'s output), §19.2 (`backup_destinations`; the forms of `set_destinations` and `backup_status`), §25 (`BackupStatus` gains `purge_before_ms` and `segment_gap`) | none | Raised by stage `hardening` (task 3, builder B2) from building the backups. `backup_stale` needs the instant of the newest good nightly file, which `last_nightly_day` (a local date) does not give; the prompt after `Notify(PurgeBackups)` must outlive a restart, or a purge whose prompt was missed leaves the purged text in every backup until retention drops it (never, on an offline destination); the gap of §15.2 had no place in the status. The devicectl forms are what the end-to-end suite drives. A `device.tdk` written before this change reads as before: both new fields are optional. | device, desktop |
++| 2026-11-30 | device | none | none | none | Raised by stage `hardening` (task 3, builder B3) from building the recovery tool's online steps. (1) §25: `recovery_online::RecoveryLink` borrows the sheet's `RecoveryKeys` for its life (`RecoveryLink<'k>`, `new(address, &'k RecoveryKeys, trust)`), because `read_token`, `fence`, `reinstate` and `revoke` sign with them after `new` returns and the keys are neither copied nor cloned (they erase themselves). (2) §25: `recovery_online::home_gen(membership)` gives the tool a canonical membership's `home_gen`, which the Fence of §15.8 step 5 raises by one; `seal` has no accessor for it. (3) §4.1: `taskdeck-recover` has a feature `test-trust` that only turns on the device's, so that the end-to-end suite reaches the standby over loopback http (§11.1 item 1); release builds use default features. No format, wire or crypto rule changes. | recovery, device |
+diff --git a/docs/sync/spec/device.md b/docs/sync/spec/device.md
+index ef585a7..be45115 100644
+--- a/docs/sync/spec/device.md
++++ b/docs/sync/spec/device.md
+@@ -77,7 +77,7 @@ These hold for all code in `crates/taskdeck-device/` except its tests, benches a
+ |---|---|---|---|
+ | `taskdeck-device` | `device` | store, transport, key-store trait and the desktop key stores, fetchers, blobs, backup scheduling, the facade, the adapters that implement `taskdeck_sync::StateMachine` over `taskdeck-core` and `taskdeck_sync::Sealer` over `taskdeck-seal` (decision D6) | core, seal, sync, backup |
+ | `taskdeck-devicectl` | `device` | a binary target of `taskdeck-device`, `required-features = ["test-trust"]` (§19) | `taskdeck-device` |
+-| `taskdeck-recover` | `recovery` | the recovery tool (SYNC_PLAN.md §6.8): the backup reader, the replay and the online steps of §15.8 | backup, seal, core, and `taskdeck-device` with default features for `recovery_online::RecoveryLink` (§15.8, §25; lead ruling 3 of the workspace brief) |
++| `taskdeck-recover` | `recovery` | the recovery tool (SYNC_PLAN.md §6.8): the backup reader, the replay and the online steps of §15.8 | backup, seal, core, and `taskdeck-device` with default features for `recovery_online::RecoveryLink` (§15.8, §25; lead ruling 3 of the workspace brief); its own feature `test-trust`, which only turns on the device's (§11), for the end-to-end suite |
+ | `tests/e2e/` | `device` | the end-to-end suite (§20) | the standby relay, devicectl |
+ | `taskdeck-android` | `android-shell`, then `android` (SYNC_PLAN.md §4) | the JNI library: the facade behind JNI, the Keystore key store over the bridge (§12.5) | `taskdeck-device` with default features (V3-17) |
+ | `src/` | `desktop` | `TaskApp` on the facade | `taskdeck-device` with default features |
+@@ -2265,15 +2265,15 @@ pub struct SealSealer { /* over taskdeck-seal */ }
+ 
+ // ---------- recovery tool online steps (§15.8)
+ pub mod recovery_online {
+-    pub struct RecoveryLink { /* transport to one relay, door credential */ }
++    pub struct RecoveryLink<'k> { /* transport to one relay, door credential; borrows the sheet's keys */ }
+     pub enum FenceAnswer { Fenced { seq: u64, chain: [u8; 32] },             // the Fence is sequenced
+                            Counter { last_ctr: u64, last_seq: u64 } }        // 409 relay/gap or relay/conflict (§15.8 step 5)
+     pub enum AppendAnswer { Stored { seq: u64, chain: [u8; 32] },            // new or dup (§15.8 step 9)
+                             Gap { last_ctr: u64, last_seq: u64 },            // re-seal once (§15.8 step 9)
+                             Conflict { seq: u64 } }                          // §15.8 step 11
+-    impl RecoveryLink {
+-        pub fn new(address: &str, recovery: &taskdeck_seal::RecoveryKeys, trust: super::TrustRoots)
+-            -> Result<Self, super::DeviceError>;
++    impl<'k> RecoveryLink<'k> {
++        pub fn new(address: &str, recovery: &'k taskdeck_seal::RecoveryKeys, trust: super::TrustRoots)
++            -> Result<RecoveryLink<'k>, super::DeviceError>;          // nothing sent; every admin request signed with `recovery`
+         pub fn read_token(&mut self, backup_token: Option<&str>) -> Result<(), super::DeviceError>;   // §15.8 step 1: the backup's token, else epoch 1, then the refusal's read_epoch
+         pub fn read_after(&mut self, after: u64) -> Result<taskdeck_sync::Page, super::DeviceError>;
+         pub fn fence(&mut self, frame: Vec<u8>, host: &str, door: [u8; 5], home_gen: u32)
+@@ -2283,6 +2283,7 @@ pub mod recovery_online {
+         pub fn append(&mut self, frame: Vec<u8>) -> Result<AppendAnswer, super::DeviceError>;   // §15.8 step 9: one frame of dev_R with the door; a refused result is the error
+         pub fn revoke(&mut self, dev: [u8; 16]) -> Result<(), super::DeviceError>;              // §15.8 step 11: admin-nonce, then revoke, with the door
+     }
++    pub fn home_gen(membership: &[u8]) -> Option<u32>;   // a canonical membership's home_gen (§15.8 step 5: the Fence's is one above)
+ }
+ 
+ // ---------- test-only (§11)
+-- 
+2.43.0
+

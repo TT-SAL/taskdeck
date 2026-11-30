@@ -1,0 +1,77 @@
+From 92037d4911a7db63e0532bdaf81c4fee09a0f6fc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 04:24:49 +0000
+Subject: [PATCH 12/14] device: the last sync's time kept in device.tdk
+ (last_synced_ms, written when it moved by a minute) and served by status()
+ until the engine has a newer one (android a-1)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-device/src/runtime.rs | 25 ++++++++++++++++++++++++-
+ tests/e2e/transport.rs                |  9 +++++++++
+ 2 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/crates/taskdeck-device/src/runtime.rs b/crates/taskdeck-device/src/runtime.rs
+index 9b61e60..02fc129 100644
+--- a/crates/taskdeck-device/src/runtime.rs
++++ b/crates/taskdeck-device/src/runtime.rs
+@@ -1212,11 +1212,34 @@ impl Runtime {
+         self.dirty.status = true;
+     }
+ 
++    /// The time of the last sync outlives the process (android finding a-1):
++    /// the engine keeps `last_synced_ms` in its session only, so the device
++    /// keeps it in `device.tdk` (written when it moved by a minute or more,
++    /// so that a 30,000 ms poll does not write each time) and serves the
++    /// stored one in `status()` until the engine has a newer one.
++    fn keep_last_synced(&mut self, status: &mut Option<taskdeck_sync::Status>) {
++        const STEP_MS: i64 = 60_000;
++        let (Some(s), Some(st)) = (self.synced.as_mut(), status.as_mut()) else { return };
++        let stored = s.store.settings().last_synced_ms.and_then(|t| i64::try_from(t).ok());
++        match (st.last_synced_ms, stored) {
++            (Some(t), stored) if stored.is_none_or(|k| t >= k.saturating_add(STEP_MS)) => {
++                if let Ok(v) = u64::try_from(t) {
++                    let mut settings = s.store.settings().clone();
++                    settings.last_synced_ms = Some(v);
++                    let _ = s.store.write_settings(settings);
++                }
++            }
++            (None, Some(k)) => st.last_synced_ms = Some(k),
++            _ => {}
++        }
++    }
++
+     /// Publishes a new view when the turn changed what it shows, and raises
+     /// the counters (DEV-THREAD-007, DEV-NOTIFY-001). Returns whether it
+     /// published.
+     pub(crate) fn publish(&mut self) -> bool {
+-        let status = self.synced.as_ref().map(|s| s.engine.status());
++        let mut status = self.synced.as_ref().map(|s| s.engine.status());
++        self.keep_last_synced(&mut status);
+         if let Some(s) = self.synced.as_ref()
+             && s.engine.view_version() != self.last_vv {
+                 self.dirty.view = true;
+diff --git a/tests/e2e/transport.rs b/tests/e2e/transport.rs
+index d8e27b8..f96f1c9 100644
+--- a/tests/e2e/transport.rs
++++ b/tests/e2e/transport.rs
+@@ -188,6 +188,15 @@ fn background_run_on_android() {
+         phone.wait(since, 100);
+     }
+     assert_eq!(requests(&phone.status()), after, "held again after the run");
++
++    // Android finding a-1: the time of the job's sync outlives the process;
++    // a fresh process, held, shows it until a newer sync.
++    let synced_at = s["engine"]["last_synced_ms"].as_i64().expect("the run's sync time");
++    assert_eq!(phone.shutdown(), 0);
++    phone.restart();
++    let s = phone.status();
++    assert!(s["engine"]["session"] != json!("live"), "held: {s}");
++    assert_eq!(s["engine"]["last_synced_ms"], json!(synced_at), "the last sync kept across the restart: {s}");
+     assert_eq!(phone.shutdown(), 0);
+     assert_eq!(desk.shutdown(), 0);
+ }
+-- 
+2.43.0
+

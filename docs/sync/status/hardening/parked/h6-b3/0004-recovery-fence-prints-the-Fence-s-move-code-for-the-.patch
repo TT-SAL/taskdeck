@@ -1,0 +1,76 @@
+From d101561d36f57dff2fcade8f7ec803bf7429f4eb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 03:27:55 +0000
+Subject: [PATCH 4/8] =?UTF-8?q?recovery:=20fence=20prints=20the=20Fence's?=
+ =?UTF-8?q?=20move=20code=20for=20the=20old=20board's=20devices=20(engine.?=
+ =?UTF-8?q?md=20=C2=A728.3,=20=C2=A728.7)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-recover/src/main.rs   |  5 ++++-
+ crates/taskdeck-recover/src/online.rs | 17 +++++++++++++----
+ 2 files changed, 17 insertions(+), 5 deletions(-)
+
+diff --git a/crates/taskdeck-recover/src/main.rs b/crates/taskdeck-recover/src/main.rs
+index fe0639c..854543f 100644
+--- a/crates/taskdeck-recover/src/main.rs
++++ b/crates/taskdeck-recover/src/main.rs
+@@ -202,7 +202,10 @@ fn run(a: Args) -> Result<(), ToolError> {
+                 "the old board is fenced at seq {} (home_gen {}), pointing at {}",
+                 f.seq, f.home_gen, new.host
+             );
+-            println!("Its devices are offered to pair again with the new board.");
++            println!("move code: {}", f.move_code);
++            println!(
++                "Type this move code on each of the old board's devices: they follow the Fence and are offered to pair again with the new board."
++            );
+             Ok(())
+         }
+         "reinstate" => {
+diff --git a/crates/taskdeck-recover/src/online.rs b/crates/taskdeck-recover/src/online.rs
+index 63efef4..4e8b173 100644
+--- a/crates/taskdeck-recover/src/online.rs
++++ b/crates/taskdeck-recover/src/online.rs
+@@ -111,6 +111,9 @@ pub fn read_more(link: &mut RecoveryLink<'_>, restore: &mut Restore) -> Result<i
+ pub struct Fenced {
+     pub seq: u64,
+     pub home_gen: u32,
++    /// The move code of the Fence (`taskdeck_seal::move_code`, engine.md
++    /// §28.3, §28.7): the old board's devices follow the Fence only with it.
++    pub move_code: String,
+ }
+ 
+ /// Steps 4 and 5: once the backup is topped up to the old board's head
+@@ -133,15 +136,21 @@ pub fn fence(
+         .ok_or_else(|| ToolError::new("recovery/local_fault", "the membership's home_gen"))?
+         .checked_add(1)
+         .ok_or_else(|| ToolError::new("recovery/local_fault", "home_gen"))?;
++    let board = r.board_id;
++    let done = |seq: u64, frame: &[u8]| Fenced {
++        seq,
++        home_gen,
++        move_code: taskdeck_seal::move_code(&board, seq, &taskdeck_seal::frame_hash(frame)),
++    };
+     let frame = ops::fence_frame(&r, keys, host, door, home_gen, ops::next_recovery_ctr(&r), relay_now, r.head, &mut OsEntropy)?;
+-    match link.fence(frame, host, door, home_gen).map_err(dev_err)? {
+-        FenceAnswer::Fenced { seq, .. } => Ok(Fenced { seq, home_gen }),
++    match link.fence(frame.clone(), host, door, home_gen).map_err(dev_err)? {
++        FenceAnswer::Fenced { seq, .. } => Ok(done(seq, &frame)),
+         FenceAnswer::Counter { last_ctr, .. } => {
+             let now = read_more(link, restore)?;
+             let r = restore.replay(keys).map_err(restore_err)?;
+             let frame = ops::fence_frame(&r, keys, host, door, home_gen, last_ctr + 1, now, r.head, &mut OsEntropy)?;
+-            match link.fence(frame, host, door, home_gen).map_err(dev_err)? {
+-                FenceAnswer::Fenced { seq, .. } => Ok(Fenced { seq, home_gen }),
++            match link.fence(frame.clone(), host, door, home_gen).map_err(dev_err)? {
++                FenceAnswer::Fenced { seq, .. } => Ok(done(seq, &frame)),
+                 FenceAnswer::Counter { .. } => Err(ToolError::new("relay/gap", "the Fence was refused twice")),
+             }
+         }
+-- 
+2.43.0
+

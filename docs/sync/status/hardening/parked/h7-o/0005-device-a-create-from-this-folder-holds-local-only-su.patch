@@ -1,0 +1,192 @@
+From 9649bf2bc311a567664cccade4535945306e6c50 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 04:03:19 +0000
+Subject: [PATCH 05/14] device: a create from this folder holds local-only
+ submits from its import until the flow ends, and while a create is pending
+ (device/create_in_progress, fit f6-9)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
+---
+ crates/taskdeck-device/src/create.rs      | 19 +++++++++++++++++++
+ crates/taskdeck-device/src/local_tests.rs | 21 +++++++++++++++++++++
+ crates/taskdeck-device/src/runtime.rs     | 20 ++++++++++++++++++++
+ tests/e2e/genesis.rs                      |  5 +++++
+ 4 files changed, 65 insertions(+)
+
+diff --git a/crates/taskdeck-device/src/create.rs b/crates/taskdeck-device/src/create.rs
+index 7969d84..c5c11d3 100644
+--- a/crates/taskdeck-device/src/create.rs
++++ b/crates/taskdeck-device/src/create.rs
+@@ -57,6 +57,7 @@ pub(crate) struct Flow {
+     /// The sealed genesis snapshot, for a genesis board that is not empty.
+     genesis_blob: Option<GenesisBlob>,
+     source: Kind,
++    _hold: Option<CreateHold>,
+     /// The import report of a folder source (§18.1 step 2).
+     report: Option<taskdeck_core::legacy::ImportReport>,
+ }
+@@ -71,6 +72,21 @@ pub(crate) enum Kind {
+     CurrentBoard,
+ }
+ 
++/// Held by a flow from this folder from its import on: its drop, finished
++/// or not, lifts the hold on local submits (fit f6-9); a pending create
++/// keeps its own (`pending.tds`).
++pub(crate) struct CreateHold(Arc<crate::Inner>);
++
++impl Drop for CreateHold {
++    fn drop(&mut self) {
++        if let Ok(g) = self.0.tx.lock()
++            && let Some(t) = g.as_ref()
++        {
++            let _ = t.send(crate::runtime::Msg::Call(Call::CreateFlowEnded));
++        }
++    }
++}
++
+ /// The source of step 2 that the sync thread reads (`Call::GenesisBoard`).
+ pub(crate) enum SourceArg {
+     ThisFolder,
+@@ -186,10 +202,12 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
+     // device's file layer), or the engine's confirmed board unchanged.
+     let sm = CoreMachine::new();
+     let empty = sm.canonical_bytes(&BoardData::empty());
++    let mut hold = None;
+     let (genesis, report) = match request.source {
+         CreateSource::Empty => (empty.clone(), None),
+         CreateSource::ThisFolder => {
+             let (b, r) = ask(&inner.tx, |reply| Call::GenesisBoard { source: SourceArg::ThisFolder, reply })??;
++            hold = Some(CreateHold(inner.clone()));
+             (b, Some(r))
+         }
+         CreateSource::Folder(p) => {
+@@ -279,6 +297,7 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
+         recovery: rp,
+         genesis_blob,
+         source: kind,
++        _hold: hold,
+         report,
+     })
+ }
+diff --git a/crates/taskdeck-device/src/local_tests.rs b/crates/taskdeck-device/src/local_tests.rs
+index be6904f..74df229 100644
+--- a/crates/taskdeck-device/src/local_tests.rs
++++ b/crates/taskdeck-device/src/local_tests.rs
+@@ -1006,3 +1006,24 @@ fn write_legacy_files_writes_a_local_only_folder_that_imports_back() {
+     crate::store::write_legacy_files(&empty, &board, &z).expect("written");
+     assert_eq!(names(&empty).len(), 6);
+ }
++
++/// fit f6-9 (§18.1, §18.2): a "Create board from this folder" holds local
++/// submits from its import until the flow ends (tests/e2e/genesis.rs drives
++/// the flow against a relay); a flow that fails after its import (here: no
++/// relay answers the door) lifts the hold at once, so the folder is never
++/// left refusing edits.
++#[test]
++fn a_create_from_this_folder_that_fails_lifts_its_hold() {
++    let (_t, data) = copy_of("legacy-main/small");
++    let (d, _) = open_device(&data, berlin());
++    let palette = Intent::SetPalette { colors: [[0; 4]; 6] };
++    let r = d.begin_create(crate::CreateRequest {
++        relay_host: "https://relay.invalid".into(),
++        create_secret: zeroize::Zeroizing::new("ab".repeat(32)),
++        source: crate::CreateSource::ThisFolder,
++        device_name: "desk".into(),
++    });
++    assert!(r.is_err(), "no relay answers");
++    d.submit(palette).expect("a submit after the failed flow");
++    d.shutdown().expect("shutdown");
++}
+diff --git a/crates/taskdeck-device/src/runtime.rs b/crates/taskdeck-device/src/runtime.rs
+index 66531c4..9b61e60 100644
+--- a/crates/taskdeck-device/src/runtime.rs
++++ b/crates/taskdeck-device/src/runtime.rs
+@@ -270,6 +270,8 @@ pub(crate) enum Call {
+     /// §18.1 steps 9 and 10: the token, the activation, the set-aside of
+     /// §18.2 when `set_aside`, the reopen.
+     CreateActivate { token: RelayToken, set_aside: bool, reply: Sender<Result<(), DeviceError>> },
++    /// A create flow from this folder ended in this process (§18.1, fit f6-9).
++    CreateFlowEnded,
+     Pair(crate::pairing::PairCall),
+     /// An operation (§17.7, §17.8): its ticket, or the engine's refusal.
+     Op { op: taskdeck_sync::Operation, secret: Option<crate::ops::MoveSecret>, reply: Sender<Result<u64, DeviceError>> },
+@@ -436,6 +438,9 @@ pub(crate) struct Runtime {
+     /// The next `handle` call's writes are made as one (§18.4: a
+     /// resubmit's records durable together or not at all).
+     pub(crate) coalesce: bool,
++    /// A create from this folder took its import and has not ended: local
++    /// submits are refused (`device/create_in_progress`, fit f6-9).
++    pub(crate) create_hold: bool,
+     /// The picture calls waiting behind the running one (§17.12).
+     pub(crate) picture_queue: VecDeque<crate::picture::PictureCall>,
+     pub(crate) picture_job: Option<crate::picture::PictureJob>,
+@@ -519,6 +524,7 @@ impl Runtime {
+             repair: None,
+             repair_ticket: None,
+             coalesce: false,
++            create_hold: false,
+             picture_queue: VecDeque::new(),
+             picture_job: None,
+             fetch: crate::fetchers::Fetchers::new(s.fetch),
+@@ -940,6 +946,9 @@ impl Runtime {
+             }
+             Call::GenesisBoard { source, reply } => {
+                 let r = crate::create::genesis_board(self, &source);
++                if r.is_ok() && matches!(source, crate::create::SourceArg::ThisFolder) {
++                    self.create_hold = true;
++                }
+                 self.deferred.push(later(reply, r));
+             }
+             Call::ExportLegacy { board, target, reply } => {
+@@ -950,6 +959,7 @@ impl Runtime {
+                 let r = crate::create::save_token(self, token);
+                 self.deferred.push(later(reply, r));
+             }
++            Call::CreateFlowEnded => self.create_hold = false,
+             Call::CreateActivate { token, set_aside, reply } => {
+                 let r = crate::create::activate(self, token, set_aside);
+                 self.deferred.push(later(reply, r));
+@@ -1038,6 +1048,15 @@ impl Runtime {
+ 
+     /// `submit` in local-only mode (§9.3): the reply after the writes.
+     fn submit_local(&mut self, intent: &Intent, from_draft: bool, reply: Responder) {
++        // fit f6-9: what a create from this folder sets aside at its end is
++        // the import it took; an edit made meanwhile would be in neither the
++        // new board nor shown. Refused until the flow ends or is abandoned,
++        // and while an interrupted create waits for `resume_create`.
++        if self.create_hold || store::read_pending(&*self.files, &self.data_dir).map_or(true, |p| p.is_some()) {
++            let e = err("device/create_in_progress");
++            self.deferred.push(Box::new(move || reply(Err(e))));
++            return;
++        }
+         let wall = self.clock.wall_ms();
+         let Some(p) = self.plain.as_mut() else { return };
+         let overlay_before = p.overlay.digest();
+@@ -1357,6 +1376,7 @@ fn refuse(c: Call, e: DeviceError) {
+         Call::GenesisBoard { reply, .. } => {
+             let _ = reply.send(Err(e));
+         }
++        Call::CreateFlowEnded => {}
+         Call::ExportLegacy { reply, .. } => {
+             let _ = reply.send(Err(e));
+         }
+diff --git a/tests/e2e/genesis.rs b/tests/e2e/genesis.rs
+index 1f0e9aa..0c01ace 100644
+--- a/tests/e2e/genesis.rs
++++ b/tests/e2e/genesis.rs
+@@ -48,6 +48,11 @@ fn a_board_created_from_this_folder_pairs() {
+     let mut desk = Ctl::start(opts);
+     assert_eq!(desk.status()["mode"], json!("local_only"));
+     desk.create(standby.url(), standby.create_secret(), Source::This, "desk");
++    // fit f6-9: the import is taken; an edit now would change the files set
++    // aside at the end, in neither board: refused until the flow ends.
++    let refused = desk.call("submit", json!({"intent": {"op": "add", "name": "During the create"}}));
++    assert_eq!(refused["ok"], json!(false), "{refused}");
++    assert_eq!(refused["error"], json!("device/create_in_progress"), "{refused}");
+     let sheet = desk.sheet();
+     desk.confirm_sheet(&sheet.sheet);
+     let address = desk.finish_create();
+-- 
+2.43.0
+
