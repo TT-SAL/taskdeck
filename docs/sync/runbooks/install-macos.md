@@ -1,6 +1,6 @@
 # Installing and updating the app on the Mac
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` named at the top of `README.md` (the pull request and commit from which these pages are true): the scripts and screens these pages name changed in the pull requests it lists, so an earlier commit differs.
 
 The Mac's app is `TaskDeck Rehearsal.app`, from the run's artifact `taskdeck-macos` (a build for
 **Apple silicon** Macs; an Intel Mac cannot use it: **Stop**). The run's build is only signed "ad

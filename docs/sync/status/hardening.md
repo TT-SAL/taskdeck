@@ -1604,6 +1604,52 @@ taskdeck-sync` or a target directory each).
 - Run: `cargo test --locked -p taskdeck-sync` (all suites), `crates/taskdeck-sync/ci.sh`, clippy with
   `--features sim -D warnings`, `scripts/spec-lint.sh`. This round is not independently reviewed.
 
+## H25: the runbooks' cross-references after #99
+
+A re-check of the runbooks' cross-references and quoted words against the files at `83d90ef` (after #99), read only: no
+build, no run. Every item below was checked against the code or the page it names before it was changed. Only
+`docs/sync/runbooks/*.md` changed (and this section and one line of `release.md`).
+
+- **The version stamp (two reports, one fix).** The line "Written for ... #98 (commit `0e58f67`)" was wrong for
+  pages that describe #99's **Finish creating**, **Finish the new board**, **Abandon**, the `Unfinished board` row and
+  `--accept-read-epoch`. `README.md` now names #99 (commit `b21778e`, the squash commit; its merge is `aca26e1`) once,
+  says the pages follow the latest merged hardening pull request, and says that paragraph is the one to change next time.
+  The other pages' line 3 (deploy-relay, install-windows, install-macos, install-android, rehearsal, lost-device,
+  total-loss, and the blank form `rehearsal-report.md`) points to it and names no number. `cutover.md` step 1 says the
+  release candidate must contain #99 and step 6 checks it (`git merge-base --is-ancestor b21778e COMMIT`). Left as they are,
+  because this section is the only place of this file that changed: the old anchor in the dr-10 and and-9 lines of the
+  earlier audit (history), and Q1's "Until then" paragraph (the owner answered Q1 in H16).
+- **cutover.md.** Step 3 said the synced-folder refusal comes at the end of part F, after the sheet; the code refuses before
+  any request and before the sheet (`create.rs`, `begin`), as step 23 says. Step 3 now says so and points to step 23. Step 25
+  no longer cites Q1 as open and no longer quotes `recovery/usage: --address is required` (the command always passes the
+  flag; an empty prompt gives `relay/address: the relay address does not parse`); step 32 got the same note. Steps 21 and 23
+  say what the masked create-secret field shows.
+- **The create secret's "first and last eight characters".** The fields are password fields with no reveal, so the owner
+  cannot compare what was typed. One wording now, in `cutover.md` steps 21 and 23, `lost-device.md` section D and
+  `total-loss.md` step 19: the field shows only dots, read the paper's first and last eight characters aloud while
+  typing. No reveal toggle was added (it would put a secret on screen).
+- **total-loss.md.** Step 19 pointed at cutover step 23's pre-#99 shredding. It now says in Mac words what to do: before
+  the sheet nothing was made; after **Create the board** never click Create again, **Finish creating** (Touch ID or password,
+  `TaskDeck: finish creating the board`), **Abandon** only if Finish keeps failing (then shred that sheet and start again at
+  step 19), and that part K, step 37 and LEGACY do not apply. Step 7 keeps its window open until step 14 (which closes it).
+  Step 23's `relay/fenced` bullet is the bare `taskdeck-recover: relay/fenced: HTTP 403` (the "after `device/recovery_token`"
+  form is reachable only in a race). The last paragraph of step 23 (part H) cites `lost-device.md` section C steps 1 and 2 (3 is step 27's).
+- **lost-device.md.** Section C item 3 splits by machine: the Mac does step 31; the PC pins the key, then does step 30's
+  folder, **Back up now**, the line check and, if the lost device was the PC and the stick is at hand, the stick with
+  `removable drive` ticked. Section D item 3: the **Unfinished reset** row is right under the **Now** line, not first.
+- **deploy-relay.md.** Step 12 says where the subdomain is when the paper is gone (the dashboard, **Workers & Pages**), so
+  cutover step 15 and the rehearsal need no change (the rehearsal shreds the paper on purpose). Section F cites
+  `rehearsal.md`'s real heading, "The made-up board and Create", step 13; `README.md` quotes the same heading.
+- **README.md.** The closing paragraph no longer says the cutover is "the one runbook" on the real board: `deploy-relay.md`
+  and the `install-*.md` pages serve both; only `rehearsal-report.md` is for the rehearsal alone (`cutover.md` steps 5, 27
+  and 28 and `lost-device.md` section D use some steps of `rehearsal.md`, so the paragraph says to keep it).
+- **After review.** `README.md` no longer calls `rehearsal.md` rehearsal-only, and says `cutover.md` steps 1 and 6 repeat the
+  commit. `lost-device.md` section C names `cutover.md` part J. `cutover.md` step 32 and step 21 and `total-loss.md` step 19:
+  which lines to rerun after a failed `read`, and that `device/create_secret` wants exactly 64 characters of 0 to 9 and a to f.
+  Left as is: the pre-prompt wording of step 3 (step 21 describes the prompt); step 6's check assumes a candidate cut from
+  `day-planner` (it cannot pass wrongly).
+- Run: `bash scripts/spec-lint.sh`. Not independently reviewed; no runbook step was tried.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
