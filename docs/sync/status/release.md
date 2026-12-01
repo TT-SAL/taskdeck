@@ -528,3 +528,13 @@ Changes to this stage's paths after its exit.
   After the second review, total-loss.md gives the stick back to the PC (step 27), step 9 stops on `seal/backup_recipient` for a
   newer file, part J checks the stick's drive letter, and `lost-device.md` section D no longer says deleting the old Worker ends
   the risk. Details in `hardening.md`, H21-A.
+- **2026-12-01, by stage `hardening` (builder, H21-B): `docs/sync/runbooks/cutover.md`.** Steps 21 and 23 and part K name the
+  desktop's **Unfinished board** row and its **Finish creating** and **Abandon** buttons for a create that failed after the
+  sheet was printed (gap-create-halfway's code part); the way back stays the last resort. Details: `hardening.md`, H21-B.
+- **2026-12-01, by stage `hardening` (builder, H21-B review round): `docs/sync/runbooks/cutover.md`.** Part K and step 23's
+  **Stop** quit TaskDeck on the PC before step 37 with LEGACY (Windows cannot replace a running `TaskDeck.exe`); step 23 item 1
+  names `relay/unauthorized` and the emptied secret field; step 21 compares fields still filled after an **Abandon**. Details:
+  `hardening.md`, H21-B. Second review round, also `docs/sync/runbooks/lost-device.md`: part K says which devices have
+  started TaskDeck at step 23 (the Mac has not, the phone's is open but not paired); section D item 3 says what to do
+  when Reset trust fails after its sheet (the **Unfinished reset** row, **Finish the new board** or **Abandon**, and
+  **Abandon** only on a desktop whose key is gone).

@@ -172,8 +172,9 @@ fn refused_message(error: &DeviceError) -> String {
 }
 
 /// The startup message for an `open` warning, in the words today's
-/// `Board::open` and `paths::claim_data_dir` used.
-fn warning_message(warning: &OpenWarning) -> String {
+/// `Board::open` and `paths::claim_data_dir` used; a create or reset that
+/// waits (`pending`) names only the buttons the SYNC section shows for it.
+fn warning_message(warning: &OpenWarning, pending: crate::deck_sync::Unfinished) -> String {
     match warning {
         OpenWarning::FolderLocked => FOLDER_LOCKED.to_string(),
         OpenWarning::FolderUnlockable => {
@@ -190,7 +191,7 @@ fn warning_message(warning: &OpenWarning) -> String {
             format!("A file of the sync store (kind {kind}) ended in a partial record; the part before it was kept.")
         }
         OpenWarning::SetAside { folder } => format!("A set of files was set aside in {folder}."),
-        OpenWarning::PendingCreate => "A board created here earlier was never finished.".to_string(),
+        OpenWarning::PendingCreate => pending.open_warning().to_string(),
     }
 }
 
@@ -274,7 +275,9 @@ impl Deck {
         let mut messages = Vec::new();
         match Device::open(options) {
             Ok((device, report)) => {
-                messages.extend(report.warnings.iter().map(warning_message));
+                let pending = crate::deck_sync::unfinished(&device)
+                    .unwrap_or_else(|| crate::deck_sync::Unfinished::of_mode(report.mode));
+                messages.extend(report.warnings.iter().map(|w| warning_message(w, pending)));
                 deck.warnings = report.warnings.clone();
                 deck.identity = report.identity;
                 if let Some(import) = &report.import
@@ -752,9 +755,12 @@ pub fn board_error(error: &DeviceError) -> BoardError {
                 subscriptions::SUBSCRIPTIONS_FILE
             ),
             "device/needs_sync" => "That needs a synced board.".to_string(),
-            // fit f6-9: this folder's files are what the create sets aside.
-            "device/create_in_progress" => "Not changed: a board is being created from this folder. Finish or cancel the \
-                Create in the SYNC section first (an interrupted one: resume or abandon it there)."
+            // fit f6-9: this folder's files are what the create sets aside;
+            // §18.6: a Reset trust is closing the board, and an edit would
+            // be on neither board.
+            "device/create_in_progress" => "Not changed: a new board is being created here, from this folder or by Reset \
+                trust while it closes the current board. Finish or cancel it in the SYNC section first (an unfinished one: \
+                Finish there, or Abandon)."
                 .to_string(),
             code => match &error.message {
                 Some(message) => format!("That change could not be made ({code}): {message}"),
@@ -819,6 +825,50 @@ mod tests {
         assert!(active_from(&item).1.is_empty());
     }
 
+    /// H21-B review: the startup message for a create or reset that waits
+    /// names only the buttons the SYNC section of the open mode shows (a
+    /// synced or key-lost section has no "Finish creating").
+    #[test]
+    fn a_waiting_create_names_only_the_buttons_its_mode_shows() {
+        use crate::deck_sync::Unfinished;
+        for kind in [Unfinished::Create, Unfinished::Reset, Unfinished::Closing, Unfinished::KeyLost, Unfinished::Stranded] {
+            let line = warning_message(&OpenWarning::PendingCreate, kind);
+            assert_eq!(line.contains("Abandon"), kind.abandon_offered(), "{kind:?}: {line}");
+            match kind.finish_button() {
+                Some(finish) => assert!(line.contains(finish), "{kind:?}: {line}"),
+                None => assert!(!line.contains("Finish"), "{kind:?}: {line}"),
+            }
+            if kind != Unfinished::Create {
+                assert!(!line.contains("Finish creating"), "{kind:?}: {line}");
+            }
+        }
+        assert_eq!(Unfinished::of_mode(Mode::Synced).finish_button(), Some("Finish the new board"));
+        // H21-B, third review: the variant of what waits, not of the mode
+        // alone, so a waiting reset in local-only mode offers no Finish.
+        assert_eq!(Unfinished::Stranded.finish_button(), None);
+        assert!(!Unfinished::Closing.abandon_offered(), "a closing reset is only finished");
+    }
+
+    /// H21-B, fourth review: no line sends the user to a button the row
+    /// does not show. `device/reset_outdated` on a closing reset said
+    /// "Abandon the new board", which that row does not offer; the key-lost
+    /// "Pair again" row said unsent changes are sent after, which a join
+    /// does not do.
+    #[test]
+    fn a_finish_line_names_only_what_the_row_offers() {
+        use crate::deck_sync::{self, RESET_OUTDATED, Unfinished};
+        let outdated = Err(DeviceError { code: RESET_OUTDATED, status: None, message: None });
+        for kind in [Unfinished::Reset, Unfinished::Closing] {
+            let line = deck_sync::resumed_line(kind, &outdated);
+            assert!(line.contains(RESET_OUTDATED), "{kind:?}: {line}");
+            assert_eq!(line.contains("Abandon the new board"), kind.abandon_offered(), "{kind:?}: {line}");
+        }
+        assert!(deck_sync::resumed_line(Unfinished::Closing, &outdated).contains("Stop and ask"));
+        assert!(deck_sync::pair_again_note(Mode::Synced).contains("unsent changes are sent after"));
+        let key_lost = deck_sync::pair_again_note(Mode::KeyLost);
+        assert!(!key_lost.contains("sent after") && key_lost.contains("new device"), "{key_lost}");
+    }
+
     #[test]
     fn a_device_error_maps_to_a_board_error_status() {
         let compile = DeviceError { code: "core/item_gone", status: Some(410), message: Some("That item is no longer on the board.".into()) };
@@ -832,7 +882,8 @@ mod tests {
         assert!(board_error(&frozen).message.contains(subscriptions::SUBSCRIPTIONS_FILE));
         let creating = DeviceError { code: "device/create_in_progress", status: None, message: None };
         assert_eq!(board_error(&creating).status, 409);
-        assert!(board_error(&creating).message.contains("being created from this folder"), "the desktop says why");
+        assert!(board_error(&creating).message.contains("being created here"), "the desktop says why");
+        assert!(board_error(&creating).message.contains("Reset trust"), "and names the reset too");
     }
 
     #[test]

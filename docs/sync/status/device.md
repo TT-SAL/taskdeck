@@ -798,3 +798,5 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   test accepts a finished parse or a stop by the deadline and bounds the time by the deadline plus 22 s, instead of 10 s for an 8 s deadline.
 - **2026-11-30, by stage `hardening` (builder H18, N8): `crates/taskdeck-device/src/adapt/seal_sealer/tests.rs`.** A unit test of the
   adapter's missed-wrap branch in `classify` (a second device, revoked by a rotation, holding a wrap that does not open).
+
+- **H21-B (builder, 2026-12-01), `create.rs`, `runtime.rs`, `flows.rs`, `lib.rs`, and `docs/sync/spec/device.md`:** a new read call `create_pending()` (`sync/pending.tds` exists, published with the view), and `begin_create` from local-only mode refuses with `device/create_pending` while a create waits for `resume_create` or `abandon_create` (DEV-CREATE-008, §18.1 step 1), before any request and before the sheet; until now a second Create printed another sheet and failed at step 7. Test: `a_pending_create_refuses_a_new_create_until_it_is_abandoned` (`local_tests.rs`). The desktop's **Finish creating** and **Abandon** use it. Details: `hardening.md`, H21-B.

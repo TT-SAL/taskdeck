@@ -1467,6 +1467,11 @@ enum SyncPending {
     Move,
     Reset,
     ChangeRecovery,
+    /// "Finish creating" or "Finish the new board" for what waits
+    /// (`resume_create`).
+    FinishUnfinished(deck_sync::Unfinished),
+    /// "Abandon" what waits (`abandon_create`).
+    AbandonUnfinished(deck_sync::Unfinished),
 }
 
 impl SyncPending {
@@ -1490,16 +1495,15 @@ impl SyncPending {
             SyncPending::Move => "Move the board to the new relay?".into(),
             SyncPending::Reset => "Reset trust? A new board starts from this one, and every other device must pair again.".into(),
             SyncPending::ChangeRecovery => "Change the recovery key? You need the current recovery sheet.".into(),
+            SyncPending::FinishUnfinished(kind) => kind.finish_question().into(),
+            SyncPending::AbandonUnfinished(kind) => kind.abandon_question().into(),
         }
     }
 }
 
 /// A facade error as the SYNC section says it.
 fn sync_error(what: &str, e: &taskdeck_device::DeviceError) -> String {
-    match &e.message {
-        Some(m) => format!("{what}: {m} ({})", e.code),
-        None => format!("{what} ({}).", e.code),
-    }
+    deck_sync::error_line(what, e)
 }
 
 pub struct TaskApp {
@@ -3448,7 +3452,15 @@ impl TaskApp {
                     self.sync_ui.sheet_checked = false;
                     self.sync_ui.flow = Some(flow);
                 }
-                deck_sync::Done::CreateBegun(Err(e)) => self.sync_ui.message = Some(sync_error("The board was not created", &e)),
+                deck_sync::Done::CreateBegun(Err(e)) => {
+                    self.sync_ui.from_folder = false;
+                    self.sync_ui.message = Some(deck_sync::create_refused_line(&e));
+                }
+                // On an error what waits still waits: its buttons stay. The
+                // secret field is empty either way (`resume_create` took it),
+                // so it is typed again before a next try.
+                deck_sync::Done::CreateResumed(kind, result) => self.sync_ui.message = Some(deck_sync::resumed_line(kind, &result)),
+                deck_sync::Done::CreateAbandoned(kind, result) => self.sync_ui.message = Some(deck_sync::abandoned_line(kind, &result)),
                 deck_sync::Done::Created(Ok(created)) => {
                     let message = if std::mem::take(&mut self.sync_ui.resetting) {
                         format!("Trust was reset: the new board is at {}. Pair the other devices with it again.", created.address)
@@ -3476,8 +3488,13 @@ impl TaskApp {
                 }
                 deck_sync::Done::Created(Err(e)) => {
                     self.sync_ui.from_folder = false;
-                    let what = if std::mem::take(&mut self.sync_ui.resetting) { "Trust was not reset" } else { "The board was not created" };
-                    self.sync_ui.message = Some(sync_error(what, &e));
+                    self.sync_ui.message = Some(if std::mem::take(&mut self.sync_ui.resetting) {
+                        // §18.6: a refusal before step 7 leaves nothing waiting.
+                        let waits = self.board.device().is_some_and(|d| deck_sync::unfinished(d).is_some());
+                        deck_sync::reset_failed_line(&e, waits)
+                    } else {
+                        sync_error("The board was not created", &e)
+                    });
                 }
                 deck_sync::Done::PairShown(Ok(sheet)) => self.sync_ui.pair_sheet = Some(sheet),
                 deck_sync::Done::PairShown(Err(e)) => self.sync_ui.message = Some(sync_error("Pairing did not start", &e)),
@@ -3508,7 +3525,7 @@ impl TaskApp {
                 deck_sync::Done::KeyChanged(Err(e)) => self.sync_ui.message = Some(sync_error("The recovery key was not changed", &e)),
                 deck_sync::Done::ResetBegun(Err(e)) => {
                     self.sync_ui.resetting = false;
-                    self.sync_ui.message = Some(sync_error("Trust was not reset", &e));
+                    self.sync_ui.message = Some(deck_sync::reset_refused_line(&e));
                 }
                 deck_sync::Done::OpEnded { op, result: Ok(()) } => {
                     self.sync_ui.message = Some(op.done_line().into());
@@ -3641,6 +3658,18 @@ impl TaskApp {
                 self.sync_flows.begin_recovery_change(&device);
                 self.sync_ui.busy = Some("Starting the recovery-key change…");
             }
+            SyncPending::FinishUnfinished(kind) => {
+                self.sync_flows.resume_create(&device, kind, &mut self.sync_ui.create_secret);
+                self.sync_ui.busy = Some(if kind.is_reset() {
+                    "Creating the new board and closing the old one…"
+                } else {
+                    "Creating the board on the relay…"
+                });
+            }
+            SyncPending::AbandonUnfinished(kind) => {
+                self.sync_flows.abandon_create(&device, kind);
+                self.sync_ui.busy = Some(if kind.is_reset() { "Abandoning the new board…" } else { "Abandoning the unfinished board…" });
+            }
         }
     }
 
@@ -3690,7 +3719,16 @@ impl TaskApp {
                 }
                 taskdeck_device::Mode::KeyLost => {
                     settings_row(ui, "Now", |ui| settings_note(ui, "this device's key is gone from the system's key store"));
-                    self.sync_old_identity(ui, &device);
+                    // What waits first (lost-device.md section D): a join
+                    // or a Forget meanwhile would leave it behind.
+                    if let Some(kind) = deck_sync::unfinished(&device) {
+                        self.sync_unfinished(ui, kind);
+                        settings_row(ui, "Pair again", |ui| {
+                            settings_note(ui, "offered here once the unfinished board is abandoned")
+                        });
+                    } else {
+                        self.sync_old_identity(ui, &device);
+                    }
                 }
             }
             if status.mode != taskdeck_device::Mode::KeyLost {
@@ -3727,6 +3765,13 @@ impl TaskApp {
         }
         if self.sync_ui.device_name.is_empty() {
             self.sync_ui.device_name = deck::default_device_name();
+        }
+        // A create whose `create` failed after its sheet was printed waits
+        // (device.md §18.1): only finishing or abandoning it is offered, so a
+        // second Create never prints another sheet.
+        if let Some(kind) = deck_sync::unfinished(device) {
+            self.sync_unfinished(ui, kind);
+            return;
         }
         // An ended pairing brings the forms back (r-4), its line above Join.
         let joining = !deck_sync::pairing_offers_new(&status.pairing);
@@ -3785,6 +3830,40 @@ impl TaskApp {
         self.sync_pairing_rows(ui, device, &status.pairing, false);
     }
 
+    /// What waits (`deck_sync::unfinished`): a create, or a Reset trust, as
+    /// this mode can end it. Finish (when the mode can finish it) with the
+    /// create secret typed again (`resume_create`), and "Abandon"
+    /// (`abandon_create`, not once a reset's close began), each after the
+    /// same question or system prompt as the section's other actions, each
+    /// with what it does to the board and the printed sheet.
+    fn sync_unfinished(&mut self, ui: &mut Ui, kind: deck_sync::Unfinished) {
+        settings_row(ui, kind.title(), |ui| settings_note(ui, kind.line()));
+        let idle = self.sync_ui.busy.is_none() && self.sync_ui.confirm.is_none();
+        if let Some(finish) = kind.finish_button() {
+            settings_row(ui, "Create secret", |ui| {
+                crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| {
+                    e.password(true).hint_text("64 hex characters, from the paper").desired_width(SETTINGS_CONTROL_WIDTH * 1.4)
+                });
+            });
+            settings_row(ui, "", |ui| {
+                let ready = idle && !self.sync_ui.create_secret.trim().is_empty();
+                if ui.add_enabled(ready, Button::new(RichText::new(finish).size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                    self.sync_ask(SyncPending::FinishUnfinished(kind));
+                }
+                settings_note(ui, kind.finish_note());
+            });
+        }
+        if !kind.abandon_offered() {
+            return;
+        }
+        settings_row(ui, "", |ui| {
+            if ui.add_enabled(idle, Button::new(RichText::new("Abandon").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                self.sync_ask(SyncPending::AbandonUnfinished(kind));
+            }
+            settings_note(ui, kind.abandon_note());
+        });
+    }
+
     /// The pairing's progress on either side.
     fn sync_pairing_rows(&mut self, ui: &mut Ui, device: &taskdeck_device::Device, state: &deck_sync::PairState, existing: bool) {
         let line = deck_sync::pairing_line(state);
@@ -3834,6 +3913,12 @@ impl TaskApp {
             return;
         };
         settings_row(ui, "Now", |ui| settings_note(ui, deck_sync::sync_line(engine, now)));
+        // A Reset trust whose `create` failed after its sheet was printed
+        // waits beside this board (device.md §18.6): its row comes first, and
+        // part two offers no new Reset trust meanwhile.
+        if let Some(kind) = deck_sync::unfinished(device) {
+            self.sync_unfinished(ui, kind);
+        }
         if deck_sync::move_waits_for_old_relay(&device.ops(), engine) {
             settings_row(ui, "Moving", |ui| {
                 settings_note(
@@ -4134,14 +4219,23 @@ impl TaskApp {
         settings_row(ui, "Reset trust", |ui| {
             settings_note(ui, "a new board from this one, with a new recovery sheet; the other devices pair again");
         });
-        settings_row(ui, "", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.sync_ui.relay_host).hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));
-            crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| e.password(true).hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
-            let ready = idle && !self.sync_ui.relay_host.trim().is_empty() && !self.sync_ui.create_secret.trim().is_empty();
-            if ui.add_enabled(ready, Button::new("Reset trust")).clicked() {
-                self.sync_ask(SyncPending::Reset);
-            }
-        });
+        if let Some(kind) = deck_sync::unfinished(device) {
+            let note = if kind.abandon_offered() {
+                "an unfinished reset waits: Finish the new board or Abandon it, above"
+            } else {
+                "an unfinished reset waits: Finish the new board, above"
+            };
+            settings_row(ui, "", |ui| settings_note(ui, note));
+        } else {
+            settings_row(ui, "", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.relay_host).hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));
+                crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| e.password(true).hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
+                let ready = idle && !self.sync_ui.relay_host.trim().is_empty() && !self.sync_ui.create_secret.trim().is_empty();
+                if ui.add_enabled(ready, Button::new("Reset trust")).clicked() {
+                    self.sync_ask(SyncPending::Reset);
+                }
+            });
+        }
 
         // The recovery-key change (§18.5): desktops only, behind device
         // authentication, with the current sheet.
@@ -4314,7 +4408,7 @@ impl TaskApp {
         if let Some(note) = self.joining_ended_note(&state) {
             settings_row(ui, "Pairing", |ui| settings_note(ui, note));
         }
-        settings_row(ui, "Pair again", |ui| settings_note(ui, "the address and code another device shows; unsent changes are sent after"));
+        settings_row(ui, "Pair again", |ui| settings_note(ui, deck_sync::pair_again_note(device.mode())));
         settings_row(ui, "Address", |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
         });
