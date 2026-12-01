@@ -102,7 +102,9 @@ in this order:
    the new board has none. On the desktop that reset trust the new key is already pinned: add the
    folders and click **Back up now** (`cutover.md` step 30). Every desktop that paired again pins
    the new sheet's `Recovery key:` line first, then adds a folder and clicks **Back up now** (step
-   31). Then run the restore drill (steps 32 and 33), with the **new** sheet's `Relay address:` and
+   31). Plug the offline stick in before you add it, and before any later **Add** or **Remove** of
+   a backup folder: the app refuses the change while a listed folder is missing (`cutover.md` part
+   J). Then run the restore drill (steps 32 and 33), with the **new** sheet's `Relay address:` and
    a file written after the reset, never an old file or the old address.
 6. **Delete the old board's Worker**, only when every device you keep is paired to the new board and
    the new sheet is checked: `deploy-relay.md` section G, steps 17 to 19. Step 17 has you type the
@@ -177,8 +179,9 @@ ssh-keygen -l -E sha256 -f /tmp/release-pub.txt; rm /tmp/release-pub.txt
 
 ## F. A recovery-sheet copy is lost, damaged or may have been seen
 
-The sheet with any backup reads the whole board, and alone it can revoke devices and fence the board
-(SYNC.md §5.5).
+The sheet with any backup reads the whole board. With a backup file given as `--start`, the recovery
+tool also fences the old board and reinstates a device that another device revoked (SYNC.md §5.5);
+it has no command that revokes a device, and the sheet without a backup file does none of this.
 
 - If the copy **may be in someone's hands**: do section D. Backups already written are sealed to the
   old key, so only a new board closes that door.

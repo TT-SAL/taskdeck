@@ -1118,7 +1118,37 @@ eight were right):
   reinstate (`fence` and `reinstate` take `--start`). Step 9: "you type the groups again".
 - **Left open**: `lost-device.md` section F's first lines still say the sheet "alone" can revoke devices and fence the board
   (the tool's `fence` and `reinstate` take a backup file too, and it has no revoke command); this branch did not touch
-  section F.
+  section F (fixed in the third round below).
+
+**Third review round** (a fourth `docs:` commit; docs only, so no test and no spec or CHANGES.md row; each note checked in the
+code first, all five were right):
+
+- **Part J's estimate for a segment was wrong.** A segment ends at the writer's newest base (`build_segments`: `last =
+  bases.last()`; the frames run from the start base `+ 1` to it), not at the moment of writing. A base is written only at a
+  seq that is a multiple of 64 (`STRIDE`) and only when the newest base is 604,800,000 ms of log clock old or a snapshot is
+  due (`engine.md` §18.2, `board.rs` `aligned`), so the restore stops a week or more before the segment's `written_ms`, and far
+  more on a quiet board; the tool prints no moment for it. Part J keeps `written_ms` for a nightly start with no segment. For
+  a segment it gives an interval: the start's `written_ms` (held for certain) to the segment's (nothing after it; the last
+  week or more before it may be missing).
+- **Step 13 lists every line `top-up` prints, in order** (`main.rs` `load`, then `top_up`, then `report`): `start:`, a
+  `segment:` line per segment given, `topped up from seq` S `to the relay head` H (S is the start's head, or the last
+  segment's last seq), a `not needed (nothing after the start):` line per unused segment, `restored to seq` H `with state
+  hash`, `N items and M archive rows written to`, and the `Open this folder ...` line. It also says to add the segment's path
+  to the command. Step 23 names the `segment:` lines that `fence` prints after `start:` (the same `load`).
+- **Step 23 points at the right paragraph** of `lost-device.md` section D: the bold "The old board stays alive after Reset
+  trust, and after any move of a board." (the last paragraph is now "Whatever you did, also: ...").
+- **`lost-device.md` section F** no longer says the sheet "alone" can revoke and fence: with a backup file as `--start` the
+  tool fences and reinstates; it has no revoke command; the sheet without a file does none of it.
+- **The stick must be plugged in before any Add or Remove** (`cutover.md` part J, `total-loss.md` step 27, `lost-device.md`
+  section D item 5). `check_destinations` (`backup.rs`) runs over the whole new list on every `set_backup_destinations` and
+  refuses with `device/destination_invalid` when any listed path is not an existing, writable folder; the desktop shows `Not
+  added: type the full path of an existing folder you can write to, outside TaskDeck's data folder (at most 4)` for a Remove
+  as for an Add. Part J says what that means: no change between monthly visits while the stick is away; after a drive-letter
+  change the old row is removed first (while it stays, an Add is refused); a lost stick's row is removed before anything else
+  can change.
+- **The owner's decision, kept**: the offline stick holds the backups and the recovery tool together (as `cutover.md` part J
+  and `total-loss.md` step 1 already say); it is not split in two. The stick never lives with a sheet copy (the sheet is what
+  opens the sealed backups), and `cutover.md` part J says so.
 
 ### H21-B: a create that failed halfway (builder B, branch `h21-create-resume`)
 

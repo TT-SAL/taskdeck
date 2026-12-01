@@ -222,14 +222,18 @@ HOST="${ADDR#https://}"; curl -s "https://${HOST%%/*}/"; echo
     means it is gone: skip to step 14 and use `~/taskdeck-restore/backup`. (If you deleted the Worker
     yourself, or someone did with your account, secure the account first: step 2.)
 
-13. **Top up**, in the same window, with the same start (and segment):
+13. **Top up**, in the same window, with the same start (and, when step 10 found a segment, its
+    path at the end of the line, after a space, as in step 11):
 
 ```sh
 ./taskdeck-recover-macos-arm64 top-up --address "$ADDR" --out ~/taskdeck-restore/topped-up --start "$START"
 ```
 
-    Type the groups again. You should see the `start:` line, then `topped up from seq` S `to the relay
-    head` H, then `restored to seq` H, the state hash, `N items and M archive rows written to` the
+    Type the groups again. You should see, in this order: the `start:` line; a `segment:` line for
+    each segment you gave (none for a start without one); `topped up from seq` S `to the relay
+    head` H (S is the start's head seq, or the last seq of the last segment you gave); a `not
+    needed (nothing after the start):` line for each segment that added nothing; then `restored to
+    seq` H `with state hash` and 64 hex characters, `N items and M archive rows written to` the
     folder and the same last line as step 11. Write H, N and M on paper. When it refuses, `top-up`
     writes nothing and `~/taskdeck-restore/backup` stays what you have:
     - `device/recovery_token` with a message naming the relay's read epoch: read `lost-device.md`
@@ -349,7 +353,8 @@ START="$HOME/taskdeck-restore/files/TaskDeck-...tdbk"
 ```
 
     At the prompt type the **OLD** sheet's groups: the tool acts on the old board, as its recovery
-    identity. You should see the `start:` line, then `the old board is fenced at seq` and a number,
+    identity. You should see the `start:` line, a `segment:` line for each segment you gave, then
+    `the old board is fenced at seq` and a number,
     `(home_gen` and a number`), pointing at` the new relay's host, then `move code:` and the code, and
     `Type this move code on each of the old board's devices: ...`. You have no device on the old board,
     so you type it nowhere now: write the move code on paper (it only lets a device of the old board
@@ -371,7 +376,8 @@ unset ADDR NEWADDR START; clear && printf '\033[3J'
 
     What the fence cannot do: a lost device that someone opens reads the fence, and with it the new
     relay's address. It cannot read or join the new board, but it can knock on its door and pause sync
-    until 00:00 UTC (as `lost-device.md` section D's last paragraph says of a moved board). Deleting
+    until 00:00 UTC (as the bold paragraph "The old board stays alive after Reset trust, and after
+    any move of a board." of `lost-device.md` section D says of a moved board). Deleting
     the old Worker (step 24) does not undo that for a device that has already read the fence; it
     only keeps the devices that have not read it yet from ever reading it. So do step 24 at once.
 
@@ -433,7 +439,10 @@ cd ~/taskdeck && bash scripts/release/apk-sign.sh status
     and `last written just now`. The stick belongs to the PC, as in the cutover, because part J's
     monthly copy is made on the PC: only a desktop that has the stick as its own `removable drive`
     copies anything onto it. Write the stick's path (its drive letter, as in `E:\`) on the renewal
-    register.
+    register. Plug the stick into the PC for this step. From the moment its row is in the list, the PC
+    refuses every **Add** and **Remove** of any backup folder while the stick is not plugged in at
+    that path (`Not added: type the full path of an existing folder ...`): plug the stick in
+    first, as `cutover.md` part J says.
 
 28. **The recovery tool on the stick again**: `cutover.md` part J, the offline stick paragraphs, with
     this release's tag (on the Mac; the stick is exFAT). Then eject the stick and keep it away from
@@ -455,10 +464,9 @@ rm -rf ~/taskdeck-restore
   section B says. Edits someone made on the old board after step 13 and before the fence are not
   carried either, which is what you want.
 - **The relay was gone (or the top-up failed)**: you lost **every edit made after the backup** of step
-  10, on every device. The `written_ms` of step 11's `start:` line is when it was written, in
-  milliseconds; when step 11 added a segment, take instead the `written_ms` of the `segment:` line
-  whose last seq (after `to`) equals step 11's S, since the restore reaches that seq. On the Mac,
-  with that number in place of `WRITTEN_MS`:
+  10, on every device. For a **nightly start with no segment**, the `written_ms` of step 11's
+  `start:` line is the moment the restore reaches (the file holds the board as it was when it was
+  written), in milliseconds. On the Mac, with that number in place of `WRITTEN_MS`:
 
 ```sh
 date -r $(( WRITTEN_MS / 1000 ))
@@ -466,9 +474,20 @@ date -r $(( WRITTEN_MS / 1000 ))
 
   It prints that moment in your time zone. A nightly file is written at the first chance after 03:00,
   so it is usually the night before the loss; a desktop that was off for days wrote none.
+
+  When step 11 added a **segment**, the segment's `written_ms` is **not** the moment the restore
+  reaches. A segment ends at the newest base its writer held when it wrote the segment, not at the
+  moment of writing; a base is written only at a seq that is a multiple of 64, and only when the
+  newest base is a week old or a snapshot is due. So the restore stops at a moment that can lie a
+  week or more before the segment's `written_ms`, and much more on a quiet board; the tool does not
+  print that moment. Take two numbers from step 11's lines, run the command above on each, and
+  treat the time between them as unsure: the start's `written_ms` (the `start:` line; the restore
+  holds everything up to it) and the segment's `written_ms` (the `segment:` line whose last seq,
+  after `to`, equals step 11's S; nothing after it is held, and the last week or more before it may
+  be missing).
 - **How to tell what is missing**: open the board and look for the last things you remember doing
-  after that moment; enter them again by hand. No device is left to compare with, so that moment is
-  your measure.
+  after the moment (for a segment, after the start's moment); enter them again by hand. No device
+  is left to compare with, so that moment is your measure.
 - **Not in the restored folder**: whatever was only on a device: its backup folders and pinned key
   (step 27 sets them up again) and its pairing.
 

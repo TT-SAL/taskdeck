@@ -541,6 +541,18 @@ cd "/Volumes/STICK/taskdeck-recover-$TAG" && grep ' taskdeck-recover-' SHA256SUM
     had this month's file. **Stop** if it says `the last attempt failed (...)`. Then eject it
     (Explorer, right-click it, **Eject**) and put it back in its place.
 
+    **Plug the stick in before you change any backup folder.** Each time you click **Add** or
+    **Remove**, the app checks the whole list of folders and refuses the change while any folder in
+    it is missing, the unplugged stick's included. You see `Not added: type the full path of an
+    existing folder you can write to, outside TaskDeck's data folder (at most 4)`, also after
+    **Remove**, and nothing changes. So between monthly visits, with the stick away, do not add or
+    remove a folder; when you need to (a new OneDrive folder, a second disk that changed), do it
+    during the monthly visit, with the stick plugged in at the path of its row. That is also why,
+    after a letter change, you click **Remove** on the old row first: while it stays in the list,
+    **Add** is refused. If the stick is lost or broken, click **Remove** on its row first (that
+    works while every other folder in the list is present); only then change anything else and, at
+    last, add a new stick as step 30 says.
+
     **Dated to-do, January 2027:** Android's developer verification may then refuse a sideloaded
     app of an unregistered developer. Installs by `adb install -r` stay exempt, so keep installing
     and updating the phone with `adb` (`install-android.md` step 11) and test it once more that
