@@ -1,6 +1,6 @@
 # The rehearsal
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from the merge of TT-SAL/taskdeck#98 (commit `0b824d0`, 2026-11-30) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
 
 TaskDeck's new sync, tried once on your own machines (the Mac, the PC, the phone) against a test
 relay of your own, with a **made-up board only**. At the end you delete the test relay and every

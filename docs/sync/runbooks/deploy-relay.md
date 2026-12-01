@@ -1,6 +1,6 @@
 # Deploying a relay of your own
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from the merge of TT-SAL/taskdeck#98 (commit `0b824d0`, 2026-11-30) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
 
 This puts the TaskDeck relay on **your own** free Cloudflare account, as a Worker with a random
 name. In the rehearsal it is the **test relay**; for your real board it is the cutover's relay
@@ -150,8 +150,10 @@ then a line `then run: bash relay/deploy.sh --name` and your name `--close` (**d
 step 16 says when), and under it, indented by two spaces, a line of 64 characters (the digits 0 to
 9 and the letters a to f): the create secret. Then `Deployed. The relay origin is` and your
 address; that line only repeats the address you typed, so it proves nothing. Look instead at the
-address wrangler itself printed after the upload (a line with `https://` and `.workers.dev`): it
-must be exactly your address (check the words). **Stop** if it differs: the subdomain was wrong,
+address wrangler itself printed after the upload (the line with `https://` and `.workers.dev` under
+`Deployed` and your name `triggers`; not the `RELAY_ORIGIN` line of the bindings, which only echoes
+what you typed and always matches): it must be exactly your address (check the words). **Stop** if
+it differs: the subdomain was wrong,
 and the address is baked into the Worker; delete this Worker (step 17, with its name) and do steps
 11 to 13 again. **Stop** too if it ends with an error, and write the error's last lines.
 
@@ -199,13 +201,14 @@ deleted; run the same command again and answer `y` (running it again is safe: wh
 gone it says `nothing to delete`). Only then **shred the paper's create secret**. If you need to
 make a board again, `--open` makes a new secret (step 14).
 
-In a new Terminal window (or after step 15's window was closed), set the window up first, with the
-name from paper in place of `td-XXXXXXXXXXXX`; you must be logged in (step 10):
+In a new Terminal window (or after step 15's window was closed), set the window up first: at the
+`read` line type the name from paper and press Return (this keeps it out of the shell's history); you
+must be logged in (step 10):
 
 ```sh
 cd ~/taskdeck-rehearsal
 export WRANGLER="$PWD/scripts/wrangler/node_modules/.bin/wrangler"
-NAME="td-XXXXXXXXXXXX"
+read -r NAME
 bash relay/deploy.sh --name "$NAME" --close
 ```
 

@@ -40,9 +40,11 @@ $LEGACY = "C:\Tools\TaskDeck"
 ```
 
    **Stop** if the path printed first starts with one of the folders printed in the second line, or
-   has a folder named `OneDrive` (also `OneDrive - <name>`), `Dropbox`, `iCloud Drive`, `Google
-   Drive`, `My Drive`, `Box`, `Sync`, `pCloud Drive`, `Nextcloud`, `ownCloud`, `MEGA`,
-   `SynologyDrive` or `Tresorit` (Windows 11 often backs up your Desktop and Documents to OneDrive).
+   has a folder named `OneDrive` (also `OneDrive - <name>`), `Dropbox` (also `Dropbox (<name>)`),
+   `iCloud Drive`, `iCloudDrive`, `Mobile Documents`, `CloudStorage`, `Google Drive`,
+   `GoogleDrive`, `My Drive`, `Box`, `Box Sync`, `Sync`, `pCloud Drive`, `Nextcloud`, `ownCloud`,
+   `MEGA`, `MEGAsync`, `SynologyDrive` or `Tresorit` (Windows 11 often backs up your Desktop and
+   Documents to OneDrive).
    The app refuses to make a board in such a folder, and it says so only at the end of part F, after
    the recovery sheet is printed. The way out: do step 4's backup first, then copy the whole folder
    out of the synced one (`Copy-Item -Recurse $LEGACY C:\Tools\TaskDeck`), write that new folder as
@@ -116,7 +118,7 @@ ssh -V
 gh attestation verify --help | grep -e --source-digest
 ```
 
-   You should see `v22` or later, a Java 17 or later, `OpenSSH_` and a version number of 8.2 or
+   You should see `v22.12` or a later `v22.` (the same as `deploy-relay.md` step 4: another major version does not do), a Java 17 or later, `OpenSSH_` and a version number of 8.2 or
    later (macOS has 9), and one line with `--source-digest` (if that line is empty, update gh).
    **Stop** at "command not found" (Java from a JDK of your choice). Then the pinned wrangler:
    `deploy-relay.md` steps 5 to 9 (in `~/taskdeck`), and the APK tools: `install-android.md` steps 2
@@ -129,7 +131,12 @@ gh attestation verify --help | grep -e --source-digest
    Settings**, **Privacy & Security**, **FileVault**, On) and **Device encryption** or **BitLocker** on
    the PC (**Settings**, **Privacy & security**, **Device encryption**, On, with its recovery key kept
    on paper); **Stop** and turn it on first if not, because the Mac holds your keys and the PC holds
-   the board's plain files. And your accounts need a way back: GitHub's two-factor sign-in with its
+   the board's plain files. A PC on Windows Home may have no **Device encryption** page
+   (it needs hardware support) and no BitLocker. Then **Stop** as well: this is a decision for you,
+   not a step to skip. Either you upgrade that PC to an edition with BitLocker, or you decide in
+   writing to run the cutover on an unencrypted PC, and the board's plain files stay readable by
+   anyone who has the disk.
+   And your accounts need a way back: GitHub's two-factor sign-in with its
    recovery codes, and the second passkey or backup codes of `deploy-relay.md` step 2, all kept on
    paper with the sheets.
 
@@ -335,7 +342,8 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
 
     If a message `The board was not created` comes **before** the sheet (right after you clicked
     Create), nothing was made: check the relay address and the create secret you typed, and try
-    again. If it comes **after** **Create the board**, **Stop**, and do **not** click Create again:
+    again (if the message is `device/cloud_folder`, LEGACY is in a synced folder: go back to step 3's
+    check and its way out). If it comes **after** **Create the board**, **Stop**, and do **not** click Create again:
     a second try is refused, because the first one's half-made board is still on this computer.
     Write the message word for word (without the relay's address). Your old files were not moved
     (they are set aside only once the board is made), and nothing is lost. Shred both copies of
@@ -348,8 +356,9 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
 24. **Close the create secret at once**: `deploy-relay.md` step 16, on the Mac, in the Terminal
     window of step 15 (in a new window, use the lines `deploy-relay.md` step 16 gives for one, with
     the Worker's name from paper, in `~/taskdeck`). Answer `y` when wrangler asks. You should see
-    `Success! Deleted secret CREATE_SECRET` and `The create secret is deleted`: **Stop** and do not
-    shred anything if either is missing. Then log wrangler out (`"$WRANGLER" logout`, the command of
+    `Success! Deleted secret CREATE_SECRET` and `The create secret is deleted`, or, on a rerun after
+    an earlier try already deleted it, `has no create secret: nothing to delete`: **Stop** and do
+    not shred anything if none of these is there. Then log wrangler out (`"$WRANGLER" logout`, the command of
     `deploy-relay.md` step 19), so no Cloudflare login stays on the Mac; log in again (its step 10)
     only for a later `--open`, `--close` or Worker deletion. Then shred the create secret's paper.
 

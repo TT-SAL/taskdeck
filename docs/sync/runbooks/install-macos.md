@@ -1,6 +1,6 @@
 # Installing and updating the app on the Mac
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from the merge of TT-SAL/taskdeck#98 (commit `0b824d0`, 2026-11-30) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
 
 The Mac's app is `TaskDeck Rehearsal.app`, from the run's artifact `taskdeck-macos` (a build for
 **Apple silicon** Macs; an Intel Mac cannot use it: **Stop**). The run's build is only signed "ad
@@ -105,7 +105,7 @@ R5. Sign and install the Mac's app, from `~/taskdeck` at the verified tag. First
     still at the tag and untouched (in a new window, put the tag in `TAG=vX.Y.Z` first):
 
 ```sh
-cd ~/taskdeck && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}")" ] && [ -z "$(git status --porcelain)" ] && echo "at $TAG, clean"
+cd ~/taskdeck && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}")" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && echo "at $TAG, clean"
 ```
 
     You should see `at` and your tag. **Stop** otherwise. Then the signing identity: if you kept
@@ -136,8 +136,11 @@ R6. Check the data folder once more, by itself, before the first start:
 
     You should see `root: /Users/YOU/Library/Application Support/TaskDeck` and `data folder:` that
     folder and `/taskdeck_data`, with your own user name for `YOU`. **Stop** at any other folder.
-    Do not start the app here: the first start is the cutover's (`cutover.md` step 27), and
-    steps 7 to 9 are the rehearsal's.
+    Do not start the app here on the first install: the first start is the cutover's (`cutover.md`
+    step 27), and steps 7 to 9 are the rehearsal's. When this is an **update** (`cutover.md` part L
+    step 41), the board is already on this Mac: start the app after R6 and check that it opens
+    with `● synced` in the top bar and your board's tasks, and the same `TaskDeck.app` root as
+    before.
 
 ## Once: the signing identity
 

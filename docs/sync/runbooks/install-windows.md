@@ -1,6 +1,6 @@
 # Installing and updating the app on the PC
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from the merge of TT-SAL/taskdeck#98 (commit `0b824d0`, 2026-11-30) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
 
 The PC's app is one file, `TaskDeck.exe`, from the run's artifact `taskdeck-windows`. It is **not
 signed**, so Windows will warn you; that is expected (below). It keeps its data in a folder **of its

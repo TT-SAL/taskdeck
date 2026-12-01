@@ -1,6 +1,6 @@
 # Installing and updating the phone app
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from the merge of TT-SAL/taskdeck#98 (commit `0b824d0`, 2026-11-30) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
 
 The run's build for the phone is **unsigned**: a phone refuses it. You sign it on the Mac with your
 own **release key**, which you make once. Every later build must be signed with the **same** key,
@@ -145,7 +145,7 @@ R1. Check that `~/taskdeck` is at the tag and untouched, and show the APK's SHA-
     verified list:
 
 ```sh
-cd ~/taskdeck && TAG=vX.Y.Z && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}")" ] && [ -z "$(git status --porcelain)" ] && echo "at $TAG, clean" && grep ' TaskDeck-unsigned.apk$' ~/Downloads/taskdeck-$TAG/SHA256SUMS
+cd ~/taskdeck && TAG=vX.Y.Z && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}")" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] && echo "at $TAG, clean" && grep ' TaskDeck-unsigned.apk$' ~/Downloads/taskdeck-$TAG/SHA256SUMS
 ```
 
 You should see `at`, your tag and `clean`, then 64 letters and digits and `TaskDeck-unsigned.apk`.
@@ -204,7 +204,7 @@ Samsung refuses the install.
     is picked up (Finder would name a new unzip `... 2`, and step 9 would hash the old file):
 
 ```sh
-mkdir -p ~/Downloads/old-android-builds && mv ~/Downloads/taskdeck-android-unsigned* ~/Downloads/old-android-builds/
+OLD=~/Downloads/old-android-builds/$(date +%Y%m%d-%H%M%S) && mkdir -p "$OLD" && mv ~/Downloads/taskdeck-android-unsigned* "$OLD"/
 ```
 
     Then do steps 7 to 10 with the new run, and 11 again. **From the cutover on, never sign a

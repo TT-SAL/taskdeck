@@ -1,6 +1,6 @@
 # A lost or stolen device
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from the merge of TT-SAL/taskdeck#98 (commit `0b824d0`, 2026-11-30) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
 
 Do this as soon as you know a device with TaskDeck on it is lost or stolen. You need **another
 device that is still on the board** (the Mac, the PC, or the phone from Android 11). Nothing here
@@ -134,9 +134,24 @@ identity `TaskDeck Local`, and wrangler's Cloudflare login. Do section A first (
 2. **GitHub.** Sign out of every other session, and revoke the GitHub CLI's authorisation (Settings,
    Applications).
 3. **The keys.** If the encrypted stick went with the Mac, or you cannot tell the keys are safe, treat
-   them as exposed. The **release tag key**: make a new one (`cutover.md` steps 7 to 9; the new line
-   **replaces** the old one in `scripts/release/allowed_signers`, and the new `RELEASE KEY` goes on
-   every new sheet), and sign the next release with it. The **APK key**: nobody can install an update
+   them as exposed. The **release tag key**: make a new one (`cutover.md` step 7, after moving the old
+   key's two files, `taskdeck-release-tag` and its `.pub`, out of `~/.taskdeck-signing/`: ssh-keygen
+   would ask to overwrite them), then put it
+   in place of the old one (not `cutover.md` step 8, which appends and leaves two keys, and
+   `release-mode.sh fingerprint` refuses two):
+
+```sh
+cd ~/taskdeck
+git switch -c release-key-2 origin/day-planner
+grep -v '^taskdeck-release ' scripts/release/allowed_signers >/tmp/signers-new && mv /tmp/signers-new scripts/release/allowed_signers
+echo "taskdeck-release namespaces=\"git\" $(cut -d' ' -f1,2 ~/.taskdeck-signing/taskdeck-release-tag.pub)" >>scripts/release/allowed_signers
+echo "taskdeck-release namespaces=\"git\" $(cut -d' ' -f1,2 ~/.taskdeck-signing/taskdeck-release-tag.pub)" >~/.taskdeck-signing/allowed_signers
+bash scripts/release/release-mode.sh fingerprint
+```
+
+   The last line must print one fingerprint: the new `RELEASE KEY`, which goes on every new sheet.
+   Then `cutover.md` step 9 (with `release-key-2` in place of `release-key`), and sign the next
+   release with it. The **APK key**: nobody can install an update
    signed by a different key over the app, so the phone would have to uninstall it (its local copy is
    lost: pair it again from another device, and only if the board is on another device). Keep the old
    key only if its password is safe.

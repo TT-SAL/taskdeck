@@ -1,6 +1,6 @@
 # Runbooks
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from the merge of TT-SAL/taskdeck#98 (commit `0b824d0`, 2026-11-30) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs. A run of a later commit may differ in small
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs. A run of a later commit may differ in small
 things; if a step does not match what you see, that is a finding: Stop and write it down.
 
 These are first for the owner's rehearsal: TaskDeck's new sync, tried on your own machines with a

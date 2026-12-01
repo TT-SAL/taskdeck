@@ -6,7 +6,7 @@ Cloudflare account, your calendar's address, or anything from a real board. Writ
 address", "the Worker name" and so on instead. If you are not sure, leave it out. Screenshots of a
 recovery sheet, a code or an address are not allowed either.
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from the merge of TT-SAL/taskdeck#98 (commit `0b824d0`, 2026-11-30) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs. The steps
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs. The steps
 are the numbers of `rehearsal.md`. Fill it in as you go, and hand it back at the end.
 
 ## The run and the builds
