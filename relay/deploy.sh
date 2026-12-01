@@ -92,6 +92,13 @@ case "$mode" in
             exit 0
         fi
         "$wrangler" secret delete CREATE_SECRET --name "$name"
+        # wrangler asks "Are you sure ...?" and, answered no, deletes nothing and still exits 0:
+        # the line below is printed only when the list, read again, no longer holds the secret.
+        secrets="$(list_secrets)" || { echo "deploy.sh: could not check that CREATE_SECRET is gone; run the same command again." >&2; exit 1; }
+        if has_secret CREATE_SECRET; then
+            echo "deploy.sh: CREATE_SECRET is still set on $name: it was not deleted (did you answer n?). Run the same command again and answer y." >&2
+            exit 1
+        fi
         echo "The create secret is deleted: no board can be created or seeded on $name."
         ;;
     open)
