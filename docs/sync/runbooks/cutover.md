@@ -323,7 +323,9 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
     at once for Windows Hello or your PIN (`TaskDeck: create a board`). If it says to set up Windows
     Hello, set up a PIN in Windows **Settings** and click again. If **SYNC** shows **Unfinished
     board** in place of Create board, an earlier try stopped halfway: do the end of step 23
-    (**Finish creating** or **Abandon**), not this step.
+    (**Finish creating** or **Abandon**), not this step. After an **Abandon**, **Relay** and **This
+    device** may still hold what you typed before: compare them with the paper and with `PC`, and
+    correct them; do not type the address into a filled field.
 
 22. **The recovery sheet** appears: `Recovery sheet`, `The new board starts with this folder's
     board:` and five counts (tasks, events, routines, archive rows, subscriptions: they must equal
@@ -358,18 +360,22 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
        Windows Hello or your PIN (`TaskDeck: finish creating the board`). You should see `The board
        was created at` and the address, `This computer now syncs it.`: go on with this step's
        lines above (`Now:` `in sync`, the **Local board** row and its folder name). If it says `The
-       board was not created` again, check the PC's network, run `deploy-relay.md` step 15's `curl`
-       again in step 15's Terminal window on the Mac (`{"error":"relay/not_found"}` is right), and
+       board was not created` again, the **Create secret** field is empty: if the message names
+       `relay/unauthorized`, the secret you typed does not match the paper; otherwise check the
+       PC's network and run `deploy-relay.md` step 15's `curl` again in step 15's Terminal window
+       on the Mac (`{"error":"relay/not_found"}` is right). Then type the create secret again and
        try once more.
     2. **Abandon**, if it still fails or you want to start over: click **Abandon**, then Windows
        Hello or your PIN (`TaskDeck: abandon the unfinished board`). You should see `The unfinished
-       board was abandoned.` Shred both copies of this sheet: they belong to no board. LEGACY is as
-       it was, and the create secret is still open: start again at step 21 (step 22 prints a new
-       sheet).
+       board was abandoned.` Shred both copies of this sheet: they belong to no board. LEGACY's own
+       files are as they were, and the create secret is still open: start again at step 21 (step
+       22 prints a new sheet).
 
     **Stop** if neither works (`The unfinished board was not abandoned`, or **Unfinished board**
-    still shows): take the way back, part K step 37 with LEGACY (the old `TaskDeck.exe` from step
-    4's zip back into LEGACY, started on the files as they are), and ask before anything else. To
+    still shows): take the way back. First quit TaskDeck on the PC (step 35, the PC only) and wait
+    until its window is gone: Windows cannot replace a `TaskDeck.exe` that is running. Then part K
+    step 37 with LEGACY (the old `TaskDeck.exe` from step 4's zip back into LEGACY, started on the
+    files as they are), and ask before anything else. To
     try again later you need a clean folder (expand step 4's zip into a new empty one and make that
     LEGACY) and a **new** Worker: step 15 again, and delete the failed one (`deploy-relay.md` step
     17).
@@ -542,8 +548,10 @@ rm -rf ~/taskdeck-drill
 
 If the new system must be left. Before step 20 the old folder is unchanged: do step 37 with LEGACY
 in place of `C:\TaskDeckBack` and stop there. The same holds while step 23 shows **Unfinished
-board** (its old files were not moved): click **Abandon** first when you can, then step 37 with
-LEGACY.
+board** (its old files were not moved): click **Abandon** first when you can, then quit TaskDeck on
+the PC (step 35, the PC only: the Mac and the phone have not started it yet) and wait until its
+window is gone, because step 37 replaces LEGACY's `TaskDeck.exe` and Windows cannot replace one that
+is running; then step 37 with LEGACY.
 
 35. **Stop the new app** on the PC, the Mac and the phone (quit it; on the phone close it and leave
     it closed). From now on edit nowhere until step 37 is done.

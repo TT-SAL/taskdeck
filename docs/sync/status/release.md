@@ -523,3 +523,7 @@ Changes to this stage's paths after its exit.
 - **2026-12-01, by stage `hardening` (builder, H21-B): `docs/sync/runbooks/cutover.md`.** Steps 21 and 23 and part K name the
   desktop's **Unfinished board** row and its **Finish creating** and **Abandon** buttons for a create that failed after the
   sheet was printed (gap-create-halfway's code part); the way back stays the last resort. Details: `hardening.md`, H21-B.
+- **2026-12-01, by stage `hardening` (builder, H21-B review round): `docs/sync/runbooks/cutover.md`.** Part K and step 23's
+  **Stop** quit TaskDeck on the PC before step 37 with LEGACY (Windows cannot replace a running `TaskDeck.exe`); step 23 item 1
+  names `relay/unauthorized` and the emptied secret field; step 21 compares fields still filled after an **Abandon**. Details:
+  `hardening.md`, H21-B.
