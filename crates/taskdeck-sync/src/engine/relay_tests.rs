@@ -3237,3 +3237,76 @@ fn a_skip_refused_under_a_crash_halt_ends_its_operation_and_may_be_made_again() 
     assert!(a.e.outbox.is_empty());
     assert_eq!(a.board_bytes(), b.board_bytes());
 }
+
+// spec: ENG-MOVE-013 ENG-EVID-005 ENG-EPOCH-001 ENG-SEND-003
+#[test]
+fn a_follow_by_address_resends_a_frame_whose_acknowledgement_the_log_disproved() {
+    // H24, the reviewer's finding: §28.3 step 3 clears a disproved acknowledgement on every change
+    // of relay target to a `Fence`'s relay, "here, in step 4, and in stage 5". Step 4, the follow
+    // by address of a device that holds no `Fence`, set `meta.relay` itself: the acknowledgement
+    // stayed, and so did the `unechoed` stop that §21.3's re-home ends on a follow (ENG-EVID-005).
+    const NEW: &str = "relay2.test";
+    let old = super::kit_tests::relay().host;
+    let (mut net, mut a) = board(601);
+    let mut b = pair(&mut net, &mut a, 602, "Laptop", 1);
+    let mut c = pair(&mut net, &mut a, 603, "Phone", 2);
+    net.settle(&mut [&mut a, &mut b, &mut c]);
+    let before = net.relays[&old].clone();
+    // B's edit is stored at `s` and acknowledged; then the relay goes back to `before`.
+    let from_b = b.persists.len();
+    b.set(10, 1, 11);
+    let i = b.fx.iter().position(|f| matches!(f, Effect::Append { .. })).expect("the edit is sent");
+    let append = b.fx.remove(i).expect("an append");
+    let Effect::Append { frames, .. } = &append else { unreachable!() };
+    let sent = frames[0].clone();
+    assert!(net.answer(&mut b, append));
+    let s = net.log_len();
+    let first = puts(&b, from_b).into_iter().rev().find(|r| r.frame.as_ref() == Some(&sent)).expect("the sealed record");
+    let epoch0 = first.epoch.expect("sealed under an epoch");
+    b.fx.clear();
+    b.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    net.relays.get_mut(&old).expect("the relay").rollback_to(&before);
+    // A's entry takes `s`; A revokes C (a rotation).
+    a.set(11, 2, 22);
+    net.settle(&mut [&mut a]);
+    assert_eq!(net.log_len(), s);
+    a.feed(Event::Op { ticket: 12, op: Operation::Revoke { dev: c.dev(), replace: false } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 12), Some(Ok(())));
+    // B reads it: its acknowledgement at `s` does not echo, the epoch rotated.
+    b.tick(30_000);
+    net.settle(&mut [&mut b]);
+    let st = b.e.status();
+    assert!(st.alarms.iter().any(|x| x.kind == crate::AlarmKind::Unechoed && x.seq == Some(s)), "{:?}", st.alarms);
+    assert!(b.e.vk.epoch > epoch0, "the premise: a rotation after the frame was sealed");
+    // B is away while A moves the board: B holds no `Fence`.
+    b.fx.clear();
+    b.feed(Event::Disconnected { unreachable: true, paused_until_ms: None });
+    b.fx.clear();
+    net.add_relay(NEW);
+    a.feed(Event::Op { ticket: 13, op: Operation::Move { host: NEW.to_owned() } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 13), Some(Ok(())));
+    let code = notes_of(&a, |x| match x {
+        crate::Notification::MoveCode { text } => Some(text.clone()),
+        _ => None,
+    })
+    .pop()
+    .expect("the move code");
+    assert!(b.e.status().moving.is_none(), "the premise: b holds no Fence");
+    b.set(14, 3, 33);
+    let from_b = b.persists.len();
+    let door = net.relays[NEW].door();
+    b.feed(Event::Op { ticket: 30, op: Operation::FollowAddress { host: NEW.into(), door, code } });
+    net.settle(&mut [&mut a, &mut b]);
+    assert_eq!(op_result(&b, 30), Some(Ok(())));
+    assert_eq!(b.e.status().relay_host, NEW);
+    // Both edits were sent and applied: nothing waits, under no stop.
+    let st = b.e.status();
+    assert_eq!((st.queued, st.stops.len(), st.session), (0, 0, crate::SessionState::Live), "{:?}", st.stops);
+    let cleared = puts(&b, from_b).into_iter().find(|r| r.entry_id == first.entry_id).expect("the record is written again");
+    assert_eq!((cleared.ack, cleared.frame.as_ref(), cleared.ctr, cleared.epoch), (None, Some(&sent), first.ctr, first.epoch));
+    assert!(net.relays[NEW].log().values().any(|r| r.frame == sent), "the frame is resent identical");
+    assert_eq!(a.board_bytes(), b.board_bytes());
+    assert_eq!((a.e.confirmed().0.keys[&1].0, a.e.confirmed().0.keys[&3].0), (11, 33));
+}

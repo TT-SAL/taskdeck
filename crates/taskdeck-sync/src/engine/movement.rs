@@ -253,7 +253,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         match result {
             Ok(()) => {
                 let target = RelayTarget { host: f.host, door: f.door, home_gen: self.vk.home_gen + 1 };
-                self.meta.relay = target;
+                // A follow by address changes the relay target to a `Fence`'s relay as the move
+                // code does: ENG-MOVE-013 clears what the log disproved, ENG-EVID-005 ends the stop.
+                self.switch_relay(target);
                 self.meta.move_tries = (0, 0);
                 self.touch_meta();
             }
