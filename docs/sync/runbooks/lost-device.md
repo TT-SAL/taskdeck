@@ -1,6 +1,6 @@
 # A lost or stolen device
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` named at the top of `README.md` (the pull request and commit from which these pages are true): the scripts and screens these pages name changed in the pull requests it lists, so an earlier commit differs.
 
 Do this as soon as you know a device with TaskDeck on it is lost or stolen. You need **another
 device that is still on the board** (the Mac, the PC, or the phone from Android 11). Nothing here
@@ -57,10 +57,21 @@ again from another device.
    again as a new device, if the machine itself is safe; that form has no name field, so the
    machine comes back as `Desktop`.
 3. A replacement **desktop** is a new identity: it has no backup folders and has not pinned the
-   recovery key, so it writes no backups yet. Do `cutover.md` step 31 on it in full: pin the
-   recovery key from a sheet copy, add a folder, click **Back up now**, and check the line. (A
-   Replace does not carry the machine's old folders or pin over.) A replacement phone needs
-   nothing more: backups are the desktops'.
+   recovery key, so it writes no backups yet. (A Replace does not carry the machine's old folders or
+   pin over.) Do `cutover.md` step 31 on it with the roles turned round, as `total-loss.md` step 27
+   does:
+   - A replacement **Mac**: step 31 as it stands. Pin the recovery key from a sheet copy (type what
+     follows `Recovery key:`), add a folder with a path starting `/Users/YOU`, click **Back up
+     now**, and check the line.
+   - A replacement **PC**: pin the recovery key as step 31 says (Windows Hello or your PIN in place
+     of Touch ID or your password), then do step 30's folder on a second disk or in OneDrive (a
+     Windows path), click **Back up now**, and check the line: `<name> (folder, <path>): 1 files,
+     ... last written just now`. If the lost device was the PC and you still have the offline stick,
+     plug it in first and add it as step 30 does, with `removable drive` **ticked**, so `cutover.md` part J's
+     monthly copy keeps working (its row says `(removable drive, ` and the stick's path). Without
+     the stick, the offline copy has no home until you have it again.
+
+   A replacement phone needs nothing more: backups are the desktops'.
 
 ## D. If the device may be in someone's hands and unlocked: Reset trust
 
@@ -96,7 +107,7 @@ in this order:
    message, do **not** look for **Reset trust** again (TaskDeck no longer offers it: the new board
    waits on this computer). Write the message on paper, without the address. Nothing is lost: the
    current board is not closed unless the message says its close may still end, and this computer
-   still syncs it. **SYNC** now shows, first, a row **Unfinished reset**, a **Create secret** field
+   still syncs it. **SYNC** now shows, right under the **Now** line, a row **Unfinished reset**, a **Create secret** field
    and the button **Finish the new board**, with **Abandon** beside it until the current board's
    close has begun (also after a restart of TaskDeck, which then says at start `A Reset trust started
    here earlier was never finished`). Do not edit the board meanwhile, on any device, and do not type
@@ -104,8 +115,9 @@ in this order:
    edit made after it (notes not yet saved count too) makes Finish refuse. While Finish closes the
    current board, an edit or a notepad change on this computer is refused (`Not changed: a new board
    is being created here`); that is expected, and the text is not kept.
-   - **Finish the new board**: type the new Worker's create secret from paper again, compare its
-     first and last eight characters with the paper, click **Finish the new board**, then the
+   - **Finish the new board**: type the new Worker's create secret from paper again (the field
+     shows only dots: as you type, read the paper's first eight and last eight characters aloud
+     against what your fingers type), click **Finish the new board**, then the
      system's prompt (`TaskDeck: finish the new board`). You should see `Creating the new board and
      closing the old one…`, then `Trust was reset: the new board is at` and the address; click
      **OK** and go on below. Otherwise the **Create secret** field is empty; the message ends with a

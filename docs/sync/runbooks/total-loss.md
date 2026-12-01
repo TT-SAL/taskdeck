@@ -1,6 +1,6 @@
 # Every device lost, or the relay gone
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` named at the top of `README.md` (the pull request and commit from which these pages are true): the scripts and screens these pages name changed in the pull requests it lists, so an earlier commit differs.
 
 Use this page when **no device of yours is on the board any more**: a fire, a burglary, the PC and the
 Mac both dead and the phone gone too. Use it too when the **relay is gone** (the Cloudflare account is
@@ -127,7 +127,7 @@ grep ' taskdeck-recover-macos-arm64$' SHA256SUMS | shasum -a 256 -c
 
 7. **Read the sheet back with the tool**, on the Mac, with the tag of step 5 in place of `vX.Y.Z`.
    The relay address is read by a prompt, so it stays out of the shell's history; keep this Terminal
-   window open until step 13 (it holds `ADDR`):
+   window open until step 14, which closes it (it holds `ADDR`):
 
 ```sh
 cd ~/Downloads/taskdeck-vX.Y.Z
@@ -310,18 +310,55 @@ ditto ~/taskdeck-restore/topped-up "$HOME/Library/Application Support/TaskDeck/t
     board. **Settings**, section **SYNC**: `Now: the board is on this computer only`.
 
 19. **Create the board on the new relay**, as `cutover.md` steps 21 to 23, on the Mac: **Relay** the
-    new address (step 15), **Create secret** from paper (compare its first and last eight characters
-    before you click), **This device** `Mac`; **Create board from this folder**, with "start empty
-    instead" unticked. The Mac asks at once for Touch ID or your password (`TaskDeck: create a
-    board`). The **new** recovery sheet shows five counts: they must equal step 17's (**Stop** if
+    new address (step 15), **Create secret** from paper, **This device** `Mac`. The create secret
+    field shows only dots: as you type, read the paper's first eight and last eight characters aloud
+    against what your fingers type; do not expect to see them on the screen. A wrong secret is
+    refused before the sheet (`relay/unauthorized`, or `device/create_secret` when it is not exactly 64
+    characters of 0 to 9 and a to f) and nothing is made: type it again. Click **Create board from this folder**,
+    with "start empty instead" unticked. The Mac asks at once for Touch ID or your password
+    (`TaskDeck: create a board`). If **SYNC** shows **Unfinished board** in place of Create board, an
+    earlier try stopped halfway: do the end of this step (**Finish creating** or **Abandon**), not a
+    new Create. The **new** recovery sheet shows five counts: they must equal step 17's (**Stop** if
     not). Print **two** copies; `Release key:` must equal the old sheet's (**Stop** if it differs or
-    says `none`). Type copy 1's groups back, **Check** (`The sheet matches.`), then **Create the board**.
-    You should see `The board was created at` and the new address, `Now:` `in sync`, `Mac` marked `this
-    device`, and a row **Local board** naming the folder the restored files were set aside in (inside
-    the data folder; check the words); click **Got it**. If `The board was not created` comes after
-    **Create the board**, do what `cutover.md` step 23 says for that case up to the shredding (Stop,
-    never click Create again, write the message, shred both copies), and ask; your folders in
-    `~/taskdeck-restore` are unchanged.
+    says `none`). Type copy 1's groups back, **Check** (`The sheet matches.`), then **Create the
+    board**. You should see `The board was created at` and the new address, `Now:` `in sync`, `Mac`
+    marked `this device`, and a row **Local board** naming the folder the restored files were set
+    aside in (inside the data folder; check the words); click **Got it**.
+
+    If a message `The board was not created` comes **before** the sheet (right after you clicked
+    Create), nothing was made: check the new address and the create secret you typed, and try again.
+    If it comes **after** **Create the board**, do **not** click Create again (TaskDeck no longer
+    offers it: the half-made board waits on this computer). Write the message word for word
+    (without the relay's address). Your restored files were not moved, `~/taskdeck-restore` is
+    untouched, and nothing is lost; the board cannot be edited until you finish or abandon it.
+    **SYNC** now shows a row **Unfinished board**, a **Create secret** field and two buttons,
+    **Finish creating** and **Abandon** (also after a restart of TaskDeck, which then says at start
+    `A board created here earlier was never finished.`):
+
+    1. **Finish creating**, with the sheets you have. Type the create secret from paper again (the
+       field shows only dots: read the paper's first eight and last eight characters aloud against
+       what your fingers type), click **Finish creating**, then Touch ID or your password
+       (`TaskDeck: finish creating the board`). You should see `The board was created at` and the
+       address: go on with this step's lines above (`Now:` `in sync`, the **Local board** row).
+       If it says `The board was not created` again, the **Create secret** field is empty: if the
+       message names `relay/unauthorized`, the secret you typed does not match the paper; otherwise
+       check the Mac's network and run `deploy-relay.md` step 15's `curl` again with the new address
+       (`{"error":"relay/not_found"}` is right). Then type the create secret again and try once
+       more.
+    2. **Abandon**, only if Finish keeps failing: click **Abandon**, then Touch ID or your password
+       (`TaskDeck: abandon the unfinished board`). You should see `The unfinished board was
+       abandoned.` Only then shred both copies of **this** sheet (the one just printed, not the old
+       sheet you marked `OLD` in step 20): they belong to no board. The restored files are as they
+       were, and the create secret is still open (step 21 closes it): start again at this step, not
+       at step 21, with a new sheet. **Relay** and **This device** may still hold what you typed
+       before: compare them with the paper and with `Mac`, and correct them.
+
+    **Stop** if neither works (`The unfinished board was not abandoned`, or **Unfinished board**
+    still shows): ask before anything else. `cutover.md` part K, step 37 and LEGACY do not apply
+    here: there is no legacy folder to go back to, and `~/taskdeck-restore` is untouched. To try
+    again later you need a clean data folder (quit TaskDeck, rename the data folder as step 16 says,
+    then do step 16's check and step 17 again) and a **new** Worker: step 15 again, and delete the
+    failed one (`deploy-relay.md` step 17).
 
 20. **Keep the two sheets apart in your head and on paper.** Write `OLD` in pen across the old sheet
     copy. From now on the board's sheet is the new one; the old one is needed once more, in step 23.
@@ -362,8 +399,8 @@ START="$HOME/taskdeck-restore/files/TaskDeck-...tdbk"
     `Type this move code on each of the old board's devices: ...`. You have no device on the old board,
     so you type it nowhere now: write the move code on paper (it only lets a device of the old board
     follow the fence; it reads nothing and pairs nothing).
-    - `relay/fenced` (alone, or in the message after `device/recovery_token`): an earlier run fenced
-      it already (its answer was lost); that is done. Its move code cannot be printed again (it comes
+    - `relay/fenced` (the tool ends with `taskdeck-recover: relay/fenced: HTTP 403`): an earlier run
+      fenced it already (its answer was lost); that is done. Its move code cannot be printed again (it comes
       from that run's Fence entry), so a device of the old board that turns up later never follows:
       it pairs as a new device (below).
     - `recovery/usage: the new board is the old one`: you gave the old address twice; run again.
@@ -390,8 +427,8 @@ unset ADDR NEWADDR START; clear && printf '\033[3J'
     words); after step 24 it cannot read the fence any more and pairs as a new device instead. A
     device that may have been in someone's hands never follows: erase it first (a Mac or PC: reinstall
     its system; the phone: **Settings**, **System**, **Reset options**, **Erase all data**; check the
-    words), then install the app and pair it as a new device (`lost-device.md` section C, steps 1 to
-    3). Shred the move code after a month.
+    words), then install the app and pair it as a new device (`lost-device.md` section C, steps 1 and
+    2; its backups are step 27 below). Shred the move code after a month.
 
 24. **Delete the old Worker**, if you still have the Cloudflare account it is on: `deploy-relay.md`
     section G, steps 17 to 19 (with the tag check and steps 5, 7 and 10 first). Its name is the old

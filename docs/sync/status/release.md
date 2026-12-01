@@ -538,3 +538,8 @@ Changes to this stage's paths after its exit.
   started TaskDeck at step 23 (the Mac has not, the phone's is open but not paired); section D item 3 says what to do
   when Reset trust fails after its sheet (the **Unfinished reset** row, **Finish the new board** or **Abandon**, and
   **Abandon** only on a desktop whose key is gone).
+- **2026-12-01, by stage `hardening` (builder, H25): `docs/sync/runbooks/*.md`.** After #99 the runbooks' cross-references and
+  quoted words were checked against the code: `README.md` holds the one version stamp (#99, `b21778e`) and `cutover.md` steps 1
+  and 6 check the release candidate contains it; `total-loss.md` step 19 gives the Finish creating / Abandon way on a halfway
+  create; `lost-device.md` section C splits the replacement desktop's backups by machine; wrong or stale pointers fixed in
+  `cutover.md` (steps 3, 25, 32), `deploy-relay.md` and `total-loss.md`. Details: `hardening.md`, H25.

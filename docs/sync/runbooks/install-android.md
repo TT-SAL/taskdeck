@@ -1,6 +1,6 @@
 # Installing and updating the phone app
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` named at the top of `README.md` (the pull request and commit from which these pages are true): the scripts and screens these pages name changed in the pull requests it lists, so an earlier commit differs.
 
 The run's build for the phone is **unsigned**: a phone refuses it. You sign it on the Mac with your
 own **release key**, which you make once. Every later build must be signed with the **same** key,
