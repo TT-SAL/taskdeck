@@ -314,6 +314,14 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   that failed halfway (the facade's `resume_create` and `abandon_create`), so that a failed cutover
   step 23 has a way forward. One `opus` builder at `high` each, in its own worktree, an independent
   reviewer each, fix rounds until the reviewer finds nothing blocking.
+- **H22. Three simulator seeds that fail before H18 too (2026-12-01, about 01:40 UTC).** A
+  1,000-seed run at base 16043638606318057955 fails 16043638606318058319 and 16043638606318058932
+  (invariant 2, never lost silently) and 16043638606318058504 (invariant 4), with byte-identical
+  traces before H18 and after it. CI runs only the default seeds, so nothing is red, but invariant 2 is
+  the promise that no edit is lost silently. With ultracode on: one diagnostician per seed (`opus` at
+  `high`, read-only), a synthesis (engine fault, simulator oracle, or a spec question), then a fixer
+  with the seeds as regression files, an independent reviewer and fix rounds, and two fresh 1,000-seed
+  bases to see what remains.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -1204,6 +1212,10 @@ Filled by the builder.
 ### H21-B: a create that failed halfway (builder B, branch `h21-create-resume`)
 
 Filled by the builder.
+
+## H22: three simulator seeds
+
+Filled by the fixer (decision H22).
 
 ## Token ledger
 
