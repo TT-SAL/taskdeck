@@ -106,6 +106,11 @@ pub enum Done {
     CreateBegun(Result<CreateFlow, DeviceError>),
     /// `CreateFlow::finish` answered: the facade runs in synced mode.
     Created(Result<CreatedBoard, DeviceError>),
+    /// "Finish creating" (`resume_create`, `device.md` §18.1) answered: the
+    /// facade runs in synced mode, on the board of the sheet printed before.
+    CreateResumed(Result<CreatedBoard, DeviceError>),
+    /// "Abandon" (`abandon_create`) answered: no create waits any more.
+    CreateAbandoned(Result<(), DeviceError>),
     /// `pair_start` answered: the code sheet to show (capture excluded).
     PairShown(Result<PairSheet, DeviceError>),
     /// A revoke (or replace) ended: `wait_op`'s result, or why it did not start.
@@ -229,6 +234,8 @@ impl std::fmt::Debug for Done {
         match self {
             Done::CreateBegun(r) => write!(f, "CreateBegun({:?})", code(r.as_ref().map(|_| ()))),
             Done::Created(r) => write!(f, "Created({:?})", code(r.as_ref().map(|_| ()))),
+            Done::CreateResumed(r) => write!(f, "CreateResumed({:?})", code(r.as_ref().map(|_| ()))),
+            Done::CreateAbandoned(r) => write!(f, "CreateAbandoned({:?})", code(r.as_ref().copied())),
             Done::PairShown(r) => write!(f, "PairShown({:?})", code(r.as_ref().map(|_| ()))),
             Done::Revoked { replace, result, .. } => write!(f, "Revoked(replace {replace}, {:?})", code(result.as_ref().copied())),
             Done::Forgotten(r) => write!(f, "Forgotten({:?})", code(r.as_ref().copied())),
@@ -314,6 +321,25 @@ impl SyncFlows {
     /// The sheet was retyped and checked: `finish` (§18.1 steps 7 to 10).
     pub fn finish_create(&self, flow: CreateFlow) {
         self.spawn(move || Done::Created(flow.finish()));
+    }
+
+    /// "Finish creating" for a create that waits ([`create_pending`]):
+    /// device authentication, then `resume_create` with the create secret
+    /// typed again (§18.1 steps 8 to 10; the sheet printed before stays the
+    /// board's). [`Done::CreateResumed`] carries the result.
+    pub fn resume_create(&self, device: &Device, create_secret: Zeroizing<String>) {
+        let (device, verifier) = (device.clone(), self.verifier.clone());
+        let secret = Zeroizing::new(create_secret.trim().to_string());
+        drop(create_secret);
+        self.spawn(move || Done::CreateResumed(verifier.verify("finish creating the board").and_then(|()| device.resume_create(secret))));
+    }
+
+    /// "Abandon" for a create that waits: device authentication, then
+    /// `abandon_create` (the pending identity, its key and `pending.tds`
+    /// removed; this folder's plain files were never moved).
+    pub fn abandon_create(&self, device: &Device) {
+        let (device, verifier) = (device.clone(), self.verifier.clone());
+        self.spawn(move || Done::CreateAbandoned(verifier.verify("abandon the unfinished board").and_then(|()| device.abandon_create())));
     }
 
     /// "Pair a device" (§18.3): device authentication, then `pair_start`.
@@ -632,6 +658,30 @@ pub fn folder_holds_board(device: &Device) -> bool {
             && b.notes.is_empty()
             && b.subscriptions.is_empty())
 }
+
+/// Whether a create waits for "Finish creating" or "Abandon" (`device.md`
+/// §18.1): its `create` failed after the pending identity was saved, in this
+/// run or an earlier one. While it does, the SYNC section offers those two in
+/// place of Create and Join, and `begin_create` is refused
+/// (`device/create_pending`), so no second sheet is printed.
+pub fn create_pending(device: &Device) -> bool {
+    device.mode() != Mode::Synced && device.create_pending()
+}
+
+/// The SYNC section's row title and words while a create waits.
+pub const PENDING_CREATE_ROW: &str = "Unfinished board";
+pub const PENDING_CREATE_LINE: &str = "A board was started here, but the relay did not confirm it. Its recovery sheet is printed. \
+    This folder's files were not moved, and the board cannot be edited until you finish or abandon it.";
+/// What "Finish creating" does.
+pub const FINISH_CREATING_NOTE: &str = "type the create secret again: the board is sent to the relay, and the sheet you printed is its sheet";
+/// What "Abandon" does.
+pub const ABANDON_NOTE: &str = "the unfinished board is deleted from this computer; the sheet printed for it then belongs to no board: shred both copies";
+/// The line once "Abandon" ended well.
+pub const ABANDONED_LINE: &str = "The unfinished board was abandoned. Shred both copies of its recovery sheet: they belong to no board. \
+    This folder's files were not moved. You can create a board again.";
+/// The line when Create meets a create that waits (`device/create_pending`).
+pub const CREATE_PENDING_LINE: &str =
+    "Not started: a board created here earlier is not finished. Use Finish creating or Abandon below; no new sheet is printed.";
 
 /// What the Create sheet shows of a flow's import report before the
 /// recovery sheet: counts only (CORE-IMP-003), or `None` for an empty board.

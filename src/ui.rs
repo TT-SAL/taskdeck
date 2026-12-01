@@ -1467,6 +1467,10 @@ enum SyncPending {
     Move,
     Reset,
     ChangeRecovery,
+    /// "Finish creating" a create that waits (`resume_create`).
+    FinishCreating,
+    /// "Abandon" a create that waits (`abandon_create`).
+    AbandonCreate,
 }
 
 impl SyncPending {
@@ -1490,6 +1494,10 @@ impl SyncPending {
             SyncPending::Move => "Move the board to the new relay?".into(),
             SyncPending::Reset => "Reset trust? A new board starts from this one, and every other device must pair again.".into(),
             SyncPending::ChangeRecovery => "Change the recovery key? You need the current recovery sheet.".into(),
+            SyncPending::FinishCreating => "Finish creating the board on its relay with this create secret?".into(),
+            SyncPending::AbandonCreate => {
+                "Abandon the unfinished board? Its recovery sheet then belongs to no board: shred both copies. This folder's files stay as they are.".into()
+            }
         }
     }
 }
@@ -3448,7 +3456,25 @@ impl TaskApp {
                     self.sync_ui.sheet_checked = false;
                     self.sync_ui.flow = Some(flow);
                 }
-                deck_sync::Done::CreateBegun(Err(e)) => self.sync_ui.message = Some(sync_error("The board was not created", &e)),
+                deck_sync::Done::CreateBegun(Err(e)) => {
+                    self.sync_ui.from_folder = false;
+                    self.sync_ui.message = Some(if e.code == "device/create_pending" {
+                        deck_sync::CREATE_PENDING_LINE.to_string()
+                    } else {
+                        sync_error("The board was not created", &e)
+                    });
+                }
+                deck_sync::Done::CreateResumed(Ok(created)) => {
+                    self.sync_ui.create_secret = zeroize::Zeroizing::new(String::new());
+                    self.sync_ui.message = Some(format!("The board was created at {}. This computer now syncs it.", created.address));
+                }
+                // The create still waits: its two buttons stay, the secret
+                // stays in its field to be corrected.
+                deck_sync::Done::CreateResumed(Err(e)) => self.sync_ui.message = Some(sync_error("The board was not created", &e)),
+                deck_sync::Done::CreateAbandoned(Ok(())) => self.sync_ui.message = Some(deck_sync::ABANDONED_LINE.to_string()),
+                deck_sync::Done::CreateAbandoned(Err(e)) => {
+                    self.sync_ui.message = Some(sync_error("The unfinished board was not abandoned", &e));
+                }
                 deck_sync::Done::Created(Ok(created)) => {
                     let message = if std::mem::take(&mut self.sync_ui.resetting) {
                         format!("Trust was reset: the new board is at {}. Pair the other devices with it again.", created.address)
@@ -3641,6 +3667,15 @@ impl TaskApp {
                 self.sync_flows.begin_recovery_change(&device);
                 self.sync_ui.busy = Some("Starting the recovery-key change…");
             }
+            SyncPending::FinishCreating => {
+                let secret = std::mem::replace(&mut self.sync_ui.create_secret, zeroize::Zeroizing::new(String::new()));
+                self.sync_flows.resume_create(&device, secret);
+                self.sync_ui.busy = Some("Creating the board on the relay…");
+            }
+            SyncPending::AbandonCreate => {
+                self.sync_flows.abandon_create(&device);
+                self.sync_ui.busy = Some("Abandoning the unfinished board…");
+            }
         }
     }
 
@@ -3728,6 +3763,13 @@ impl TaskApp {
         if self.sync_ui.device_name.is_empty() {
             self.sync_ui.device_name = deck::default_device_name();
         }
+        // A create whose `create` failed after its sheet was printed waits
+        // (device.md §18.1): only finishing or abandoning it is offered, so a
+        // second Create never prints another sheet.
+        if deck_sync::create_pending(device) {
+            self.sync_pending_create(ui);
+            return;
+        }
         // An ended pairing brings the forms back (r-4), its line above Join.
         let joining = !deck_sync::pairing_offers_new(&status.pairing);
         if !joining {
@@ -3783,6 +3825,33 @@ impl TaskApp {
             return;
         }
         self.sync_pairing_rows(ui, device, &status.pairing, false);
+    }
+
+    /// A create that waits (`deck_sync::create_pending`): "Finish creating"
+    /// with the create secret typed again (`resume_create`), or "Abandon"
+    /// (`abandon_create`), each after the same question or system prompt as
+    /// the section's other actions.
+    fn sync_pending_create(&mut self, ui: &mut Ui) {
+        settings_row(ui, deck_sync::PENDING_CREATE_ROW, |ui| settings_note(ui, deck_sync::PENDING_CREATE_LINE));
+        settings_row(ui, "Create secret", |ui| {
+            crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| {
+                e.password(true).hint_text("64 hex characters, from the paper").desired_width(SETTINGS_CONTROL_WIDTH * 1.4)
+            });
+        });
+        let idle = self.sync_ui.busy.is_none() && self.sync_ui.confirm.is_none();
+        settings_row(ui, "", |ui| {
+            let ready = idle && !self.sync_ui.create_secret.trim().is_empty();
+            if ui.add_enabled(ready, Button::new(RichText::new("Finish creating").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                self.sync_ask(SyncPending::FinishCreating);
+            }
+            settings_note(ui, deck_sync::FINISH_CREATING_NOTE);
+        });
+        settings_row(ui, "", |ui| {
+            if ui.add_enabled(idle, Button::new(RichText::new("Abandon").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
+                self.sync_ask(SyncPending::AbandonCreate);
+            }
+            settings_note(ui, deck_sync::ABANDON_NOTE);
+        });
     }
 
     /// The pairing's progress on either side.

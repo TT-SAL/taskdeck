@@ -278,6 +278,8 @@ struct Node {
     clock: Arc<Clock>,
     data: PathBuf,
     name: &'static str,
+    /// What `Deck::open` reported (the startup messages).
+    opened: Vec<String>,
 }
 
 impl Node {
@@ -293,7 +295,7 @@ impl Node {
         let (deck, messages) = Deck::open(options);
         assert!(deck.device().is_some(), "{name} opens: {messages:?}");
         let flows = SyncFlows::new(Arc::new(Approve), Arc::new(|| {}));
-        Node { deck, flows, clock, data, name }
+        Node { deck, flows, clock, data, name, opened: messages }
     }
 
     fn device(&self) -> &Device {
@@ -849,5 +851,177 @@ fn change_the_recovery_key_from_the_sync_section() {
     assert!(deck_sync::key_changed_line(seq).contains("The recovery key was changed"));
     settle(&mut [&mut a], 1_000, "the new key in the status", |n| n[0].status().backup.pin_needed.is_none());
     assert_eq!(a.status().backup.pin_needed, None, "this desktop took the new key ({new_fp})");
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/* ─────────────── a create that failed halfway (H21-B) ─────────────── */
+
+/// `fixtures/legacy-main/small` copied into `<root>/desk/taskdeck_data`, the
+/// folder of a create from this folder.
+fn legacy_desk(root: &Path) -> PathBuf {
+    let legacy = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/legacy-main/small");
+    let data = root.join("desk").join("taskdeck_data");
+    std::fs::create_dir_all(&data).expect("the data folder");
+    for entry in std::fs::read_dir(&legacy).expect("read the fixture") {
+        let entry = entry.expect("a fixture entry");
+        std::fs::copy(entry.path(), data.join(entry.file_name())).expect("copy a fixture file");
+    }
+    data
+}
+
+/// Every plain file of the folder (not `sync/`, not the lock) and its bytes.
+fn plain_files(data: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut v: Vec<(String, Vec<u8>)> = std::fs::read_dir(data)
+        .expect("read the data folder")
+        .map(|e| e.expect("an entry"))
+        .filter(|e| e.path().is_file() && e.file_name() != ".lock")
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).expect("read a file")))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Create's first half on `a` (`begin_create`, the sheet retyped), then the
+/// relay stops (a network that is down) and `finish` fails after the pending
+/// identity was saved. The sheet's relay address, the board's.
+fn create_that_fails_halfway(a: &mut Node, standby: &mut Standby) -> String {
+    let from_folder = deck_sync::folder_holds_board(a.device());
+    a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk", from_folder);
+    let mut flow = match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::CreateBegun(Ok(flow))) => flow,
+        other => panic!("begin_create: {other:?}"),
+    };
+    let sheet = flow.sheet();
+    deck_sync::confirm_sheet(&mut flow, Zeroizing::new(sheet.seed_groups.to_string())).expect("the sheet retyped");
+    let address = sheet.relay_address.clone();
+    drop(sheet);
+    assert!(!deck_sync::create_pending(a.device()), "nothing waits before Create the board");
+    standby.stop();
+    a.flows.finish_create(flow);
+    match a.flows.wait(Duration::from_secs(120)) {
+        Some(Done::Created(Err(e))) => assert_eq!(e.code, "device/create_failed", "no relay answered"),
+        other => panic!("finish: {other:?}"),
+    }
+    assert_eq!(a.device().mode(), Mode::LocalOnly);
+    assert!(deck_sync::create_pending(a.device()), "the create waits: Finish creating and Abandon show");
+    address
+}
+
+/// A second press of Create while a create waits prints no sheet: the
+/// flow is refused before the relay is asked (`device/create_pending`).
+fn second_create_is_refused(a: &Node, standby: &Standby) {
+    a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk", true);
+    match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::CreateBegun(Err(e))) => assert_eq!(e.code, "device/create_pending"),
+        other => panic!("a second begin_create: {other:?}"),
+    }
+}
+
+/// "Finish creating" with the create secret typed again; the board of the
+/// sheet printed before is created and this computer syncs it.
+fn finish_creating(a: &mut Node, standby: &Standby, address: &str) {
+    // A mistyped secret is refused by the relay; the create still waits.
+    a.flows.resume_create(a.device(), Zeroizing::new("0".repeat(64)));
+    match a.flows.wait(Duration::from_secs(120)) {
+        Some(Done::CreateResumed(Err(e))) => assert_eq!(e.code, "relay/unauthorized"),
+        other => panic!("resume_create with a wrong secret: {other:?}"),
+    }
+    assert!(deck_sync::create_pending(a.device()), "still waiting after a wrong secret");
+    a.flows.resume_create(a.device(), Zeroizing::new(format!(" {}\n", standby.create_secret())));
+    match a.flows.wait(Duration::from_secs(120)) {
+        Some(Done::CreateResumed(Ok(created))) => assert_eq!(created.address, address, "the board of the printed sheet"),
+        other => panic!("resume_create: {other:?}"),
+    }
+    assert!(!deck_sync::create_pending(a.device()));
+    settle(&mut [&mut *a], 30_000, "the genesis", |n| synced(&n[0].status()));
+    assert_eq!(a.status().relay_address.as_deref(), Some(address));
+}
+
+/// H21-B: a create from this folder whose `create` fails after the pending
+/// identity is saved (the relay is down); a second Create prints no sheet;
+/// "Finish creating" with the create secret (once mistyped) creates the
+/// board of the sheet printed before, with the folder's items, and sets the
+/// plain files aside as a create that never failed does.
+#[test]
+fn a_create_that_failed_halfway_then_finish_creating() {
+    let mut standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let data = legacy_desk(root.path());
+    let before = plain_files(&data);
+    let mut a = Node::open(root.path(), "desk", real_now_ms());
+    let address = create_that_fails_halfway(&mut a, &mut standby);
+    assert_eq!(plain_files(&data), before, "the folder's files were not moved");
+    standby.start_again();
+    second_create_is_refused(&a, &standby);
+    finish_creating(&mut a, &standby, &address);
+    let folder = a.status().set_aside.expect("a pre-sync folder");
+    assert!(folder.starts_with("pre-sync-"), "{folder}");
+    a.deck.refresh();
+    assert_eq!(a.deck.items.len(), 19, "the imported items");
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// H21-B: the same failure, then "Abandon": the pending identity is gone,
+/// the folder's files are as they were, the board can be edited again, and
+/// a new create starts (a new sheet) and ends on the same relay.
+#[test]
+fn a_create_that_failed_halfway_then_abandon() {
+    let mut standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let data = legacy_desk(root.path());
+    let before = plain_files(&data);
+    let mut a = Node::open(root.path(), "desk", real_now_ms());
+    let address = create_that_fails_halfway(&mut a, &mut standby);
+    // While it waits, the board is not edited (its files are the import).
+    let refused = a.deck.apply(Command::Add {
+        name: "While waiting".into(),
+        deadline: None,
+        importance: Some(1),
+        is_event: false,
+        time_importance: None,
+    });
+    assert_eq!(refused.map(|_| ()).map_err(|e| e.status), Err(409));
+    a.flows.abandon_create(a.device());
+    match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::CreateAbandoned(Ok(()))) => {}
+        other => panic!("abandon_create: {other:?}"),
+    }
+    assert!(!deck_sync::create_pending(a.device()));
+    assert!(!data.join("sync").join("pending.tds").exists(), "pending.tds removed");
+    assert!(a.device().identities().is_empty(), "no identity left");
+    assert_eq!(plain_files(&data), before, "the legacy folder is unchanged");
+    assert_eq!(a.device().mode(), Mode::LocalOnly);
+    standby.start_again();
+    a.deck.shutdown().expect("a clean shutdown");
+    let mut b = create_with(root.path(), &standby, |r| assert!(r.is_some(), "Create imports this folder again"));
+    assert_ne!(b.status().relay_address.as_deref(), Some(address.as_str()), "a new board, from a new sheet");
+    b.deck.refresh();
+    assert_eq!(b.deck.items.len(), 19, "the imported items");
+    b.deck.shutdown().expect("a clean shutdown");
+}
+
+/// H21-B: the same failure, then a restart before anything else: the open
+/// says a board was never finished, the create still waits, a second Create
+/// prints no sheet, and "Finish creating" ends it.
+#[test]
+fn a_create_that_failed_halfway_then_a_restart_then_finish_creating() {
+    let mut standby = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let data = legacy_desk(root.path());
+    let before = plain_files(&data);
+    let mut a = Node::open(root.path(), "desk", real_now_ms());
+    let address = create_that_fails_halfway(&mut a, &mut standby);
+    a.restart();
+    assert!(
+        a.opened.iter().any(|m| m.contains("never finished") && m.contains("Finish creating")),
+        "the open names the way forward: {:?}",
+        a.opened
+    );
+    assert_eq!(a.device().mode(), Mode::LocalOnly);
+    assert!(deck_sync::create_pending(a.device()), "still waiting after the restart");
+    assert_eq!(plain_files(&data), before, "the folder's files were not moved");
+    standby.start_again();
+    second_create_is_refused(&a, &standby);
+    finish_creating(&mut a, &standby, &address);
     a.deck.shutdown().expect("a clean shutdown");
 }

@@ -190,7 +190,9 @@ fn warning_message(warning: &OpenWarning) -> String {
             format!("A file of the sync store (kind {kind}) ended in a partial record; the part before it was kept.")
         }
         OpenWarning::SetAside { folder } => format!("A set of files was set aside in {folder}."),
-        OpenWarning::PendingCreate => "A board created here earlier was never finished.".to_string(),
+        OpenWarning::PendingCreate => {
+            "A board created here earlier was never finished. Settings, SYNC: Finish creating it, or Abandon it.".to_string()
+        }
     }
 }
 
@@ -754,7 +756,7 @@ pub fn board_error(error: &DeviceError) -> BoardError {
             "device/needs_sync" => "That needs a synced board.".to_string(),
             // fit f6-9: this folder's files are what the create sets aside.
             "device/create_in_progress" => "Not changed: a board is being created from this folder. Finish or cancel the \
-                Create in the SYNC section first (an interrupted one: resume or abandon it there)."
+                Create in the SYNC section first (an unfinished one: Finish creating or Abandon there)."
                 .to_string(),
             code => match &error.message {
                 Some(message) => format!("That change could not be made ({code}): {message}"),

@@ -28,6 +28,7 @@ pub struct Standby {
     child: Option<Child>,
     url: String,
     create_secret: String,
+    token_key: String,
     log: PathBuf,
     _root: tempfile::TempDir,
 }
@@ -46,53 +47,103 @@ fn random_hex(n: usize) -> String {
     out
 }
 
+/// Starts `standby.js` on `host` with these keys over `data_dir`; the child
+/// once it printed its URL, else what it printed.
+fn launch(host: &str, token_key: &str, create_secret: &str, data_dir: &Path, log: &Path) -> Result<Child, String> {
+    let node = node::find_node();
+    let js = Path::new(env!("CARGO_MANIFEST_DIR")).join("relay/standby.js");
+    let stderr = std::fs::OpenOptions::new().create(true).append(true).open(log).expect("the log");
+    let mut child = Command::new(&node)
+        .args(["--input-type=module", "-e", LAUNCHER])
+        .env("TD_STANDBY_JS", &js)
+        .env("TD_TOKEN_KEY", token_key)
+        .env("TD_CREATE_SECRET", create_secret)
+        .env("TD_RELAY_ORIGIN", format!("https://{host}"))
+        .env("TD_DATA_DIR", data_dir)
+        .env("TD_LISTEN", host)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(stderr)
+        .spawn()
+        .expect("node starts");
+    let stdout = child.stdout.take().expect("piped");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout.take(4096)).read_line(&mut line);
+        let _ = tx.send(line);
+    });
+    match rx.recv_timeout(Duration::from_secs(20)) {
+        Ok(line) if line.trim_end() == format!("http://{host}") => Ok(child),
+        other => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(format!("{other:?}"))
+        }
+    }
+}
+
+/// Ends the child: its stdin closed (the launcher closes the relay), then
+/// killed if it has not exited within 10 s.
+fn end(mut child: Child) {
+    drop(child.stdin.take());
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end && !matches!(child.try_wait(), Ok(Some(_))) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl Standby {
     pub fn start() -> Standby {
-        let node = node::find_node();
         let root = tempfile::tempdir().expect("a temporary folder");
         let data_dir = root.path().join("relay-data");
         std::fs::create_dir(&data_dir).expect("the relay's folder");
         let log = root.path().join("standby.stderr.log");
         let (token_key, create_secret) = (random_hex(32), random_hex(32));
-        let js = Path::new(env!("CARGO_MANIFEST_DIR")).join("relay/standby.js");
         let mut last = String::new();
         for _ in 0..5 {
             // The origin names the port, so the port is reserved first.
             let port = TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address").port();
             let host = format!("127.0.0.1:{port}");
-            let stderr = std::fs::OpenOptions::new().create(true).append(true).open(&log).expect("the log");
-            let mut child = Command::new(&node)
-                .args(["--input-type=module", "-e", LAUNCHER])
-                .env("TD_STANDBY_JS", &js)
-                .env("TD_TOKEN_KEY", &token_key)
-                .env("TD_CREATE_SECRET", &create_secret)
-                .env("TD_RELAY_ORIGIN", format!("https://{host}"))
-                .env("TD_DATA_DIR", &data_dir)
-                .env("TD_LISTEN", &host)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(stderr)
-                .spawn()
-                .expect("node starts");
-            let stdout = child.stdout.take().expect("piped");
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let mut line = String::new();
-                let _ = BufReader::new(stdout.take(4096)).read_line(&mut line);
-                let _ = tx.send(line);
-            });
-            match rx.recv_timeout(Duration::from_secs(20)) {
-                Ok(line) if line.trim_end() == format!("http://{host}") => {
-                    return Standby { child: Some(child), url: line.trim_end().to_string(), create_secret, log, _root: root };
+            match launch(&host, &token_key, &create_secret, &data_dir, &log) {
+                Ok(child) => {
+                    return Standby { child: Some(child), url: format!("http://{host}"), create_secret, token_key, log, _root: root };
                 }
-                other => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    last = format!("{other:?}");
-                }
+                Err(e) => last = e,
             }
         }
         panic!("the standby did not start: {last}\n{}", std::fs::read_to_string(&log).unwrap_or_default());
+    }
+
+    /// Stops the relay (a network that is down): requests to its address
+    /// are refused until [`Standby::start_again`].
+    pub fn stop(&mut self) {
+        if let Some(child) = self.child.take() {
+            end(child);
+        }
+    }
+
+    /// Starts the relay again on the same address, with the same keys and
+    /// the same data (its boards and doors are as before the stop).
+    pub fn start_again(&mut self) {
+        assert!(self.child.is_none(), "the standby is stopped first");
+        let host = self.url.trim_start_matches("http://").to_string();
+        let data_dir = self._root.path().join("relay-data");
+        let mut last = String::new();
+        for _ in 0..20 {
+            match launch(&host, &self.token_key, &self.create_secret, &data_dir, &self.log) {
+                Ok(child) => {
+                    self.child = Some(child);
+                    return;
+                }
+                // The port may still be closing.
+                Err(e) => last = e,
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        panic!("the standby did not start again: {last}\n{}", std::fs::read_to_string(&self.log).unwrap_or_default());
     }
 
     /// `http://127.0.0.1:<port>`, the relay host a create takes.
@@ -108,14 +159,8 @@ impl Standby {
 
 impl Drop for Standby {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            drop(child.stdin.take());
-            let end = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < end && !matches!(child.try_wait(), Ok(Some(_))) {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.child.take() {
+            end(child);
         }
         if std::thread::panicking() {
             eprintln!("--- standby stderr ---\n{}", std::fs::read_to_string(&self.log).unwrap_or_default());
