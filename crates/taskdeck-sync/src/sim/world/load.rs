@@ -232,8 +232,12 @@ impl World<'_> {
             }
             Notification::OpDone { ticket, result } => {
                 self.idents[id].op_done.push((ticket, line));
-                if let (Some(k), Ok(())) = (self.op_tickets.get(&ticket), result) {
-                    *self.stats.ops_ok.entry(k).or_default() += 1;
+                match (self.op_tickets.get(&ticket), result) {
+                    (Some(k), Ok(())) => *self.stats.ops_ok.entry(k).or_default() += 1,
+                    // A Skip that failed (refused at its commit under the halt, ENG-SKIP-007): the
+                    // user takes the halt screen's offer again when it is made.
+                    (Some(&"skip"), Err(_)) => self.idents[id].asked.retain(|k| !k.starts_with("skip ")),
+                    _ => {}
                 }
             }
             Notification::ReplaceReady { dev } => {
