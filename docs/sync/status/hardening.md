@@ -1,9 +1,7 @@
 # Stage `hardening`: status
 
-**State (2026-12-01, about 05:00 UTC): #80 to #98 merged; H18 to H22 integrated on the branch and
-going up as one pull request (the reviewers' notes, the owner's answers and code owners, the audited
-runbooks, the total-loss runbook, a halfway create or Reset trust, the simulator's seeds and a late
-Append answer); the owner's questions Q15 to Q19 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-12-01, about 08:00 UTC): #80 to #99 merged (#99: H18 to H22). H24, two older engine
+faults the last sweep found, in progress; the owner's questions Q15 to Q19 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -1663,6 +1661,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#99 | H18 to H22: the reviewers' notes (H18), code owners and the owner's answers (H19), the audited runbooks (H20), the total-loss runbook and a halfway create or Reset trust (H21), the simulator's seeds and a late Append answer (H22); the release notes' heading fix held (Q16). Round 1: the foundation job red on the held line's own check, and the Windows desktop job on a new reset test whose name matched the `local_only` filter (both fixed in c239b0f); round 2: the supply-chain job red on a GitHub download (HTTP 618, a re-run: green on all 29 jobs and the release dry run) | b21778e |
 | TT-SAL/taskdeck#98 | H17-E, "relay, content and phone: the second outsider review's fixes": builder E1's M1, L7, L8 and unverified lows 1, 3, 6 and 31 (5 written); builder E2's H3 (L6 written), M5, L5, L3, L9 and unverified lows 25, 26, 28 and 30. No blocking review finding. Round 1: green; the landing agent's merge call refused by the session's permission check, merged by the lead | 0e58f67 |
 | TT-SAL/taskdeck#97 | H17-S, "engine: a relay's word alone no longer re-seals, halts or duplicates": builder S's H1, M2, M3, L4 and unverified low 20 (M4 written); the reviewer's blocking finding (a replayed own frame at another counter taken as the record's own) fixed in the fix round. Round 1: the macOS device job cancelled after 18 minutes with no failing step (re-run: green) | 23e123a |
 | TT-SAL/taskdeck#96 | H17-P, "supply: the release tools and the compiler pinned, a review record for crypto crates, the gate also run from the base": builder P's H2, H5, H4, M8, M7, M6 and lows 32 and 34 (M9 written); the reviewer's blocking finding (the pin check ran the compiler it checks) fixed in the fix round. Round 1: the device job red on the backups e2e (`backups.rs:328`, "a nightly file at the desk's head") and the macOS desktop job cancelled, in code the pull request does not touch (re-run: green, the release dry run too) | 538b10b |
