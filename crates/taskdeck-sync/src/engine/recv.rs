@@ -15,7 +15,7 @@
 use super::{After, Engine, guard, lim};
 use crate::{
     AlarmKind, Banner, BannerDetail, BannerKind, Class, ClassifyInput, CtlItem, Dev, Effect, Evidence, ForkSource,
-    Halt, HaltKind, Hash32, Kind, LocalReadResult, LogRecord, Marker, Notification, Opened, Page, PersistOp, Sealer,
+    Halt, HaltKind, Hash32, Kind, LocalReadResult, LogRecord, Marker, Notification, Opened, Operation, Page, PersistOp, Sealer,
     StateMachine, StopKind,
 };
 
@@ -614,6 +614,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                         self.restored_match(seq, e.ctr);
                     }
                     self.status_dirty = true;
+                    self.skip_refused_under_halt(e, i);
                 }
             self.restored_clear(e);
         }
@@ -751,6 +752,22 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 self.banners_dirty = true;
             }
         }
+    }
+
+    /// ENG-SKIP-007: under a crash halt on `x`, the board stays below an own Skip's entry until
+    /// the halt clears, which only an accepted Skip does (§16.2). A refused one therefore ends
+    /// its operation when its membership is committed, as §17.1 and §28.8 state: `Ok(())` when
+    /// it lost the race to another Skip of its target (ENG-SKIP-006), else with the refusal's
+    /// code. The record stays until the board reaches it (§12.4); its operation is then gone.
+    fn skip_refused_under_halt(&mut self, e: &Entry<S::Membership>, i: usize) {
+        if e.class != Class::Refuse || self.crash_halt_seq().is_none_or(|x| e.seq <= x) {
+            return;
+        }
+        let Some(ticket) = self.outbox[i].r.op else { return };
+        let Some(Operation::Skip { seq: t }) = self.op_rec(ticket).map(|o| o.op.clone()) else { return };
+        let code = e.code.unwrap_or("seal/refused");
+        let skipped = self.sealer.view(&e.m).skips.iter().any(|s| s.0 == t);
+        self.op_done(ticket, if code == "seal/ctl_target" && skipped { Ok(()) } else { Err(code) });
     }
 
     /// The frame of a Skip's target, as far as the engine saw it: its author for the banner.

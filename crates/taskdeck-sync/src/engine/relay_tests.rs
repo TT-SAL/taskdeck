@@ -3160,3 +3160,80 @@ fn a_followed_move_resends_a_frame_whose_acknowledgement_the_log_disproved() {
     assert_eq!(a.board_bytes(), b.board_bytes());
     assert_eq!((a.e.confirmed().0.keys[&1].0, a.e.confirmed().0.keys[&3].0), (11, 33));
 }
+
+// spec: ENG-SKIP-007 ENG-HALT-004 ENG-HALT-006
+#[test]
+fn a_skip_refused_under_a_crash_halt_ends_its_operation_and_may_be_made_again() {
+    // `gate` 9017200000000000787 (H24): A's revoke sealed a rotation whose `Append` was lost;
+    // then A crash-halted on a poison entry at `p`. The Skip it composed was sealed behind that
+    // rotation, under the epoch the rotation ends, and was refused `seal/stale_epoch`. The
+    // refusal was handled only at the board apply, which the halt held below `p` for good:
+    // the operation never ended, and the Skip in the outbox kept the device from offering a
+    // new one, so it stayed halted.
+    let (mut net, mut a) = board(591);
+    let mut b = pair(&mut net, &mut a, 592, "Laptop", 1);
+    let c = pair(&mut net, &mut a, 593, "Phone", 2);
+    net.settle(&mut [&mut a, &mut b]);
+    // Serves A, but every `Append` is lost with its session, until `done` holds.
+    let lossy = |net: &mut super::rkit_tests::Net, a: &mut Node, done: &dyn Fn(&Node) -> bool| {
+        for _ in 0..1_000 {
+            if done(a) {
+                return;
+            }
+            let Some(fx) = a.fx.pop_front() else {
+                a.tick(30_000);
+                continue;
+            };
+            if matches!(fx, Effect::Append { .. }) {
+                a.fx.clear();
+                a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+                continue;
+            }
+            net.answer(a, fx);
+        }
+        panic!("A did not get there");
+    };
+    // A revokes C at the relay; the `Append` of its rotation is lost.
+    a.feed(Event::Op { ticket: 12, op: Operation::Revoke { dev: c.dev(), replace: false } });
+    lossy(&mut net, &mut a, &|a| a.e.outbox.iter().any(|r| matches!(r.r.body, Body::Ctl(CtlIntent::Rotate { .. })) && r.r.frame.is_some()));
+    let rotation = a.e.outbox.iter().find(|r| matches!(r.r.body, Body::Ctl(CtlIntent::Rotate { .. }))).map(|r| r.r.clone());
+    let rotation = rotation.expect("the premise: a rotation is queued");
+    assert!(rotation.frame.is_some() && rotation.ack.is_none(), "the premise: sealed and not stored");
+    // B's poison lands at `p`; A reads it and halts there, its rotation still unsent.
+    super::flow_tests::poison(&mut b);
+    net.settle(&mut [&mut b]);
+    let p = net.log_len();
+    lossy(&mut net, &mut a, &|a| a.e.status().halt.is_some());
+    if a.fx.iter().any(|f| matches!(f, Effect::Append { .. })) {
+        // An `Append` sent in the call that halted is lost too.
+        a.fx.clear();
+        a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    }
+    net.settle(&mut [&mut a]);
+    let st = a.e.status();
+    let h = st.halt.as_ref().expect("a crash halt");
+    assert_eq!((h.seq, h.skip_offer.map(|o| o.here)), (p, Some(true)));
+    assert_eq!(net.log_len(), p, "the premise: the halted device sent nothing");
+    // The Skip goes behind the rotation, sealed under the epoch the rotation ends.
+    a.feed(Event::Op { ticket: 20, op: Operation::Skip { seq: p } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(net.log_len(), p + 2, "the rotation and the Skip are stored");
+    assert_eq!(op_result(&a, 20), Some(Err("seal/stale_epoch")), "the operation ends at the commit of its refused entry");
+    let st = a.e.status();
+    let h = st.halt.as_ref().expect("still halted");
+    assert_eq!(h.skip_offer.map(|o| o.here), Some(true), "the halt screen offers Skip again");
+    // A second Skip, under the current epoch, clears the halt; the board goes on past both.
+    a.feed(Event::Op { ticket: 21, op: Operation::Skip { seq: p } });
+    net.settle(&mut [&mut a, &mut b]);
+    assert_eq!(op_result(&a, 21), Some(Ok(())));
+    assert_eq!(op_result(&a, 12), Some(Ok(())), "the revoke ends once its rotation is applied");
+    assert_eq!(op_result(&a, 20), Some(Err("seal/stale_epoch")), "reported once");
+    assert_eq!(a.notes.iter().filter(|x| matches!(x, crate::Notification::OpDone { ticket: 20, .. })).count(), 1);
+    for n in [&a, &b] {
+        let st = n.e.status();
+        assert!(st.halt.is_none());
+        assert_eq!((st.board_seq, st.queued), (net.log_len(), 0));
+    }
+    assert!(a.e.outbox.is_empty());
+    assert_eq!(a.board_bytes(), b.board_bytes());
+}
