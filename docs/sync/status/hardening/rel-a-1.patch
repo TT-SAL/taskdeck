@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 227e085..204281b 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -534,7 +534,7 @@ jobs:
+             echo
+             echo "Release key: \`$RELEASE_FP\` (printed on every recovery sheet this release makes)."
+             echo
+-            echo "Verify each file before use (docs/sync/runbooks/install-*.md, \"Verify a release\"):"
++            echo "Verify every file before use, on the Mac: docs/sync/runbooks/install-macos.md, \"A release: verify every file first\", R1 (the tag's signature, checked with git alone) to R4 (this command, which alone does not prove that you signed the tag):"
+             echo
+             echo '```'
+             echo "gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref refs/tags/$TAG --source-digest $COMMIT --deny-self-hosted-runners"

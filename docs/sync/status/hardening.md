@@ -1,8 +1,9 @@
 # Stage `hardening`: status
 
-**State (2026-11-30, 23:40 UTC): every pull request of the stage merged (#80 to #98). H17, the
-fixes of the second outsider review, landed as #96, #97 and #98; H18, the cheap follow-ups its
-reviewers noted, in progress; the owner's questions Q8 to Q14 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-12-01, about 05:00 UTC): #80 to #98 merged; H18 to H22 integrated on the branch and
+going up as one pull request (the reviewers' notes, the owner's answers and code owners, the audited
+runbooks, the total-loss runbook, a halfway create or Reset trust, the simulator's seeds and a late
+Append answer); the owner's questions Q15 to Q19 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -322,6 +323,17 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   `high`, read-only), a synthesis (engine fault, simulator oracle, or a spec question), then a fixer
   with the seeds as regression files, an independent reviewer and fix rounds, and two fresh 1,000-seed
   bases to see what remains.
+- **H23. One pull request for H18 to H22 (2026-12-01, about 05:00 UTC).** The container restarted three
+  times under parallel builds and long simulator sweeps (agents in flight were lost and re-run from the
+  workflow journals; committed work was kept). Since then: `~/.cargo/config.toml` caps cargo at two
+  jobs, one workflow runs at a time, and `/home/user/resmon.log` records memory every 15 s (peak 1.7 GB
+  with one workflow). The release notes' heading fix (rel-A-1) is held out (Q16, `CLAUDE.md`);
+  `.github/CODEOWNERS` goes in on the owner's Q9 answer. Before the pull request: the merged branch's
+  device (156), desktop (213 and headless 24) and recovery suites pass. Still open after it: Q15 to Q19,
+  two engine faults the last sweep found (seeds 9017200000000000042 and 4433221100000000011: after an
+  `unechoed` stop ended by a move and a later rotation, a record with an ack and no seen holds the epoch
+  gate, so the device sends nothing again; 9017200000000000787: a Skip sealed under the old epoch behind
+  an unsent rotation), both failing before H18 too; they are H24.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -454,14 +466,30 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   names this as your decision. **Recommended:** turn on Device encryption if Settings offers it;
   if the PC has neither, accept it for now (a stolen device is outside your threat model, H16) and
   write it in the renewal register.
-- **Q16 (H20 and H19, CLAUDE.md): two changes under `.github/`.** (1) The release notes the
-  `release` workflow writes point to a heading that does not exist (rel-A-1, one line of
-  `release.yml`). (2) CI runs on every push to every branch as well as on each pull request, so a
-  pull request's commit carries two `gate` results, and the lead cancels the push one to save
-  runners, which leaves it marked failed. Which of the two the step-10 ruleset's required `gate`
-  check reads cannot be tested without changing the repository's settings. Running push CI only on
-  `day-planner` leaves one `gate` per pull request and makes the lead's cancelling (H13) needless.
-  **Recommended: approve both.**
+- **Q16 (H20, CLAUDE.md): one change under `.github/`.** The release notes the `release` workflow
+  writes point to a heading that does not exist (rel-A-1, one line of `release.yml`). Held out of the
+  pull request until you say so: `docs/sync/status/hardening/rel-a-1.patch` (`git apply` it).
+  **Recommended: approve.** (The second change asked earlier, push CI on `day-planner` only, is
+  withdrawn: step 10's required `gate` check stays, and once that ruleset exists the lead stops
+  cancelling push runs (H13 ends), so no failed `gate` sits beside a pull request's.)
+- **Q17 (H22, seed 16043638606318058319): taken as option 1 by the precedent of Q3 and Q4.** A dropped
+  seq that no device's durable log ever held counts as removed relay state (§31.7): nothing could
+  restore it, and its device raised `RelayBehind` naming it. **Confirm, or say otherwise:** reverting
+  ea88688, d03c74b and `tests/regress/16043638606318058319.json` restores the strict reading.
+- **Q18 (H22, seed 11400714819323198886, extends Q7): a re-pair on the device's own `403 relay/revoked`,
+  then a relay rollback that undoes the revocation.** The device's last edit, read only by itself, is
+  lost and no alarm names it (it needs a relay that rolls back after a revocation). Options: (1) a known
+  limit like Q7: §31.7's retired device also covers a re-pair on its own revoked state, and SYNC.md §11
+  says so; (2) an engine change: while the relay is the revocation's only source, offer the re-pair
+  only after the device saw the revoking entry or a second `403` an hour later; (3) keep the strict
+  reading and the seed as a known failure. **Recommended: 1** (prepared, not merged:
+  `docs/sync/status/hardening/q18-option1.patch`).
+- **Q19 (H22, review): a carried control record (a pairing's Register, a Fence) whose frame the relay
+  already stored, cleared by a re-seal (§24.3).** Today it is carried again (a second `PairRegistered`).
+  Options: (1) §24.3 clears only `cmd` records and carried records not yet sent; a stored control
+  record keeps its frame and its entry decides; (2) clear as now but never carry again a record whose
+  answer said stored; (3) keep as a known limit. **Recommended: 1** (an engine change, built after
+  your answer).
 
 ## Spec text due (for H9)
 
@@ -1183,7 +1211,7 @@ Each bullet is one item id of the audit: what changed, and where. Code changes h
 - **dr-11.** `deploy-relay.md` steps 12 and 17: `read -r` for the subdomain and the name (shell history).
 - **mac-A-4.** as cut-C-2.
 - **win-A-1.** `install-windows.md` steps 6 and 7 list `images`.
-- **rel-A-1.** fixed in code (`release:`), with a test. The change is in `.github/workflows/release.yml`: per CLAUDE.md it merges only on the owner's word.
+- **rel-A-1.** fixed in code (`release:`), with a test. The change is in `.github/workflows/release.yml`: per CLAUDE.md it merges only on the owner's word, so it is held out of the pull request as `docs/sync/status/hardening/rel-a-1.patch` (Q16).
 - **win-A-2.** `install-windows.md` R3: names step 17 of part E, says to close TaskDeck first, gives the LEGACY `Copy-Item` and `--data-folder` lines.
 - **and-7.** as cut-A-3 and cut-E-2; `install-android.md` "A release" says to run `status` and do steps 4 to 6 when there is no key.
 - **and-8.** `install-android.md` step 11: platform-tools unzipped in Downloads, `adb` named in full, `adb devices` first.
@@ -1600,6 +1628,15 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 | W13 (wf_cc72eb71-510): H16, a Sonnet builder and an independent Sonnet reviewer (no blocking finding, no fix round) | 2 | — | 0.67 M | 0.67 M | (beyond the budget) |
 | W14 (wf_fe893e98-728): the second outsider review, 81 Haiku agents at `max` (12 finders, the verifiers, a gap round), at the owner's word (H17) | 81 | — | 21.84 M | 21.84 M | (beyond the budget) |
 | W15 (wf_c2e8af85-683): H17's fixes: builders S (`opus`), P, E1, E2 (`sonnet`), three `sonnet` reviewers, two fix rounds, three landing agents | 12 | — | 2.67 M | 2.67 M | (beyond the budget) |
+| W16: H18's builder (`sonnet`) | 1 | — | 0.33 M | 0.33 M | (beyond the budget) |
+| W17 (wf_66230d20-599): H18's review, three lenses, a fix round, a recheck | 5 | — | 0.79 M | 0.79 M | (beyond the budget) |
+| W18 (wf_692e3abe-4ac): H20, the runbooks' audit (8 auditors, 77 verifiers, a critic, a builder, a reviewer, a fix round) | 89 | — | 8.27 M | 8.27 M | (beyond the budget) |
+| W19 (wf_6c7935c5-c40): H18's second fix round and its recheck | 2 | — | 0.31 M | 0.31 M | (beyond the budget) |
+| W20 (wf_184989cf-fcc): H21, builders A and B, reviews and fix rounds (resumed after a restart) | 12 | — | 0.76 M (resumed run) | 0.76 M | (beyond the budget) |
+| W21 (wf_73207ca4-7ef): H21's follow-up (resumed twice) | 7 | — | 0.17 M (resumed run; the agents before the restarts uncounted) | 0.17 M | (beyond the budget) |
+| W22 (wf_923858c9-484): H21-B's third round (resumed) | 5 | — | 0.93 M | 0.93 M | (beyond the budget) |
+| W23 (wf_4caddef6-cd9): H22's first run (stopped by two restarts; its results reused by W24) | 7 | — | not reported | — | (beyond the budget) |
+| W24 (wf_e4c3e2ba-875): H22 continued: diagnoses, synthesis, fixer, review, a fix round, the sweep (resumed) | 11 | — | 1.55 M (resumed run) | 1.55 M | (beyond the budget) |
 
 **The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
 lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
