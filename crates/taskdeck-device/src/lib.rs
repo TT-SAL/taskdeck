@@ -302,6 +302,12 @@ impl Device {
                 (Mode::Synced, Some(o), Some(info))
             }
         };
+        // §5.4, §18.1: a create or reset trust that waits in `pending.tds`
+        // is reported in every mode (local-only mode reported it above); an
+        // unreadable one counts as waiting, as `create_pending()` counts it.
+        if mode != Mode::LocalOnly && !matches!(store::read_pending(&*files, &data_dir), Ok(None)) {
+            warnings.push(OpenWarning::PendingCreate);
+        }
         if let Some(w) = lock.warning() {
             warnings.push(w);
         }
@@ -879,7 +885,10 @@ impl Device {
         self.view().create_pending
     }
 
-    /// Resumes a pending create (device.md §17.10, §18.1).
+    /// Resumes a pending create or reset trust (device.md §17.10, §18.1,
+    /// §18.6): a reset only in synced mode, beside the board it replaces,
+    /// while that board is still the one its genesis carries, and it closes
+    /// that board before step 10, as `finish` does.
     pub fn resume_create(&self, create_secret: zeroize::Zeroizing<String>) -> Result<CreatedBoard, DeviceError> {
         if !self.inner.desktop {
             return Err(derr("device/not_on_this_platform"));
@@ -888,10 +897,24 @@ impl Device {
             return Err(derr("device/create_secret"));
         }
         let r = runtime::ask(&self.inner.tx, |reply| runtime::Call::Identity(flows::IdentityCall::ResumePrepare { reply }))??;
+        if let Some(genesis) = &r.reset_from {
+            // §18.6: the new board starts from the confirmed board as it was
+            // when the sheet was drawn. A board changed since (confirmed, or
+            // an edit of this device not yet confirmed) would lose that
+            // change once the old board is closed: refused before any request.
+            let v = self.view();
+            let confirmed = v.confirmed_state().is_some_and(|(b, _)| b == &genesis[..]);
+            if !confirmed || v.board().to_canonical_bytes() != *genesis {
+                return Err(derr("device/reset_outdated"));
+            }
+        }
         let token = create::post_create(&self.inner, &r.host, &r.board, &r.door, &create_secret, &r.body)?;
         runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateToken { token: token.clone(), reply })??;
         if let Some((bytes, reference)) = &r.genesis {
             create::upload_genesis(&self.inner, &r.host, &r.board, &token.token, bytes, reference)?;
+        }
+        if r.reset_from.is_some() {
+            create::close_old_board(&self.inner, &r.host, r.door)?;
         }
         let set_aside = r.set_aside;
         runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateActivate { token, set_aside, reply })??;

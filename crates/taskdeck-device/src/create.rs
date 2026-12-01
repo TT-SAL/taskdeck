@@ -197,10 +197,11 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
     if (view.mode == Mode::Synced) != (kind == Kind::CurrentBoard) {
         return Err(err("device/wrong_mode"));
     }
-    // A create that failed after step 7 waits in `pending.tds` for
-    // `resume_create` or `abandon_create`; a new one would print another
-    // sheet, for a board `persist` refuses or that orphans the first (§18.1).
-    if kind != Kind::CurrentBoard && view.create_pending {
+    // A create or reset trust that failed after step 7 waits in
+    // `pending.tds` for `resume_create` or `abandon_create`; a new one would
+    // print another sheet, for a board `persist` refuses or that orphans the
+    // first (§18.1, §18.6).
+    if view.create_pending {
         return Err(err("device/create_pending"));
     }
     let host = relay_host(&request.relay_host)?;
@@ -429,7 +430,7 @@ pub(crate) fn upload_genesis(
 /// §18.6: `Op(CloseBoard { host, door })` on the old board's engine, naming
 /// the new board's relay and door, waited for at most 600,000 ms; anything
 /// but `Ok` is `device/close_failed` (DEV-CREATE-006).
-fn close_old_board(inner: &crate::Inner, host: &str, door: [u8; 5]) -> Result<(), DeviceError> {
+pub(crate) fn close_old_board(inner: &crate::Inner, host: &str, door: [u8; 5]) -> Result<(), DeviceError> {
     let op = taskdeck_sync::Operation::CloseBoard { host: host.to_string(), door };
     let ticket = ask(&inner.tx, |reply| Call::Op { op, secret: None, reply })?.map_err(|_| err("device/close_failed"))?;
     let end = std::time::Instant::now() + Duration::from_millis(600_000);
