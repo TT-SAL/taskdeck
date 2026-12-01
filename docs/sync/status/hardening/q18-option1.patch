@@ -19,9 +19,6 @@ six invariants with it; nothing else changes in the engine.
 Apply from the repository root with `git apply` (made against h22-seeds
 after the H22 commits); then run spec-lint, the crate's tests and give
 the CHANGES.md row its date.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
 ---
 diff --git a/crates/taskdeck-sync/src/sim/check.rs b/crates/taskdeck-sync/src/sim/check.rs
 index f1ac47c..7a588c9 100644

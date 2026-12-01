@@ -15,9 +15,6 @@ simulator records the export's entry ids and the entries the resubmission
 queued (World::resubmitted); gate 15121885314429973714 becomes a regression
 file. Test: a_resubmitted_edit_of_a_retired_device_holds_once_the_reference_log_holds_it.
 The spec text (§31.7 invariant 3) is due with it.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01QD8DmTksBmasZpvK7vKFHH
 ---
  crates/taskdeck-sync/src/sim/check.rs         | 13 ++++++++
  crates/taskdeck-sync/src/sim/script.rs        | 30 +++++++++++++++++

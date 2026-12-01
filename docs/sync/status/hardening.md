@@ -1365,6 +1365,76 @@ is not "as 231" (each one's fix leaves the other failing), and in it dev 2 was r
   `--features sim -D warnings`, `scripts/spec-lint.sh`, `scripts/spec-coverage.sh engine` (250 of 250).
   a810373, 6ec450a, 4f4d133 and 47650af (the first round) are still unreviewed, as is this round.
 
+**Third round (the independent review of both rounds at 4fc93ba).** One blocking note, confirmed and fixed;
+the non-blocking notes checked one by one. Every comparison of this round was made in this worktree on its own
+target directory, the older oracles read from the review's logs (the review's process note: worktrees that
+share a target directory share the crate's artifacts, so a before/after across worktrees needs `cargo clean -p
+taskdeck-sync` or a target directory each).
+
+- **The owed restore tail's lapse, narrowed (ec73cb5, sim).** Confirmed: a810373 let an open debt lapse on
+  anything that made its condition fail before `RESTORE_DUE`, a frame the relay made up at the seq above the
+  debt's head included, though its message named two reasons only (another device's entry at the head, the
+  race; the relay reaching the log head). The review's mutation (repair.rs's prefix branch with `may` false,
+  env-gated, not committed) reproduced: gate seed 2026120100000000105 passed at 4fc93ba and fails again now,
+  invariants 2 and 3 for dev 2's entries at 90..93, "its device owed one while the relay was at 89 … and sent
+  none in time" (welcome 89 at t=23123148, nothing sent, the relay's made-up frame at 90 12.9 s later).
+  `World::owe_recheck` now keeps the debt, with the head and log it last held, when the relay's frame at the
+  debt's first seq is in `World::made_up` and the device is still in session, with no restore tail on its way,
+  and not halted (`World::may_owe`); every other lapse is as before. It reads the frame at the debt's first
+  seq rather than at the relay's newest head (the review's wording): a device's entry above a made-up frame
+  took no seq that restore tail would have brought back first, so it ends no debt either. `api-simulator.md`
+  says so. Test (fails on a810373's code):
+  `a_debt_whose_relay_head_a_made_up_frame_takes_before_it_falls_due_is_owed`. With the mutation, 300 `gate`
+  seeds at base 2026120100000000000 fail exactly the 154 seeds they fail at 90cea1c (only 231's count differs,
+  by Q4), and 300 `rollback` seeds from 100 agree with 90cea1c line for line. With the real engine: 1,000
+  `gate` seeds at base 16043638606318057955, 500 at 2026120100000000000 and the 300 `rollback` seeds pass;
+  16043638606318058932 and its test pass. No regression file: seed 105 passes with the real engine under
+  every oracle, so the unit test carries the case. **For the owner (the review's counterpoint):**
+  `could_restore` already excuses a device that sends its restore tail late (within 20 s) and meets a made-up
+  frame, so a device that never sends is now judged more strictly than one that sends late. That is the
+  conservative direction, and a correct engine sends within milliseconds.
+- **`carried_result` (ENG-ECHO-003's guard for a carried `Register` or `Fence`): a real gap, not fixed, the
+  owner's question Q19.** A probe against the model relay (not committed): a pairing's `register` sent,
+  §24.3's `reseal_from` clears its record while the answer travels, then the answer `Ok` at 4. The engine
+  reports `PairRegistered` at once (`carried_done` runs for the cleared record), seals the record again and
+  carries it in a second `register`; the model relay answers that one as a `dup` at 4, and the ticket gets
+  `PairRegistered` twice. A frame sealed again under a new counter would get `relay/duplicate_key` instead,
+  and with the pairing still open `carried_done(Err)` would report `PairFailed` and revoke the new device, for
+  a ticket already reported registered. The race is not needed: §24.3 clears "every later own record that has
+  been sealed and is not yet accepted", so an acknowledged `Register` record behind an own `cmd` record
+  refused `seal/old_epoch` takes the same path by the code (not probed; that path predates b690a03, where the
+  race left the record stuck instead), and a `register` cannot be repeated with another frame. **Q19:** what does §24.3 do with a later carried control record whose frame
+  the relay has stored (acknowledged, or answered while the record was cleared)? (1) §24.3 clears `cmd`
+  records and carried records not yet sent; a stored control record keeps its frame and its entry decides
+  (refused: §28.8 fails its stage, as §24.3's second paragraph says for a refused control entry, and §28.4
+  step 4 for a pairing); (2) clear it as now, but never carry again a record whose answer said stored; (3)
+  keep the current behaviour as a known limit. **Recommended: 1.** Not prepared.
+- **Q4 as built (no change).** As the owner worded option 1, an alarm raised before the fault and resolved
+  after it counts. An engine that ended the `RelayBehind` stop after the fault and also broke ENG-ECHO-001
+  would pass invariant 2; invariant 6 is the backstop (the acknowledged, unseen record stays in a Live
+  device's outbox). `resolved` takes the line of the durable `WriteMeta`, so a stop ended in memory but not yet
+  written counts as unresolved for the write's latency (the durable state is what a crash keeps). The
+  review's separate coverage gap stays open: with `echo_entry` made to raise nothing, no oracle (47650af or
+  4fc93ba) fails any of 300 `gate` seeds.
+- **Q3 as built (no change).** §31.7 and `purged` accept only an alarm by a device whose own purge deleted the
+  frame, stricter than option 1's words ("when a device raised an evidence alarm after the fault"). It hides
+  nothing; the owner can widen it.
+- **Q17 by precedent (no change).** Besides the seed, it drops the old oracle's verdict for a dropped seq no
+  durable log ever held, so an engine that applied rows without logging them durably would no longer show
+  through invariant 2 (it would elsewhere). Reverting ea88688, d03c74b and the regression file restores the
+  strict reading.
+- **ENG-RESULT-001, named for the owner.** It now reads "except as ENG-ECHO-003 states": this restores §24.3,
+  and it is still a change to a MUST's literal scope.
+- **Pre-existing, no test yet.** An `Append` answer with seq > `L` for a later record that §24.3 cleared
+  because an earlier record was refused: the record is sealed again at once while its old frame at that seq
+  is unread (the path the answer-first order already takes). If that old frame is refused `seal/stale_epoch`
+  after being opened (`seal.md` step 14), `settle_own` matches it by entry id to the newer frame and seals it
+  again. Worth a test with Q19's answer.
+- **Model names in committed patches.** `hardening/q18-option1.patch` and the earlier `q2-option1.patch` kept
+  their commits' trailers; both are stripped (q18's still applies with `git apply --check`).
+- Run: `cargo test --locked -p taskdeck-sync` (all suites), `crates/taskdeck-sync/ci.sh`, clippy with
+  `--features sim -D warnings`, `scripts/spec-lint.sh`. This round is not independently reviewed.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
