@@ -1280,7 +1280,7 @@ A device halts in exactly three cases (SYNC.md §4.2):
 
 ### 16.2 The crash halt and read-ahead
 
-Under a crash halt on `x`, the board stays at `x − 1`, but the engine keeps reading, persisting and classifying, and commits every membership state, so revocations, rotations and Skips still land (V1-11, V2-6). When the membership commit of a Skip names `x`, the halt clears: the board applies `x` as skipped (§12.4 step 1) and then every classified entry after it, up to `K`.
+Under a crash halt on `x`, the board stays at `x − 1`, but the engine keeps reading, persisting and classifying, and commits every membership state, so revocations, rotations and Skips still land (V1-11, V2-6). When the membership commit of a Skip names `x`, the halt clears: the board applies `x` as skipped (§12.4 step 1) and then every classified entry after it, up to `K`. Until then the board never reaches an own entry above `x`, so the outcome of this device's own Skip is taken at its membership commit, not at the board head (§12.4 step 3): accepted, it clears the halt and its operation ends when the board applies it, as usual; refused, its operation ends at that commit (ENG-SKIP-007): with `Ok(())` when §17.1's race applies, otherwise with the refusal's code, `seal/stale_epoch` and `seal/old_epoch` included (§24.3: a refused own control entry fails its operation's stage, §28.8). This happens when the device's own rotation, sealed before the halt and not yet stored, is sequenced ahead of the Skip (§16.4), or when another rotation is. The record stays in the outbox until the board reaches its seq after the halt clears, and is settled there (§12.4 step 3, its operation already ended); no refusal record is written before then. The halt screen offers Skip again (§17.1 check 2), and a new Skip is sealed under the current epoch with the next counter.
 
 - **ENG-HALT-003** (engine) Under a crash halt, the engine MUST keep reading, classifying and committing membership states, and MUST NOT apply any entry at or above the halting seq to the board until the halt clears.
 - **ENG-HALT-004** (engine) When a Skip of the halting entry is accepted, the engine MUST clear the crash halt and apply the following entries in order.
@@ -1310,7 +1310,7 @@ A halted device (SYNC.md §4.5, V2-6):
 `Operation::Skip { seq: t }` (SYNC.md §4.6, V1-11). The engine checks, from its log and `M_K`, in order (`engine/skip_target` on failure):
 
 1. it holds the frame at `t` in its log;
-2. `t` is not in `M_K.ctl_seqs`, is not already skipped, and is not the target of a Skip record in this device's outbox (the sealer refuses a second Skip of one target for good, with `seal/ctl_target`);
+2. `t` is not in `M_K.ctl_seqs`, is not already skipped, and is not the target of a Skip record in this device's outbox that is not yet `seen` (the sealer refuses a second Skip of one target for good, with `seal/ctl_target`; a Skip the log has classified was accepted, and `t` is then skipped, or refused, which leaves `t` free for another);
 3. the frame's author is not this device (`seal.md` §13.6: a device may not skip its own entry; the recovery tool can);
 4. `t ≥ max(M_K.purge_seq, L + 1 − 16,384)`, with `L + 1 − 16,384` taken as 0 when `L + 1 ≤ 16,384`: the Skip floor of §17.4.
 
@@ -1319,6 +1319,7 @@ It then enqueues a `ctl` record with `CtlIntent::Skip { targets: [(t, H(frame))]
 When that entry is refused with `seal/ctl_target` and `t` is in `M_K.skips` (another device's Skip of `t` came first), the operation ends with `Ok(())`: the target is skipped, as the user asked. Two devices cannot see each other's Skip before both are sealed, so this race is not prevented, only reported truthfully.
 
 - **ENG-SKIP-006** (engine) When an own Skip's entry is refused with `seal/ctl_target` while its target is in `M_K.skips`, the engine MUST end that Skip operation with `Ok(())`.
+- **ENG-SKIP-007** (engine) Under a crash halt on `x`, when the membership of an own Skip's entry above `x` is committed with a refusal, the engine MUST end that Skip operation at that commit, with `Ok(())` when ENG-SKIP-006 applies and otherwise with the refusal's code, and MUST keep the record in its outbox until the board reaches the entry's seq.
 
 ### 17.2 Frames a Skip needs
 
