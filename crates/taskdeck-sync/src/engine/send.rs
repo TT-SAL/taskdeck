@@ -14,11 +14,14 @@ use crate::{
     PlainEntry, RelayRefusal, Sealer, SessionState, StateMachine, Via,
 };
 
+/// A record an `Append` carried and the hash of the frame it carried (ENG-ECHO-003).
+pub(crate) type Sent = ([u8; 16], Hash32);
+
 #[derive(Default)]
 pub(crate) struct Send {
     /// The outstanding `Append`: its id and the records of its frames, in order, each with
     /// the hash of the frame it carried (ENG-ECHO-003).
-    pub append: Option<(u64, Vec<([u8; 16], Hash32)>)>,
+    pub append: Option<(u64, Vec<Sent>)>,
     /// The outstanding frame-carrying `Admin`: its id, the record and the counter it was sealed with.
     pub admin: Option<(u64, [u8; 16], u64)>,
     /// Records acknowledged since the last `Persist`: their `Put`s go into the next one (§10.4).
@@ -211,7 +214,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         let frames: Vec<Vec<u8>> = batch.iter().filter_map(|&i| self.outbox[i].r.frame.clone()).collect();
-        let ids: Vec<([u8; 16], Hash32)> =
+        let ids: Vec<Sent> =
             batch.iter().map(|&i| (self.outbox[i].r.entry_id, self.outbox[i].r.frame_hash.unwrap_or([0; 32]))).collect();
         let req = self.id();
         self.send.append = Some((req, ids));
