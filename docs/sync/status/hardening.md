@@ -922,7 +922,9 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   relay clock behind the devices'): `a_budget_refusal_is_waited_out_on_the_relays_clock_whatever_the_skew`
   (10 minutes ahead, 10 minutes behind, 3 hours ahead: one refusal, sent again within two minutes of the
   relay's midnight; 601 refusals before), `a_budget_refusal_whose_until_has_passed_backs_off_from_a_minute`
-  and `a_budget_refusal_waits_at_most_until_the_relays_next_midnight`.
+  and `a_budget_refusal_waits_at_most_until_the_relays_next_midnight`. The copy of a request kept for a
+  `429` (up to 1 MiB) is dropped once the request is answered `Ok`, where it stayed until the next
+  request replaced it (`a_restore_request_answered_ok_is_not_kept`).
 
 - **N2 (recovery tool, the owner's Q14 as recommended; closes the H17-E2 reviewer's note).** The strict
   cap stays the default. The refusal's message now names the relay's `read_epoch` and says to run

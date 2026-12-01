@@ -1749,6 +1749,45 @@ fn a_budget_refusal_waits_at_most_until_the_relays_next_midnight() {
     assert_eq!(net.log_len(), head);
 }
 
+// spec: ENG-EVID-004
+#[test]
+fn a_restore_request_answered_ok_is_not_kept() {
+    // H18 review: the copy kept for a `429` (up to 1 MiB) stayed until the next request replaced it.
+    let (mut net, mut a) = board(401);
+    let mut b = pair(&mut net, &mut a, 402, "Laptop", 1);
+    a.set(1, 1, 1);
+    net.settle(&mut [&mut a, &mut b]);
+    let earlier = net.relay().clone();
+    for k in 2..=80u64 {
+        a.set(k, (k % 200) as u8, k as i64);
+    }
+    net.settle(&mut [&mut a, &mut b]);
+    let head = net.log_len();
+    net.relay().rollback_to(&earlier);
+    let mut checked = 0;
+    for _ in 0..200 {
+        for _ in 0..200 {
+            let Some(fx) = b.fx.pop_front() else { break };
+            if matches!(fx, Effect::Admin { op: AdminRequest::RestoreTail { .. }, .. }) {
+                // The next request's frames are read from the log after the answer: hold that read.
+                b.auto = false;
+                net.answer(&mut b, fx);
+                if let Some(t) = b.e.evid.tail.as_ref() {
+                    assert!(t.inflight.is_none(), "the answered request is still held");
+                    checked += 1;
+                }
+                b.auto = true;
+                while b.persist_one() || b.read_one() {}
+                continue;
+            }
+            net.answer(&mut b, fx);
+        }
+        b.tick(30_000);
+    }
+    assert!(checked >= 1, "a restore of more than one request");
+    assert_eq!(net.log_len(), head);
+}
+
 // spec: ENG-OPS-005
 #[test]
 fn the_engine_never_registers_a_recovery_key_change_and_says_so_after_a_restore() {

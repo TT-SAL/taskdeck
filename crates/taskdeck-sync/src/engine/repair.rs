@@ -30,7 +30,7 @@ pub(crate) struct Tail {
     /// (0: none): this device cannot know whether they succeeded (§21.3 step 1).
     pub fix: u64,
     /// The request in flight, kept so that a `429` can send it again unchanged (a restore request
-    /// carries up to 1 MiB; a repair is small).
+    /// carries up to 1 MiB; a repair is small); dropped once it is answered `Ok`.
     pub inflight: Option<(bool, AdminRequest)>,
     /// A request refused with `429`, sent again once `wait_until` has passed (`true`: a restore request).
     pub retry: Option<(bool, AdminRequest)>,
@@ -285,7 +285,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         let Some(t) = self.evid.tail.as_mut() else { return };
         t.busy = false;
         match result {
-            Ok(_) => (t.next, t.early) = (t.sending_to + 1, 0),
+            Ok(_) => (t.next, t.early, t.inflight) = (t.sending_to + 1, 0, None),
             Err(r) if r.status == 409 && r.code == "relay/not_next" => {
                 t.repairs.clear();
                 match r.head {
@@ -344,6 +344,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
     pub(crate) fn repair_result(&mut self, result: Result<AdminOk, RelayRefusal>) {
         if let Some(t) = self.evid.tail.as_mut() {
             t.busy = false;
+            if result.is_ok() {
+                t.inflight = None;
+            }
         }
         if let Err(r) = result {
             if r.status == 429 {
