@@ -1468,7 +1468,7 @@ fn a_reset_trust_whose_close_timed_out_then_finish_again() {
 /// Forget (local-only mode) is offered as what it is: Abandon only (it was
 /// "Finish creating", whose `resume_create` fails with `device/wrong_mode`).
 #[test]
-fn a_reset_trust_that_waits_in_local_only_mode_is_only_abandoned() {
+fn a_reset_trust_that_waits_with_no_board_is_only_abandoned() {
     let old = Standby::start();
     let mut new = Standby::start();
     let root = tempfile::tempdir().expect("a temporary folder");

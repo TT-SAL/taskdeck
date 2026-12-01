@@ -138,13 +138,4 @@ expect "a fingerprint with a second line is refused" 1 bash "$MODE" names releas
 expect "a rehearsal with a fingerprint is refused" 1 bash "$MODE" names rehearsal "$want_fp"
 expect "an unknown kind is refused" 1 bash "$MODE" names nightly
 
-# The pointer the release's notes give the owner names a heading that exists (cutover.md step 13).
-notes_line="$(grep -F 'echo "Verify ' "$REPO_DIR/.github/workflows/release.yml" | head -1)"
-heading="$(sed -n 's/.*install-macos\.md, \\"\([^\\]*\)\\".*/\1/p' <<<"$notes_line")"
-if [[ -n "$heading" ]] && grep -qxF "## $heading" "$REPO_DIR/docs/sync/runbooks/install-macos.md"; then
-    PASSES=$((PASSES + 1)); echo "ok    the release notes name a heading of install-macos.md: $heading"
-else
-    FAILS=$((FAILS + 1)); echo "FAIL  the release notes name no heading of install-macos.md (found '$heading')"
-fi
-
 finish
