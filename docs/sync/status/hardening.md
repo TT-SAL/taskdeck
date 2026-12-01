@@ -928,7 +928,9 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
 
 - **N2 (recovery tool, the owner's Q14 as recommended; closes the H17-E2 reviewer's note).** The strict
   cap stays the default. The refusal's message now names the relay's `read_epoch` and says to run
-  again with `--accept-read-epoch <n>` only if devices were revoked or reinstated since the backup.
+  again with `--accept-read-epoch <n>` only if devices were revoked or reinstated, or the board was
+  purged (its reviewer: a purge's rotation raises the relay's `read_epoch` too; the message, the usage
+  text, device.md §15.8 and the runbook now say so), since the backup.
   With the flag the tool signs one mint at exactly the relay's value, never another value or above it.
   The flag is on `top-up`, `fence` and `reinstate` (the later tokens of a reinstatement stay capped by
   the replay). `RecoveryLink::read_token` and `online::top_up` take the new parameter (device.md §15.8

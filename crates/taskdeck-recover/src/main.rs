@@ -42,7 +42,7 @@ const USAGE: &str = "usage:
   taskdeck-recover reinstate   --address <relay address> --device <dev id hex> --start <nightly file> [<segment file>...] [--accept-read-epoch <n>]
 The recovery sheet's 56 characters are read from standard input.
 --accept-read-epoch <n>: only after top-up, fence or reinstate refused with the relay's read epoch n,
-and only if devices were revoked or reinstated since the backup was taken.";
+and only if devices were revoked or reinstated, or the board was purged, since the backup was taken.";
 
 struct Args {
     command: String,

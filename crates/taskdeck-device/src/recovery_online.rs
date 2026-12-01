@@ -414,7 +414,7 @@ fn mint_for(
                     status: d.status,
                     message: Some(format!(
                         "the relay's read epoch is {epoch}, above this backup's {epoch_cap}{given}; run again with \
-                         --accept-read-epoch {epoch} only if devices were revoked or reinstated since the backup was taken"
+                         --accept-read-epoch {epoch} only if devices were revoked or reinstated, or the board was purged, since the backup was taken"
                     )),
                 });
             }
@@ -530,7 +530,7 @@ mod tests {
         let Err(err) = got else { panic!("refused") };
         assert_eq!((err.code, asked), (TOKEN, vec![1]));
         let m = err.message.expect("a message");
-        assert!(m.contains("read epoch is 7") && m.contains("--accept-read-epoch 7") && m.contains("revoked or reinstated"), "{m}");
+        assert!(m.contains("read epoch is 7") && m.contains("--accept-read-epoch 7") && m.contains("revoked or reinstated, or the board was purged"), "{m}");
         // With the matching flag: signed once, at exactly that epoch.
         let (got, asked) = run(Some(7), 7);
         assert!(got.is_ok());
