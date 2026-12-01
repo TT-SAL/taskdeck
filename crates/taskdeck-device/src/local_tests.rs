@@ -1070,3 +1070,28 @@ fn a_create_from_this_folder_that_fails_lifts_its_hold() {
     d.submit(palette).expect("a submit after the failed flow");
     d.shutdown().expect("shutdown");
 }
+
+/// A data folder inside a cloud-synced folder (device.md §5.3) refuses a create at its
+/// beginning (§18.1 step 1): before any request to the relay and before the recovery sheet,
+/// so that nothing is printed for a board `persist` would refuse at the sheet's end.
+#[test]
+fn a_create_in_a_cloud_folder_is_refused_before_any_request() {
+    let (t, data) = copy_of("legacy-main/small");
+    let cloud = t.path().join("OneDrive").join("data");
+    std::fs::create_dir_all(&cloud).expect("mkdir");
+    for e in std::fs::read_dir(&data).expect("read") {
+        let e = e.expect("entry");
+        std::fs::copy(e.path(), cloud.join(e.file_name())).expect("copy");
+    }
+    let (d, _) = open_device(&cloud, berlin());
+    for source in [crate::CreateSource::ThisFolder, crate::CreateSource::Empty] {
+        let r = d.begin_create(crate::CreateRequest {
+            relay_host: "https://relay.invalid".into(),
+            create_secret: zeroize::Zeroizing::new("ab".repeat(32)),
+            source,
+            device_name: "desk".into(),
+        });
+        assert_eq!(r.err().map(|e| e.code), Some("device/cloud_folder"));
+    }
+    d.shutdown().expect("shutdown");
+}

@@ -1,6 +1,6 @@
 # The rehearsal
 
-Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts").
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
 
 TaskDeck's new sync, tried once on your own machines (the Mac, the PC, the phone) against a test
 relay of your own, with a **made-up board only**. At the end you delete the test relay and every
@@ -49,10 +49,12 @@ grep -s TASKDECK_HOME ~/.zshenv ~/.zprofile ~/.zshrc ~/.bash_profile ~/.profile
    elsewhere.
 
 5. **Open the run.** In the browser, open the repository's **Actions** tab, workflow **release**,
-   and the newest run on `day-planner` with a green tick. On its page you should see four
-   artifacts: `taskdeck-windows`, `taskdeck-macos`, `taskdeck-android-unsigned`, `taskdeck-relay`,
-   and a summary that lists the commit and each file's SHA-256. **Stop** if the run is red or an
-   artifact is missing. Copy the commit and the SHA-256s into the report's first page (they are
+   and the newest run on `day-planner` with a green tick. On its page you should see the four
+   artifacts the rehearsal uses: `taskdeck-windows`, `taskdeck-macos`, `taskdeck-android-unsigned`
+   and `taskdeck-relay` (and three `taskdeck-recover-...` ones, which the rehearsal does not use;
+   for a day also seven `build-...` ones, which you ignore), and a summary with a section for each
+   `taskdeck-...` artifact that lists the commit and each file's SHA-256. **Stop** if the run is
+   red or one of the four named artifacts is missing. Copy the commit and the SHA-256s into the report's first page (they are
    not secret).
 
 6. **Paper.** Put paper and a pen beside you. The Worker's name, the relay's address, the create
@@ -72,6 +74,16 @@ git log -1 --format=%H
    run's. If macOS offers to install the "command line developer tools", accept; it is only git.
    **Stop** if the clone fails or the last line differs from the run's commit.
 
+   **Then read what will receive a secret.** The commit is the one CI built, which does not mean
+   anyone read it. Before you give a password, a key or a login to any of these scripts, read them
+   at this commit: `scripts/release/mac-sign.sh`, `scripts/release/apk-sign.sh`,
+   `scripts/release/ApkCompare.java`, `relay/deploy.sh`, `scripts/wrangler/package.json` and
+   `package-lock.json`, and `.github/workflows/release.yml` and `Cargo.lock` as `cutover.md` step 11
+   asks. **Stop** if anything there sends, copies, logs or prints a password, a key or a login.
+   What you make in this rehearsal becomes the real thing: the `TaskDeck Local` identity, the APK
+   release key and the Cloudflare account and login are kept and used by the cutover, which then
+   reads only what changed since this commit (write the commit on paper).
+
 ## The test relay
 
 8. **Deploy the test relay.** Do `deploy-relay.md`, sections A to E (steps 1 to 15), on the Mac. At
@@ -86,8 +98,8 @@ git log -1 --format=%H
 10. **Install on the Mac.** Do `install-macos.md`, steps 1 to 9 (the identity once, then each build).
     At step 8 the two lines must name `TaskDeck Rehearsal`. Leave the app open at its empty board.
 
-11. **Install on the phone.** Do `install-android.md`, the whole page up to "Updating" (the tools and
-    the key once, then sign and install). Open the app on the phone: an empty day and "Not synced — this phone is
+11. **Install on the phone.** Do `install-android.md`, steps 1 to 13 (the tools and the key once, then
+    sign and install); skip its section "A release", which is the cutover's. Open the app on the phone: an empty day and "Not synced — this phone is
     not paired" in the top line.
 
 ## The made-up board and Create
@@ -104,14 +116,15 @@ git log -1 --format=%H
 13. **Fill in Create board.** On the Mac: **Settings**, section **SYNC**. You should see `Now: the
     board is on this computer only`. Fill in: **Relay** with the relay's address from paper
     **without** `https://` (for example `NAME.SUBDOMAIN.workers.dev`; with `https://` also works);
-    **Create secret** with the secret from paper (it shows dots); **This device** with
-    `Rehearsal Mac`. You should see the button read **Create board from this folder** (because the
+    **Create secret** with the secret from paper (it shows dots); **This device** (it opens filled
+    with `Desktop`: select it and type `Rehearsal Mac`, so that it holds only that). You should see the button read **Create board from this folder** (because the
     folder holds your made-up board), and a tick box "start empty instead" that you leave **unticked**.
 
-14. **Create.** Click **Create board from this folder**. It asks `Create a board from this folder on
-    this relay? Its files are then moved aside, untouched.` Click **Yes**. The Mac asks you to
-    confirm with Touch ID or your password: do. **Stop** if it shows an error: write it word for
-    word (without the relay's address).
+14. **Create.** Click **Create board from this folder**. On the Mac there is no question on the
+    screen: the Mac asks at once to confirm with Touch ID or your password (`TaskDeck: create a
+    board`): do. (The app's own question, `Create a board from this folder on this relay? Its files
+    are then moved aside, untouched.`, shows only on Linux.) **Stop** if it shows an error: write it
+    word for word (without the relay's address).
 
 15. **The recovery sheet appears** on a full screen: `Recovery sheet`, a line `The new board starts
     with this folder's board:` followed by counts (write the counts in the report: three tasks, one
@@ -137,9 +150,11 @@ git log -1 --format=%H
     `● synced`. **Stop** if it ends in an error: write it word for word.
 
 19. **Close the create secret at once.** On the Mac, in the Terminal window where `deploy-relay.md`
-    left `NAME` set (or after its steps 5 and 7 again, and typing the name from paper in place of
-    `"$NAME"`), do `deploy-relay.md` step 16. You should see `The create secret is deleted`.
-    Then **shred the paper's create secret**.
+    left `NAME` set (in a new window, use the new-window lines of `deploy-relay.md` step 16, with
+    the name from paper), do `deploy-relay.md` step 16 and answer `y` to wrangler's question. You
+    should see `Success! Deleted secret CREATE_SECRET` and `The create secret is deleted`. **Stop**
+    and do not shred anything if either is missing or the command ends in an error. Only then
+    **shred the paper's create secret**.
 
 ## Pair the PC and the phone
 
@@ -147,24 +162,29 @@ git log -1 --format=%H
     board is on this computer only`, and rows `Join a board`, `Address`, `Code`.
 
 21. **Pair the PC: the code on the Mac.** On the Mac: **Settings**, **SYNC**, click **Pair a device**.
-    It asks `Pair a new device with this board?` Click **Yes** and confirm with Touch ID or your
-    password. You should see a full screen `Pair a device` with the line `On the new device, choose
-    Join a board and type:` and an **address** and a **code** in big letters. The **code** is the
-    **last** line: five groups, `XXXX-XXXX-XXXX-XXXX-XX`. Everything above it, from the relay's name
-    and a `/` on, is the **address**, even where it wraps onto a second line (the rehearsal of
-    2026-11-29 found the two easy to mix up; labels on the sheet come with the hardening stage).
-    If a pairing fails, close TaskDeck on both machines and open it again before the next try (the
-    hardening stage lets you retry without that).
+    The Mac asks at once to confirm with Touch ID or your password (`TaskDeck: pair a new device`);
+    there is no question on the screen on the Mac or the PC. You should see a full screen `Pair a
+    device` with the line `On the new device, choose Join a board and type:` and, under the
+    captions **Address** and **Code**, the address on one line (the relay's name, a `/`, then groups
+    of letters and digits joined by `-`) and the code in five groups, `XXXX-XXXX-XXXX-XXXX-XX`. Type
+    each into the field of the same name on the other device. If a pairing fails, the sheet closes
+    by itself: click **Pair a device** again for a new address and code; neither machine needs a
+    restart.
 
 22. **Pair the PC: join.** On the PC, in **Address** and **Code** type exactly what the Mac shows;
-    set **This device** to `Rehearsal PC`; click **Join**. You should see `Joining the board…`, then
+    **This device** opens filled with `Desktop`: select it and type `Rehearsal PC`, so that it holds
+    only that; click **Join**. You should see `Joining the board…`, then
     `Type the six digits the other device shows.` and a field `Six digits`.
 
 23. **Pair the PC: the six digits.** The Mac now shows `The new device asks for these digits:` and
     six digits. Type them on the PC and click **Check**. The PC says `Accepted, confirm on the other
-    device.` On the Mac, click **The new device accepted the digits**. You should see the PC say
-    `Joined.`, and the PC's board now holds `Rehearsal task 1` to `3`, the event and the note. On the
-    Mac a notice may say the PC was added; click **OK** on it. **Stop** if the digits are refused or
+    device.` On the Mac, click **The new device accepted the digits**. You should see the PC's
+    SYNC section turn into the synced view (`Now:` `in sync`, the device list with `Rehearsal PC`
+    marked `this device`, and under **Pair a device** the note `The last pairing finished.`; it never
+    says `Joined.` after a fresh join), and the PC's board now holds `Rehearsal task 1` to `3`, the
+    event and the note. If the PC had a board of its own, a row **Local board** names the folder
+    it was moved aside into: click **Got it**. On the Mac a notice may say the PC was added; click
+    **OK** on it. **Stop** if the digits are refused or
     the pairing stops (`The pairing stopped (...)`): write the code in the brackets.
 
 24. **Pair the phone: the code on the Mac.** Repeat step 21 on the Mac (a new address and code).
@@ -178,7 +198,7 @@ git log -1 --format=%H
 
 26. **Pair the phone: join.** On the phone's screen `Pair this phone`: type the **address** into
     `Relay address` and the **code** into `Pairing code` exactly as the Mac shows, `This phone's
-    name` as `Rehearsal phone`, tap **Join**. Type the six digits that the Mac shows into `Six
+    name` (it opens filled with the phone's model: clear it) as `Rehearsal phone`, tap **Join**. Type the six digits that the Mac shows into `Six
     digits`, tap **Check the digits**, and on the Mac click **The new device accepted the digits**.
     You should see the phone say `Paired.` and, after a moment, the Mac's tasks on the phone's day or
     in its Tray, and the top line `Synced` and a time. **Stop** on an error and write it.
@@ -219,8 +239,9 @@ sync line says (the desktop's: Settings, SYNC, `Now:`; the phone's: its top line
 ## Revoke the PC and pair it again
 
 33. **Revoke the PC.** On the Mac: **Settings**, **SYNC**, in the device list find `Rehearsal PC`, click
-    **Revoke**. It asks `Revoke 'Rehearsal PC'? It will no longer read or change the board.` Click
-    **Yes** and confirm. You should see the row say `revoked`.
+    **Revoke**. On the Mac nothing is asked on the screen: the Mac asks at once for Touch ID or your
+    password (`TaskDeck: revoke a device`, which does not name the device: check the row first).
+    You should see the row say `revoked`.
 
 34. **See it on the PC.** On the PC, within a minute or two, **Settings**, **SYNC** should say `This
     device was revoked` and offer **Pair again** with `Address`, `Code` and **Pair this machine
@@ -301,8 +322,9 @@ sync line says (the desktop's: Settings, SYNC, `Now:`; the phone's: its top line
 
 Do these **after** step 47, in this order.
 
-48. **Delete the test relay.** On the Mac do `deploy-relay.md`, section G (steps 17 to 20). You should
-    see the Worker deleted and gone from the dashboard.
+48. **Delete the test relay.** On the Mac do `deploy-relay.md`, section G (steps 17 to 20; in a new
+    window do its steps 5 and 7 and step 10 first). Step 17 has you type the name from paper. You
+    should see the Worker deleted and gone from the dashboard, and wrangler logged out.
 
 49. **Clean the PC.** Quit TaskDeck on the PC. In PowerShell:
 
@@ -317,16 +339,18 @@ Remove-Item -Recurse -Force C:\TaskDeckRehearsal
 Get-ChildItem "$env:LOCALAPPDATA\TaskDeck\keys"
 ```
 
-    You should see only files from this rehearsal (made today). Then delete the folder and look for a
-    data folder the app may have made in your roaming profile (only if it existed):
+    Every file listed must have been made since you started the rehearsal (look at its `LastWriteTime`,
+    not at "today": the rehearsal can run past midnight), and there should be one per device you
+    created on this PC. **Stop**, and delete nothing, if any file is older or you do not recognise
+    the count: the release app keeps its keys in the same folder. Only then delete the folder and look
+    for a data folder the app may have made in your roaming profile (only if it existed):
 
 ```powershell
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\TaskDeck\keys"
 Remove-Item -Recurse -Force "$env:APPDATA\TaskDeck Rehearsal" -ErrorAction SilentlyContinue
 ```
 
-    Never touch `%APPDATA%\TaskDeck` (without `Rehearsal`): that is the old app's. **Stop** if the key
-    folder holds files that are not from today.
+    Never touch `%APPDATA%\TaskDeck` (without `Rehearsal`): that is the old app's.
 
 50. **Clean the Mac.** Quit TaskDeck Rehearsal. In Terminal, delete the app and its data folder:
 
@@ -344,16 +368,18 @@ security find-generic-password -s "TaskDeck storage key"
 
     You should see one `deleted one` per item and then, from the last command, `The specified item
     could not be found in the keychain.` **Keep:** the signing identity `TaskDeck Local` (the keychain
-    `taskdeck-signing.keychain-db`) and `~/.taskdeck-signing`: later builds need both. Remove the
-    repository copy only if you wish (`rm -rf ~/taskdeck-rehearsal`); the next rehearsal clones it
-    again.
+    `taskdeck-signing.keychain-db`), its password in your password manager, and `~/.taskdeck-signing`:
+    later builds need all three. Remove the repository copy only if you wish (`rm -rf
+    ~/taskdeck-rehearsal`); the cutover works in `~/taskdeck`, never in this copy.
 
 51. **Clean the phone.** Uninstall TaskDeck (press and hold the app, **Uninstall**). That deletes its
-    data and its Keystore keys. **Keep** the release key on the Mac and its backup: the next build must
-    be signed with it.
+    data and its Keystore keys. **Keep** the release key on the Mac, its `.sha256` file and its backup, and its password in
+    your password manager: the next build must be signed with it.
 
 52. **Shred the paper.** Shred the printed sheet, and the paper with the Worker's name, the relay's
-    address and anything else you wrote. If you saved the test sheet as a PDF (step 16), delete it
+    address and the create secret. **Keep**, in your password manager, the passwords of the signing
+    keychain and of the APK key (they were never meant for this paper), and keep on paper the APK
+    key's SHA-256 line and the `TaskDeck Local` fingerprints (public): the cutover needs them. If you saved the test sheet as a PDF (step 16), delete it
     and empty the Trash. Delete the downloaded files from the PC's and the Mac's Downloads folders
     (the signed APK on any place you copied it).
 

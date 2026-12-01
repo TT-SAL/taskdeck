@@ -109,6 +109,8 @@ pub(crate) struct Inner {
     pub(crate) clock: runtime::Clock,
     /// devicectl's `linux` counts as a desktop (device.md §19.1).
     pub(crate) desktop: bool,
+    /// The data folder is a cloud-synced one (device.md §5.3): no board is made in it.
+    pub(crate) cloud: bool,
     android_api: Option<u32>,
     /// The canonical data folder held in this process (DEV-THREAD-009).
     folder: std::path::PathBuf,
@@ -377,6 +379,7 @@ impl Device {
             net,
             clock,
             desktop,
+            cloud,
             android_api,
             folder,
         };

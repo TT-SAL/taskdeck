@@ -27,8 +27,20 @@ want_fp="$(ssh-keygen -l -E sha256 -f "$TMP/release.pub" | awk '{print $2}')"
 signer_line() { echo "taskdeck-release namespaces=\"git\" $(cut -d' ' -f1,2 "$1")"; }
 
 # fingerprint
-cp "$REPO_DIR/scripts/release/allowed_signers" "$TMP/as-committed"
-expect "the committed file holds no key yet: fails closed" 1 bash "$MODE" fingerprint "$TMP/as-committed"
+# The committed file is in one of two states: no key yet (before the cutover's step 8), or the
+# owner's one key (after its pull request merged). Both must pass this test, so every fixture
+# below is built from the file's comment lines only, never from its key line.
+state="$(cd "$REPO_DIR" && bash "$MODE" fingerprint 2>&1)"; state_rc=$?
+if [[ "$state_rc" -eq 1 && "$state" == *"holds no release key yet"* ]]; then
+    PASSES=$((PASSES + 1)); echo "ok    the committed file holds no key yet: fails closed and says what the owner does"
+elif [[ "$state_rc" -eq 0 && "$state" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; then
+    PASSES=$((PASSES + 1)); echo "ok    the committed file holds one key: its fingerprint is $state"
+else
+    FAILS=$((FAILS + 1)); echo "FAIL  the committed file is neither empty nor one release key: exit $state_rc"
+    sed 's/^/        /' <<<"$state"
+fi
+grep -E '^[[:space:]]*(#|$)' "$REPO_DIR/scripts/release/allowed_signers" >"$TMP/as-committed"
+expect "a file of comments only holds no key: fails closed" 1 bash "$MODE" fingerprint "$TMP/as-committed"
 output_has "  and says what the owner does" "holds no release key yet"
 { cat "$TMP/as-committed"; signer_line "$TMP/release.pub"; } >"$TMP/as-one"
 expect "one key: its fingerprint" 0 bash "$MODE" fingerprint "$TMP/as-one"
@@ -125,5 +137,14 @@ expect "a release without a fingerprint is refused" 1 bash "$MODE" names release
 expect "a fingerprint with a second line is refused" 1 bash "$MODE" names release "$want_fp"$'\nTASKDECK_USER_DIR_NAME=x'
 expect "a rehearsal with a fingerprint is refused" 1 bash "$MODE" names rehearsal "$want_fp"
 expect "an unknown kind is refused" 1 bash "$MODE" names nightly
+
+# The pointer the release's notes give the owner names a heading that exists (cutover.md step 13).
+notes_line="$(grep -F 'echo "Verify ' "$REPO_DIR/.github/workflows/release.yml" | head -1)"
+heading="$(sed -n 's/.*install-macos\.md, \\"\([^\\]*\)\\".*/\1/p' <<<"$notes_line")"
+if [[ -n "$heading" ]] && grep -qxF "## $heading" "$REPO_DIR/docs/sync/runbooks/install-macos.md"; then
+    PASSES=$((PASSES + 1)); echo "ok    the release notes name a heading of install-macos.md: $heading"
+else
+    FAILS=$((FAILS + 1)); echo "FAIL  the release notes name no heading of install-macos.md (found '$heading')"
+fi
 
 finish

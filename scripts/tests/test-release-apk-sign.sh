@@ -177,4 +177,23 @@ fi
 expect "the comparison reads an APK against itself" 0 java "$REPO_DIR/scripts/release/ApkCompare.java" "$TMP/TaskDeck-unsigned.apk" "$TMP/TaskDeck-unsigned.apk"
 expect "the comparison refuses what is not a zip" 2 java "$REPO_DIR/scripts/release/ApkCompare.java" "$TMP/TaskDeck-unsigned.apk" "$KS"
 
+# 7. keygen whose certificate export fails (a mistyped third password): the new keystore is
+#    removed, so the owner can run keygen again; it is never left without its fingerprint file.
+real_keytool="$(command -v keytool)"
+mkdir -p "$TMP/fakebin"
+cat >"$TMP/fakebin/keytool" <<FAKE
+#!/bin/bash
+for a in "\$@"; do [ "\$a" = -exportcert ] && { echo "keytool error: wrong password" >&2; exit 1; }; done
+exec "$real_keytool" "\$@"
+FAKE
+chmod +x "$TMP/fakebin/keytool"
+KS2="$TMP/keys2/new.p12"
+PATH="$TMP/fakebin:$PATH" expect "keygen whose export fails is refused" 1 bash "$SIGN" keygen --keystore "$KS2"
+output_has "  and tells the owner to run keygen again" "run keygen again"
+if [[ -e "$KS2" || -e "$KS2.sha256" ]]; then FAILS=$((FAILS + 1)); echo "FAIL  a keystore without its fingerprint file was left behind"
+else PASSES=$((PASSES + 1)); echo "ok      and no keystore is left without its fingerprint file"; fi
+expect "keygen then works again" 0 bash "$SIGN" keygen --keystore "$KS2"
+if [[ -s "$KS2" && -s "$KS2.sha256" ]]; then PASSES=$((PASSES + 1)); echo "ok      and made the keystore and its fingerprint file"
+else FAILS=$((FAILS + 1)); echo "FAIL  keygen did not make both files"; fi
+
 finish

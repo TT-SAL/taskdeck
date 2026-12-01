@@ -315,11 +315,11 @@ cmd_keygen() {
     der="$(mktemp "${TMPDIR:-/tmp}/apk-sign-cert.XXXXXX")"
     if [ "$TEST" = 1 ]; then
         keytool -exportcert -keystore "$ks" -storetype PKCS12 -storepass:env TASKDECK_SIGN_PASSWORD \
-            -alias "$ALIAS" -file "$der" >/dev/null 2>&1 || { rm -f "$der"; die "keytool -exportcert failed"; }
+            -alias "$ALIAS" -file "$der" >/dev/null 2>&1 || { rm -f "$der" "$ks"; die "keytool -exportcert failed; the new keystore was removed (nothing was signed with it): run keygen again"; }
     else
         say "keytool asks for the password once more, to read the certificate's fingerprint"
         keytool -exportcert -keystore "$ks" -storetype PKCS12 -alias "$ALIAS" -file "$der" >/dev/null \
-            || { rm -f "$der"; die "keytool -exportcert failed (the keystore is made; rerun 'status' to write its fingerprint)"; }
+            || { rm -f "$der" "$ks"; die "keytool -exportcert failed (a mistyped password, most often); the new keystore was removed, nothing was signed with it: run keygen again"; }
     fi
     fp="$(lower "$(sha256_of "$der")")"
     rm -f "$der"

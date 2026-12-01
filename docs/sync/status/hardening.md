@@ -927,7 +927,99 @@ Filled by the builder (decision H18).
 
 ## H20: the cutover runbooks' audit
 
-Filled by the builder (decision H20).
+Each bullet is one item id of the audit: what changed, and where. Code changes have their commits (`release:`, `relay:`, `device:`) and tests; every other change is in `docs/sync/runbooks/`.
+
+- **cut-B-1.** fixed in code (`release:`): `scripts/tests/test-release-mode.sh` builds its "no key" fixtures from the committed `allowed_signers`' comment lines and accepts the file empty or with one key; run both ways (13 of 49 failed before).
+- **and-1.** `install-android.md` (header, "A release" R1/R2 go to `~/taskdeck`, check the tag and a clean tree), `install-macos.md` (intro, R5 signs from `~/taskdeck`), `cutover.md` steps 16 and 18, `deploy-relay.md` step 5 and "What differs": a release is signed only from `~/taskdeck` at the verified tag. The clean-tree guard of `install-macos.md` R5 and `install-android.md` R1 is `git status --porcelain --untracked-files=no`: the `npm ci` of `deploy-relay.md` step 6 leaves an untracked `scripts/wrangler/node_modules/` that no `.gitignore` covers, so the plain `--porcelain` form stopped a correct release (checked in a clone after a real `npm ci`: plain form not clean, this form clean).
+- **ld-D-2.** `deploy-relay.md` step 17 types the Worker's name from paper into `$OLD` (never `$NAME`) and has the owner read wrangler's question; step 18 checks the kept Worker is still listed; `lost-device.md` D item 6 says so.
+- **reh-1.** `rehearsal.md` step 7 asks for the read of the scripts that receive a secret (and says the identity, the APK key and the Cloudflare login made in the rehearsal become the real ones); `cutover.md` step 11 then reads the diff from that commit; steps 50 to 52 keep the passwords in the password manager.
+- **gap-create-halfway.** runbook part fixed: `cutover.md` step 21 (compare the typed secret with the paper) and step 23 (an error before the sheet: retry; after **Create the board**: Stop, never Create again, shred the sheet, the way back, a clean folder and a new Worker). Skipped, the code part: the desktop has no button for `resume_create`/`abandon_create` (a UI feature plus a harness that fails a create after `persist`; not built here). See notes.
+- **cut-A-1.** `cutover.md` step 6: `gh auth login`, `gh auth status`, `gh auth setup-git` as the fallback, before the clone; `install-macos.md` R3 needs it and says so.
+- **cut-B-2.** `cutover.md` step 6: `git config user.name/user.email/user.useConfigOnly` local to the clone with the noreply address; step 11 prints the tag's `tagger` line before the push.
+- **cut-A-2.** `cutover.md` step 6: `ssh -V` (OpenSSH 8.2 or later) in place of `ssh-keygen -h`.
+- **cut-E-1.** `install-macos.md` R5 and R6 (the release's signing, expected lines, `TaskDeck.app` data-folder check and its Stop rule); `cutover.md` step 16 points there, not to steps 7 to 9.
+- **cut-F-1.** fixed in code (`relay:`) and in `deploy-relay.md` step 16 (wrangler's question, answer `y`, its `Success!` line, "still set" means run again; the new-window block reads the name with `read -r NAME`, not on the command line). `cutover.md` step 24 also accepts `has no create secret: nothing to delete` (a rerun).
+- **cut-F-2.** `cutover.md` step 15 (keep the window open until step 24) and step 24; `deploy-relay.md` step 16 gives the new-window lines (`cd`, `export WRANGLER`, `NAME`, `--close`).
+- **cut-F-3.** runbook: `cutover.md` step 3 checks LEGACY is not in a synced folder (all the names of the code's list, `store/folder.rs` `CLOUD_NAMES`) and gives the way out; step 23 sends `device/cloud_folder` back to step 3; code (`device:`): `begin_create` refuses a cloud folder before the sheet. Not built: a line in the SYNC local-only rows for a cloud folder (optional in the item).
+- **cut-H-30a.** `cutover.md` step 30: first folder, wait, **Back up now**; the stick needs `removable drive` ticked and is copied at once; a second ordinary folder shows `nothing written yet` until the next 03:00; real line shapes.
+- **cut-H-30b.** `cutover.md` steps 30 and 31: typed full path of an existing, writable folder outside the data folder, at most four, Hello/Touch ID per Add, `Not added: ...` and its causes, no `~`.
+- **cut-I-32b.** `cutover.md` step 32: the check compares `items:`, `archive rows:`, `subscriptions:` with step 19's paper counts (allowing for later edits); the genesis hash is not compared.
+- **cut-G-27.** `cutover.md` step 27 (and `rehearsal.md` step 23 for the PC): the synced view, `The last pairing finished.`, the `Local board` row and **Got it**; no `Joined.`.
+- **dr-1.** as cut-F-1 (same fix, `deploy-relay.md` step 16, also quoted in `cutover.md` step 24 and `rehearsal.md` step 19).
+- **dr-2.** `deploy-relay.md` step 7 is `cd "$(git rev-parse --show-toplevel)"` then `export WRANGLER="$PWD/scripts/wrangler/node_modules/.bin/wrangler"`, so it works from either folder; the new-window notes say step 5 then 7, not 6.
+- **dr-4.** `deploy-relay.md` step 15 prints the body (`{"error":"relay/not_found"}`) and stops on anything else; step 13 compares the address wrangler printed under `Deployed <name> triggers` with ORIGIN (not the `RELAY_ORIGIN` binding line, which only echoes it).
+- **dr-5.** `deploy-relay.md` step 19 and "What differs": log out as soon as step 16 is done; `cutover.md` step 24 and K step 38.
+- **dr-6.** `deploy-relay.md` step 5 and the new "Which copy of the repository" and "Another real relay, or deleting a real Worker" paragraphs (tag check `install-macos.md` R1, then steps 4 to 16 in `~/taskdeck`); `lost-device.md` D points to them.
+- **dr-7.** `deploy-relay.md` step 6: `npm ci --ignore-scripts --no-audit --no-fund` (as `scripts/dev-setup.sh` does), and never `npm audit fix`, `update` or `install`.
+- **mac-A-1.** as and-1 (`install-macos.md` intro and R5; `cutover.md` step 16 names `~/taskdeck`).
+- **mac-A-2.** as cut-E-1.
+- **mac-A-3.** `cutover.md` step 6 and `install-macos.md` R3/R4: `gh auth status` first, R3 joined by `&&`, R4 checks `--source-digest` support and explains `unknown flag`/login messages.
+- **and-2.** `install-android.md` R1 and R2 each `cd ~/taskdeck && TAG=vX.Y.Z` themselves; `cutover.md` step 18 says to put `v1.0.0` in both.
+- **and-3.** code (`release:`): `keygen` removes the new keystore when the export fails; `install-android.md` step 4 says so, step 5 backs up the `.sha256` file too and gives the restore (paper value into the file; `sign` refuses a signer that is not it).
+- **and-4.** `install-android.md` steps 7 and 14: move the previous build away (into a dated subfolder of `old-android-builds`, so a second update does not fail), the folder must be named exactly `taskdeck-android-unsigned`.
+- **and-5.** `install-android.md` step 14 and "What never to do": from the cutover on never sign a build of a run; update through `install-macos.md` R1 to R4 and "A release".
+- **and-6.** `install-android.md` step 10 lists the blank line and the `Install it over the app with:  adb install -r` line as the successful end, and the keystore prompt line.
+- **ld-D-3.** as dr-6 (`lost-device.md` D item 2: `~/taskdeck` at the verified tag, a new random name).
+- **ld-D-4.** `lost-device.md` D items 5 and 7 (backups again: folders, pin on every desktop that paired again, the drill with the new sheet; keep the old sheet if old restore points matter) and C item 3.
+- **ld-D-5.** `lost-device.md` D item 3 gives the real screens (**More options**, **Reset trust**, the system prompt, `Recovery sheet of the new board`, **Create the new board**, `Trust was reset`/`not reset`) and item 4 the other desktops and the phone.
+- **ld-A-1.** `lost-device.md` A step 3, `rehearsal.md` steps 14, 21, 33 and `cutover.md` step 21: no on-screen question on the PC and the Mac, the system prompt does not name the device (reh-3's item, same fix).
+- **readme-1.** `README.md` "Secrets": the three key passwords go in the password manager, not on the shredded paper; `install-android.md` step 5 ("password manager only"); `rehearsal.md` steps 50 to 52.
+- **reh-2.** `deploy-relay.md` steps 7 and 16 (new-window lines), `rehearsal.md` steps 19 and 48: do not shred the paper unless both lines appeared.
+- **reh-3.** `rehearsal.md` steps 14, 21, 33; `cutover.md` step 21; `lost-device.md` A step 3.
+- **reh-4.** `rehearsal.md` step 5: the four artifacts the rehearsal uses, the three recovery tools and the seven `build-` ones named.
+- **reh-5.** `rehearsal.md` step 11: `install-android.md` steps 1 to 13, skipping "A release"; the section says a rehearsal skips it.
+- **reh-6.** as cut-G-27 (`rehearsal.md` step 23).
+- **gap-total-loss.** partly: `cutover.md` step 34 puts the three recovery tools and `SHA256SUMS` on an offline USB stick. Skipped, the new runbook (see skipped and notes): it must describe `top-up` and `fence`, which another change is altering (`--accept-read-epoch`).
+- **gap-q9-required-check.** `cutover.md` step 10: **Require status checks to pass** with the check `gate`.
+- **gap-lost-mac-signing.** `lost-device.md` new section E; E.3 gives the commands that replace the release key's line (`cutover.md` step 8 appends, and `release-mode.sh fingerprint` refuses two keys).
+- **gap-lost-sheet.** `lost-device.md` new section F.
+- **gap-release-run-red.** `cutover.md` step 13: Re-run failed jobs for a flake; never move a tag, `v1.0.1` otherwise.
+- **gap-later-releases-relay.** `cutover.md` new part L (steps 39 to 42; `install-macos.md` R6 has an update variant, which starts the app): review, sign, update the three devices, redeploy the relay with the same name and origin and the expected output.
+- **gap-android-verification-2027.** `install-android.md` step 11 and `cutover.md` step 34 (a dated to-do); adb stays the route.
+- **cut-A-3.** `cutover.md` step 6 (a missing APK key: steps 4 to 6 first), step 7 (stick holds the key's backup), step 18.
+- **cut-C-1.** `cutover.md` step 11 lists everything the release workflow runs.
+- **cut-C-2.** `install-macos.md` R2: no quotes around `taskdeck-release`.
+- **cut-C-3.** `cutover.md` step 13 lists the ten files and the two GitHub `Source code` entries.
+- **cut-C-4.** `cutover.md` step 11: "step 9's pull request".
+- **cut-F-4.** `cutover.md` steps 19 and 22: three lines to write down, five counts on the sheet.
+- **cut-F-5.** `cutover.md` steps 21 and 27, `rehearsal.md` steps 13, 22 and 26: the name field opens filled; replace it.
+- **cut-F-6.** `cutover.md` step 23: the `The board was created at` message, the `Local board` row and its folder name.
+- **cut-D-1.** `cutover.md` step 15 and `deploy-relay.md` "What differs": the secret is opened by the first deploy and stays open until step 24.
+- **cut-D-2.** `cutover.md` step 24 (logout), as dr-5.
+- **cut-F-7.** `cutover.md` steps 25 and 32: the relay address is read by `read -rs`, not typed into the command line (zsh history).
+- **cut-E-2.** as cut-A-3 (`cutover.md` step 18).
+- **cut-F-8.** `cutover.md` steps 17 and 19: LEGACY from paper, `$LEGACY` set again in a new window.
+- **cut-I-32a.** as cut-F-7.
+- **cut-I-32c.** `cutover.md` step 32: how the file gets to the Mac, exactly one nightly (no `-seg-`) file, `ls` check.
+- **cut-H-31.** `cutover.md` step 31: the real row and button words; never **It matches the sheet**; type what follows `Recovery key:`.
+- **cut-G-names.** as cut-F-5 (`cutover.md` step 28: the phone's name opens as its model).
+- **cut-J-34.** `cutover.md` step 34: the old app's phone view, feed, Google Calendar subscription, home-screen page and Tailscale, after step 33.
+- **dr-3.** `deploy-relay.md` step 4 (22.12 or later) and step 8 (a Stop with the Node message); `cutover.md` step 6 asks for the same (`v22.12` or a later `v22.`).
+- **dr-8.** `deploy-relay.md` step 13: the printed `then run: ... --close` line (not yet) and the indent.
+- **dr-9.** `deploy-relay.md` step 13: after an error following `TOKEN_KEY is set on`, `--open`, not a second deploy.
+- **dr-10.** all runbooks' "Written for" line: the release you sign, and builds from #98 on (its commit on `day-planner` is `0e58f67`; the earlier text named `0b824d0`, a merge on another branch).
+- **dr-11.** `deploy-relay.md` steps 12 and 17: `read -r` for the subdomain and the name (shell history).
+- **mac-A-4.** as cut-C-2.
+- **win-A-1.** `install-windows.md` steps 6 and 7 list `images`.
+- **rel-A-1.** fixed in code (`release:`), with a test. The change is in `.github/workflows/release.yml`: per CLAUDE.md it merges only on the owner's word.
+- **win-A-2.** `install-windows.md` R3: names step 17 of part E, says to close TaskDeck first, gives the LEGACY `Copy-Item` and `--data-folder` lines.
+- **and-7.** as cut-A-3 and cut-E-2; `install-android.md` "A release" says to run `status` and do steps 4 to 6 when there is no key.
+- **and-8.** `install-android.md` step 11: platform-tools unzipped in Downloads, `adb` named in full, `adb devices` first.
+- **and-9.** as dr-10.
+- **ld-D-1.** `lost-device.md` D: seven numbered steps in the order of action (revoke, new Worker, Reset trust, pair, backups, delete old, shred); the opening paragraph no longer points at `--open`; revoking first is unconditional. The secrecy claim of the item was not adopted (the Fence carries no board id).
+- **ld-names.** `lost-device.md` A step 2: `this device` and the last-seen time tell two `Desktop` rows apart.
+- **ld-D-6.** `lost-device.md` D last paragraph: the daily allowance is Cloudflare's, per account; a separate Worker does not shield the new board from it.
+- **ld-C-1.** `lost-device.md` C: verified release, a distinct name, `cutover.md` step 31 on a replacement desktop.
+- **readme-2.** `README.md` (scope, Stop on paper after the cutover, the table), `lost-device.md` (paper, not "the report"), `deploy-relay.md` section G's title.
+- **reh-7.** code part as cut-F-1; `rehearsal.md` step 19 and `deploy-relay.md` step 16 carry the runbook part.
+- **reh-8.** `rehearsal.md` step 21: the `Address` and `Code` captions, one-line address, retry without a restart.
+- **reh-9.** `rehearsal.md` step 49: the Stop comes before the delete, by `LastWriteTime`, not "today".
+- **gap-renewal-register.** `cutover.md` step 34: what the register holds.
+- **gap-account-recovery.** `deploy-relay.md` step 2 (a second passkey or backup codes, a second factor on the email) and `cutover.md` step 6 (GitHub's two-factor and recovery codes).
+- **gap-disk-encryption.** `cutover.md` step 6: FileVault and Device encryption/BitLocker must be on (Stop); a Windows Home PC without either is named as the owner's decision (see the owner's questions).
+- **gap-usb-debugging-off.** `install-android.md` step 13: revoke the authorizations and turn Developer options off.
+
+Skipped or partly done, and why: `gap-create-halfway` (the desktop's **Finish creating** and **Abandon** buttons: a UI feature whose test needs a relay that fails a create after the pending identity is saved, not built here; the runbook now gives the safe path, and `device:` now stops a cloud folder before the sheet), `gap-total-loss` (a new runbook around `taskdeck-recover top-up` and `fence`, which another change alters in the same days; written after it lands), `cut-F-3`'s optional line in the SYNC rows for a cloud folder. The rest of the list is done. Open for the owner: a Windows Home PC with no Device encryption or BitLocker (`cutover.md` step 6 stops and names it the owner's decision: upgrade the PC, or accept an unencrypted PC).
 
 ## Token ledger
 

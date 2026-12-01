@@ -23,19 +23,26 @@ case "$1 $2" in
       html) echo "<html>502 Bad Gateway</html>"; exit 0 ;;
       none) echo "[]"; exit 0 ;;
       token) printf '[\\n  {\\n    "name": "TOKEN_KEY",\\n    "type": "secret_text"\\n  }\\n]\\n'; exit 0 ;;
-      both) printf '[\\n  {\\n    "name": "TOKEN_KEY",\\n    "type": "secret_text"\\n  },\\n  {\\n    "name": "CREATE_SECRET",\\n    "type": "secret_text"\\n  }\\n]\\n'; exit 0 ;;
+      both)
+        if [ -e "$FAKE_LOG.deleted" ]; then printf '[\\n  {\\n    "name": "TOKEN_KEY",\\n    "type": "secret_text"\\n  }\\n]\\n'; exit 0; fi
+        printf '[\\n  {\\n    "name": "TOKEN_KEY",\\n    "type": "secret_text"\\n  },\\n  {\\n    "name": "CREATE_SECRET",\\n    "type": "secret_text"\\n  }\\n]\\n'; exit 0 ;;
     esac ;;
   "secret put") cat > /dev/null ;;
+  # wrangler asks "Are you sure?"; FAKE_DELETE=decline is the answer n: nothing is deleted, exit 0
+  "secret delete") [ "$FAKE_DELETE" = decline ] || touch "$FAKE_LOG.deleted" ;;
 esac
 exit 0
 `;
 
 function run(list, ...args) {
+  return runWith({}, list, ...args);
+}
+function runWith(extraEnv, list, ...args) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-deploy-test-'));
   try {
     fs.writeFileSync(path.join(dir, 'wrangler'), FAKE, { mode: 0o755 });
     const log = path.join(dir, 'log');
-    const env = { PATH: `${dir}:${process.env.PATH}`, FAKE_LOG: log, FAKE_LIST: list, HOME: dir }; // no CI, no CLAUDE_CODE_REMOTE: the script refuses those
+    const env = { PATH: `${dir}:${process.env.PATH}`, FAKE_LOG: log, FAKE_LIST: list, FAKE_DELETE: 'yes', HOME: dir, ...extraEnv }; // no CI, no CLAUDE_CODE_REMOTE: the script refuses those
     const r = spawnSync('bash', [script, '--name', 'test-relay-name', ...args], { env, encoding: 'utf8', timeout: 30000 });
     const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
     return { status: r.status, out: r.stdout, err: r.stderr, calls, puts: calls.filter((c) => c.startsWith('secret put')), deletes: calls.filter((c) => c.startsWith('secret delete')) };
@@ -87,4 +94,15 @@ only('--open and --close act only on a list they could read', () => {
   r = run('token', '--close');
   assert.equal(r.status, 0, 'closing a relay that has no create secret is not an error');
   assert.deepEqual(r.deletes, []);
+});
+
+only('--close prints "deleted" only when the list, read again, no longer holds the secret', () => {
+  let r = runWith({ FAKE_DELETE: 'decline' }, 'both', '--close');
+  assert.notEqual(r.status, 0, 'wrangler exited 0 after an answer n, and nothing was deleted');
+  assert.equal(r.deletes.length, 1);
+  assert.ok(!r.out.includes('The create secret is deleted'), 'no false success line');
+  assert.match(r.err, /CREATE_SECRET is still set/);
+  r = run('both', '--close');
+  assert.equal(r.status, 0);
+  assert.match(r.out, /The create secret is deleted/);
 });

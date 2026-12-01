@@ -509,3 +509,14 @@ Changes to this stage's paths after its exit.
 - **2026-11-30, by stage `hardening` (the lead, H19, the owner's answer to Q9): `docs/sync/runbooks/cutover.md`
   step 10.** A branch ruleset for `day-planner` (no deletion, no force push, a pull request required),
   and why code-owner review stays off while the agents open pull requests under the owner's account.
+- **2026-12-01, by stage `hardening` (builder, H20): `scripts/tests/test-release-mode.sh`, `scripts/release/apk-sign.sh`,
+  `scripts/tests/test-release-apk-sign.sh`, `.github/workflows/release.yml` (the release notes' pointer).** The release-mode
+  test now builds its "no key" fixtures from the committed file's comment lines and accepts the file empty or with the
+  owner's one key, so the cutover's key pull request (step 9) can go green; `apk-sign.sh keygen` removes the new keystore
+  when the certificate export fails (a mistyped third password) instead of promising a `status` that writes nothing;
+  the notes name the heading `A release: verify every file first` of `install-macos.md`. Items cut-B-1, and-3, rel-A-1.
+- **2026-12-01, by stage `hardening` (builder, H20): `docs/sync/runbooks/` (all pages except `install-android.md`'s own lines, below).** The
+  runbooks were audited step by step against the code and the cutover's one-time path fixed: `gh` and git sign-in and identity (steps 6, 9),
+  the one `gate` check in the branch ruleset (step 10), a release signed and installed only from `~/taskdeck` at the verified tag
+  (`install-macos.md` R5, R6; `deploy-relay.md`), the cutover's real screens and prompts (steps 21 to 33), the create secret's
+  closing, wrangler's logout and new-window lines, `lost-device.md` sections D to F, `cutover.md` part L. Each item is in `hardening.md`, H20.
