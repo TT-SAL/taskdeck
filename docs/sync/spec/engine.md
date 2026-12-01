@@ -886,7 +886,9 @@ For each result, in frame order (`relay.md` §9.5, §9.6):
 | refused `400 relay/bad_signature`, `400 relay/bad_frame`, `400 relay/wrong_board`, `403 relay/not_author`, `400 relay/unknown_author` | stop with the local fault `engine/own_frame_refused` (§21.4), naming the counter and the code |
 | `skipped` | nothing; the frame is resent by the next loop |
 
-- **ENG-RESULT-001** (engine) The engine MUST record a `new` or `dup` result as the record's acknowledgement and MUST NOT treat it as proof that the entry is valid (`relay.md` §9.5).
+**An answer after the push.** The `Append` answer and the `push` of the seqs it names travel on different connections (`relay.md` §12.3), so the push can arrive first: the engine then classifies the frame as its own and either applies it and drops the record (§12.4) or, refused with a re-sealable code, clears the record for sealing again (§24.3). A `new` or `dup` result for a record that no longer holds the frame it carried (it left the outbox, or §24.3, §11.4 or §11.3 cleared its frame) records no `ack`: an acknowledgement on a cleared record would keep it out of the send loop (§10.2 step 1), and it is sealed again and sent instead. When the log holds that seq, its `C_seq` must equal the answer's `chain`; a difference is evidence `unechoed` (§11.5). §11.7 states the same for an admin answer.
+
+- **ENG-RESULT-001** (engine) The engine MUST record a `new` or `dup` result as the record's acknowledgement, except as ENG-ECHO-003 states, and MUST NOT treat it as proof that the entry is valid (`relay.md` §9.5).
 - **ENG-RESULT-002** (engine) On `429 relay/budget`, the engine MUST send no `Append` until the next 00:00 UTC of its local clock and MUST keep the refused frame for resending.
 - **ENG-RESULT-003** (engine) A refusal of one of its own frames for its format, board, signature or author MUST stop the engine with `engine/own_frame_refused` and MUST NOT lead it to change or drop the frame.
 
@@ -1004,6 +1006,7 @@ SYNC.md §4.3 rule 5. For every record with `ack = (s, c)`: when the log holds s
 
 - **ENG-ECHO-001** (engine) The engine MUST compare every acknowledged record with the frame and chain value at its acknowledged seq as soon as the log holds that seq, and MUST raise `unechoed` on any difference.
 - **ENG-ECHO-002** (engine) When a `Register` or `Fence` answer arrives after its record has left the outbox, the engine MUST compare the answer's `seq` and `chain` with the frame and chain value its log holds at that seq, as §11.7 states, MUST raise `unechoed` on any difference, and MUST otherwise handle the answer as if the record were present.
+- **ENG-ECHO-003** (engine) When a `new` or `dup` result arrives for a record that no longer holds the frame that `Append` carried, the engine MUST NOT record it as the record's acknowledgement, and when its log holds that seq MUST compare the answer's `chain` with the chain value there and MUST raise `unechoed` on a difference, as §10.4 "An answer after the push" states.
 
 ### 11.6 One identity per folder, second and displaced
 
