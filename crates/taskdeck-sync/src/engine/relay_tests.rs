@@ -3085,3 +3085,228 @@ fn a_move_seeds_from_a_snapshot_at_the_seq_below_its_log() {
     net.settle(&mut [&mut a, &mut b]);
     assert_eq!(op_result(&b, 9), Some(Ok(())));
 }
+
+// spec: ENG-MOVE-013 ENG-ECHO-001 ENG-EPOCH-001 ENG-EVID-005 ENG-SEND-003
+#[test]
+fn a_followed_move_resends_a_frame_whose_acknowledgement_the_log_disproved() {
+    // `gate` 9017200000000000042 and 4433221100000000011 (H24): a relay acknowledged one of B's
+    // frames from a state that a rollback then removed, and another entry took that seq. B's
+    // echo check raised `unechoed`; a rotation followed; the user typed the move code, which
+    // ended the stop (ENG-EVID-005). The record kept the disproved acknowledgement, so the send
+    // loop left it out (§10.2 step 1) while the epoch gate (ENG-EPOCH-001) waited for its
+    // old-epoch frame to be seen: B sealed and sent nothing again, Live and with no stop.
+    const NEW: &str = "relay2.test";
+    let old = super::kit_tests::relay().host;
+    let (mut net, mut a) = board(581);
+    let mut b = pair(&mut net, &mut a, 582, "Laptop", 1);
+    let mut c = pair(&mut net, &mut a, 583, "Phone", 2);
+    net.settle(&mut [&mut a, &mut b, &mut c]);
+    let before = net.relays[&old].clone();
+    // B's edit is stored at `s` and acknowledged; then the relay goes back to `before`.
+    let from_b = b.persists.len();
+    b.set(10, 1, 11);
+    let i = b.fx.iter().position(|f| matches!(f, Effect::Append { .. })).expect("the edit is sent");
+    let append = b.fx.remove(i).expect("an append");
+    let Effect::Append { frames, .. } = &append else { unreachable!() };
+    let sent = frames[0].clone();
+    assert!(net.answer(&mut b, append));
+    let s = net.log_len();
+    let first = puts(&b, from_b).into_iter().rev().find(|r| r.frame.as_ref() == Some(&sent)).expect("the sealed record");
+    let epoch0 = first.epoch.expect("sealed under an epoch");
+    let rec = b.e.rec_index(&first.entry_id).expect("queued");
+    assert_eq!(b.e.outbox[rec].r.ack.map(|x| x.0), Some(s), "the premise: acknowledged at {s}");
+    // B's session ends before it reads that state.
+    b.fx.clear();
+    b.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    net.relays.get_mut(&old).expect("the relay").rollback_to(&before);
+    // A's entry takes `s`; A revokes C (a rotation) and moves the board.
+    a.set(11, 2, 22);
+    net.settle(&mut [&mut a]);
+    assert_eq!(net.log_len(), s);
+    a.feed(Event::Op { ticket: 12, op: Operation::Revoke { dev: c.dev(), replace: false } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 12), Some(Ok(())));
+    net.add_relay(NEW);
+    a.feed(Event::Op { ticket: 13, op: Operation::Move { host: NEW.to_owned() } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 13), Some(Ok(())));
+    let code = notes_of(&a, |x| match x {
+        crate::Notification::MoveCode { text } => Some(text.clone()),
+        _ => None,
+    })
+    .pop()
+    .expect("the move code");
+    // B reads it all: its acknowledgement at `s` does not echo, the epoch rotated, a move waits.
+    b.tick(30_000);
+    net.settle(&mut [&mut b]);
+    let st = b.e.status();
+    assert!(st.alarms.iter().any(|x| x.kind == crate::AlarmKind::Unechoed && x.seq == Some(s)), "{:?}", st.alarms);
+    assert!(st.moving.is_some(), "a move awaits its code");
+    assert!(b.e.vk.epoch > epoch0, "the premise: a rotation after the frame was sealed");
+    b.set(14, 3, 33);
+    let from_b = b.persists.len();
+    assert_eq!(type_code(&mut b, &code), Ok(()));
+    net.settle(&mut [&mut a, &mut b]);
+    // Both edits were sent and applied: nothing waits, under no stop.
+    let st = b.e.status();
+    assert_eq!((st.queued, st.stops.len(), st.session), (0, 0, crate::SessionState::Live), "{:?}", st.stops);
+    // The disproved acknowledgement was cleared, the frame and counter kept, in one write; the
+    // identical frame reached the new relay; the later edit was sealed under the new epoch.
+    let cleared = puts(&b, from_b).into_iter().find(|r| r.entry_id == first.entry_id).expect("the record is written again");
+    assert_eq!((cleared.ack, cleared.frame.as_ref(), cleared.ctr, cleared.epoch), (None, Some(&sent), first.ctr, first.epoch));
+    assert!(net.relays[NEW].log().values().any(|r| r.frame == sent), "the frame is resent identical");
+    let later = puts(&b, from_b).into_iter().rev().find(|r| matches!(&r.body, Body::Cmd(_)) && r.frame.is_some() && r.entry_id != first.entry_id);
+    assert_eq!(later.and_then(|r| r.epoch), Some(b.e.vk.epoch));
+    assert_eq!(a.board_bytes(), b.board_bytes());
+    assert_eq!((a.e.confirmed().0.keys[&1].0, a.e.confirmed().0.keys[&3].0), (11, 33));
+}
+
+// spec: ENG-SKIP-007 ENG-HALT-004 ENG-HALT-006
+#[test]
+fn a_skip_refused_under_a_crash_halt_ends_its_operation_and_may_be_made_again() {
+    // `gate` 9017200000000000787 (H24): A's revoke sealed a rotation whose `Append` was lost;
+    // then A crash-halted on a poison entry at `p`. The Skip it composed was sealed behind that
+    // rotation, under the epoch the rotation ends, and was refused `seal/stale_epoch`. The
+    // refusal was handled only at the board apply, which the halt held below `p` for good:
+    // the operation never ended, and the Skip in the outbox kept the device from offering a
+    // new one, so it stayed halted.
+    let (mut net, mut a) = board(591);
+    let mut b = pair(&mut net, &mut a, 592, "Laptop", 1);
+    let c = pair(&mut net, &mut a, 593, "Phone", 2);
+    net.settle(&mut [&mut a, &mut b]);
+    // Serves A, but every `Append` is lost with its session, until `done` holds.
+    let lossy = |net: &mut super::rkit_tests::Net, a: &mut Node, done: &dyn Fn(&Node) -> bool| {
+        for _ in 0..1_000 {
+            if done(a) {
+                return;
+            }
+            let Some(fx) = a.fx.pop_front() else {
+                a.tick(30_000);
+                continue;
+            };
+            if matches!(fx, Effect::Append { .. }) {
+                a.fx.clear();
+                a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+                continue;
+            }
+            net.answer(a, fx);
+        }
+        panic!("A did not get there");
+    };
+    // A revokes C at the relay; the `Append` of its rotation is lost.
+    a.feed(Event::Op { ticket: 12, op: Operation::Revoke { dev: c.dev(), replace: false } });
+    lossy(&mut net, &mut a, &|a| a.e.outbox.iter().any(|r| matches!(r.r.body, Body::Ctl(CtlIntent::Rotate { .. })) && r.r.frame.is_some()));
+    let rotation = a.e.outbox.iter().find(|r| matches!(r.r.body, Body::Ctl(CtlIntent::Rotate { .. }))).map(|r| r.r.clone());
+    let rotation = rotation.expect("the premise: a rotation is queued");
+    assert!(rotation.frame.is_some() && rotation.ack.is_none(), "the premise: sealed and not stored");
+    // B's poison lands at `p`; A reads it and halts there, its rotation still unsent.
+    super::flow_tests::poison(&mut b);
+    net.settle(&mut [&mut b]);
+    let p = net.log_len();
+    lossy(&mut net, &mut a, &|a| a.e.status().halt.is_some());
+    if a.fx.iter().any(|f| matches!(f, Effect::Append { .. })) {
+        // An `Append` sent in the call that halted is lost too.
+        a.fx.clear();
+        a.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    }
+    net.settle(&mut [&mut a]);
+    let st = a.e.status();
+    let h = st.halt.as_ref().expect("a crash halt");
+    assert_eq!((h.seq, h.skip_offer.map(|o| o.here)), (p, Some(true)));
+    assert_eq!(net.log_len(), p, "the premise: the halted device sent nothing");
+    // The Skip goes behind the rotation, sealed under the epoch the rotation ends.
+    a.feed(Event::Op { ticket: 20, op: Operation::Skip { seq: p } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(net.log_len(), p + 2, "the rotation and the Skip are stored");
+    assert_eq!(op_result(&a, 20), Some(Err("seal/stale_epoch")), "the operation ends at the commit of its refused entry");
+    let st = a.e.status();
+    let h = st.halt.as_ref().expect("still halted");
+    assert_eq!(h.skip_offer.map(|o| o.here), Some(true), "the halt screen offers Skip again");
+    // A second Skip, under the current epoch, clears the halt; the board goes on past both.
+    a.feed(Event::Op { ticket: 21, op: Operation::Skip { seq: p } });
+    net.settle(&mut [&mut a, &mut b]);
+    assert_eq!(op_result(&a, 21), Some(Ok(())));
+    assert_eq!(op_result(&a, 12), Some(Ok(())), "the revoke ends once its rotation is applied");
+    assert_eq!(op_result(&a, 20), Some(Err("seal/stale_epoch")), "reported once");
+    assert_eq!(a.notes.iter().filter(|x| matches!(x, crate::Notification::OpDone { ticket: 20, .. })).count(), 1);
+    for n in [&a, &b] {
+        let st = n.e.status();
+        assert!(st.halt.is_none());
+        assert_eq!((st.board_seq, st.queued), (net.log_len(), 0));
+    }
+    assert!(a.e.outbox.is_empty());
+    assert_eq!(a.board_bytes(), b.board_bytes());
+}
+
+// spec: ENG-MOVE-013 ENG-EVID-005 ENG-EPOCH-001 ENG-SEND-003
+#[test]
+fn a_follow_by_address_resends_a_frame_whose_acknowledgement_the_log_disproved() {
+    // H24, the reviewer's finding: §28.3 step 3 clears a disproved acknowledgement on every change
+    // of relay target to a `Fence`'s relay, "here, in step 4, and in stage 5". Step 4, the follow
+    // by address of a device that holds no `Fence`, set `meta.relay` itself: the acknowledgement
+    // stayed, and so did the `unechoed` stop that §21.3's re-home ends on a follow (ENG-EVID-005).
+    const NEW: &str = "relay2.test";
+    let old = super::kit_tests::relay().host;
+    let (mut net, mut a) = board(601);
+    let mut b = pair(&mut net, &mut a, 602, "Laptop", 1);
+    let mut c = pair(&mut net, &mut a, 603, "Phone", 2);
+    net.settle(&mut [&mut a, &mut b, &mut c]);
+    let before = net.relays[&old].clone();
+    // B's edit is stored at `s` and acknowledged; then the relay goes back to `before`.
+    let from_b = b.persists.len();
+    b.set(10, 1, 11);
+    let i = b.fx.iter().position(|f| matches!(f, Effect::Append { .. })).expect("the edit is sent");
+    let append = b.fx.remove(i).expect("an append");
+    let Effect::Append { frames, .. } = &append else { unreachable!() };
+    let sent = frames[0].clone();
+    assert!(net.answer(&mut b, append));
+    let s = net.log_len();
+    let first = puts(&b, from_b).into_iter().rev().find(|r| r.frame.as_ref() == Some(&sent)).expect("the sealed record");
+    let epoch0 = first.epoch.expect("sealed under an epoch");
+    b.fx.clear();
+    b.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    net.relays.get_mut(&old).expect("the relay").rollback_to(&before);
+    // A's entry takes `s`; A revokes C (a rotation).
+    a.set(11, 2, 22);
+    net.settle(&mut [&mut a]);
+    assert_eq!(net.log_len(), s);
+    a.feed(Event::Op { ticket: 12, op: Operation::Revoke { dev: c.dev(), replace: false } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 12), Some(Ok(())));
+    // B reads it: its acknowledgement at `s` does not echo, the epoch rotated.
+    b.tick(30_000);
+    net.settle(&mut [&mut b]);
+    let st = b.e.status();
+    assert!(st.alarms.iter().any(|x| x.kind == crate::AlarmKind::Unechoed && x.seq == Some(s)), "{:?}", st.alarms);
+    assert!(b.e.vk.epoch > epoch0, "the premise: a rotation after the frame was sealed");
+    // B is away while A moves the board: B holds no `Fence`.
+    b.fx.clear();
+    b.feed(Event::Disconnected { unreachable: true, paused_until_ms: None });
+    b.fx.clear();
+    net.add_relay(NEW);
+    a.feed(Event::Op { ticket: 13, op: Operation::Move { host: NEW.to_owned() } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 13), Some(Ok(())));
+    let code = notes_of(&a, |x| match x {
+        crate::Notification::MoveCode { text } => Some(text.clone()),
+        _ => None,
+    })
+    .pop()
+    .expect("the move code");
+    assert!(b.e.status().moving.is_none(), "the premise: b holds no Fence");
+    b.set(14, 3, 33);
+    let from_b = b.persists.len();
+    let door = net.relays[NEW].door();
+    b.feed(Event::Op { ticket: 30, op: Operation::FollowAddress { host: NEW.into(), door, code } });
+    net.settle(&mut [&mut a, &mut b]);
+    assert_eq!(op_result(&b, 30), Some(Ok(())));
+    assert_eq!(b.e.status().relay_host, NEW);
+    // Both edits were sent and applied: nothing waits, under no stop.
+    let st = b.e.status();
+    assert_eq!((st.queued, st.stops.len(), st.session), (0, 0, crate::SessionState::Live), "{:?}", st.stops);
+    let cleared = puts(&b, from_b).into_iter().find(|r| r.entry_id == first.entry_id).expect("the record is written again");
+    assert_eq!((cleared.ack, cleared.frame.as_ref(), cleared.ctr, cleared.epoch), (None, Some(&sent), first.ctr, first.epoch));
+    assert!(net.relays[NEW].log().values().any(|r| r.frame == sent), "the frame is resent identical");
+    assert_eq!(a.board_bytes(), b.board_bytes());
+    assert_eq!((a.e.confirmed().0.keys[&1].0, a.e.confirmed().0.keys[&3].0), (11, 33));
+}

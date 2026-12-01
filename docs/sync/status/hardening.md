@@ -1604,6 +1604,81 @@ taskdeck-sync` or a target directory each).
 - Run: `cargo test --locked -p taskdeck-sync` (all suites), `crates/taskdeck-sync/ci.sh`, clippy with
   `--features sim -D warnings`, `scripts/spec-lint.sh`. This round is not independently reviewed.
 
+## H24: two engine faults the sweep found
+
+Both diagnoses were checked against the code at c6f7131 before any change, and each fault was first shown by a
+unit test that fails on the old code. Both are engine faults that need no owner decision: the spec already
+meant the outcome (§28.3 step 3, §16.2, §17.1, §24.3, §28.8), and each gains a clarifying clause on the
+precedent of ENG-ECHO-003 (decision H2); no rule narrows. One cargo command at a time, in
+`/home/user/taskdeck-h24` with its own target directory.
+
+- **9017200000000000042 and 4433221100000000011 (invariants 3 and 6): a follow kept an acknowledgement the
+  log disproved (spec c0c49b3, engine 6610753).** A relay acknowledged one of dev 2's frames (epoch 2) from a
+  state a rollback (042) or a fork (011) then removed, and another device's entry took that seq. Dev 2's echo
+  check raised `unechoed`; a revoke rotated the epoch to 3; the user typed the move code, and `switch_relay`
+  ended the stop (ENG-EVID-005). The record kept its ack, so the send loop left it out (§10.2 step 1), while
+  its old-epoch frame, never seen, kept the epoch gate of ENG-EPOCH-001 closed: dev 2 sealed and sent nothing
+  for the rest of the run, Live, with no stop and no alarm shown (61 and 58 records queued). Now
+  `switch_relay` (the move code, the mover's stage 5, and since the review round below the follow by address)
+  clears the ack of every record that is
+  not seen, holds a frame, and whose ack `(s, c)` has `s ≤ L` with `C_s` known and not `c`; counter, frame,
+  epoch and re-seal count stay, in one `Outbox` write. The identical frame is resent after the reconcile on
+  the new relay, which stores it or answers `dup`; the log settles it once, the gate opens, and later records
+  are sealed under the new epoch. No new counter: if any relay held the old frame, the edit could apply twice.
+  ENG-MOVE-013 and a sentence in §28.3 step 3 and §11.5 (CHANGES.md row). Test (fails on the old code: Live,
+  no stop, one edit queued for good): `a_followed_move_resends_a_frame_whose_acknowledgement_the_log_disproved`.
+  Regression files `9017200000000000042.json`, `4433221100000000011.json`. Not covered, the limits of the
+  rule: an old-relay ack above `L` at the follow (an old relay that did not sequence the `Fence`); and an ack
+  whose seq the log holds but below the device's chain floor (`retained`, `chain_first`: a disproved ack the
+  device has since compacted past), where `chain_at` gives no value, so the ack stays and the old deadlock
+  with it. Each waits for a seed of its own.
+- **9017200000000000787 (invariant 2): a Skip refused under a crash halt never ended (spec e832424, engine
+  b1bb7d2, simulator 414769b).** Dev 1's revoke sealed its rotation (epoch 2 to 3) and the `Append` was
+  lost; dev 1 then crash-halted on the poison entry at 132. The halted send path resent the rotation and
+  sealed the Skip behind it under epoch 2 (§16.4; the gate was open), so 133 was accepted and 134 refused
+  `seal/stale_epoch`. A refusal was handled only at the board apply (`settle_own`), which the halt held at
+  131: the operation never ended, and `skip_allowed` counted the refused Skip as on its way, so the halt
+  screen never offered Skip again. Now `commit_entry` ends a Skip operation at the membership commit of its
+  refused entry above the halting seq (`Ok(())` on `seal/ctl_target` with the target in the committed
+  membership's skips, ENG-SKIP-006, else the refusal's code); the record stays until the board reaches it,
+  and `settle_own` then finds no operation. §17.1 check 2 counts only a Skip record not yet seen. ENG-SKIP-007
+  and a passage in §16.2 (CHANGES.md row). Test (fails on the old code: no `OpDone` for the Skip):
+  `a_skip_refused_under_a_crash_halt_ends_its_operation_and_may_be_made_again` (a second Skip clears the
+  halt; the revoke then ends `Ok`). Regression file `9017200000000000787.json`. The simulated user now takes
+  the Skip offer again after a Skip's `OpDone` with an error (414769b): in this seed dev 1's second
+  Skip clears the halt and its revoke ends.
+- **The independent review of 4a554b1 (one blocking finding, four notes).** *Blocking, confirmed:* the
+  follow by address (§28.3 step 4) did not run `switch_relay`: `follow_end` set `meta.relay` itself, so
+  neither ENG-MOVE-013's clearing nor the ENG-EVID-005 resolution ran there (the second older than H24), and
+  the sentence above said otherwise. `follow_end`'s success now calls `switch_relay` (engine 5d45cd8; spec
+  59d861d says in step 4 what a successful follow does: as a move code, the stop ends, as §21.3's re-home
+  already says). Test (fails on the old code: one stop, `Connecting`, one edit queued):
+  `a_follow_by_address_resends_a_frame_whose_acknowledgement_the_log_disproved`. *Notes:* (1) a refused
+  Skip's record keeps its ticket after ENG-SKIP-007 ended the operation, and a ticket given again could end
+  a later operation with that refusal; the device runtime never gives one twice
+  (`crates/taskdeck-device/src/runtime.rs`, tickets above the wall clock and the resumed operations), and §28
+  now says so (59d861d); clearing the record's ticket in the same write was not done (a second write beside
+  the meta write, with its own crash window). (2) The simulated user retried a Skip after any error,
+  `engine/not_eligible` under a stop included, at every poll; it now retries only after a `seal/` refusal
+  (sim f3f1443). (3) The ack below the chain floor: recorded above as a limit. (4) For anyone re-running
+  these checks: two worktrees sharing one `CARGO_TARGET_DIR` and checked out before a build can run each
+  other's test binaries (cargo goes by mtime); build each worktree right after creating it, or use a target
+  directory of its own, as this round did (`/home/user/target-lead`).
+- **Not changed, for the owner if wanted.** Two options from diagnosis B would spare the user the
+  predictable failed first Skip, each changing a MUST: (a) extend the §24.2 gate to wait for the device's own
+  unseen rotation before sealing a Skip under a halt (ENG-EPOCH-001, §16.4); (b) have a Skip compose again after
+  `seal/stale_epoch` or `seal/old_epoch`, as a Revoke does (ENG-OPS-002, §28.8's default). Recommendation:
+  neither for now; reconsider (a) if rotations behind unsent frames cost re-seals in normal operation. A
+  related minor point: a halted device's own Revoke whose target is already revoked in `M_K` still ends only
+  at the board apply (after the halt clears, or after 30 days with `engine/op_timeout`).
+- **Checks.** Each seed passes alone at the head (again after the review round, at f3f1443);
+  `cargo test --locked -p taskdeck-sync` (all suites, 46 regression files; 288 unit tests after the review
+  round), `bash crates/taskdeck-sync/ci.sh`, `cargo clippy -p taskdeck-sync --all-targets
+  --features sim -- -D warnings`, `bash scripts/spec-lint.sh` and `bash scripts/spec-coverage.sh engine`
+  (252 of 252) are clean. 1,000 `gate` seeds at base 9017200000000000000 (490 s) and at base
+  4433221100000000000 (460 s): no failure; after the review round, 1,000 at base 9017200000000000000
+  again (497 s): no failure.
+
 ## H25: the runbooks' cross-references after #99
 
 A re-check of the runbooks' cross-references and quoted words against the files at `83d90ef` (after #99), read only: no
@@ -1649,6 +1724,7 @@ build, no run. Every item below was checked against the code or the page it name
   Left as is: the pre-prompt wording of step 3 (step 21 describes the prompt); step 6's check assumes a candidate cut from
   `day-planner` (it cannot pass wrongly).
 - Run: `bash scripts/spec-lint.sh`. Not independently reviewed; no runbook step was tried.
+
 
 ## Token ledger
 
