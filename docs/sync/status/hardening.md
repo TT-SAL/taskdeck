@@ -305,6 +305,15 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   workflow audits each runbook step by step against the code (one auditor per runbook part, a
   skeptical verifier per finding, a completeness critic), then one builder fixes what is confirmed
   and a reviewer checks the fix. It lands with H18 in one pull request.
+- **H21. Two of H20's skipped items built, as the lead recommends (2026-12-01, about 01:00 UTC).**
+  The audit (W18: 89 confirmed, 5 of them blockers, among them a release-key pull request that could
+  never go green and an APK signed from an unverified checkout) left two items to the owner, and the
+  owner goes with the lead's recommendations: a runbook for losing every device at once
+  (`total-loss.md`: a new relay, the recovery tool's `verify`, `top-up` and `fence`, the board made
+  again from the restored folder), and the desktop's **Finish creating** and **Abandon** for a create
+  that failed halfway (the facade's `resume_create` and `abandon_create`), so that a failed cutover
+  step 23 has a way forward. One `opus` builder at `high` each, in its own worktree, an independent
+  reviewer each, fix rounds until the reviewer finds nothing blocking.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -1020,6 +1029,16 @@ Each bullet is one item id of the audit: what changed, and where. Code changes h
 - **gap-usb-debugging-off.** `install-android.md` step 13: revoke the authorizations and turn Developer options off.
 
 Skipped or partly done, and why: `gap-create-halfway` (the desktop's **Finish creating** and **Abandon** buttons: a UI feature whose test needs a relay that fails a create after the pending identity is saved, not built here; the runbook now gives the safe path, and `device:` now stops a cloud folder before the sheet), `gap-total-loss` (a new runbook around `taskdeck-recover top-up` and `fence`, which another change alters in the same days; written after it lands), `cut-F-3`'s optional line in the SYNC rows for a cloud folder. The rest of the list is done. Open for the owner: a Windows Home PC with no Device encryption or BitLocker (`cutover.md` step 6 stops and names it the owner's decision: upgrade the PC, or accept an unencrypted PC).
+
+## H21: two of the audit's skipped items
+
+### H21-A: losing every device (builder A, branch `h21-total-loss`)
+
+Filled by the builder.
+
+### H21-B: a create that failed halfway (builder B, branch `h21-create-resume`)
+
+Filled by the builder.
 
 ## Token ledger
 
