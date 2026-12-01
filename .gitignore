@@ -22,3 +22,7 @@
 /archived.jsonl
 /notepad_text.json
 /subscribed_cache.json
+
+# Python bytecode: a script run without -I (or a test of one) writes it beside the script.
+__pycache__/
+*.pyc

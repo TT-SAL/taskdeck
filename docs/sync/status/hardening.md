@@ -988,7 +988,10 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   without `--lockfile`. The first version failed only on a line that set `registry`, a
   `@scope:registry` or `replace-registry-host`; its reviewer showed that npm's ini parser also reads
   `registry #x=`, a key after a byte-order mark and `registry[]=` as the registry, which that check
-  passed. The repository tracks none, so the simpler rule costs nothing. Tests in
+  passed. The repository tracks none, so the simpler rule costs nothing. The commit that made it so
+  also added a stray `scripts/__pycache__/npm-cooldown.cpython-313.pyc` (found by the recheck): it is
+  removed, `.gitignore` now ignores `__pycache__/` and `*.pyc`, and `git diff --stat 38971f8..HEAD`
+  shows no other unintended file. Tests in
   `test-npm-cooldown.sh` (each new case fails on the first version): the three settings, a spaced and
   capitalised one, a quoted key, a comment after the key, a byte-order mark, a trailing `[]`, a file
   without a registry setting, a `.NPMRC`, a root file and an explicit lockfile; the repository itself
