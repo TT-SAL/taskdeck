@@ -36,7 +36,7 @@ pub(crate) struct Tail {
     pub retry: Option<(bool, AdminRequest)>,
     /// Nothing goes to the relay before this wall time (a refusal's `until`, read on this clock).
     pub wait_until: Option<i64>,
-    /// The `429` refusals in a row whose `until` had already passed here: each doubles the wait.
+    /// The `429` refusals in a row: each doubles the least wait.
     pub early: u32,
 }
 
@@ -370,9 +370,10 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
     /// A `429` (`relay/budget`): the restore stays, no alarm is raised, and the request in flight
     /// goes out again, unchanged, once `until` has passed. `until` is a time of the relay's clock:
     /// it is read here with the measured skew (§27.1), and never later than the relay's next
-    /// 00:00 UTC plus a minute, when the budget resets (RELAY-BUDGET-007). An `until` already
-    /// past here waits a minute, doubling for each such refusal in a row, up to an hour. A
-    /// restart in the meantime loses only the wait: the next welcome starts the restore again
+    /// 00:00 UTC plus a minute, when the budget resets (RELAY-BUDGET-007). Whatever `until` says,
+    /// the request waits at least a minute, doubling for each `429` in a row, up to an hour: a
+    /// relay that names a time a second away gets no more requests than one that names a time
+    /// already past (a legitimate `until` is the relay's next midnight). A restart in the meantime loses only the wait: the next welcome starts the restore again
     /// (§21.3 step 1). `relay_now`, and so the skew, and `until` are the relay's word, any `i64`:
     /// every sum saturates, and the wait never exceeds a day and a minute of this device's clock.
     fn tail_wait(&mut self, until: Option<i64>) {
@@ -384,13 +385,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         let at = until.map_or(reset, |u| u.saturating_add(skew).min(reset));
         if let Some(t) = self.evid.tail.as_mut() {
             t.retry = t.inflight.take();
-            if at > self.wall {
-                t.early = 0;
-                t.wait_until = Some(at.max(self.wall.saturating_add(1_000)));
-            } else {
-                t.wait_until = Some(self.wall.saturating_add((60_000i64 << t.early.min(6)).min(3_600_000)));
-                t.early = t.early.saturating_add(1);
-            }
+            let backoff = self.wall.saturating_add((60_000i64 << t.early.min(6)).min(3_600_000));
+            t.wait_until = Some(at.max(backoff));
+            t.early = t.early.saturating_add(1);
         }
     }
 

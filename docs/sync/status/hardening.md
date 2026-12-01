@@ -935,6 +935,13 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   takes `relay_now` or the skew. Test: `a_relay_now_at_either_end_of_the_range_neither_overflows_nor_stretches_a_budget_wait`
   (`relay_now` of `i64::MAX - 1000` and of `i64::MIN + 1000`, `until` absent, at either end of the
   range or equal to `relay_now`: sent again within a day and two minutes; it panicked before).
+  The recheck also found that an `until` in the future waited only until then, at least a second, and
+  reset the backoff: a relay answering `until = relay_now + 1 s` had the restore request (up to 1 MiB)
+  sent again about once a second. Every `429` now waits at least the backoff an already-passed `until`
+  gets (a minute, doubling for each `429` in a row, up to an hour), whatever its `until`; a legitimate
+  `until`, the relay's next midnight, is not delayed by it. Spec: §21.3 step 4 and ENG-EVID-004,
+  CHANGES.md. Test: `a_budget_refusal_whose_until_is_a_second_away_backs_off_as_a_passed_one_does` (ten
+  such refusals, spaced 1, 2, 4 ... 60 minutes; a second apart before).
 
 - **N2 (recovery tool, the owner's Q14 as recommended; closes the H17-E2 reviewer's note).** The strict
   cap stays the default. The refusal's message now names the relay's `read_epoch` and says to run

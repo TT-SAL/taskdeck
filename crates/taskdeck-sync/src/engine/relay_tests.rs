@@ -1736,6 +1736,25 @@ fn a_budget_refusal_whose_until_has_passed_backs_off_from_a_minute() {
 
 // spec: ENG-EVID-004
 #[test]
+fn a_budget_refusal_whose_until_is_a_second_away_backs_off_as_a_passed_one_does() {
+    // H18 recheck: a future `until` waited only until then, at least a second, and reset the
+    // backoff: a relay answering `until = relay_now + 1 s` had the restore request (up to 1 MiB)
+    // sent again about once a second.
+    let (mut net, _a, mut b, _full, head) = rolled_back_board(407);
+    let start = b.wall;
+    let sent = serve_with_relay_clock(&mut net, &mut b, 0, start + 6 * 3_600_000, |relay_now, n| (n < 10).then_some(relay_now + 1_000));
+    assert_eq!(sent.iter().filter(|s| s.1).count(), 10, "{sent:?}");
+    for (i, w) in sent.windows(2).enumerate() {
+        let backoff = (60_000i64 << i.min(6)).min(3_600_000);
+        assert!(w[1].0 - w[0].0 >= backoff, "retry {i}: {sent:?}");
+        assert!(w[1].0 - w[0].0 <= backoff + 60_000, "retry {i}: {sent:?}");
+    }
+    assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol), "{:?}", b.e.status().alarms);
+    assert_eq!(net.log_len(), head);
+}
+
+// spec: ENG-EVID-004
+#[test]
 fn a_budget_refusal_waits_at_most_until_the_relays_next_midnight() {
     // The budget resets at the relay's 00:00 UTC (RELAY-BUDGET-007): an `until` beyond it waits
     // only that long, so that a relay that names the year 3000 does not stall the restore.
