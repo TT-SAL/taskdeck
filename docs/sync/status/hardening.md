@@ -1,7 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-12-01, about 08:00 UTC): #80 to #99 merged (#99: H18 to H22). H24, two older engine
-faults the last sweep found, in progress; the owner's questions Q15 to Q19 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-12-01, about 11:00 UTC): #80 to #99 merged; H24 (two engine faults the sweep found)
+and H25 (the runbooks' cross-references after #99) going up as one pull request; the owner's
+questions Q15 to Q20 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -332,6 +333,15 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   `unechoed` stop ended by a move and a later rotation, a record with an ack and no seen holds the epoch
   gate, so the device sends nothing again; 9017200000000000787: a Skip sealed under the old epoch behind
   an unsent rotation), both failing before H18 too; they are H24.
+- **H26 (planned). The sweep after H24.** 1,000 seeds at each of 5550000000000000000,
+  1234500000000000000 and 8888000000000000000: four fail, all at H24's base too: 1234500000000000844 (a
+  lost restore tail judged by the relay state when it was sent, kin to H22's 932: the check's),
+  8888000000000000262 (re-seals accepted only on a fork's copy: the check's or a §31.7 question),
+  8888000000000000268 (the known e-2 family: a move that ends `engine/move_tail` after fencing leaves
+  every device on the fenced relay), 8888000000000000897 (the fault injector's made-up frame refused
+  `relay/wrong_board`, which the check does not count). Each 1,000-seed base has shown 0 to 3 failures;
+  of the eleven diagnosed in H22 and H24, three were engine faults (all fixed), the rest the check's or
+  the owner's questions.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -488,6 +498,14 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   record keeps its frame and its entry decides; (2) clear as now but never carry again a record whose
   answer said stored; (3) keep as a known limit. **Recommended: 1** (an engine change, built after
   your answer).
+
+- **Q20 (H24): the follow by address now ends an evidence stop as a move code does.** H24's review
+  found that following a moved board by its new address set the new relay without the move code's
+  path, so a disproved acknowledgement was never cleared and an evidence stop never ended there; the
+  follow now takes the same path (ENG-EVID-005 and §21.3 already say a follow ends the stop; the welcome
+  on the new relay checks the chain). **Recommended: keep it.** (H24's optional question, a Skip made
+  under a crash halt behind the device's own unsent rotation failing once before a second Skip
+  succeeds: **recommended: leave it**; either change widens a MUST for a rare, self-healing case.)
 
 ## Spec text due (for H9)
 
@@ -1757,6 +1775,8 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 | W22 (wf_923858c9-484): H21-B's third round (resumed) | 5 | — | 0.93 M | 0.93 M | (beyond the budget) |
 | W23 (wf_4caddef6-cd9): H22's first run (stopped by two restarts; its results reused by W24) | 7 | — | not reported | — | (beyond the budget) |
 | W24 (wf_e4c3e2ba-875): H22 continued: diagnoses, synthesis, fixer, review, a fix round, the sweep (resumed) | 11 | — | 1.55 M (resumed run) | 1.55 M | (beyond the budget) |
+| W25 (wf_f66cc0ac-514): H24, two diagnosticians, a fixer, a review, a fix round, the sweep | 7 | — | 1.41 M | 1.41 M | (beyond the budget) |
+| W26 (wf_bc9e225a-5b6): H25, four checkers, the verifiers, a fixer, two reviews | 24 | — | 2.47 M | 2.47 M | (beyond the budget) |
 
 **The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
 lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
