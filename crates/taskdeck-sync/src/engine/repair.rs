@@ -373,18 +373,22 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
     /// 00:00 UTC plus a minute, when the budget resets (RELAY-BUDGET-007). An `until` already
     /// past here waits a minute, doubling for each such refusal in a row, up to an hour. A
     /// restart in the meantime loses only the wait: the next welcome starts the restore again
-    /// (§21.3 step 1).
+    /// (§21.3 step 1). `relay_now`, and so the skew, and `until` are the relay's word, any `i64`:
+    /// every sum saturates, and the wait never exceeds a day and a minute of this device's clock.
     fn tail_wait(&mut self, until: Option<i64>) {
         let skew = self.clock().0.unwrap_or(0);
-        let reset = super::sess::next_utc_midnight(self.wall.saturating_sub(skew)).saturating_add(skew) + 60_000;
+        let reset = super::sess::next_utc_midnight(self.wall.saturating_sub(skew))
+            .saturating_add(skew)
+            .saturating_add(60_000)
+            .min(self.wall.saturating_add(lim::DAY + 60_000));
         let at = until.map_or(reset, |u| u.saturating_add(skew).min(reset));
         if let Some(t) = self.evid.tail.as_mut() {
             t.retry = t.inflight.take();
             if at > self.wall {
                 t.early = 0;
-                t.wait_until = Some(at.max(self.wall + 1_000));
+                t.wait_until = Some(at.max(self.wall.saturating_add(1_000)));
             } else {
-                t.wait_until = Some(self.wall + (60_000i64 << t.early.min(6)).min(3_600_000));
+                t.wait_until = Some(self.wall.saturating_add((60_000i64 << t.early.min(6)).min(3_600_000)));
                 t.early = t.early.saturating_add(1);
             }
         }

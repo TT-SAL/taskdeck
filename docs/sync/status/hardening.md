@@ -925,6 +925,16 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   and `a_budget_refusal_waits_at_most_until_the_relays_next_midnight`. The copy of a request kept for a
   `429` (up to 1 MiB) is dropped once the request is answered `Ok`, where it stayed until the next
   request replaced it (`a_restore_request_answered_ok_is_not_kept`).
+  The recheck of the branch found that `tail_wait` took the relay's next midnight from `wall - skew`,
+  which is the relay's own `relay_now`, and that `next_utc_midnight` overflowed for one in the last
+  seven hours of the `i64` range: a relay could panic a debug build and wrap the wait in a release one.
+  `next_utc_midnight` now saturates, every sum in `tail_wait` saturates, and the wait is capped at a
+  day and a minute of the device's own clock, as step 4 already said (the skew measurement already
+  saturated). An out-of-range `relay_now` is not refused: an in-range lie (the year 9000) does the same,
+  and either only bounds this wait and moves the skew warning (§27.3). No other engine or device sum
+  takes `relay_now` or the skew. Test: `a_relay_now_at_either_end_of_the_range_neither_overflows_nor_stretches_a_budget_wait`
+  (`relay_now` of `i64::MAX - 1000` and of `i64::MIN + 1000`, `until` absent, at either end of the
+  range or equal to `relay_now`: sent again within a day and two minutes; it panicked before).
 
 - **N2 (recovery tool, the owner's Q14 as recommended; closes the H17-E2 reviewer's note).** The strict
   cap stays the default. The refusal's message now names the relay's `read_epoch` and says to run

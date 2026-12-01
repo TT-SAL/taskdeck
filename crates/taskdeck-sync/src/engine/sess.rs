@@ -756,7 +756,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
     }
 }
 
-/// The next 00:00 UTC after `wall_ms` (§10.4).
+/// The next 00:00 UTC after `wall_ms` (§10.4), `i64::MAX` when it is out of range: `wall_ms` may be
+/// read from a relay's `relay_now`, which is any `i64`.
 pub(crate) fn next_utc_midnight(wall_ms: i64) -> i64 {
-    (wall_ms.div_euclid(lim::DAY) + 1) * lim::DAY
+    (wall_ms.div_euclid(lim::DAY) + 1).saturating_mul(lim::DAY)
 }

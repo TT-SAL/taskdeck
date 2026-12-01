@@ -1749,6 +1749,29 @@ fn a_budget_refusal_waits_at_most_until_the_relays_next_midnight() {
     assert_eq!(net.log_len(), head);
 }
 
+// spec: ENG-EVID-004 RELAY-STORE-006
+#[test]
+fn a_relay_now_at_either_end_of_the_range_neither_overflows_nor_stretches_a_budget_wait() {
+    // H18 recheck: the wait read the relay's next midnight from `wall - skew`, the relay's own
+    // `relay_now`, and overflowed for one in the last hours of the range (a panic in a debug build).
+    assert_eq!(super::sess::next_utc_midnight(i64::MAX - 1_000), i64::MAX);
+    assert_eq!(super::sess::next_utc_midnight(i64::MIN), i64::MIN - i64::MIN % 86_400_000);
+    for (seed, said) in [(403u64, i64::MAX - 1_000), (405, i64::MIN + 1_000)] {
+        for until in [None, Some(i64::MAX), Some(i64::MIN), Some(said)] {
+            let (mut net, _a, mut b, _full, head) = rolled_back_board(seed);
+            net.relay_now_said = Some(said);
+            let start = b.wall;
+            let mut refuse = 1;
+            let sent = serve_with_budget(&mut net, &mut b, until, &mut refuse, start + 86_400_000 + 300_000);
+            assert_eq!(refuse, 0, "{said} {until:?}");
+            assert!(sent.len() >= 2, "sent again within a day: {said} {until:?} {sent:?}");
+            assert!(sent[1] - sent[0] <= 86_400_000 + 120_000, "{said} {until:?} {sent:?}");
+            assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol), "{:?}", b.e.status().alarms);
+            assert_eq!(net.log_len(), head, "{said} {until:?}");
+        }
+    }
+}
+
 // spec: ENG-EVID-004
 #[test]
 fn a_restore_request_answered_ok_is_not_kept() {

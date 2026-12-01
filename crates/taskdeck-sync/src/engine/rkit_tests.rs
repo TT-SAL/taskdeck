@@ -32,6 +32,8 @@ pub(crate) struct Net {
     pub admin_ctx: Vec<(u64, u64, i64, Result<(), String>)>,
     /// How far every relay's clock runs behind the devices' wall clocks (0: the same clock).
     pub relay_behind: i64,
+    /// When set, the `relay_now` every welcome and page says, whatever the relay's clock (a lying relay).
+    pub relay_now_said: Option<i64>,
 }
 
 pub(crate) fn admin_name(op: &AdminRequest) -> &'static str {
@@ -101,6 +103,7 @@ impl Net {
                     // These sessions poll: no socket is open, so nothing is pushed.
                     Ok(mut w) => {
                         w.push = false;
+                        w.relay_now = self.relay_now_said.unwrap_or(w.relay_now);
                         n.feed(Event::Welcome(w))
                     }
                     Err(refusal) => n.feed(Event::RelayRefused { req: None, refusal }),
@@ -109,7 +112,10 @@ impl Net {
             Effect::Read { req, after, limit } => {
                 let cred = self.cred(&host, &dev);
                 match self.relays[&host].read(now, &cred, after, limit).result {
-                    Ok(page) => n.feed(Event::Page { req: Some(req), page }),
+                    Ok(mut page) => {
+                        page.relay_now = self.relay_now_said.unwrap_or(page.relay_now);
+                        n.feed(Event::Page { req: Some(req), page })
+                    }
                     Err(refusal) => n.feed(Event::RelayRefused { req: Some(req), refusal }),
                 }
             }
@@ -249,7 +255,7 @@ pub(crate) fn board(seed: u64) -> (Net, Node) {
     let reply = model.create(a.wall, &rsign_pk, &salt, &dev, &sign_pk, &f1);
     assert!(reply.result.is_ok(), "{:?}", reply.result);
     let host = relay().host;
-    let mut net = Net { relays: BTreeMap::new(), gens: BTreeMap::new(), at: BTreeMap::new(), calls: Vec::new(), admins: Vec::new(), admin_ctx: Vec::new(), relay_behind: 0 };
+    let mut net = Net { relays: BTreeMap::new(), gens: BTreeMap::new(), at: BTreeMap::new(), calls: Vec::new(), admins: Vec::new(), admin_ctx: Vec::new(), relay_behind: 0, relay_now_said: None };
     net.gens.insert((host.clone(), dev), reply.token_gen.expect("a token"));
     net.relays.insert(host, model);
     net.settle(&mut [&mut a]);
