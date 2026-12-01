@@ -532,10 +532,14 @@ cd "/Volumes/STICK/taskdeck-recover-$TAG" && grep ' taskdeck-recover-' SHA256SUM
     encrypted stick, so that what takes the PC and the Mac (a fire, a burglary) does not take it
     too. It is the copy that survives them (SYNC.md §6.6; `total-loss.md` counts on it). **Once a
     month** give it its copy: plug it into the PC while TaskDeck runs and leave it there for 15
-    minutes (the backups look every 10 minutes). Its row in **Backups** (`removable drive`) should
-    then say `last written` a few minutes ago, or an earlier time if it already had this month's
-    file. **Stop** if it says `the last attempt failed (...)`. Then eject it (Explorer, right-click
-    it, **Eject**) and put it back in its place.
+    minutes (the backups look every 10 minutes). First, in Explorer, look at the stick's drive
+    letter: its row in **Backups** (`removable drive`) names the path you added in step 30, and it
+    must start with that same letter. If Windows gave the stick another letter, the PC does not see
+    it there and copies nothing, while the row keeps its old time: click **Remove** on that row and
+    add the stick again with its new path, `removable drive` ticked (as step 30). After the 15
+    minutes the row should say `last written` a few minutes ago, or an earlier time if it already
+    had this month's file. **Stop** if it says `the last attempt failed (...)`. Then eject it
+    (Explorer, right-click it, **Eject**) and put it back in its place.
 
     **Dated to-do, January 2027:** Android's developer verification may then refuse a sideloaded
     app of an unregistered developer. Installs by `adb install -r` stay exempt, so keep installing

@@ -116,9 +116,12 @@ in this order:
 only fenced: its relay address still works, and a device you thought you had left behind can still
 log in on it and ask for logins. Cloudflare's free daily request allowance belongs to the whole
 **account**, not to one Worker, so a flood on the old Worker can pause the new board too, until
-00:00 UTC, even on a separate Worker of the same account. A separate Worker still keeps the new
-address unknown to the old board's devices and keeps the old board's own limits off the new board;
-deleting the old Worker (item 6) ends the risk.
+00:00 UTC, even on a separate Worker of the same account. A separate Worker still keeps the old
+board's own limits off the new board, and keeps the new address unknown to a device that has not
+read the fence (a revoked device cannot read it, item 1). Deleting the old Worker (item 6) ends the
+flood on the old Worker and keeps a device that has not read the fence yet from ever reading it; it
+does not end the risk: a device that read it already knows the new address and can still pause the
+new board until 00:00 UTC (`total-loss.md` step 23 says the same).
 
 Whatever you did, also: change the passwords and passkeys of accounts that were open on the lost
 device.

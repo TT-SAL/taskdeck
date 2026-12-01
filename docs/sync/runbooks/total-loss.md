@@ -95,11 +95,12 @@ ssh-keygen -l -E sha256 -f /tmp/release-pub.txt; rm /tmp/release-pub.txt
    first: the computer you type into sees **everything** this page handles. It sees the sheet's 56
    characters as you type them (the tool shows them on the screen), the relay address, every backup
    file you copy onto it, and, after a restore, **your whole board in plain files**. Anyone who
-   copied the sheet and one backup file reads the whole board, and with the sheet alone can revoke
-   devices and fence the old board. So use only a computer of someone you trust completely, sign in
-   to **no** account on it (no GitHub, no Cloudflare, no OneDrive or iCloud: use the backup files on
-   the stick), and do only parts C and D there, to learn early that the sheet and a backup work, with
-   the stick's folder in place of `~/Downloads/taskdeck-vX.Y.Z`. Never parts E to I.
+   copied the sheet and one backup file reads the whole board, and with the same two can also fence
+   the old board or reinstate a revoked device on it. So use only a computer of someone you trust
+   completely, sign in to **no** account on it (no GitHub, no Cloudflare, no OneDrive or iCloud: use
+   the backup files on the stick), and do only parts C and D there, to learn early that the sheet and
+   a backup work, with the stick's folder in place of `~/Downloads/taskdeck-vX.Y.Z`. Never parts E
+   to I.
 
    Without your GitHub login R3 and R4 cannot run, so the check is weaker: in the browser, without
    signing in, download `SHA256SUMS` from the **Releases** page of the tag on the stick, then in
@@ -159,7 +160,7 @@ mkdir -p ~/taskdeck-restore/files
 ls ~/taskdeck-restore/files
 ```
 
-9. **Verify them all**, in the window of step 7 (it types the sheet's groups again):
+9. **Verify them all**, in the window of step 7 (you type the sheet's groups again):
 
 ```sh
 ./taskdeck-recover-macos-arm64 verify --address "$ADDR" ~/taskdeck-restore/files/TaskDeck-*.tdbk
@@ -169,8 +170,14 @@ ls ~/taskdeck-restore/files
    `writer` and its name (`"PC"`, `"Mac"`), `written_ms` and `last control entry at seq`; or
    `refused:` and a code. When any file is refused the last line is `taskdeck-recover:
    recovery/refused: ... file(s) refused`: that is fine as long as the file you choose in step 10
-   verified. `recovery/not_current_recovery` means the board's recovery key was changed after this
-   sheet: use the newer sheet. **Stop** if no nightly file verifies.
+   verified. `refused: seal/backup_recipient` means that file was sealed to another recovery key than
+   this sheet's: the board's recovery key was changed (`lost-device.md` section F) between this sheet
+   and that file. Compare the dates in the names: if a file refused this way is **newer** than every
+   verified nightly file, you hold an older sheet. **Stop**: find the newer sheet and start again at
+   step 7 with it; never choose an older file because of it (a restore from it silently loses
+   everything after the key change). With the newest sheet, files from **before** the change are
+   refused this way; that is fine. `refused: seal/backup_board` means the file is of another board.
+   **Stop** if no nightly file verifies.
 
 10. **Choose the start.** Of the verified **nightly** files (no `-seg-` in the name), take the one with
     the highest head seq (the number after the date in its name); that is the newest state, whichever
@@ -191,7 +198,8 @@ ls -l "$START"
 
     If step 10 found a segment, add its path at the end of the line, after a space. Type the groups
     again. You should see `start: nightly, head seq` and the start's seq, a `segment:` line for each
-    segment that added something (`not needed (nothing after the start):` for one that did not), then
+    segment you gave, and for one that added nothing also a `not needed (nothing after the start):`
+    line, then
     `restored to seq` S `with state hash` and 64 hex characters, `N items and M archive rows written to`
     the folder, and `Open this folder in TaskDeck on a desktop and choose "Create board from this
     folder".` (part G does that). Write S, N and M on paper. A refused restore writes nothing. If it
@@ -401,22 +409,36 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" C:\TaskDeck\TaskDeck.exe
     the PC joins with **This device** `PC`. You should see the board on the PC and `PC` in the Mac's
     device list, `current`.
 
-26. **A new phone.** On the Mac, `install-android.md` steps 2 and 3 (the tools), then "A release" R1
-    and R2. If `bash scripts/release/apk-sign.sh status` prints `keystore: none at`, the APK key went
-    with the Mac: restore it from the encrypted stick (`lost-device.md` section E item 4), or make a
-    new one (`install-android.md` steps 4 to 6; a new phone has no app of the old key, so that is
-    fine). Then steps 11 to 13, and pair as `cutover.md` step 28 with the code from the Mac.
+26. **A new phone.** On the Mac, in `~/taskdeck` at the tag (never `~/taskdeck-rehearsal`),
+    `install-android.md` steps 2 and 3 (the tools). Then, **before** signing, look for the APK key:
+
+```sh
+cd ~/taskdeck && bash scripts/release/apk-sign.sh status
+```
+
+    If it prints `keystore: none at`, the APK key went with the Mac: restore it from the encrypted
+    stick (`lost-device.md` section E item 4) and run `status` again (it must show `certificate
+    SHA-256:` equal to the key's SHA-256 on your paper; **Stop** if not), or make a new one
+    (`install-android.md` steps 4 to 6; a new phone has no app of the old key, so that is fine).
+    Only then "A release" R1 and R2, steps 11 to 13, and pair as `cutover.md` step 28 with the code
+    from the Mac.
 
 27. **Backups again.** Nothing of the old devices' backup settings came back. On the **Mac**, which
     made the board and has its recovery key pinned already: `cutover.md` step 30, on the Mac (Touch ID
     or your password; full paths starting `/Users/YOU`), a folder in iCloud Drive or on a second disk,
-    **Back up now**, then the offline stick with `removable drive` ticked. On the **PC**: `cutover.md`
-    step 31 with the roles turned round (it pins the **new** sheet's `Recovery key:` first), then a
-    folder and **Back up now**.
+    and **Back up now**; not the stick. On the **PC**: `cutover.md` step 31 with the roles turned
+    round (it pins the **new** sheet's `Recovery key:` first), then a folder in OneDrive or on a
+    second disk and **Back up now**, then the offline stick with `removable drive` **ticked**, as
+    `cutover.md` step 30 says: its row should say `(removable drive, ` and the stick's path, `1 files`
+    and `last written just now`. The stick belongs to the PC, as in the cutover, because part J's
+    monthly copy is made on the PC: only a desktop that has the stick as its own `removable drive`
+    copies anything onto it. Write the stick's path (its drive letter, as in `E:\`) on the renewal
+    register.
 
 28. **The recovery tool on the stick again**: `cutover.md` part J, the offline stick paragraphs, with
-    this release's tag. Then eject the stick and keep it away from the computers, and give it its
-    monthly copy on the PC, as that part says.
+    this release's tag (on the Mac; the stick is exFAT). Then eject the stick and keep it away from
+    the computers, and give it its monthly copy on the PC, as that part says (step 27 made it the
+    PC's `removable drive`).
 
 29. **A restore drill on the new board**: `cutover.md` steps 32 and 33, with the **new** sheet's
     relay address and groups and a backup file written after step 19, never an old file. Then delete
@@ -433,9 +455,10 @@ rm -rf ~/taskdeck-restore
   section B says. Edits someone made on the old board after step 13 and before the fence are not
   carried either, which is what you want.
 - **The relay was gone (or the top-up failed)**: you lost **every edit made after the backup** of step
-  10, on every device. The start's `written_ms` (step 11's `start:` line; when step 11 added a
-  segment, its last `segment:` line's, since the restore reaches that segment's last seq) is when it
-  was written, in milliseconds; on the Mac, with that number in place of `WRITTEN_MS`:
+  10, on every device. The `written_ms` of step 11's `start:` line is when it was written, in
+  milliseconds; when step 11 added a segment, take instead the `written_ms` of the `segment:` line
+  whose last seq (after `to`) equals step 11's S, since the restore reaches that seq. On the Mac,
+  with that number in place of `WRITTEN_MS`:
 
 ```sh
 date -r $(( WRITTEN_MS / 1000 ))

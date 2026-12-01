@@ -525,4 +525,6 @@ Changes to this stage's paths after its exit.
   key, `check-sheet`, `verify`, `restore`, `top-up`, a new relay, the board made again from the restored folder with a new sheet,
   `fence`, new devices and backups, what is lost. Part J copies the release's recovery tool to the backups' offline stick;
   after the review, the stick (exFAT, step 30) is kept unplugged away from the computers and plugged into the PC once a month.
-  Details in `hardening.md`, H21-A.
+  After the second review, total-loss.md gives the stick back to the PC (step 27), step 9 stops on `seal/backup_recipient` for a
+  newer file, part J checks the stick's drive letter, and `lost-device.md` section D no longer says deleting the old Worker ends
+  the risk. Details in `hardening.md`, H21-A.

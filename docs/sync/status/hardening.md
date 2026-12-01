@@ -1034,7 +1034,8 @@ Skipped or partly done, and why: `gap-create-halfway` (the desktop's **Finish cr
 
 ### H21-A: losing every device (builder A, branch `h21-total-loss`)
 
-Docs only (one `docs:` commit); no code, spec or API changed, so no test and no CHANGES.md row.
+Docs only (three `docs:` commits: the runbook and two review rounds); no code, spec or API changed, so no test and no
+CHANGES.md row.
 
 - **`docs/sync/runbooks/total-loss.md`, new** (the audit's `gap-total-loss`, the part H20 skipped). Parts A to K, 29 steps:
   what you need (a sheet copy, a backup on the offline stick or the second destination, the recovery tool, a Mac of your own,
@@ -1093,6 +1094,31 @@ re-pair screens are marked "(check the words)". The page gives Mac commands only
   when a segment was used. README.md's long line is rewrapped.
 - **Checked, nothing to change**: merging `h18-notes` conflicts in `lost-device.md` and three status files, but the same
   conflicts come from base `56cfe89`; this branch adds none.
+
+**Second review round** (a third `docs:` commit; still docs only, so no test; every point checked in the code first, and all
+eight were right):
+
+- **Blocking, fixed: after a recovery the stick got no more backups.** total-loss.md step 27 added the stick as a
+  `removable drive` on the Mac only, while step 28 and `cutover.md` part J give it its monthly copy on the PC. Only a desktop's
+  own `DestinationKind::Offline` destinations are written (`backup.rs` `offline_catch_up`, and the tick's `offline_present`),
+  so the PC copied nothing. Step 27 now adds the stick on the PC, `removable drive` ticked, as `cutover.md` step 30, and not on
+  the Mac; it says why, and has the stick's path written on the renewal register.
+- **Blocking, fixed: step 9 named a code `verify` never prints.** `recovery/not_current_recovery` comes only from
+  `recovery_signer` (`fence`, `reinstate`); `verify` refuses a file sealed to another recovery key per file as
+  `seal/backup_recipient` (`read_backup` step 4). Step 9 now says so, and **Stops** when a file refused that way is newer than
+  every verified nightly file (an older sheet after `lost-device.md` section F), so that step 10 never picks a pre-change file;
+  with the newest sheet, older files refused that way are fine. `seal/backup_board` is named too.
+- **Non-blocking, fixed**: step 11 says a `segment:` line comes for every segment given, plus a `not needed ...` line for one
+  that added nothing (`main.rs` prints `r.segments`, then `r.unused`); part J takes the `written_ms` of the `segment:` line
+  whose last seq equals S. Step 26 checks `apk-sign.sh status` (and restores or makes the APK key) before R1 and R2, in
+  `~/taskdeck`. `cutover.md` part J's monthly check compares the stick's drive letter with its row's path
+  (`destination_line` prints the path; `present()` is false at another letter, so the row keeps its old time), and says to
+  remove and add it again at a new letter. `lost-device.md` section D's closing paragraph no longer says deleting the old
+  Worker "ends the risk" and agrees with total-loss.md step 23. Step 6: the sheet **and** one backup file can fence or
+  reinstate (`fence` and `reinstate` take `--start`). Step 9: "you type the groups again".
+- **Left open**: `lost-device.md` section F's first lines still say the sheet "alone" can revoke devices and fence the board
+  (the tool's `fence` and `reinstate` take a backup file too, and it has no revoke command); this branch did not touch
+  section F.
 
 ### H21-B: a create that failed halfway (builder B, branch `h21-create-resume`)
 
