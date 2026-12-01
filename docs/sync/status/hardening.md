@@ -1604,6 +1604,10 @@ taskdeck-sync` or a target directory each).
 - Run: `cargo test --locked -p taskdeck-sync` (all suites), `crates/taskdeck-sync/ci.sh`, clippy with
   `--features sim -D warnings`, `scripts/spec-lint.sh`. This round is not independently reviewed.
 
+## H25: the runbooks' cross-references after #99
+
+Filled by the builder.
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
