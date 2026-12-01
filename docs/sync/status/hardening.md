@@ -999,8 +999,9 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   deadline's) and `SYNC.md` §7 (the DoS row's residual) say that a holder of the relay address can
   fill an isolate's door and create-secret share of the body budget (16 MiB) with slow requests, so
   door-credentialed requests there (recovery's admin nonces, tokenless logins, a new device's pairing
-  slots) get 503 until those requests reach their deadline, and token requests are unaffected.
-  CHANGES.md has a row; no rule changed.
+  slots) get 503 while those requests last, and token requests are unaffected. Its reviewer: the holder
+  can send a new slow request as each one reaches its deadline, so the refusal can be kept up; both
+  texts now say so instead of reading as a one-off window. CHANGES.md has a row; no rule changed.
 
 - **N10 (docs, closes the H17-P reviewer's note on residual 11).** `SYNC.md` §7, residual 11, adds
   `scripts/ci/changes.sh`, `scripts/ci/toolchain.sh` and `scripts/ci/rust-dist-pins.txt` to the files
