@@ -1394,7 +1394,9 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
 
     // 4. Tampering (§31.7): the confirmed state at every B past the device's
     // join against the oracle's first state at that B on the log it followed
-    // (the reference log, or the branch whose chain it holds at B), skipping
+    // (the reference log, or the branch whose chain it holds at B; at a seq
+    // both hold, the branch that also holds its class head K when K is off
+    // the reference log, task H22), skipping
     // none (ruling 6 of the D2 brief), with one exception (task D6): between
     // a Skip's target t and the Skip at s (t ≤ B < s), a device that never
     // applied t (`never_applied`) is compared with that log replayed with t
@@ -1409,7 +1411,22 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
             if *b <= x.joined_at {
                 continue;
             }
-            let k = if ref_chain.get(b) == Some(c) {
+            // The log it followed at B holds B and the class head K it held
+            // when its board reached B: a state at B is fixed by `M_K` as well
+            // as by the rows up to B (§17.3 step 1: a Skip already in `M_K`
+            // leaves its target skipped). At a seq a branch shares with the
+            // reference log (a fork's last shared seq), a K on that branch
+            // alone names the branch (task H22, gate seed
+            // 16043638606318058504: a device crash-halted on the shared seq
+            // and skipped it on the fork's copy; task D8 is invariant 5's
+            // like reading).
+            let kh = x.crossings.iter().rev().find(|cr| cr.line <= *line && cr.to == *b && cr.to_chain == *c).map(|cr| (cr.k, cr.k_chain));
+            let k_branch = kh.filter(|(kq, kc)| ref_chain.get(kq) != Some(kc)).and_then(|(kq, kc)| {
+                f.branches.iter().position(|br| chain_in(&br.rows, *b) == Some(*c) && chain_in(&br.rows, kq) == Some(kc))
+            });
+            let k = if let Some(p) = k_branch {
+                p + 1
+            } else if ref_chain.get(b) == Some(c) {
                 0
             } else {
                 match f.branches.iter().position(|br| br.rows.iter().any(|r| r.seq == *b && r.chain == *c)) {

@@ -184,7 +184,9 @@ would hold it there). `OracleRun::moves` lists the `Fence`s it followed, with th
   enqueued it) retired while cut off, as 2 reads it. Task D9 changes nothing here: only an `Enqueue`d command gets
   `Notify(Enqueued)` with an entry id, and invariant 3's refusal outcome is its own (a refusal record).
 - 4: the confirmed state at every sampled `B` past the device's join against the oracle's first state at `B` on the
-  log it followed (`check::oracle`: a fresh engine, no faults; `keep_first`), except between a Skip's target `t` and
+  log it followed (`check::oracle`: a fresh engine, no faults; `keep_first`; at a `B` a branch shares with the
+  reference log, the log that also holds the class head `K` the device held when its board reached `B`, when that `K`
+  is off the reference log: §17.3 step 1, task H22, gate seed 16043638606318058504, as task D8 reads invariant 5), except between a Skip's target `t` and
   the Skip `s`: a state whose device last crossed `t` (before that state, on that log) with `K ≥ s` there is that of
   a device that never applied `t` (§12.4 step 1, §17.3 step 1; a crash halt on `t` holds the board below `t` until
   the Skip clears it) and is compared with `check::replay_without`: the toy applying the ledger's accepted `cmd`

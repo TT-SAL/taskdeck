@@ -1834,6 +1834,66 @@ mod tests {
         assert_eq!(c.check(), both, "an alarm before the fork");
     }
 
+    // §31.7 invariant 4, "on the branch it followed" (task H22, gate seed
+    // 16043638606318058504): Desk's `Set` at `t` is the last seq a fork's copy
+    // shares with the reference log; a device crash-halted on `t` (§16.2) and
+    // followed the fork's copy, where the recovery identity's Skip of `t` took
+    // `s = t + 1`, so the Skip was in its `M_K` when its board reached `t`
+    // and `t` was skipped there (§17.3 step 1, ENG-HALT-004). Its state at
+    // `t`, on a chain both logs hold, is judged on the fork's copy, the log
+    // that holds its class head `K = s`: the board without `t` holds, the
+    // board with `t` does not. With `K` on the reference log (another entry
+    // at `s`, no Skip) the same state is judged there.
+    #[test]
+    fn a_skip_of_a_forks_last_shared_seq_on_the_forks_copy_is_judged_there() {
+        let prefix = |l: &mut HandLog| {
+            for k in 0..3u8 {
+                l.set(k, 10 + i64::from(k));
+            }
+        };
+        let (mut reference, mut fork) = forked(prefix);
+        let mut twin = HandLog::new(SEED);
+        prefix(&mut twin);
+        let (t, _) = reference.set(1, 99);
+        fork.set(1, 99);
+        twin.cmd(&ToyCommand::Fail { code: 0 });
+        let (s, _) = fork.skip(t);
+        reference.set(6, 6);
+        assert_eq!(fork.rows()[..t as usize], reference.rows()[..t as usize], "the premise: {t} is the last shared seq");
+        let mut c = Case::of(&reference);
+        let forked_at = |q: u64| fork.rows()[q as usize - 1].chain;
+        let chain = |q: u64| c.reference[q as usize - 1].chain;
+        assert!(forked_at(s) != chain(s) && forked_at(t) == chain(t), "the premise: the logs part at {s}");
+        c.branches.push(BranchLog { rows: fork.rows(), why: check::WHY_FORK, line: 40, removed_from: s });
+        let led = check::ledger(&fork.rows(), Some(&c.template), &c.roots);
+        assert!(led.iter().any(|l| l.seq == s && l.accept && l.skip_targets == vec![t]), "the Skip of {t} is accepted at {s} on the fork's copy");
+        let o = c.oracle();
+        let on_fork = Case::of(&fork).oracle();
+        let without = Case::of(&twin).oracle().get(&t).expect("the twin's oracle confirmed t").1;
+        let with_t = o.get(&t).expect("the oracle confirmed t").1;
+        assert_ne!(with_t, without, "the premise: t changes the board");
+        let mut x = settled(dev(0xd2), 1, honest(&o, 2..t));
+        x.samples.push((t, chain(t), without, 1));
+        x.samples.extend(honest(&on_fork, [s]));
+        x.crossings.push(Crossing { from: t - 1, to: t, to_chain: chain(t), k: s, k_chain: forked_at(s), line: 0 });
+        x.crash_halts.insert(t);
+        c.idents = vec![x.clone()];
+        assert_eq!(c.check(), Vec::new(), "its state at {t} is the fork's copy replayed without {t}");
+        let mut y = x.clone();
+        y.samples[t as usize - 2].2 = with_t;
+        c.idents = vec![y];
+        assert_eq!(
+            c.check(),
+            vec![(4, 1, format!(
+                "dev 0: confirmed state at {t} differs from {} replayed without [{t}], which it never applied (between a Skip's target and the Skip at {s})",
+                check::WHY_FORK
+            ))]
+        );
+        x.crossings[0].k_chain = chain(s);
+        c.idents = vec![x];
+        assert_eq!(c.check(), vec![(4, 1, format!("dev 0: confirmed state at {t} differs from the oracle's on the reference log"))], "K on the reference log");
+    }
+
     // Q2, option 1 (branch hard-e-question, for the owner): invariant 3 for an
     // edit whose device was retired after a `ReplaceReady` that named it, its
     // unsent command exported and resubmitted by the replacing device (§24.5
