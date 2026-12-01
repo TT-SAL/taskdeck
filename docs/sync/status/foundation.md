@@ -724,8 +724,8 @@ Changes to this stage's paths after its exit, each in a small pull request of it
   `FROZEN_BASELINE` lists the 48 (crate, version) pairs of the baseline lines at 38971f8, and a baseline
   line for any other pair fails the check. `--suggest` (which printed baseline lines) is removed.
 - **2026-11-30, by stage `hardening` (builder H18, N5): `scripts/npm-cooldown.py`, `scripts/tests/test-npm-cooldown.sh`.**
-  The gate fails when a tracked `.npmrc` (any directory) sets `registry`, a `@scope:registry` or
-  `replace-registry-host`; the repository tracks none.
+  The gate fails on any tracked `.npmrc` (any directory, its name in any letter case), since npm's ini
+  parser reads registry settings in forms a line check misses; the repository tracks none.
 - **2026-11-30, by stage `hardening` (builder H18, N6): `scripts/tests/test-cooldown.sh`.** The case that asserted
   "no file was written" never ran curl; it says what it checks now, and a stand-in `curl` logs the arguments and
   configuration `load_index_curl` really gives curl (https only, one url and output per honest crate, nothing of a hostile name).

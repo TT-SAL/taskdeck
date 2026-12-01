@@ -956,11 +956,16 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   SYNC.md section 7's residual 8 says so in a sentence.
 
 - **N5 (supply chain, closes the H17-P reviewer's note on `.npmrc`).** `scripts/npm-cooldown.py` lists
-  the tracked files (`git ls-files`) and fails when a `.npmrc`, at the root or below, sets `registry`,
-  a `@scope:registry` or `replace-registry-host` (case and spacing as npm reads them), or cannot be
-  read, with or without `--lockfile`. Tests in `test-npm-cooldown.sh` (failing on the old script): the
-  three settings and a spaced, capitalised one, a root file, an explicit lockfile, and a `.npmrc`
-  with other settings that passes; the repository itself tracks none.
+  the tracked files (`git ls-files`) and fails on any tracked `.npmrc`, at the root or below and its
+  name in any letter case (`.NPMRC` is the same file on the owner's Mac), whatever it holds, with or
+  without `--lockfile`. The first version failed only on a line that set `registry`, a
+  `@scope:registry` or `replace-registry-host`; its reviewer showed that npm's ini parser also reads
+  `registry #x=`, a key after a byte-order mark and `registry[]=` as the registry, which that check
+  passed. The repository tracks none, so the simpler rule costs nothing. Tests in
+  `test-npm-cooldown.sh` (each new case fails on the first version): the three settings, a spaced and
+  capitalised one, a quoted key, a comment after the key, a byte-order mark, a trailing `[]`, a file
+  without a registry setting, a `.NPMRC`, a root file and an explicit lockfile; the repository itself
+  tracks none (in any letter case).
 
 - **N6 (test hygiene, closes the H17-P reviewer's note on `test-cooldown.sh`).** The case "no file was
   written" used `--index-dir`, so curl never ran; it is renamed for what it checks, and a new case puts

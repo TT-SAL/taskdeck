@@ -19,9 +19,12 @@ scripts/cooldown-exemptions.txt (`<package> <exact version> <expiry YYYY-MM-DD>
 <reason>`; a scoped name is written as is, `@scope/name`). An exemption covers only
 the age rule, and a line past its expiry fails the check.
 
-No tracked `.npmrc` (`git ls-files`, at the root or below) may set `registry`, a
-`@scope:registry` or `replace-registry-host`: the lockfile's `resolved` address
-names the registry's host, and npm can be told to fetch it from another one
+No `.npmrc` may be tracked (`git ls-files`, at the root or below, its name in any
+letter case, as a macOS file system reads it): npm can be told there to fetch from
+another registry than the lockfile's `resolved` address names (`registry`,
+`@scope:registry`, `replace-registry-host`), and its ini parser accepts these keys
+in forms a line-by-line check misses (a quoted key, a comment after the key, a
+byte-order mark, a trailing `[]`), so any such file fails, whatever it holds
 (H18, N5).
 
 Other lockfile formats (npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml) that the
@@ -97,25 +100,13 @@ def tracked_names(repo):
     return names
 
 
-def npmrc_violations(repo, names):
-    """A tracked .npmrc that points npm at another registry (a `registry`, a `@scope:registry` or a
-    `replace-registry-host` setting) or that cannot be read."""
-    out = []
-    for n in sorted(x for x in names if os.path.basename(x) == ".npmrc"):
-        try:
-            with open(os.path.join(repo, n), encoding="utf-8", errors="replace") as f:
-                lines = f.read().splitlines()
-        except OSError as e:
-            out.append(f"{n}: cannot read: {e}")
-            continue
-        for line in lines:
-            line = line.strip()
-            if not line or line[0] in "#;":
-                continue
-            key = line.split("=", 1)[0].strip().strip("\"'").lower()
-            if key == "registry" or key == "replace-registry-host" or (key.startswith("@") and key.endswith(":registry")):
-                out.append(f"{n}: sets {key}: npm would fetch from another registry than the lockfile names")
-    return out
+def npmrc_violations(names):
+    """Every tracked .npmrc (its name in any letter case): npm reads registry settings from it in
+    forms no simple parse here follows, and the repository needs none."""
+    return [
+        f"{n}: a tracked .npmrc: npm could be pointed at another registry than the lockfile names; the repository tracks none"
+        for n in sorted(x for x in names if os.path.basename(x).lower() == ".npmrc")
+    ]
 
 
 def tracked_lockfiles(repo, names):
@@ -212,7 +203,7 @@ def main(argv):
     violations, exempted, checked, skipped_total = [], [], 0, 0
     for n in other:
         violations.append(f"{n}: a lockfile format this check does not read")
-    violations += npmrc_violations(repo, tracked)
+    violations += npmrc_violations(tracked)
 
     entries = []
     for lock in lockfiles:
