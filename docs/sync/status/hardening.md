@@ -992,10 +992,12 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   also added a stray `scripts/__pycache__/npm-cooldown.cpython-313.pyc` (found by the recheck): it is
   removed, `.gitignore` now ignores `__pycache__/` and `*.pyc`, and `git diff --stat 38971f8..HEAD`
   shows no other unintended file. Tests in
-  `test-npm-cooldown.sh` (each new case fails on the first version): the three settings, a spaced and
-  capitalised one, a quoted key, a comment after the key, a byte-order mark, a trailing `[]`, a file
-  without a registry setting, a `.NPMRC`, a root file and an explicit lockfile; the repository itself
-  tracks none (in any letter case).
+  `test-npm-cooldown.sh`: the three settings, a spaced and capitalised one and a quoted key (the first
+  version caught these too: it stripped quotes from the key; the recheck corrected this text and the
+  script's docstring, which listed a quoted key among the forms it missed), then, each failing on the
+  first version, a comment after the key, a byte-order mark, a trailing `[]`, a file without a registry
+  setting and a `.NPMRC`; a root file and an explicit lockfile; the repository itself tracks none (in
+  any letter case).
 
 - **N6 (test hygiene, closes the H17-P reviewer's note on `test-cooldown.sh`).** The case "no file was
   written" used `--index-dir`, so curl never ran; it is renamed for what it checks, and a new case puts

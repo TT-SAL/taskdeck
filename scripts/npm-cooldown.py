@@ -23,9 +23,8 @@ No `.npmrc` may be tracked (`git ls-files`, at the root or below, its name in an
 letter case, as a macOS file system reads it): npm can be told there to fetch from
 another registry than the lockfile's `resolved` address names (`registry`,
 `@scope:registry`, `replace-registry-host`), and its ini parser accepts these keys
-in forms a line-by-line check misses (a quoted key, a comment after the key, a
-byte-order mark, a trailing `[]`), so any such file fails, whatever it holds
-(H18, N5).
+in forms a line-by-line check misses (a comment after the key, a byte-order mark,
+a trailing `[]`), so any such file fails, whatever it holds (H18, N5).
 
 Other lockfile formats (npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml) that the
 repository tracks fail the check: nothing here reads them.
