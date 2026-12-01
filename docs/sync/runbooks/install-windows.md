@@ -1,6 +1,6 @@
 # Installing and updating the app on the PC
 
-Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts").
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
 
 The PC's app is one file, `TaskDeck.exe`, from the run's artifact `taskdeck-windows`. It is **not
 signed**, so Windows will warn you; that is expected (below). It keeps its data in a folder **of its
@@ -64,7 +64,7 @@ folder names are not secret). The usual cause is a `TASKDECK_HOME` set for your 
    blocks it instead, **Stop** and write what it says.
 
    You should see TaskDeck open with an empty board and a top bar with **New Task**, **New Event**,
-   **Settings**. The folder `taskdeck_data` appears next to the `.exe`.
+   **Settings**. The folders `taskdeck_data` and `images` appear next to the `.exe`.
 
 7. Check again that it is the rehearsal's folder, now it exists:
 
@@ -72,7 +72,7 @@ folder names are not secret). The usual cause is a `TASKDECK_HOME` set for your 
 Get-ChildItem "C:\TaskDeckRehearsal\TaskDeck Rehearsal"
 ```
 
-You should see `TaskDeck.exe` and `taskdeck_data`.
+You should see `TaskDeck.exe`, `taskdeck_data` and `images`.
 
 ## A release
 
@@ -80,7 +80,7 @@ From the cutover on, the PC's app comes from a **release** (`cutover.md`): the f
 of the release's page, checked on the Mac first.
 
 R1. On the Mac, do `install-macos.md`, "A release: verify every file first" (steps R1 to R4). Then,
-    on the Mac, show the PC's line:
+    on the Mac, in the same Terminal window (`TAG` is set there), show the PC's line:
 
 ```sh
 grep ' TaskDeck.exe$' ~/Downloads/taskdeck-$TAG/SHA256SUMS
@@ -99,9 +99,20 @@ R2. On the PC, in the browser, open the repository's **Releases** page, the rele
 You should see the same 64 letters and digits as the Mac's line (capitals or small letters do not
 matter). **Stop** if they differ: delete the file and do not start it.
 
-R3. Where it goes is the cutover's (`cutover.md`, "The PC"): a release's `TaskDeck.exe` opens the
-    folder it is put in, or the old app's `%APPDATA%\TaskDeck`, exactly as the old app did. Check
-    `--data-folder` (step 5) before every first start.
+R3. Where it goes is the cutover's (`cutover.md` part E, step 17, the step titled "The PC"): a
+    release's `TaskDeck.exe` opens the folder it is put in, or the old app's `%APPDATA%\TaskDeck`,
+    exactly as the old app did. For a later release **close TaskDeck first** (Windows will not
+    replace a running `.exe`), then, with your LEGACY from paper in place of `C:\Tools\TaskDeck`
+    (a new PowerShell window forgets the variable):
+
+```powershell
+$LEGACY = "C:\Tools\TaskDeck"
+Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Force
+& "$LEGACY\TaskDeck.exe" --data-folder | Out-String
+```
+
+    Step 5's command names the rehearsal's folder; this one must name LEGACY (`root: ` LEGACY and
+    `data folder: ` LEGACY`\taskdeck_data`). **Stop** at any other folder, before the first start.
 
 ## Update
 

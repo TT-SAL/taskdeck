@@ -542,6 +542,51 @@ fn missed_wraps_open_against_the_recorded_commitment() {
     assert!(!late.take_missed_wraps(&b.m, 2, &[good]).expect("held already"));
 }
 
+/// H17-S's M2, the real adapter's branch (engine.md §24.4, ENG-EPOCH-006): a second device that a
+/// rotation revokes holds a relay-supplied wrap for the rotation's epoch from before it; the wrap does
+/// not open against the rotation's commitment. `classify` drops it: the rotation is accepted, no halt,
+/// no root is learned, and the wrap is not kept.
+#[test]
+fn a_missed_wrap_that_does_not_open_at_its_rotation_is_dropped_by_the_adapter() {
+    let mut a = new_board();
+    let board = seal::BoardId(a.s.board_id());
+    // A second device joins and is then revoked by A's rotation.
+    let keys_b = DeviceKeys::generate(&mut OsEntropy).expect("keys");
+    let pk = keys_b.public();
+    let add = Body::Ctl(CtlIntent::AddDevice {
+        dev: pk.dev.0,
+        sign_pk: pk.sign_pk,
+        hpke_pk: pk.hpke_pk,
+        name: "Phone".into(),
+        transcript: [7; 32],
+        bootstrap_seq: 1,
+    });
+    let (_, sealed) = a.seal(add);
+    let r = a.classify_next(&sealed.frame);
+    assert_eq!(r.class, Class::Accept, "{:?}", r.code);
+    a.commit(sealed.frame, r);
+    let before = a.m.clone();
+    let identity = SealSealer::join_identity(board.0, &keys_b, &[(1, EpochRoot::from_bytes(a.root1))], before.bytes()).expect("joins");
+    let mut b = SealSealer::open(board.0, &identity, &[]).expect("opens");
+    let rotate = Body::Ctl(CtlIntent::Rotate { revoke: vec![pk.dev.0], reinstate: vec![], purge_before: None });
+    let (_, rotation) = a.seal(rotate);
+
+    // B holds a wrap for epoch 2 (the relay's), kept until the rotation that records its commitment.
+    let wrong = EpochRoot::generate(&mut OsEntropy).expect("root");
+    let junk = seal::wrap_root(&wrong, &board, 2, &wrong.commitment(&board, 2), pk.dev, &pk.hpke_pk, &mut OsEntropy).expect("wraps");
+    assert!(!b.take_missed_wraps(&before, 2, &[junk]).expect("kept until the rotation"));
+    assert!(b.missed.contains_key(&2));
+
+    // The rotation does not wrap to B (B is revoked in it); B classifies it from its own view.
+    let seq = a.frames.len() as u64 + 1;
+    let r = classify_at(&mut b, seq, &rotation.frame, &a.chains, &before, &BTreeMap::new());
+    assert_eq!(r.class, Class::Accept, "{:?}", r.code);
+    assert!(r.halt.is_none(), "a relay's wrap never halts");
+    assert!(!b.missed.contains_key(&2), "the wrap that did not open is dropped");
+    assert!(!b.roots.contains_key(&2), "and no root is learned from it");
+    assert!(!r.keys_changed);
+}
+
 // ---------------------------------------------------------------- snapshots
 
 /// engine.md §6.1 `seal_snapshot`, `open_snapshot` (seal.md §20): the

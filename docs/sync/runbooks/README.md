@@ -1,13 +1,15 @@
 # Runbooks
 
-Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the
-signing scripts"). A run of an earlier or later commit may differ in small
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs. A run of a later commit may differ in small
 things; if a step does not match what you see, that is a finding: Stop and write it down.
 
-These are for the owner's rehearsal: TaskDeck's new sync, tried on your own machines with a
+These are first for the owner's rehearsal: TaskDeck's new sync, tried on your own machines with a
 **made-up board only**. Nothing of your real board, your real calendars or your legacy app is
-used. Each runbook is short and literal: numbered steps, one action each, every command in its own
-box for the system it runs on, what you should see after it, and where to Stop.
+used. The cutover (`cutover.md`) and, after it, a lost device (`lost-device.md`), losing every
+device (`total-loss.md`) and the next release act on your real board, relay and keys, and send
+you back to the pages of the rehearsal. Each runbook is short and literal: numbered steps, one
+action each, every command in its own box for the system it runs on, what you should see after
+it, and where to Stop.
 
 ## The words
 
@@ -15,11 +17,12 @@ box for the system it runs on, what you should see after it, and where to Stop.
 - **The PC**: your Windows computer. Commands for it go in **PowerShell** (not Command Prompt).
 - **The phone**: your Android phone.
 - **The test relay**: the little server you put on your own free Cloudflare account for this
-  rehearsal, and delete at the end.
+  rehearsal, and delete at the end. The real relay is the same, made once in the cutover.
 - **The run**: the newest green run of the `release` workflow on `day-planner`, on the repository's
   Actions tab. Its summary page lists the commit and the SHA-256 of every file you download.
 - **Stop** means: stop there, do not go on, and write what you saw in the report
-  (`rehearsal-report.md`). Never write a secret in the report (below).
+  (`rehearsal-report.md`); after the cutover there is no report, so write it on paper. Never write
+  a secret in the report or anywhere else but paper (below).
 
 ## Which runbook when
 
@@ -27,13 +30,15 @@ box for the system it runs on, what you should see after it, and where to Stop.
 |---|---|
 | do the whole rehearsal, from start to the clean-up | `rehearsal.md` (it sends you to the others in turn) |
 | write down what happened | `rehearsal-report.md` |
-| put a test relay on Cloudflare, or delete it | `deploy-relay.md` |
+| put a relay on Cloudflare (a test one, or the real one), or delete a Worker | `deploy-relay.md` |
 | install or update the app on the PC | `install-windows.md` |
 | install or update the app on the Mac | `install-macos.md` |
 | install or update the app on the phone | `install-android.md` |
-| a device is lost or stolen | `lost-device.md` |
+| a device, the Mac (the signing machine) or a recovery-sheet copy is lost or stolen | `lost-device.md` |
+| every device is lost at once (no device left on the board), or the relay is gone | `total-loss.md` |
 | move your real board to the new TaskDeck (once, after the rehearsal) | `cutover.md` |
 | check a release's files (a signed `v*` tag) before using them | `install-macos.md`, "A release" |
+| make the next release, or change the relay (after the cutover) | `cutover.md`, part L |
 
 ## The order for the rehearsal
 
@@ -54,6 +59,13 @@ board. Write the ones you must keep **on paper**, shred the paper at the end, an
 them in a file, a message, a screenshot or the report. In the report write "the relay address" or
 "the Worker name", not the value.
 
+One exception, and a different list: the **passwords** of the signing keychain, of the APK release
+key and of the release tag key's passphrase are **not** written on that paper and not shredded.
+They go in your **password manager**, because the cutover reuses those keys and a lost password
+cannot be recovered (a lost APK key means the phone can never be updated). The keys themselves
+and their backups are files you keep on encrypted media; they never go into the report, a
+repository, a cloud folder or a message.
+
 ## What these runbooks leave alone
 
 The old TaskDeck (the legacy app) and its folders. The rehearsal's apps use data folders of their
@@ -61,5 +73,5 @@ own, checked before the first start. Do not start the old app during the rehears
 or delete anything of it.
 
 The cutover (`cutover.md`) is the one runbook that uses your real board, the real relay and the
-release you sign; everything above it is for the rehearsal. Not here yet: measuring, and other
-runbooks.
+release you sign, and `lost-device.md`, `total-loss.md` and `cutover.md` part L are for after it;
+everything else is for the rehearsal. Not here yet: measuring, and other runbooks.

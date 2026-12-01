@@ -506,3 +506,35 @@ Changes to this stage's paths after its exit.
   `relay/deploy.sh`, `docs/sync/runbooks/deploy-relay.md` step 13.** A list of secrets that wrangler could
   not return no longer reads as "no TOKEN_KEY": the script stops and changes no secret, in deploy,
   `--open` and `--close`. Its test is `relay/test/deploy.test.mjs` (stage relay's CI).
+- **2026-11-30, by stage `hardening` (the lead, H19, the owner's answer to Q9): `docs/sync/runbooks/cutover.md`
+  step 10.** A branch ruleset for `day-planner` (no deletion, no force push, a pull request required),
+  and why code-owner review stays off while the agents open pull requests under the owner's account.
+- **2026-12-01, by stage `hardening` (builder, H20): `scripts/tests/test-release-mode.sh`, `scripts/release/apk-sign.sh`,
+  `scripts/tests/test-release-apk-sign.sh`, `.github/workflows/release.yml` (the release notes' pointer).** The release-mode
+  test now builds its "no key" fixtures from the committed file's comment lines and accepts the file empty or with the
+  owner's one key, so the cutover's key pull request (step 9) can go green; `apk-sign.sh keygen` removes the new keystore
+  when the certificate export fails (a mistyped third password) instead of promising a `status` that writes nothing;
+  the notes name the heading `A release: verify every file first` of `install-macos.md`. Items cut-B-1, and-3, rel-A-1.
+- **2026-12-01, by stage `hardening` (builder, H20): `docs/sync/runbooks/` (all pages except `install-android.md`'s own lines, below).** The
+  runbooks were audited step by step against the code and the cutover's one-time path fixed: `gh` and git sign-in and identity (steps 6, 9),
+  the one `gate` check in the branch ruleset (step 10), a release signed and installed only from `~/taskdeck` at the verified tag
+  (`install-macos.md` R5, R6; `deploy-relay.md`), the cutover's real screens and prompts (steps 21 to 33), the create secret's
+  closing, wrangler's logout and new-window lines, `lost-device.md` sections D to F, `cutover.md` part L. Each item is in `hardening.md`, H20.
+- **2026-12-01, by stage `hardening` (builder, H21-A): `docs/sync/runbooks/total-loss.md` (new), `README.md`, `cutover.md` part J,
+  `lost-device.md`.** A runbook for losing every device at once or the relay: a trusted recovery tool from the sheet's release
+  key, `check-sheet`, `verify`, `restore`, `top-up`, a new relay, the board made again from the restored folder with a new sheet,
+  `fence`, new devices and backups, what is lost. Part J copies the release's recovery tool to the backups' offline stick;
+  after the review, the stick (exFAT, step 30) is kept unplugged away from the computers and plugged into the PC once a month.
+  After the second review, total-loss.md gives the stick back to the PC (step 27), step 9 stops on `seal/backup_recipient` for a
+  newer file, part J checks the stick's drive letter, and `lost-device.md` section D no longer says deleting the old Worker ends
+  the risk. Details in `hardening.md`, H21-A.
+- **2026-12-01, by stage `hardening` (builder, H21-B): `docs/sync/runbooks/cutover.md`.** Steps 21 and 23 and part K name the
+  desktop's **Unfinished board** row and its **Finish creating** and **Abandon** buttons for a create that failed after the
+  sheet was printed (gap-create-halfway's code part); the way back stays the last resort. Details: `hardening.md`, H21-B.
+- **2026-12-01, by stage `hardening` (builder, H21-B review round): `docs/sync/runbooks/cutover.md`.** Part K and step 23's
+  **Stop** quit TaskDeck on the PC before step 37 with LEGACY (Windows cannot replace a running `TaskDeck.exe`); step 23 item 1
+  names `relay/unauthorized` and the emptied secret field; step 21 compares fields still filled after an **Abandon**. Details:
+  `hardening.md`, H21-B. Second review round, also `docs/sync/runbooks/lost-device.md`: part K says which devices have
+  started TaskDeck at step 23 (the Mac has not, the phone's is open but not paired); section D item 3 says what to do
+  when Reset trust fails after its sheet (the **Unfinished reset** row, **Finish the new board** or **Abandon**, and
+  **Abandon** only on a desktop whose key is gone).

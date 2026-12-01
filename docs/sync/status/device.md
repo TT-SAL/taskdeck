@@ -787,3 +787,16 @@ commits of their own, noted here (the owner's decision 5 of 2026-11-29 for that 
   <transcript dir>/journal.jsonl`
 
 - **H17 (builder E2, 2026-11-30), changes from the second outsider review in this stage's paths:** the Android build verifies with the bundled roots and links no platform verifier (H3); the feed parse runs under a 10 s deadline and the quit flag (`device/ics_parse_time`, L5), the name lookup under the fetch's deadline (low 28), the address guard reads the SIIT form (low 25), the calendars round is split for its tests (M5); `RecoveryLink::read_token` takes an epoch cap (L3), and the recovery e2e expects `device/recovery_token` for an old backup of a board whose epoch moved on. Details: `hardening.md`, H17-E, builder E2.
+
+- **H20 (builder, 2026-12-01), `create.rs`, `lib.rs`:** `begin_create` refuses a cloud-synced data folder at §18.1 step 1 (`device/cloud_folder`), before any request to the relay and before the recovery sheet; until now only `persist` refused it, at the end, after the owner had printed the sheet (device.md §18.1 step 1 lists it among `begin_create`'s checks). `Inner` carries the `cloud` flag. Test: `a_create_in_a_cloud_folder_is_refused_before_any_request` (`local_tests.rs`). Item cut-F-3.
+- **2026-11-30, by stage `hardening` (builder H18, N2): `crates/taskdeck-device/src/recovery_online.rs`,
+  `crates/taskdeck-recover` and `tests/e2e/recovery.rs`.** `RecoveryLink::read_token` takes
+  `accept_read_epoch: Option<u32>` (device.md §15.8 step 1, §25): the strict cap stays, and the relay's
+  own `read_epoch` above it is signed once when the user passes exactly that value as
+  `--accept-read-epoch`. The recovery crate has no status file of its own; its line is here.
+- **2026-11-30, by stage `hardening` (builder H18, N7): `crates/taskdeck-device/src/fetch/ics.rs` (tests).** The hostile-rules timing
+  test accepts a finished parse or a stop by the deadline and bounds the time by the deadline plus 22 s, instead of 10 s for an 8 s deadline.
+- **2026-11-30, by stage `hardening` (builder H18, N8): `crates/taskdeck-device/src/adapt/seal_sealer/tests.rs`.** A unit test of the
+  adapter's missed-wrap branch in `classify` (a second device, revoked by a rotation, holding a wrap that does not open).
+
+- **H21-B (builder, 2026-12-01), `create.rs`, `runtime.rs`, `flows.rs`, `lib.rs`, and `docs/sync/spec/device.md`:** a new read call `create_pending()` (`sync/pending.tds` exists, published with the view), and `begin_create` from local-only mode refuses with `device/create_pending` while a create waits for `resume_create` or `abandon_create` (DEV-CREATE-008, §18.1 step 1), before any request and before the sheet; until now a second Create printed another sheet and failed at step 7. Test: `a_pending_create_refuses_a_new_create_until_it_is_abandoned` (`local_tests.rs`). The desktop's **Finish creating** and **Abandon** use it. Details: `hardening.md`, H21-B.

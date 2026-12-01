@@ -918,6 +918,29 @@ impl IdentityStore {
         Ok(store)
     }
 
+    /// `device.tdk` alone, read and changing nothing (no sweep, no
+    /// quarantine): what a pending identity was created from (§18.1 step 7,
+    /// `create_source`), for the facade's `pending_kind()`.
+    pub fn read_settings(
+        files: Arc<dyn FileLayer>,
+        dir: &Path,
+        board: [u8; 16],
+        dev: [u8; 16],
+        l_d: &Zeroizing<[u8; 32]>,
+    ) -> Result<DeviceSettings, DeviceError> {
+        let rd = Reader {
+            files,
+            dir: dir.to_path_buf(),
+            key: StorageKey::from_bytes(**l_d),
+            board: BoardId(board),
+            dev: DevId(dev),
+            now_ms: 0,
+            warnings: Vec::new(),
+        };
+        let b = rd.required(DEVICE, 12)?.ok_or_else(|| corrupt(12))?;
+        DeviceSettings::from_bytes(&b).map_err(|_| corrupt(12))
+    }
+
     /// Reads an identity directory at open (device.md §7.4) in the order of
     /// §7.4, after removing every `*.tmp` file (DEV-FILE-007) and every
     /// quarantined file older than 30 days (§7.5): torn and bad tails of

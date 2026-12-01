@@ -917,6 +917,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 }
                 arm(self.sess.pause_append_until.and_then(ahead));
                 arm(self.sess.pause_writes_until.and_then(ahead));
+                arm(self.evid.tail.as_ref().and_then(|t| t.wait_until).and_then(ahead));
                 if self.current_member() && !self.halted() && !self.stopped() {
                     // Duties: the next beat, the snapshot's rank wait, the upgrade's.
                     if !self.outbox.iter().any(|r| r.r.kind == crate::Kind::Beat) {

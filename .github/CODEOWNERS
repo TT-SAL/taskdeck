@@ -1,0 +1,6 @@
+# Code owners (hardening decision H19, the owner's answer to Q9).
+# CI runs a pull request's own copy of these paths, so the base-commit supply gate cannot vouch for
+# them: the owner reviews every change here. Agents' pull requests are opened under the owner's own
+# account, which GitHub never asks to review, so CLAUDE.md holds the rule that binds the agents.
+/.github/      @TT-SAL
+/scripts/ci/   @TT-SAL

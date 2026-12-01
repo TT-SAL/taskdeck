@@ -6,7 +6,7 @@ Cloudflare account, your calendar's address, or anything from a real board. Writ
 address", "the Worker name" and so on instead. If you are not sure, leave it out. Screenshots of a
 recovery sheet, a code or an address are not allowed either.
 
-Written for the builds of `day-planner` from commit `2902aa2` on (TT-SAL/taskdeck#76, "release: the signing scripts"). The steps
+Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs. The steps
 are the numbers of `rehearsal.md`. Fill it in as you go, and hand it back at the end.
 
 ## The run and the builds
@@ -48,7 +48,7 @@ where you can** (not secrets), and what you did next. For a **Stop**, write what
 | 4 | Leave the old TaskDeck alone | |
 | 5 | Open the run | |
 | 6 | Paper | |
-| 7 | Get the repository on the Mac | |
+| 7 | Get the repository on the Mac, and read the scripts that receive a secret | |
 | 8 | Deploy the test relay | |
 | 9 | Install on the PC | |
 | 10 | Install on the Mac | |

@@ -109,6 +109,8 @@ pub(crate) struct Inner {
     pub(crate) clock: runtime::Clock,
     /// devicectl's `linux` counts as a desktop (device.md §19.1).
     pub(crate) desktop: bool,
+    /// The data folder is a cloud-synced one (device.md §5.3): no board is made in it.
+    pub(crate) cloud: bool,
     android_api: Option<u32>,
     /// The canonical data folder held in this process (DEV-THREAD-009).
     folder: std::path::PathBuf,
@@ -164,6 +166,21 @@ pub enum Mode {
     LocalOnly,
     Synced,
     KeyLost,
+}
+
+/// What waits in `sync/pending.tds` (device.md §17.10, §18.1, §18.6), as
+/// step 7 recorded it in the pending identity's `device.tdk`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingKind {
+    /// A create (`Empty`, `ThisFolder`, `Folder`): `resume_create` finishes
+    /// it outside synced mode only.
+    Create,
+    /// A reset trust (`CurrentBoard`): `resume_create` finishes it in synced
+    /// mode only, beside the board it replaces.
+    Reset,
+    /// `pending.tds` or the pending identity cannot be read (its key, its
+    /// `device.tdk`): what it is is not known.
+    Unreadable,
 }
 
 /// The active identity as the facade reports it (device.md §17.2).
@@ -300,6 +317,12 @@ impl Device {
                 (Mode::Synced, Some(o), Some(info))
             }
         };
+        // §5.4, §18.1: a create or reset trust that waits in `pending.tds`
+        // is reported in every mode (local-only mode reported it above); an
+        // unreadable one counts as waiting, as `create_pending()` counts it.
+        if mode != Mode::LocalOnly && !matches!(store::read_pending(&*files, &data_dir), Ok(None)) {
+            warnings.push(OpenWarning::PendingCreate);
+        }
         if let Some(w) = lock.warning() {
             warnings.push(w);
         }
@@ -377,6 +400,7 @@ impl Device {
             net,
             clock,
             desktop,
+            cloud,
             android_api,
             folder,
         };
@@ -867,7 +891,29 @@ impl Device {
         Ok(CreateFlow { flow: Some(Box::new(flow)) })
     }
 
-    /// Resumes a pending create (device.md §17.10, §18.1).
+    /// Whether a create waits for `resume_create` or `abandon_create`:
+    /// `sync/pending.tds` exists, from a create whose `finish` failed after
+    /// step 7 or a run that ended there (device.md §17.10, §18.1). While it
+    /// does, `begin_create` from local-only mode is refused with
+    /// `device/create_pending`.
+    pub fn create_pending(&self) -> bool {
+        self.view().create_pending
+    }
+
+    /// What waits when `create_pending()` is true: a create or a reset
+    /// trust, which decides the mode `resume_create` can finish it in
+    /// (device.md §17.10, §18.1, §18.6); `None` when nothing waits.
+    pub fn pending_kind(&self) -> Option<PendingKind> {
+        self.view().pending_kind
+    }
+
+    /// Resumes a pending create or reset trust (device.md §17.10, §18.1,
+    /// §18.6): a reset only in synced mode, beside the board it replaces,
+    /// while that board is still the one its genesis carries, and it closes
+    /// that board before step 10, as `finish` does: checked again in the
+    /// sync thread's turn that sends the `CloseBoard`, and a close an earlier
+    /// try left running or ended is waited for or taken as done, with no
+    /// check of the board (it may have changed since the close began).
     pub fn resume_create(&self, create_secret: zeroize::Zeroizing<String>) -> Result<CreatedBoard, DeviceError> {
         if !self.inner.desktop {
             return Err(derr("device/not_on_this_platform"));
@@ -876,10 +922,29 @@ impl Device {
             return Err(derr("device/create_secret"));
         }
         let r = runtime::ask(&self.inner.tx, |reply| runtime::Call::Identity(flows::IdentityCall::ResumePrepare { reply }))??;
+        if let Some(genesis) = &r.reset_from
+            && !r.close_begun
+        {
+            // §18.6: the new board starts from the confirmed board as it was
+            // when the sheet was drawn. A board changed since (confirmed, or
+            // an edit of this device not yet confirmed, or a notes draft not
+            // on the board) would lose that change once the old board is
+            // closed: refused before any request (and again before the close,
+            // `close_for_reset`). Once an earlier try's close has begun, the
+            // old board is closing or closed towards the new one, and another
+            // device's entry taken in ahead of its `Fence` changes the
+            // confirmed board: no refusal then, the close decides.
+            if !create::reset_unchanged(&self.view(), genesis) {
+                return Err(derr("device/reset_outdated"));
+            }
+        }
         let token = create::post_create(&self.inner, &r.host, &r.board, &r.door, &create_secret, &r.body)?;
         runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateToken { token: token.clone(), reply })??;
         if let Some((bytes, reference)) = &r.genesis {
             create::upload_genesis(&self.inner, &r.host, &r.board, &token.token, bytes, reference)?;
+        }
+        if let Some(genesis) = &r.reset_from {
+            create::close_for_reset(&self.inner, &r.host, r.door, genesis)?;
         }
         let set_aside = r.set_aside;
         runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateActivate { token, set_aside, reply })??;
@@ -1167,6 +1232,11 @@ pub struct Published {
     pub(crate) relay_address: Option<String>,
     pub(crate) device_name: String,
     pub(crate) identities: Vec<StoredIdentity>,
+    /// Whether `sync/pending.tds` exists: a create waits for
+    /// `resume_create` or `abandon_create` (§17.10, §18.1).
+    pub(crate) create_pending: bool,
+    /// What waits there, when `create_pending` (§17.10 `pending_kind()`).
+    pub(crate) pending_kind: Option<PendingKind>,
     /// The device's current zone (§16, §17.5).
     pub(crate) zone: std::sync::Arc<runtime::DeviceZone>,
     /// The per-device overlay: today's cache in local-only mode, the sealed
@@ -1213,6 +1283,8 @@ impl Published {
             relay_address: None,
             device_name: String::new(),
             identities: Vec::new(),
+            create_pending: false,
+            pending_kind: None,
             zone,
             overlay: std::sync::Arc::new(taskdeck_core::overlay::Overlay::default()),
             overlay_fetched: Vec::new(),

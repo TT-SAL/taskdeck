@@ -386,7 +386,10 @@ mod tests {
 
     /// H17 (review finding L5), the report's file: about ten thousand VEVENTs with yearly rules,
     /// BYMONTH and BYMONTHDAY lists and an UNTIL before the window, and a monthly variant. Each
-    /// parse must end within the deadline whatever the rules cost (in a debug build, as CI runs it).
+    /// parse must finish, or be stopped by the deadline, within the deadline plus a margin (in a
+    /// debug build, as CI runs it). This bounds the total time only: the files finish in about a
+    /// quarter of a second, so an ignored deadline would still pass here; the 100 ms test above,
+    /// `a_parse_past_its_deadline_or_the_quit_flag_is_parse_time`, is the one that pins it.
     #[test]
     fn ten_thousand_hostile_rules_parse_within_the_deadline() {
         use std::sync::atomic::AtomicBool;
@@ -413,10 +416,19 @@ mod tests {
             format!("FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY={days}"),
         ] {
             let text = file(&rule);
+            let deadline = Duration::from_secs(8);
             let began = Instant::now();
-            let got = parse_body(&text, day(2026, 1, 1), day(2027, 2, 5), &zone, &quit, Duration::from_secs(8));
-            assert!(began.elapsed() < Duration::from_secs(10), "{:?}: {rule}", began.elapsed());
-            assert!(got.is_ok(), "{rule}");
+            let got = parse_body(&text, day(2026, 1, 1), day(2027, 2, 5), &zone, &quit, deadline);
+            let took = began.elapsed();
+            // The parse either finishes or is stopped by the deadline (a loaded runner may be slow),
+            // never by anything else; and it ends within the deadline plus a margin of 22 s (H18,
+            // N7: not a tight 10 s). An ignored deadline fails here only if the parse is slow too.
+            match got {
+                Ok(_) => {}
+                Err(Code::ParseTime) => assert!(took >= deadline, "{rule}: stopped early, after {took:?}"),
+                Err(other) => panic!("{rule}: {other:?}"),
+            }
+            assert!(took < deadline + Duration::from_secs(22), "{took:?}: {rule}");
         }
     }
 

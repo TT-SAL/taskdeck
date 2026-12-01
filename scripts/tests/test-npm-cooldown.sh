@@ -120,8 +120,37 @@ git -C "$R" add -A
 expect "a tracked yarn.lock fails: nothing reads it" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
 output_has "  says so" "a lockfile format this check does not read"
 
-echo "-- the shipped files"
+echo "-- no .npmrc may be tracked"
+rm "$R/yarn.lock"
+git -C "$R" add -A
+# Each of these points npm 10 at another registry; the last is a file with no registry setting.
+for setting in "registry=https://registry.example.invalid/" "@scope:registry=https://registry.example.invalid/" \
+    "replace-registry-host=example.invalid" "  Registry = https://registry.example.invalid/" \
+    '"registry"=https://registry.example.invalid/' "registry #x=https://registry.example.invalid/" \
+    $'\xef\xbb\xbfregistry=https://registry.example.invalid/' "registry[]=https://registry.example.invalid/" \
+    "save-exact=true"; do
+    printf '# a comment\nsave-exact=true\n%s\n' "$setting" >"$R/other/.npmrc"
+    git -C "$R" add -A
+    expect "a tracked .npmrc with '${setting# }' fails" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
+    output_has "  names the file" "other/.npmrc: a tracked .npmrc"
+done
+git -C "$R" rm -q --cached other/.npmrc && rm "$R/other/.npmrc"
+printf 'registry=https://registry.example.invalid/\n' >"$R/other/.NPMRC"
+git -C "$R" add -A
+expect "a tracked .NPMRC fails (the same file on macOS)" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
+output_has "  names the file" "other/.NPMRC: a tracked .npmrc"
+git -C "$R" rm -q --cached other/.NPMRC && rm "$R/other/.NPMRC"
+printf 'registry=https://registry.example.invalid/\n' >"$R/.npmrc"
+git -C "$R" add -A
+expect "a root .npmrc is checked too" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
+expect "it fails with an explicit lockfile as well" 1 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD" --lockfile "$TMP/ok.json"
+git -C "$R" rm -q --cached .npmrc && rm "$R/.npmrc"
+git -C "$R" add -A
+expect "without it the same repository passes" 0 python3 -I "$NPM" --repo "$R" --now "$NOW" --exemptions "$NO_EX" --registry-dir "$REGD"
 verdict() { if [[ "$2" == "$3" ]]; then PASSES=$((PASSES + 1)); echo "ok    $1"; else FAILS=$((FAILS + 1)); echo "FAIL  $1: got '$2', wanted '$3'"; fi; }
+verdict "the repository tracks no .npmrc" "$(git -C "$REPO_DIR" ls-files | grep -Eic '(^|/)\.npmrc$')" "0"
+
+echo "-- the shipped files"
 verdict "the repository tracks the one lockfile the deploy tool installs" \
     "$(git -C "$REPO_DIR" ls-files | grep -c 'package-lock.json$')" "1"
 expect "the shipped exemptions file reads (no line past its expiry)" 0 python3 -I - "$SCRIPTS_DIR" <<'PYEOF'

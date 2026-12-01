@@ -804,6 +804,12 @@ pub(crate) struct EvidenceAlarm {
     pub line: u64,
     pub kind: AlarmKind,
     pub held: BTreeSet<Hash32>,
+    /// The engine's id of the alarm (`AlarmRecord.id`).
+    pub id: u64,
+    /// The trace line of the first durable `WriteMeta` that marks it
+    /// resolved or no longer lists it (the cap of §21.1 drops resolved
+    /// alarms first); none while it is unresolved (the owner's answer to Q4).
+    pub resolved: Option<u64>,
 }
 
 /// One move of a device's confirmed head within a process (§31.7 invariant
@@ -858,6 +864,9 @@ pub(crate) struct Facts<'a> {
     /// Every restore tail a device owed and did not send (`Answer::Owed`).
     pub owed: &'a [RestoreTry],
     pub deletions: &'a [(usize, super::world::Deletion, u64, u64)],
+    /// The frames every identity's durable log and outbox held at each
+    /// rollback, by the rollback's trace line (the owner's answer to Q3).
+    pub held_at_rollback: &'a BTreeMap<u64, BTreeSet<Hash32>>,
     /// A retired device's exported unsent command and the entry its replacing
     /// device resubmitted it as (§24.5; old entry id, new entry id).
     pub resubmitted: &'a BTreeMap<[u8; 16], [u8; 16]>,
@@ -904,6 +913,8 @@ pub(crate) struct IdentFacts {
     pub snap_duty: Vec<(u64, SnapDuty)>,
     /// Its durable alarms of `is_evidence`'s kinds.
     pub evidence: Vec<EvidenceAlarm>,
+    /// Every frame its durable log ever held (`Store::by_hash`, never pruned).
+    pub logged: BTreeSet<Hash32>,
     pub outbox: Vec<([u8; 16], u64)>,
     pub refusal_seqs: BTreeSet<u64>,
     /// Its `PairFailed` notifications: (the device the pairing adds, trace line).
@@ -1013,12 +1024,20 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
     // restore tail can bring back a frame whose chain no longer leads to
     // it), and no restore tail could have brought it back before that
     // (the general rule: such a seq is not removed). Nothing wider: one with
-    // no such lower seq is held to the rules above.
+    // no such lower seq is held to the rules above, but for `never_logged`
+    // (Q17, below).
     let mut logs: Vec<&[LogRow]> = vec![reference];
     logs.extend(f.branches.iter().map(|b| b.rows.as_slice()));
     let overwritten_below = |b: &'_ BranchLog, q: u64| -> bool {
         q > head.seq && b.rows.iter().any(|r| r.seq >= b.removed_from && r.seq < q && ref_frame.get(&r.seq).is_some_and(|h| *h != r.hash))
     };
+    // Q17, taken as option 1 by the precedent of Q3, Q4 and Q8 (H22, seed
+    // 16043638606318058319): a dropped seq the reference log holds none at
+    // is also removed when no identity's durable log ever held its frame
+    // (`IdentFacts::logged`): a restore tail carries only rows of the
+    // sender's durable log (§21.3, ENG-EVID-007), so none could bring it
+    // back.
+    let never_logged = |frame: &Hash32| !f.idents.iter().any(|x| x.logged.contains(frame));
     let seq_removed = |b: &'_ BranchLog, a: &AckFact| -> (bool, Option<&RestoreTry>) {
         let after: Vec<&RestoreTry> = f.restore_tails.iter().chain(f.owed).filter(|x| x.sel == Sel::Main(0) && x.line > b.line).collect();
         // A refusal for a frame the relay made up on `b`'s tail, at its seq.
@@ -1032,7 +1051,9 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
             Some(h) => *h != a.frame && could.is_none(),
             None => {
                 could.is_none()
-                    && (after.iter().any(|x| made_up_on_b(x).is_some_and(|p| p <= a.seq || x.carries(a.seq, &a.frame))) || overwritten_below(b, a.seq))
+                    && (after.iter().any(|x| made_up_on_b(x).is_some_and(|p| p <= a.seq || x.carries(a.seq, &a.frame)))
+                        || overwritten_below(b, a.seq)
+                        || never_logged(&a.frame))
             }
         };
         (removed, could)
@@ -1064,9 +1085,42 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
         }
     };
     // A device that held the frame a removed state acknowledged raised an
-    // alarm of §21.1 with evidence (`is_evidence`) after that fault.
+    // alarm of §21.1 with evidence (`is_evidence`) after that fault, or
+    // before it and still unresolved at it (the owner's answer to Q4, H16:
+    // §21.3 step 5 and ENG-SESS-008 keep the one alarm and raise no second).
     let alarmed = |a: &AckFact, b: &BranchLog| {
-        f.idents.iter().any(|x| x.evidence.iter().any(|e| is_evidence(e.kind) && e.line > b.line && e.held.contains(&a.frame)))
+        f.idents.iter().any(|x| {
+            x.evidence.iter().any(|e| is_evidence(e.kind) && e.held.contains(&a.frame) && (e.line > b.line || e.resolved.is_none_or(|r| r > b.line)))
+        })
+    };
+    // The owner's answer to Q3 (H16, seed 15121885314429973668): an accepted
+    // purge deleted the frame a rolled-back state acknowledged from every
+    // device that held it, so no device that holds it can raise the alarm.
+    // Then an alarm with evidence raised after the rollback by a device that
+    // held the frame until the purge counts: no identity's durable log or
+    // outbox held the frame at the rollback (`Facts::held_at_rollback`), and
+    // the device's log held it (`IdentFacts::logged`) and lost it before the
+    // rollback to a durable `TruncateLogBelow(p)` with `p` above its seq that
+    // an accepted purge rotation (`purge_before = p`, at or below the
+    // device's `B` then) explains, on the reference log or on the rolled-back
+    // branch. Nothing wider: a fork, a frame some device still held, a
+    // truncation for retention or a join, an alarm before the rollback.
+    let purged = |a: &AckFact, b: &BranchLog| -> bool {
+        use super::world::Deletion;
+        if b.why != WHY_ROLLBACK || f.held_at_rollback.get(&b.line).is_none_or(|h| h.contains(&a.frame)) {
+            return false;
+        }
+        let on_b = lost_ledgers.iter().find(|(br, _)| std::ptr::eq(*br, b)).map(|(_, l)| l.as_slice());
+        let purge_to = |p: u64, at: u64| {
+            [Some(led.as_slice()), on_b].into_iter().flatten().any(|l| l.iter().any(|l| l.accept && l.new_epoch.is_some() && l.purge_before == Some(p) && l.seq <= at))
+        };
+        f.idents.iter().enumerate().any(|(i, x)| {
+            x.logged.contains(&a.frame)
+                && x.evidence.iter().any(|e| is_evidence(e.kind) && e.line > b.line)
+                && f.deletions.iter().any(|(d, del, at, line)| {
+                    *d == i && *line < b.line && matches!(del, Deletion::Truncate(p, false, _) if *p > a.seq && purge_to(*p, *at))
+                })
+        })
     };
     let acks_of = |eid: &[u8; 16]| {
         let e = *eid;
@@ -1088,7 +1142,7 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
                         (Some(_), Some(x)) => format!("another entry took {}, but {}", a.seq, x.could_text(a.seq)),
                         (None, Some(x)) => format!("the reference log holds nothing at {}, and {}", a.seq, x.could_text(a.seq)),
                         (_, None) => format!(
-                            "the reference log holds nothing at {}, nor another entry at a lower seq the rollback dropped, and no restore tail that would have brought it back was refused for a frame the relay made up",
+                            "the reference log holds nothing at {}, nor another entry at a lower seq the rollback dropped; a device's durable log held its frame, and no restore tail that would have brought it back was refused for a frame the relay made up",
                             a.seq
                         ),
                     };
@@ -1098,11 +1152,11 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
             }
         }
         let Some((_, b0)) = removed.first() else { return Err("no relay acknowledged it".to_owned()) };
-        if removed.iter().any(|(a, b)| alarmed(a, b)) {
+        if removed.iter().any(|(a, b)| alarmed(a, b) || purged(a, b)) {
             Ok(())
         } else {
             Err(format!(
-                "lost to a removed relay state ({}, fault at trace line {}), and no device that held its frame raised an alarm of §21.1 with evidence after it",
+                "lost to a removed relay state ({}, fault at trace line {}), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it",
                 b0.why, b0.line
             ))
         }
@@ -1394,7 +1448,9 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
 
     // 4. Tampering (§31.7): the confirmed state at every B past the device's
     // join against the oracle's first state at that B on the log it followed
-    // (the reference log, or the branch whose chain it holds at B), skipping
+    // (the reference log, or the branch whose chain it holds at B; at a seq
+    // both hold, the branch that also holds its class head K when K is off
+    // the reference log, task H22), skipping
     // none (ruling 6 of the D2 brief), with one exception (task D6): between
     // a Skip's target t and the Skip at s (t ≤ B < s), a device that never
     // applied t (`never_applied`) is compared with that log replayed with t
@@ -1409,7 +1465,22 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
             if *b <= x.joined_at {
                 continue;
             }
-            let k = if ref_chain.get(b) == Some(c) {
+            // The log it followed at B holds B and the class head K it held
+            // when its board reached B: a state at B is fixed by `M_K` as well
+            // as by the rows up to B (§17.3 step 1: a Skip already in `M_K`
+            // leaves its target skipped). At a seq a branch shares with the
+            // reference log (a fork's last shared seq), a K on that branch
+            // alone names the branch (task H22, gate seed
+            // 16043638606318058504: a device crash-halted on the shared seq
+            // and skipped it on the fork's copy; task D8 is invariant 5's
+            // like reading).
+            let kh = x.crossings.iter().rev().find(|cr| cr.line <= *line && cr.to == *b && cr.to_chain == *c).map(|cr| (cr.k, cr.k_chain));
+            let k_branch = kh.filter(|(kq, kc)| ref_chain.get(kq) != Some(kc)).and_then(|(kq, kc)| {
+                f.branches.iter().position(|br| chain_in(&br.rows, *b) == Some(*c) && chain_in(&br.rows, kq) == Some(kc))
+            });
+            let k = if let Some(p) = k_branch {
+                p + 1
+            } else if ref_chain.get(b) == Some(c) {
                 0
             } else {
                 match f.branches.iter().position(|br| br.rows.iter().any(|r| r.seq == *b && r.chain == *c)) {

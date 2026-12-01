@@ -379,6 +379,8 @@ pub(crate) struct Case {
     pub restore_tails: Vec<RestoreTry>,
     pub owed: Vec<RestoreTry>,
     pub deletions: Vec<(usize, super::world::Deletion, u64, u64)>,
+    /// The frames the identities held at each rollback (`Facts::held_at_rollback`).
+    pub held_at_rollback: BTreeMap<u64, BTreeSet<Hash32>>,
     pub resubmitted: BTreeMap<[u8; 16], [u8; 16]>,
 }
 
@@ -406,6 +408,7 @@ impl Case {
             restore_tails: Vec::new(),
             owed: Vec::new(),
             deletions: Vec::new(),
+            held_at_rollback: BTreeMap::new(),
             resubmitted: BTreeMap::new(),
         }
     }
@@ -438,6 +441,7 @@ impl Case {
             restore_tails: &self.restore_tails,
             owed: &self.owed,
             deletions: &self.deletions,
+            held_at_rollback: &self.held_at_rollback,
             resubmitted: &self.resubmitted,
             t_f: 86_400_000,
         };
@@ -470,6 +474,7 @@ pub(crate) fn settled(dev: Dev, joined_at: u64, samples: Vec<(u64, Hash32, Hash3
         took: Vec::new(),
         snap_duty: Vec::new(),
         evidence: Vec::new(),
+        logged: BTreeSet::new(),
         outbox: Vec::new(),
         refusal_seqs: BTreeSet::new(),
         pair_failed: Vec::new(),
@@ -519,7 +524,12 @@ mod tests {
 
     /// A durable alarm of `kind` raised at trace line `line` by a device that held `held`.
     fn alarm(line: u64, kind: AlarmKind, held: &[Hash32]) -> EvidenceAlarm {
-        EvidenceAlarm { line, kind, held: held.iter().copied().collect() }
+        EvidenceAlarm { line, kind, held: held.iter().copied().collect(), id: line, resolved: None }
+    }
+
+    /// `a`, resolved by a durable write at trace line `r`.
+    fn resolved(a: EvidenceAlarm, r: u64) -> EvidenceAlarm {
+        EvidenceAlarm { resolved: Some(r), ..a }
     }
 
     /// A board where the recovery identity skipped Desk's healthy entry `t`
@@ -1307,6 +1317,8 @@ mod tests {
         case.acks.push(AckFact { eid: e, ident: 0, sel: Sel::Main(0), seq: q, frame, line: 50 });
         case.acked.push((e, 0, 51, true));
         case.idents.push(settled(after.desk_dev(), 0, Vec::new()));
+        // Desk's durable log held the lost tail (a restore tail could carry it; Q17).
+        case.idents[0].logged = case.branches[0].rows.iter().map(|r| r.hash).collect();
         Rolled { case, e, q, frame, made_up, prefix, over }
     }
 
@@ -1330,23 +1342,33 @@ mod tests {
     // restore tail could have brought it back: here none was sent and none
     // was owed (the device that raised the alarm lost its session before one
     // fell due; `a_seq_a_restore_tail_was_owed_for_is_not_removed` has one
-    // owed). Not excused: no alarm; one raised before the fault; one of a
-    // kind that is no evidence of a relay state; one of a device that did not
-    // hold the frame; one more acknowledgement from a state no rollback or
-    // fork removed.
+    // owed). Excused too: an alarm raised before the fault and still
+    // unresolved at it, or resolved only after it (the owner's answer to Q4,
+    // H16). Not excused: no alarm; one raised before the fault and resolved
+    // before it; one of a kind that is no evidence of a relay state; one of a
+    // device that did not hold the frame; one more acknowledgement from a
+    // state no rollback or fork removed.
     #[test]
     fn an_entry_lost_with_an_overwritten_rolled_back_seq_needs_an_alarm() {
         let Rolled { case: mut c, e, q, frame, .. } = rolled(true, None);
         assert_ne!(c.reference[q as usize - 1].hash, frame, "the premise: another entry overwrote seq {q}");
         let base = format!("dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: [])", check::hexs(&e));
         let silent = format!(
-            "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it"
+            "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it"
         );
         assert_eq!(c.check(), vec![(2, 51, silent.clone())]);
         c.idents[0].evidence = vec![alarm(80, AlarmKind::RelayBehind, &[frame])];
         assert_eq!(c.check(), Vec::new());
         for (name, a) in [
-            ("before the fault", alarm(60, AlarmKind::RelayBehind, &[frame])),
+            ("before the fault, unresolved", alarm(60, AlarmKind::RelayBehind, &[frame])),
+            ("before the fault, resolved after it", resolved(alarm(60, AlarmKind::RelayBehind, &[frame]), 78)),
+        ] {
+            c.idents[0].evidence = vec![a];
+            assert_eq!(c.check(), Vec::new(), "{name}");
+        }
+        for (name, a) in [
+            ("before the fault, resolved before it", resolved(alarm(60, AlarmKind::RelayBehind, &[frame]), 70)),
+            ("before the fault, resolved at the fault's line", resolved(alarm(60, AlarmKind::RelayBehind, &[frame]), 77)),
             ("no evidence of a relay state", alarm(80, AlarmKind::SkippedFrame, &[frame])),
             ("a device that did not hold the frame", alarm(80, AlarmKind::Fork, &[[0xee; 32]])),
         ] {
@@ -1356,6 +1378,67 @@ mod tests {
         c.idents[0].evidence = vec![alarm(80, AlarmKind::RelayBehind, &[frame])];
         c.acks.push(AckFact { eid: e, ident: 0, sel: Sel::Main(0), seq: q, frame, line: 90 });
         assert_eq!(c.check(), vec![(2, 51, format!("{base}: acknowledged at {q} (trace line 90) by a relay state no rollback or fork removed"))]);
+    }
+
+    // The owner's answer to Q3 (H16, gate seed 15121885314429973668): Desk's
+    // entry at `q` was acknowledged, then its purge rotation at `r` (with
+    // `purge_before = q + 1`) was accepted and Desk truncated its log below
+    // `q + 1` (line 60); the relay then rolled back to before `q` (line 77)
+    // and another entry took `q`. No device held the frame at the rollback,
+    // so none that holds it can raise an alarm: Desk's alarm with evidence
+    // after the rollback counts, holding nothing. Not excused: a device
+    // still held the frame at the rollback; Desk's truncation came after the
+    // rollback; Desk's log never held the frame; Desk's alarm came before the
+    // rollback and was resolved before it; no alarm at all.
+    #[test]
+    fn an_entry_whose_frame_a_purge_deleted_everywhere_is_excused_by_an_alarm_after_the_rollback() {
+        let (mut after, mut lost) = forked(|l| {
+            for k in 0..3u8 {
+                l.set(k, i64::from(k));
+            }
+        });
+        lost.desk.new_entry_id().expect("an entry id");
+        let (q, e) = lost.set(5, 5);
+        let p = q + 1;
+        let (r, _) = lost.purge(p);
+        after.set(6, 6);
+        let frame = lost.frame_at(q);
+        let rows = lost.rows();
+        let mut c = Case::of(&after);
+        c.roots.extend(lost.roots());
+        let ll = check::ledger(&rows, Some(&c.template), &c.roots);
+        assert!(ll.iter().any(|l| l.seq == r && l.accept && l.purge_before == Some(p)), "the premise: the purge is accepted at {r} on the lost tail");
+        assert_ne!(c.reference[q as usize - 1].hash, frame, "the premise: another entry took {q}");
+        c.branches.push(BranchLog { rows: rows.clone(), why: check::WHY_ROLLBACK, line: 77, removed_from: q });
+        c.acks.push(AckFact { eid: e, ident: 0, sel: Sel::Main(0), seq: q, frame, line: 50 });
+        c.acked.push((e, 0, 51, true));
+        let mut desk = settled(after.desk_dev(), 0, Vec::new());
+        desk.logged = BTreeSet::from([frame]);
+        desk.evidence = vec![alarm(80, AlarmKind::RelayBehind, &[])];
+        c.idents.push(desk);
+        let truncate = |line: u64| (0usize, Deletion::Truncate(p, false, Some(rows[r as usize - 1].chain)), r, line);
+        c.deletions = vec![truncate(60)];
+        c.held_at_rollback.insert(77, BTreeSet::new());
+        assert_eq!(c.check(), Vec::new());
+        let silent = vec![(2, 51, format!(
+            "dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it",
+            check::hexs(&e)
+        ))];
+        c.held_at_rollback.insert(77, BTreeSet::from([frame]));
+        assert_eq!(c.check(), silent, "a device still held the frame at the rollback");
+        c.held_at_rollback.insert(77, BTreeSet::new());
+        c.deletions = vec![truncate(90)];
+        assert_eq!(c.check(), silent, "the truncation after the rollback");
+        c.deletions = vec![truncate(60)];
+        c.idents[0].logged.clear();
+        assert_eq!(c.check(), silent, "the device's log never held the frame");
+        c.idents[0].logged.insert(frame);
+        c.idents[0].evidence = vec![resolved(alarm(60, AlarmKind::RelayBehind, &[]), 70)];
+        assert_eq!(c.check(), silent, "an alarm before the rollback, resolved before it");
+        c.idents[0].evidence.clear();
+        assert_eq!(c.check(), silent, "no alarm");
+        c.idents[0].evidence = vec![alarm(80, AlarmKind::RelayBehind, &[])];
+        assert_eq!(c.check(), Vec::new(), "as at first");
     }
 
     // §31.7 (task D6): a dropped seq that a restore tail could have brought
@@ -1529,6 +1612,7 @@ mod tests {
         }
         let mut desk = settled(after.desk_dev(), 0, Vec::new());
         desk.evidence = vec![alarm(80, AlarmKind::RelayBehind, &frame)];
+        desk.logged = rows.iter().map(|r| r.hash).collect();
         case.idents.push(desk);
         (case, Rolled2 { e: [e0, e1], q: [q0, q1], frame, made_up, rows })
     }
@@ -1590,6 +1674,41 @@ mod tests {
     // a made-up frame above it that did not carry it; one a restore tail
     // could have brought back (refused at its own frame, refused as a whole,
     // stored by another request).
+    // Q17, taken as option 1 by the precedent of Q3, Q4 and Q8 (H22, gate
+    // seed 16043638606318058319): a dropped seq the reference log holds
+    // nothing at is removed when no identity's durable log ever held its
+    // frame, since a restore tail carries only rows of its sender's durable
+    // log (§21.3, ENG-EVID-007). Desk's entry at `q` was acknowledged and
+    // dropped by the rollback, and the reference log ends below `q`: with
+    // Desk's log holding the frame the seq is not removed (a plain rollback,
+    // not excused); with no log ever holding it the seq is removed, and
+    // Desk's alarm, which held the frame in its outbox, excuses the loss; and
+    // with no alarm the loss is silent.
+    #[test]
+    fn a_dropped_seq_no_durable_log_held_is_removed() {
+        let Rolled { case: mut c, e, q, frame, .. } = rolled(false, None);
+        assert!(c.reference.len() < q as usize, "the premise: the reference log holds nothing at {q}");
+        c.idents[0].evidence = vec![alarm(80, AlarmKind::RelayBehind, &[frame])];
+        let base = format!("dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: [])", check::hexs(&e));
+        assert_eq!(
+            c.check(),
+            vec![(2, 51, format!(
+                "{base}: lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q}, nor another entry at a lower seq the rollback dropped; a device's durable log held its frame, and no restore tail that would have brought it back was refused for a frame the relay made up"
+            ))],
+            "Desk's log held it"
+        );
+        c.idents[0].logged.remove(&frame);
+        assert_eq!(c.check(), Vec::new(), "no log held it: removed, and Desk's alarm held it");
+        c.idents[0].evidence.clear();
+        assert_eq!(
+            c.check(),
+            vec![(2, 51, format!(
+                "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it"
+            ))],
+            "removed, and no alarm"
+        );
+    }
+
     #[test]
     fn a_plain_rollback_no_restore_tail_brought_back_is_not_excused() {
         let Rolled { case: mut c, e, q, frame, made_up, prefix, .. } = rolled(false, Some(false));
@@ -1604,7 +1723,7 @@ mod tests {
             check::hexs(&e)
         );
         let repaired = format!(
-            "dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q}, nor another entry at a lower seq the rollback dropped, and no restore tail that would have brought it back was refused for a frame the relay made up",
+            "dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q}, nor another entry at a lower seq the rollback dropped; a device's durable log held its frame, and no restore tail that would have brought it back was refused for a frame the relay made up",
             check::hexs(&e)
         );
         assert_eq!(c.check(), vec![(2, 51, repaired.clone())], "no restore tail");
@@ -1747,6 +1866,7 @@ mod tests {
         case.acked.push((e, 0, 51, true));
         case.idents.push(settled(after.desk_dev(), 0, Vec::new()));
         case.idents[0].evidence = vec![alarm(80, AlarmKind::RelayBehind, &[frame])];
+        case.idents[0].logged = rows.iter().map(|r| r.hash).collect();
         (case, e, q1, q2, rows)
     }
 
@@ -1774,7 +1894,7 @@ mod tests {
         assert_eq!(
             c.check(),
             vec![(2, 51, format!(
-                "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it"
+                "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it"
             ))],
             "removed, and no alarm"
         );
@@ -1791,7 +1911,7 @@ mod tests {
             "a restore tail could have brought it back"
         );
         let plain = format!(
-            "{base}: lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q2}, nor another entry at a lower seq the rollback dropped, and no restore tail that would have brought it back was refused for a frame the relay made up"
+            "{base}: lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q2}, nor another entry at a lower seq the rollback dropped; a device's durable log held its frame, and no restore tail that would have brought it back was refused for a frame the relay made up"
         );
         for (over, name) in [(None, "no lower seq taken"), (Some(false), "the lower seq holds the dropped frame again")] {
             let (c, e2, _, _, _) = rolled_above_head(over);
@@ -1822,7 +1942,7 @@ mod tests {
         c.acked.push((e, 0, 51, true));
         c.enqueued.push((e, 0, 0, 8));
         c.idents.push(settled(reference.desk_dev(), 0, Vec::new()));
-        let silent = "lost to a removed relay state (the forked copy of the relay, fault at trace line 40), and no device that held its frame raised an alarm of §21.1 with evidence after it";
+        let silent = "lost to a removed relay state (the forked copy of the relay, fault at trace line 40), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it";
         let both = vec![
             (2, 51, format!("dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): {silent}", check::hexs(&e))),
             (3, 8, format!("dev 0: enqueued entry {} is accepted 0 times and not held or refused (in its outbox: false): {silent}", check::hexs(&e))),
@@ -1830,8 +1950,72 @@ mod tests {
         assert_eq!(c.check(), both);
         c.idents[0].evidence = vec![alarm(90, AlarmKind::Fork, &[frame])];
         assert_eq!(c.check(), Vec::new());
+        c.idents[0].evidence = vec![resolved(alarm(30, AlarmKind::Fork, &[frame]), 35)];
+        assert_eq!(c.check(), both, "an alarm before the fork, resolved before it");
+        // The owner's answer to Q4 (H16): one raised before the fork and
+        // still unresolved at it counts.
         c.idents[0].evidence = vec![alarm(30, AlarmKind::Fork, &[frame])];
-        assert_eq!(c.check(), both, "an alarm before the fork");
+        assert_eq!(c.check(), Vec::new(), "an alarm before the fork, unresolved at it");
+    }
+
+    // §31.7 invariant 4, "on the branch it followed" (task H22, gate seed
+    // 16043638606318058504): Desk's `Set` at `t` is the last seq a fork's copy
+    // shares with the reference log; a device crash-halted on `t` (§16.2) and
+    // followed the fork's copy, where the recovery identity's Skip of `t` took
+    // `s = t + 1`, so the Skip was in its `M_K` when its board reached `t`
+    // and `t` was skipped there (§17.3 step 1, ENG-HALT-004). Its state at
+    // `t`, on a chain both logs hold, is judged on the fork's copy, the log
+    // that holds its class head `K = s`: the board without `t` holds, the
+    // board with `t` does not. With `K` on the reference log (another entry
+    // at `s`, no Skip) the same state is judged there.
+    #[test]
+    fn a_skip_of_a_forks_last_shared_seq_on_the_forks_copy_is_judged_there() {
+        let prefix = |l: &mut HandLog| {
+            for k in 0..3u8 {
+                l.set(k, 10 + i64::from(k));
+            }
+        };
+        let (mut reference, mut fork) = forked(prefix);
+        let mut twin = HandLog::new(SEED);
+        prefix(&mut twin);
+        let (t, _) = reference.set(1, 99);
+        fork.set(1, 99);
+        twin.cmd(&ToyCommand::Fail { code: 0 });
+        let (s, _) = fork.skip(t);
+        reference.set(6, 6);
+        assert_eq!(fork.rows()[..t as usize], reference.rows()[..t as usize], "the premise: {t} is the last shared seq");
+        let mut c = Case::of(&reference);
+        let forked_at = |q: u64| fork.rows()[q as usize - 1].chain;
+        let chain = |q: u64| c.reference[q as usize - 1].chain;
+        assert!(forked_at(s) != chain(s) && forked_at(t) == chain(t), "the premise: the logs part at {s}");
+        c.branches.push(BranchLog { rows: fork.rows(), why: check::WHY_FORK, line: 40, removed_from: s });
+        let led = check::ledger(&fork.rows(), Some(&c.template), &c.roots);
+        assert!(led.iter().any(|l| l.seq == s && l.accept && l.skip_targets == vec![t]), "the Skip of {t} is accepted at {s} on the fork's copy");
+        let o = c.oracle();
+        let on_fork = Case::of(&fork).oracle();
+        let without = Case::of(&twin).oracle().get(&t).expect("the twin's oracle confirmed t").1;
+        let with_t = o.get(&t).expect("the oracle confirmed t").1;
+        assert_ne!(with_t, without, "the premise: t changes the board");
+        let mut x = settled(dev(0xd2), 1, honest(&o, 2..t));
+        x.samples.push((t, chain(t), without, 1));
+        x.samples.extend(honest(&on_fork, [s]));
+        x.crossings.push(Crossing { from: t - 1, to: t, to_chain: chain(t), k: s, k_chain: forked_at(s), line: 0 });
+        x.crash_halts.insert(t);
+        c.idents = vec![x.clone()];
+        assert_eq!(c.check(), Vec::new(), "its state at {t} is the fork's copy replayed without {t}");
+        let mut y = x.clone();
+        y.samples[t as usize - 2].2 = with_t;
+        c.idents = vec![y];
+        assert_eq!(
+            c.check(),
+            vec![(4, 1, format!(
+                "dev 0: confirmed state at {t} differs from {} replayed without [{t}], which it never applied (between a Skip's target and the Skip at {s})",
+                check::WHY_FORK
+            ))]
+        );
+        x.crossings[0].k_chain = chain(s);
+        c.idents = vec![x];
+        assert_eq!(c.check(), vec![(4, 1, format!("dev 0: confirmed state at {t} differs from the oracle's on the reference log"))], "K on the reference log");
     }
 
     // Q2, option 1 (branch hard-e-question, for the owner): invariant 3 for an
@@ -1901,7 +2085,7 @@ mod tests {
         c.acked.push((e, 0, 51, true));
         c.enqueued.push((e, 0, 0, 8));
         c.idents.push(settled(reference.desk_dev(), 0, Vec::new()));
-        let silent = "lost to a removed relay state (the forked copy of the relay, fault at trace line 40), and no device that held its frame raised an alarm of §21.1 with evidence after it";
+        let silent = "lost to a removed relay state (the forked copy of the relay, fault at trace line 40), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it";
         let both = |tail: &str| {
             vec![
                 (2, 51, format!("dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): {silent}{tail}", check::hexs(&e))),
@@ -2093,7 +2277,7 @@ mod tests {
         c.enqueued.push((lost, 0, 1, 8));
         let v = c.check();
         let fault = "(the forked copy of the relay, fault at trace line 77)";
-        let silent = format!("lost to a removed relay state {fault}, and no device that held its frame raised an alarm of §21.1 with evidence after it");
+        let silent = format!("lost to a removed relay state {fault}, and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it");
         assert_eq!(
             v,
             vec![

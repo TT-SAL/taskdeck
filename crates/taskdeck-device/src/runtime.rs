@@ -272,6 +272,9 @@ pub(crate) enum Call {
     CreateActivate { token: RelayToken, set_aside: bool, reply: Sender<Result<(), DeviceError>> },
     /// A create flow from this folder ended in this process (§18.1, fit f6-9).
     CreateFlowEnded,
+    /// §18.6: a reset trust's close of the old board, checked and sent in
+    /// one turn (`create::reset_close`).
+    ResetClose { host: String, door: [u8; 5], genesis: Vec<u8>, reply: Sender<Result<crate::create::ResetClose, DeviceError>> },
     Pair(crate::pairing::PairCall),
     /// An operation (§17.7, §17.8): its ticket, or the engine's refusal.
     Op { op: taskdeck_sync::Operation, secret: Option<crate::ops::MoveSecret>, reply: Sender<Result<u64, DeviceError>> },
@@ -404,6 +407,13 @@ pub(crate) struct Runtime {
     /// The notes draft (§17.6).
     pub(crate) draft: Option<crate::draft::DraftState>,
     pub(crate) pending_create: Option<IdentityStore>,
+    /// Whether `sync/pending.tds` exists (§18.1): a create waits for
+    /// `resume_create` or `abandon_create`; published as `create_pending()`.
+    pub(crate) create_pending: bool,
+    /// What `pending.tds` names (`pending_kind()`), with the identity it
+    /// was read for.
+    pub(crate) pending_kind: Option<crate::PendingKind>,
+    pending_of: Option<([u8; 16], [u8; 16])>,
     pub(crate) pair: Pairing,
     pub(crate) mode: Mode,
     pub(crate) identities: Vec<StoredIdentity>,
@@ -501,6 +511,9 @@ impl Runtime {
             plain: None,
             draft: None,
             pending_create: None,
+            create_pending: false,
+            pending_kind: None,
+            pending_of: None,
             pair: Pairing::Idle,
             mode: s.mode,
             identities: s.identities,
@@ -546,8 +559,48 @@ impl Runtime {
             init.warnings = l.warnings;
             rt.dirty.overlay = true;
         }
+        rt.refresh_create_pending();
         rt.publish();
         Ok((rt, init))
+    }
+
+    /// Reads whether `sync/pending.tds` exists (§18.1), after a call that
+    /// may write or remove it; a change raises `Changes.status`. An
+    /// unreadable one counts as pending, as `submit_local` counts it.
+    pub(crate) fn refresh_create_pending(&mut self) {
+        let named = store::read_pending(&*self.files, &self.data_dir);
+        let now = named.as_ref().map_or(true, |p| p.is_some());
+        if now != self.create_pending {
+            self.create_pending = now;
+            self.dirty.status = true;
+        }
+        // `pending_kind()`: step 7's `create_source`, read once per pending
+        // identity (again while it could not be read).
+        let unreadable = Some(crate::PendingKind::Unreadable);
+        let kind = match named {
+            Ok(None) => None,
+            Err(_) => unreadable,
+            Ok(Some(name)) if self.pending_of == Some(name) && self.pending_kind != unreadable => self.pending_kind,
+            Ok(Some((board, dev))) => {
+                let source = match self.pending_create.as_ref() {
+                    Some(held) => Some(held.settings().create_source),
+                    None => self.key_store.load(&board, &dev).ok().and_then(|l_d| {
+                        let dir = store::identity_dir(&self.data_dir, &board, &dev);
+                        IdentityStore::read_settings(self.files.clone(), &dir, board, dev, &l_d).ok().map(|s| s.create_source)
+                    }),
+                };
+                self.pending_of = Some((board, dev));
+                match source {
+                    Some(Some(store::CreateSourceKind::CurrentBoard)) => Some(crate::PendingKind::Reset),
+                    Some(Some(_)) => Some(crate::PendingKind::Create),
+                    _ => unreadable,
+                }
+            }
+        };
+        if kind != self.pending_kind {
+            self.pending_kind = kind;
+            self.dirty.status = true;
+        }
     }
 
     pub(crate) fn ticket(&mut self) -> u64 {
@@ -942,6 +995,7 @@ impl Runtime {
             Call::Shutdown { reply } => self.begin_exit(Some(reply)),
             Call::CreatePersist { new, reply } => {
                 let r = crate::create::persist(self, *new);
+                self.refresh_create_pending();
                 self.deferred.push(later(reply, r));
             }
             Call::GenesisBoard { source, reply } => {
@@ -960,8 +1014,13 @@ impl Runtime {
                 self.deferred.push(later(reply, r));
             }
             Call::CreateFlowEnded => self.create_hold = false,
+            Call::ResetClose { host, door, genesis, reply } => {
+                let r = crate::create::reset_close(self, &host, door, &genesis);
+                self.deferred.push(later(reply, r));
+            }
             Call::CreateActivate { token, set_aside, reply } => {
                 let r = crate::create::activate(self, token, set_aside);
+                self.refresh_create_pending();
                 self.deferred.push(later(reply, r));
             }
             Call::Pair(p) => self.pair_call(p),
@@ -983,6 +1042,13 @@ impl Runtime {
     pub(crate) fn submit(&mut self, intent: &Intent, hold: bool, from_draft: bool, reply: Responder) {
         if self.plain.is_some() {
             self.submit_local(intent, from_draft, reply);
+            return;
+        }
+        // §18.6: while a pending reset closes the board it replaces, an edit
+        // would go behind the `Fence`, onto neither board: refused.
+        if crate::create::reset_closing(self) {
+            let e = err("device/create_in_progress");
+            self.deferred.push(Box::new(move || reply(Err(e))));
             return;
         }
         let ticket = self.ticket();
@@ -1308,6 +1374,8 @@ impl Runtime {
         if self.pending_create.is_some() && self.synced.is_none() {
             p.device_name = self.default_name.clone();
         }
+        p.create_pending = self.create_pending;
+        p.pending_kind = self.pending_kind;
         self.last_vv = p.version;
         self.last_status.clone_from(&status);
         p.status = status;
@@ -1400,6 +1468,9 @@ fn refuse(c: Call, e: DeviceError) {
             let _ = reply.send(Err(e));
         }
         Call::CreateFlowEnded => {}
+        Call::ResetClose { reply, .. } => {
+            let _ = reply.send(Err(e));
+        }
         Call::ExportLegacy { reply, .. } => {
             let _ = reply.send(Err(e));
         }

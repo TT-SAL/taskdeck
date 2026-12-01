@@ -5,7 +5,9 @@
 #   <crate> <version> <kind> <date> <who> <note file or -> <text, to the end of the line>
 #
 # kind: baseline  adopted before the rule, WITHOUT a source review (only dated 2026-11-30;
-#                 the residual is in SYNC.md section 7); the note file is -
+#                 the residual is in SYNC.md section 7); the note file is -. The set of baseline
+#                 lines is frozen in scripts/crypto-closure.py (FROZEN_BASELINE): a new line
+#                 of this kind fails the check, so a new version needs a source or delta line.
 #       source    the version's source was read; the note file (below supply-chain/) says
 #                 what was read and found
 #       delta     the difference from an earlier reviewed version was read; the note file

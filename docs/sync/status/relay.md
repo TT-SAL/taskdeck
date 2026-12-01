@@ -414,3 +414,12 @@ it; every other check stands before the operation's first write.
   beyond); `seed-tail` stays uncounted, with its reason in §14.1. The restore row writes one row more.
 - **2026-11-30, by stage `hardening` (builder E1, H17): `relay/test/deploy.test.mjs`.** A new test file: the
   fake-wrangler test of `relay/deploy.sh`'s fail-closed secret list, run on the core target only.
+- **2026-12-01, by stage `hardening` (builder, H20): `relay/deploy.sh --close`, `relay/test/deploy.test.mjs`.** wrangler asks
+  "Are you sure?" before it deletes a secret and, answered no, deletes nothing and exits 0; the script printed "The create
+  secret is deleted" all the same. It now reads the list again and prints that line only when CREATE_SECRET is gone (else
+  exit 1). The fake wrangler's list follows its deletes, and a declined delete is a new case. Items cut-F-1, dr-1, reh-7.
+- **2026-11-30, by stage `hardening` (builder H18, N3): `relay/deploy.sh` and `relay/test/deploy.test.mjs`.**
+  `list_secrets` takes wrangler's stdout only when node parses all of it as an array of objects with a
+  string `name` (a bracketed warning line no longer passes); `has_secret` matches names, not any string
+  of the answer. The fake-wrangler test gained the cases `warn`, `noname`, `notarray`, `trailing` and `decoy`.
+- **2026-11-30, by stage `hardening` (builder H18, N9): `docs/sync/spec/relay.md` §6.2.** One paragraph: the door and create-secret share of the body budget can be filled with slow requests; token requests are unaffected. No rule changed.

@@ -309,6 +309,8 @@ The front runs these steps in order; the first that fails answers with its code 
 
 The deadline is 10 seconds of grace plus 1 second per 64 KiB: a 1 MiB blob part has 26 seconds, a full 16-frame batch 74 seconds. A test drives "too slowly" by declaring `Content-Length: 1000`, sending 10 bytes and then nothing: the front must answer `408 relay/slow` between 10,016 and 11,016 ms after the request, and the object must not have been called.
 
+A holder of the relay address can fill one isolate's door and create-secret share of that budget (16 MiB, step 9) with slow requests that declare large bodies: while those requests last, the other requests with a door or create-secret credential on that isolate (the recovery tool's admin nonces, a tokenless login, a new device's pairing slots) are answered `503 relay/object_unavailable`. Each request ends at its deadline (10 seconds plus 1 second per 64 KiB declared), but the holder can send a new one as each ends, so the refusal lasts as long as the holder keeps it up. Requests with a token are unaffected, because the budget keeps 32 MiB for them. This is accepted (SYNC.md §7, the DoS row).
+
 - **RELAY-GATE-003** (relay) The front MUST run the steps of §6.2 in order and MUST answer with the code of the first failing step.
 - **RELAY-GATE-004** (relay) The front MUST NOT call the object for a request that fails any of steps 0 to 9 of §6.2, and every response to such a request MUST carry `X-TD-Relay: gate`.
 - **RELAY-GATE-005** (relay) The front MUST refuse with `413 relay/too_large`, without reading the body, a request whose `Content-Length` exceeds the route's cap in §10.1.
@@ -469,7 +471,7 @@ Every table except `log` and `parts` is `WITHOUT ROWID` with no secondary index,
 
 `at` is the relay's clock when it sequenced the entry, made non-decreasing. It is shown nowhere as a fact about the entry. The relay uses it only for the 365-day age check of compaction (§12.8). Clients receive it in pages and use it for nothing that changes state or decides validity: every time rule is decided from `at_ms` inside entries (ruling S6), and relay time never stamps anything (SYNC.md §4.5).
 
-- **RELAY-STORE-006** (engine, device) A client MUST NOT use the `at` of a page entry, `relay_now` or any other relay-supplied time in any validity decision, stamp, `Ctx` or timed window; it may use `relay_now` only for the clock-skew warning of SYNC.md §4.5.
+- **RELAY-STORE-006** (engine, device) A client MUST NOT use the `at` of a page entry, `relay_now` or any other relay-supplied time in any validity decision, stamp, `Ctx` or timed window; it may use `relay_now` only for the clock-skew warning of SYNC.md §4.5 and, in the engine, to read the `until` of a `429` refusing a restore on its own clock (`engine.md` §21.3 step 4), a wait capped at the relay's next 00:00 UTC.
 
 ### 7.3 The relay head
 
