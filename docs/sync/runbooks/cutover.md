@@ -321,7 +321,9 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
     first and last eight characters. The button reads **Create board from this folder**; leave
     "start empty instead" unticked. Click it. On the PC nothing is asked on the screen: Windows asks
     at once for Windows Hello or your PIN (`TaskDeck: create a board`). If it says to set up Windows
-    Hello, set up a PIN in Windows **Settings** and click again.
+    Hello, set up a PIN in Windows **Settings** and click again. If **SYNC** shows **Unfinished
+    board** in place of Create board, an earlier try stopped halfway: do the end of step 23
+    (**Finish creating** or **Abandon**), not this step.
 
 22. **The recovery sheet** appears: `Recovery sheet`, `The new board starts with this folder's
     board:` and five counts (tasks, events, routines, archive rows, subscriptions: they must equal
@@ -343,15 +345,34 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
     If a message `The board was not created` comes **before** the sheet (right after you clicked
     Create), nothing was made: check the relay address and the create secret you typed, and try
     again (if the message is `device/cloud_folder`, LEGACY is in a synced folder: go back to step 3's
-    check and its way out). If it comes **after** **Create the board**, **Stop**, and do **not** click Create again:
-    a second try is refused, because the first one's half-made board is still on this computer.
-    Write the message word for word (without the relay's address). Your old files were not moved
-    (they are set aside only once the board is made), and nothing is lost. Shred both copies of
-    this sheet: they belong to no board you use. Then take the way back, part K step 37 with
-    LEGACY (the old `TaskDeck.exe` from step 4's zip back into LEGACY, started on the files as they
-    are), and ask before anything else. To try again later you need a clean folder (expand step 4's
-    zip into a new empty one and make that LEGACY) and a **new** Worker: step 15 again, and delete
-    the failed one (`deploy-relay.md` step 17).
+    check and its way out). If it comes **after** **Create the board**, do **not** click Create
+    again (TaskDeck no longer offers it: the half-made board waits on this computer). Write the
+    message word for word (without the relay's address). Your old files were not moved (they are
+    set aside only once the board is made), and nothing is lost; the board cannot be edited until
+    you finish or abandon it. **SYNC** now shows a row **Unfinished board**, a **Create secret**
+    field and two buttons, **Finish creating** and **Abandon** (also after a restart of TaskDeck,
+    which then says at start `A board created here earlier was never finished.`):
+
+    1. **Finish creating**, with the sheets you have. Type the create secret from paper again,
+       compare its first and last eight characters with the paper, click **Finish creating**, then
+       Windows Hello or your PIN (`TaskDeck: finish creating the board`). You should see `The board
+       was created at` and the address, `This computer now syncs it.`: go on with this step's
+       lines above (`Now:` `in sync`, the **Local board** row and its folder name). If it says `The
+       board was not created` again, check the PC's network, run `deploy-relay.md` step 15's `curl`
+       again in step 15's Terminal window on the Mac (`{"error":"relay/not_found"}` is right), and
+       try once more.
+    2. **Abandon**, if it still fails or you want to start over: click **Abandon**, then Windows
+       Hello or your PIN (`TaskDeck: abandon the unfinished board`). You should see `The unfinished
+       board was abandoned.` Shred both copies of this sheet: they belong to no board. LEGACY is as
+       it was, and the create secret is still open: start again at step 21 (step 22 prints a new
+       sheet).
+
+    **Stop** if neither works (`The unfinished board was not abandoned`, or **Unfinished board**
+    still shows): take the way back, part K step 37 with LEGACY (the old `TaskDeck.exe` from step
+    4's zip back into LEGACY, started on the files as they are), and ask before anything else. To
+    try again later you need a clean folder (expand step 4's zip into a new empty one and make that
+    LEGACY) and a **new** Worker: step 15 again, and delete the failed one (`deploy-relay.md` step
+    17).
 
 24. **Close the create secret at once**: `deploy-relay.md` step 16, on the Mac, in the Terminal
     window of step 15 (in a new window, use the lines `deploy-relay.md` step 16 gives for one, with
@@ -520,7 +541,9 @@ rm -rf ~/taskdeck-drill
 ## K. The way back
 
 If the new system must be left. Before step 20 the old folder is unchanged: do step 37 with LEGACY
-in place of `C:\TaskDeckBack` and stop there.
+in place of `C:\TaskDeckBack` and stop there. The same holds while step 23 shows **Unfinished
+board** (its old files were not moved): click **Abandon** first when you can, then step 37 with
+LEGACY.
 
 35. **Stop the new app** on the PC, the Mac and the phone (quit it; on the phone close it and leave
     it closed). From now on edit nowhere until step 37 is done.

@@ -520,3 +520,6 @@ Changes to this stage's paths after its exit.
   the one `gate` check in the branch ruleset (step 10), a release signed and installed only from `~/taskdeck` at the verified tag
   (`install-macos.md` R5, R6; `deploy-relay.md`), the cutover's real screens and prompts (steps 21 to 33), the create secret's
   closing, wrangler's logout and new-window lines, `lost-device.md` sections D to F, `cutover.md` part L. Each item is in `hardening.md`, H20.
+- **2026-12-01, by stage `hardening` (builder, H21-B): `docs/sync/runbooks/cutover.md`.** Steps 21 and 23 and part K name the
+  desktop's **Unfinished board** row and its **Finish creating** and **Abandon** buttons for a create that failed after the
+  sheet was printed (gap-create-halfway's code part); the way back stays the last resort. Details: `hardening.md`, H21-B.
