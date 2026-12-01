@@ -957,7 +957,8 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   test's made-up records only; the gate never passes it. Test (`test-crypto-closure.sh`, fails on the
   old script): a baseline line added for a new version on top of the shipped record fails, the same
   version with a source line passes, and a made-up record's baseline line outside its frozen file fails.
-  SYNC.md section 7's residual 8 says so in a sentence.
+  SYNC.md section 7's residual 8 says so in a sentence, and (its reviewer's note) that the list itself is
+  reviewed like the record: a pull request that only extends it passes the check.
 
 - **N5 (supply chain, closes the H17-P reviewer's note on `.npmrc`).** `scripts/npm-cooldown.py` lists
   the tracked files (`git ls-files`) and fails on any tracked `.npmrc`, at the root or below and its
