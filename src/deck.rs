@@ -849,6 +849,26 @@ mod tests {
         assert!(!Unfinished::Closing.abandon_offered(), "a closing reset is only finished");
     }
 
+    /// H21-B, fourth review: no line sends the user to a button the row
+    /// does not show. `device/reset_outdated` on a closing reset said
+    /// "Abandon the new board", which that row does not offer; the key-lost
+    /// "Pair again" row said unsent changes are sent after, which a join
+    /// does not do.
+    #[test]
+    fn a_finish_line_names_only_what_the_row_offers() {
+        use crate::deck_sync::{self, RESET_OUTDATED, Unfinished};
+        let outdated = Err(DeviceError { code: RESET_OUTDATED, status: None, message: None });
+        for kind in [Unfinished::Reset, Unfinished::Closing] {
+            let line = deck_sync::resumed_line(kind, &outdated);
+            assert!(line.contains(RESET_OUTDATED), "{kind:?}: {line}");
+            assert_eq!(line.contains("Abandon the new board"), kind.abandon_offered(), "{kind:?}: {line}");
+        }
+        assert!(deck_sync::resumed_line(Unfinished::Closing, &outdated).contains("Stop and ask"));
+        assert!(deck_sync::pair_again_note(Mode::Synced).contains("unsent changes are sent after"));
+        let key_lost = deck_sync::pair_again_note(Mode::KeyLost);
+        assert!(!key_lost.contains("sent after") && key_lost.contains("new device"), "{key_lost}");
+    }
+
     #[test]
     fn a_device_error_maps_to_a_board_error_status() {
         let compile = DeviceError { code: "core/item_gone", status: Some(410), message: Some("That item is no longer on the board.".into()) };

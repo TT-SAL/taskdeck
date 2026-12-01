@@ -1426,7 +1426,31 @@ fn a_reset_trust_whose_close_timed_out_then_finish_again() {
         n[0].status().engine.as_ref().is_some_and(|e| e.moving.is_some() && e.ops.is_empty())
     });
     assert_fenced_to(&old, &old_board, &address);
-    assert_eq!(a.deck.apply(during).map(|_| ()).map_err(|e| e.status), Err(409), "refused until the new board is active");
+    assert_eq!(a.deck.apply(during.clone()).map(|_| ()).map_err(|e| e.status), Err(409), "refused until the new board is active");
+    // Fourth review: a restart while the new board's key cannot be read
+    // (the key store unavailable): what waits is not known, and edits are
+    // still refused (before, they queued behind the Fence and were dropped
+    // at step 10). With the key back, Finish goes on.
+    let current = a.device().identities().into_iter().find(|i| i.active).expect("the current identity");
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let current_key = format!("{}-{}.testkey", hex(&current.board_id), hex(&current.dev));
+    let keys = a.data.with_file_name("taskdeck_data.testkeys");
+    let key = std::fs::read_dir(&keys)
+        .expect("the test key store")
+        .map(|e| e.expect("a key").path())
+        .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() != current_key))
+        .expect("the new board's key");
+    let bytes = std::fs::read(&key).expect("the new board's key");
+    std::fs::remove_file(&key).expect("the key out of reach");
+    a.restart();
+    assert_eq!(a.device().pending_kind(), Some(taskdeck_device::PendingKind::Unreadable));
+    assert_eq!(deck_sync::unfinished(a.device()), Some(Unfinished::Closing));
+    assert_eq!(a.deck.apply(during).map(|_| ()).map_err(|e| e.status), Err(409), "refused with the key out of reach");
+    let typed = a.device().set_notes_draft("Typed with the key out of reach".into());
+    assert_eq!(typed.err().map(|e| e.code), Some("device/create_in_progress"));
+    std::fs::write(&key, &bytes).expect("the key back");
+    a.restart();
+    assert_eq!(a.device().pending_kind(), Some(taskdeck_device::PendingKind::Reset));
     let (result, line) = finish_with(&mut a, Unfinished::Closing, new.create_secret());
     assert_eq!(result.as_deref(), Ok(address.as_str()), "{line}");
     assert!(line.starts_with("Trust was reset"), "{line}");
@@ -1510,5 +1534,119 @@ fn a_create_that_waits_in_synced_mode_is_only_abandoned() {
     assert_eq!(deck_sync::unfinished(a.device()), None);
     settle(&mut [&mut a], 30_000, "the board still syncs", |n| synced(&n[0].status()));
     assert!(a.has_item("Before the reset"));
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// Waits in real time, the node's clock standing still, until `done` holds
+/// (a step of the sync thread that needs no timer, such as a sent close).
+fn until_still(n: &Node, what: &str, mut done: impl FnMut(&Node) -> bool) {
+    let end = Instant::now() + SETTLE;
+    while !done(n) {
+        assert!(Instant::now() < end, "{what}: not reached in {SETTLE:?}");
+        let since = n.device().changes().any;
+        n.device().wait_for_change(since, 50);
+    }
+}
+
+/// H21-B, fourth review, blocking note 1: "Finish the new board" once the
+/// current board's close has begun, after another device's edit reached the
+/// old relay ahead of this computer's Fence. The close timed out (the old
+/// relay was down); the laptop's edit then went in first and this computer
+/// took it in, so its confirmed board is no longer the new board's genesis,
+/// and the Fence was accepted after it. Before, every Finish then refused
+/// with `device/reset_outdated` on the caller's thread, before the close's
+/// own outcome was looked at, while the row offered no Abandon: nothing
+/// could end the flow. Now the close decides, and Finish ends on the new
+/// board (the laptop's edit stays on the old board only, as §18.6 says of
+/// other devices' edits confirmed before the Fence). Blocking note 2, its
+/// timer half: a notes draft typed and undone before Finish (so the board
+/// is unchanged and Finish goes on) is flushed by the 30 s timer during the
+/// close; before, that refused flush dropped its unflushed mark silently and
+/// a later flush answered `None`; now each flush answers the refusal, and a
+/// notepad edit during the close is refused rather than lost at step 10.
+#[test]
+fn a_reset_trust_whose_close_began_then_another_device_edits_then_finish_again() {
+    let mut old = Standby::start();
+    let mut new = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = synced_with_an_item(root.path(), &old);
+    let mut b = Node::open(root.path(), "laptop", real_now_ms());
+    pair(&mut a, &mut b, "laptop");
+    let old_board = active_board(&a);
+    let address = reset_that_fails_halfway(&mut a, &mut new);
+    new.start_again();
+    old.stop();
+    let notes = a.device().view().board().notes.clone();
+    a.device().set_notes_draft(format!("{notes}Typed then undone")).expect("a notepad edit before Finish");
+    a.device().set_notes_draft(notes.clone()).expect("the edit undone");
+    start_finish(&a, Unfinished::Reset, new.create_secret());
+    until_still(&a, "the close begun", |n| deck_sync::unfinished(n.device()) == Some(Unfinished::Closing));
+    // The 30 s flush, during the close: refused, and the draft stays unflushed.
+    a.clock.advance(31_000);
+    let refused = |r: Result<Option<taskdeck_device::Submitted>, taskdeck_device::DeviceError>| r.err().map(|e| e.code);
+    assert_eq!(refused(a.device().flush_notes_draft()), Some("device/create_in_progress"), "a flush during the close");
+    assert_eq!(refused(a.device().flush_notes_draft()), Some("device/create_in_progress"), "and again: nothing was dropped");
+    let typed = a.device().set_notes_draft(format!("{notes}Typed during the close"));
+    assert_eq!(typed.err().map(|e| e.code), Some("device/create_in_progress"), "a notepad edit during the close");
+    let (result, line) = finish_answer(&mut a, Unfinished::Reset).expect("Finish answers after 600,000 ms");
+    assert_eq!(result.as_ref().map_err(|e| e.code), Err("device/close_failed"), "{line}");
+    assert!(line.contains("may still end"), "{line}");
+    // The old relay back: the laptop's edit goes in while this computer's
+    // clock stands still (it reconnects on its own timers), then the close ends.
+    old.start_again();
+    b.add("From the laptop");
+    settle(&mut [&mut b], 30_000, "the laptop's edit confirmed", |n| confirmed_holds(n[0], "From the laptop"));
+    settle(&mut [&mut a], 2_000, "the close ended", |n| {
+        n[0].status().engine.as_ref().is_some_and(|e| e.moving.is_some() && e.ops.is_empty())
+    });
+    assert_fenced_to(&old, &old_board, &address);
+    assert!(confirmed_holds(&a, "From the laptop"), "the confirmed board changed ahead of the Fence");
+    assert_eq!(deck_sync::unfinished(a.device()), Some(Unfinished::Closing), "Finish only, no Abandon");
+    let (result, line) = finish_with(&mut a, Unfinished::Closing, new.create_secret());
+    assert_eq!(result.as_deref(), Ok(address.as_str()), "{line}");
+    assert_eq!(deck_sync::unfinished(a.device()), None);
+    settle(&mut [&mut a], 30_000, "the new board", |n| synced(&n[0].status()));
+    assert_eq!(a.status().relay_address.as_deref(), Some(address.as_str()));
+    assert!(a.has_item("Before the reset"), "the current board's items, carried");
+    assert!(!a.has_item("From the laptop"), "another device's edit before the Fence stays on the old board");
+    assert!(!a.device().view().board().notes.contains("Typed"), "no notes text was taken in");
+    a.deck.shutdown().expect("a clean shutdown");
+    b.deck.shutdown().expect("a clean shutdown");
+}
+
+/// H21-B, fourth review, blocking note 2, its draft half: notes typed after
+/// a Reset trust's sheet and not yet flushed are on neither board once the
+/// new identity is activated (step 10 starts without the old one's draft).
+/// "Create the new board" now refuses before anything is kept or sent, as
+/// for any other change since the sheet; before, it went on and the text
+/// was gone without a word. The notes are then saved to the current board.
+#[test]
+fn a_reset_trust_with_notes_not_yet_saved_is_refused_before_it_sends() {
+    let old = Standby::start();
+    let new = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = synced_with_an_item(root.path(), &old);
+    let old_board = active_board(&a);
+    a.flows.reset_trust(a.device(), new.url(), Zeroizing::new(new.create_secret().to_string()), "desk");
+    let mut flow = match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::ResetBegun(Ok(flow))) => flow,
+        other => panic!("reset_trust: {other:?}"),
+    };
+    let sheet = flow.sheet();
+    deck_sync::confirm_sheet(&mut flow, Zeroizing::new(sheet.seed_groups.to_string())).expect("the sheet retyped");
+    drop(sheet);
+    a.device().set_notes_draft("Notes typed after the sheet".into()).expect("a notepad edit");
+    a.flows.finish_create(flow);
+    let e = match a.flows.wait(Duration::from_secs(120)) {
+        Some(Done::Created(Err(e))) => e,
+        other => panic!("finish: {other:?}"),
+    };
+    assert_eq!(e.code, deck_sync::RESET_OUTDATED);
+    assert_eq!(deck_sync::unfinished(a.device()), None, "nothing waits: nothing was kept");
+    assert_eq!(old.fence_of(&old_board), None, "no Fence: the current board is open");
+    assert_eq!(a.device().notes_draft().map(|d| d.text).as_deref(), Some("Notes typed after the sheet"), "the draft stays");
+    a.device().flush_notes_draft().expect("the notes saved");
+    settle(&mut [&mut a], 30_000, "the notes confirmed", |n| synced(&n[0].status()) && confirmed_holds(n[0], "Notes typed after the sheet"));
+    assert_eq!(active_board(&a), old_board);
     a.deck.shutdown().expect("a clean shutdown");
 }

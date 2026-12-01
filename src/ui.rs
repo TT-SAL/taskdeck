@@ -4408,7 +4408,7 @@ impl TaskApp {
         if let Some(note) = self.joining_ended_note(&state) {
             settings_row(ui, "Pairing", |ui| settings_note(ui, note));
         }
-        settings_row(ui, "Pair again", |ui| settings_note(ui, "the address and code another device shows; unsent changes are sent after"));
+        settings_row(ui, "Pair again", |ui| settings_note(ui, deck_sync::pair_again_note(device.mode())));
         settings_row(ui, "Address", |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
         });

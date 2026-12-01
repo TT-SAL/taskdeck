@@ -571,6 +571,17 @@ pub fn re_pair(device: &Device, address: &str, code: Zeroizing<String>, device_n
     device.re_pair(address.trim(), code, &name)
 }
 
+/// What the "Pair again" row says beside its form: in key-lost mode the
+/// old identity cannot be read, so [`re_pair`] joins as a new device and
+/// carries none of its unsent changes.
+pub fn pair_again_note(mode: Mode) -> &'static str {
+    if mode == Mode::KeyLost {
+        "the address and code another device shows; this computer joins as a new device, and changes it had not sent are not carried"
+    } else {
+        "the address and code another device shows; unsent changes are sent after"
+    }
+}
+
 /// The code when the text typed into Code has the address's shape.
 pub const CODE_IS_ADDRESS: &str = "desktop/code_is_address";
 
@@ -915,6 +926,13 @@ pub fn resumed_line(kind: Unfinished, result: &Result<CreatedBoard, DeviceError>
             format!("Trust was reset: the new board is at {}. Pair the other devices with it again.", created.address)
         }
         (_, Ok(created)) => format!("The board was created at {}. This computer now syncs it.", created.address),
+        // §18.6: once the close has begun the device no longer checks the
+        // board, so this answer means the row's state moved under it; there
+        // is no Abandon to send the user to.
+        (Unfinished::Closing, Err(e)) if e.code == RESET_OUTDATED => format!(
+            "Not finished: the current board changed, and its close has begun, so the new board cannot be abandoned now. \
+             Do not edit the board. Stop and ask before anything else ({RESET_OUTDATED})."
+        ),
         (_, Err(e)) if e.code == RESET_OUTDATED => format!(
             "Not finished: the current board changed after the new board's sheet was printed, so the new board would miss \
              that change. Abandon the new board, then Reset trust again: a new sheet is printed ({RESET_OUTDATED})."
