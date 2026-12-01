@@ -98,10 +98,11 @@ in this order:
    still syncs it. **SYNC** now shows, first, a row **Unfinished reset**, a **Create secret** field
    and the button **Finish the new board**, with **Abandon** beside it until the current board's
    close has begun (also after a restart of TaskDeck, which then says at start `A Reset trust started
-   here earlier was never finished`). Do not edit the board meanwhile, on any device: the new board
-   starts from the board as it was when the sheet was printed, so an edit made after it makes Finish
-   refuse. While Finish closes the current board, an edit on this computer is refused (`Not changed:
-   a new board is being created here`); that is expected.
+   here earlier was never finished`). Do not edit the board meanwhile, on any device, and do not type
+   in the notepad: the new board starts from the board as it was when the sheet was printed, so an
+   edit made after it (notes not yet saved count too) makes Finish refuse. While Finish closes the
+   current board, an edit or a notepad change on this computer is refused (`Not changed: a new board
+   is being created here`); that is expected, and the text is not kept.
    - **Finish the new board**: type the new Worker's create secret from paper again, compare its
      first and last eight characters with the paper, click **Finish the new board**, then the
      system's prompt (`TaskDeck: finish the new board`). You should see `Creating the new board and
@@ -125,7 +126,11 @@ in this order:
        abandon then (the current board would stay closed towards a board nobody holds); keep trying
        Finish, and **Stop** and ask if it fails three times.
      - `Not finished: the current board changed after the new board's sheet was printed`
-       (`device/reset_outdated`): do **Abandon**, then this item again from the start.
+       (`device/reset_outdated`), while the row offers **Abandon**: do **Abandon**, then this item
+       again from the start. Once the current board's close has begun (the row offers only **Finish
+       the new board**), Finish no longer refuses for a change: it waits for that close. If it says
+       `Not finished: the current board changed, and its close has begun` all the same, do not edit
+       the board and do not abandon: **Stop** and ask.
      - `device/keystore_unavailable`: the system's key store is locked; log in to the computer again
        and try once more. `device/keystore_failed`, `device/wrong_mode`, any `relay/` code not named
        here, or no code: **Stop** and ask.
@@ -146,7 +151,11 @@ in this order:
    the six digits, and confirm on the other device. This computer joins the current board as a new
    device; revoke its old row (the one whose key was lost) from the other device as section A says.
    (c) Do this item again from the start, on this computer (it has a key again) or on another
-   desktop that is still on the board (check the words).
+   desktop that is still on the board (check the words). This way is only for a key lost **before**
+   the current board's close began. If a Finish had answered `may still end`, or the row had offered
+   only **Finish the new board**, before the key was lost, the current board may already be closed
+   towards the new one, which this computer can no longer finish, and pairing again on it will not
+   work: do not click **Abandon**; **Stop** and ask.
    Then close the create secret: `deploy-relay.md` step 16 with the **new** Worker's name, and shred
    its paper. Store the two copies apart (`cutover.md` step 26).
 4. **Pair every device you keep again.** On another desktop, **Settings**, **SYNC**, **Pair again**
