@@ -933,7 +933,7 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   text, device.md §15.8 and the runbook now say so), since the backup.
   With the flag the tool signs one mint at exactly the relay's value, never another value or above it.
   The flag is on `top-up`, `fence` and `reinstate` (the later tokens of a reinstatement stay capped by
-  the replay). `RecoveryLink::read_token` and `online::top_up` take the new parameter (device.md §15.8
+  the replay); on any other command it is a usage error (its reviewer's note: it was silently ignored). `RecoveryLink::read_token` and `online::top_up` take the new parameter (device.md §15.8
   and §25, CHANGES.md). Tests: `an_accepted_read_epoch_is_signed_only_when_it_is_the_relays_value`
   (`recovery_online.rs`: refused without the flag, signed with the matching flag, refused when it
   differs), `the_accepted_read_epoch_reaches_the_first_token_only` and `the_read_epoch_override_is_one_number`

@@ -87,6 +87,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             _ => a.files.push(PathBuf::from(x)),
         }
     }
+    if a.accept_read_epoch.is_some() && !matches!(a.command.as_str(), "top-up" | "fence" | "reinstate") {
+        return Err("--accept-read-epoch is for top-up, fence and reinstate only".into());
+    }
     Ok(a)
 }
 
@@ -349,5 +352,13 @@ mod tests {
             assert!(args(&["top-up", "--accept-read-epoch", bad]).is_err(), "{bad}");
         }
         assert!(args(&["top-up", "--accept-read-epoch"]).is_err());
+        // Only the online commands take it; elsewhere it is a usage error, not silently ignored.
+        for cmd in ["fence", "reinstate"] {
+            assert_eq!(args(&[cmd, "--accept-read-epoch", "7"]).unwrap().accept_read_epoch, Some(7));
+        }
+        for cmd in ["restore", "verify", "check-sheet"] {
+            assert!(args(&[cmd, "--accept-read-epoch", "7"]).is_err(), "{cmd}");
+            assert!(args(&[cmd]).is_ok(), "{cmd}");
+        }
     }
 }
