@@ -34,8 +34,10 @@ pub(crate) struct Tail {
     pub inflight: Option<(bool, AdminRequest)>,
     /// A request refused with `429`, sent again once `wait_until` has passed (`true`: a restore request).
     pub retry: Option<(bool, AdminRequest)>,
-    /// Nothing goes to the relay before this wall time (a refusal's `until`).
+    /// Nothing goes to the relay before this wall time (a refusal's `until`, read on this clock).
     pub wait_until: Option<i64>,
+    /// The `429` refusals in a row whose `until` had already passed here: each doubles the wait.
+    pub early: u32,
 }
 
 impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
@@ -90,6 +92,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                         inflight: None,
                         retry: None,
                         wait_until: None,
+                        early: 0,
                     })
                 }
             }
@@ -282,7 +285,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         let Some(t) = self.evid.tail.as_mut() else { return };
         t.busy = false;
         match result {
-            Ok(_) => t.next = t.sending_to + 1,
+            Ok(_) => (t.next, t.early) = (t.sending_to + 1, 0),
             Err(r) if r.status == 409 && r.code == "relay/not_next" => {
                 t.repairs.clear();
                 match r.head {
@@ -362,13 +365,25 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
     }
 
     /// A `429` (`relay/budget`): the restore stays, no alarm is raised, and the request in flight
-    /// goes out again, unchanged, once `until` (or the next 00:00 UTC) has passed. A restart in the
-    /// meantime loses only the wait: the next welcome starts the restore again (§21.3 step 1).
+    /// goes out again, unchanged, once `until` has passed. `until` is a time of the relay's clock:
+    /// it is read here with the measured skew (§27.1), and never later than the relay's next
+    /// 00:00 UTC plus a minute, when the budget resets (RELAY-BUDGET-007). An `until` already
+    /// past here waits a minute, doubling for each such refusal in a row, up to an hour. A
+    /// restart in the meantime loses only the wait: the next welcome starts the restore again
+    /// (§21.3 step 1).
     fn tail_wait(&mut self, until: Option<i64>) {
-        let at = until.unwrap_or_else(|| super::sess::next_utc_midnight(self.wall)).max(self.wall + 1_000);
+        let skew = self.clock().0.unwrap_or(0);
+        let reset = super::sess::next_utc_midnight(self.wall.saturating_sub(skew)).saturating_add(skew) + 60_000;
+        let at = until.map_or(reset, |u| u.saturating_add(skew).min(reset));
         if let Some(t) = self.evid.tail.as_mut() {
             t.retry = t.inflight.take();
-            t.wait_until = Some(at);
+            if at > self.wall {
+                t.early = 0;
+                t.wait_until = Some(at.max(self.wall + 1_000));
+            } else {
+                t.wait_until = Some(self.wall + (60_000i64 << t.early.min(6)).min(3_600_000));
+                t.early = t.early.saturating_add(1);
+            }
         }
     }
 

@@ -471,7 +471,7 @@ Every table except `log` and `parts` is `WITHOUT ROWID` with no secondary index,
 
 `at` is the relay's clock when it sequenced the entry, made non-decreasing. It is shown nowhere as a fact about the entry. The relay uses it only for the 365-day age check of compaction (§12.8). Clients receive it in pages and use it for nothing that changes state or decides validity: every time rule is decided from `at_ms` inside entries (ruling S6), and relay time never stamps anything (SYNC.md §4.5).
 
-- **RELAY-STORE-006** (engine, device) A client MUST NOT use the `at` of a page entry, `relay_now` or any other relay-supplied time in any validity decision, stamp, `Ctx` or timed window; it may use `relay_now` only for the clock-skew warning of SYNC.md §4.5.
+- **RELAY-STORE-006** (engine, device) A client MUST NOT use the `at` of a page entry, `relay_now` or any other relay-supplied time in any validity decision, stamp, `Ctx` or timed window; it may use `relay_now` only for the clock-skew warning of SYNC.md §4.5 and, in the engine, to read the `until` of a `429` refusing a restore on its own clock (`engine.md` §21.3 step 4), a wait capped at the relay's next 00:00 UTC.
 
 ### 7.3 The relay head
 

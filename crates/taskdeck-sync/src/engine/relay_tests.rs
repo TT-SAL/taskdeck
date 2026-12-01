@@ -1649,6 +1649,106 @@ fn a_restart_while_a_restore_waits_starts_it_again_from_the_next_welcome() {
     assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol));
 }
 
+/// Serves `b` with the relay's clock `behind` ms behind `b`'s wall, ticking a second at a time
+/// until `end` (`b`'s wall). `refuse` sees the relay's clock and the number of `RestoreTail`
+/// requests so far and answers `Some(until)` for a `429 relay/budget`. Returns, for each
+/// `RestoreTail`, the relay's clock when it arrived and whether it was refused.
+fn serve_with_relay_clock(
+    net: &mut super::rkit_tests::Net,
+    b: &mut Node,
+    behind: i64,
+    end: i64,
+    mut refuse: impl FnMut(i64, usize) -> Option<i64>,
+) -> Vec<(i64, bool)> {
+    net.relay_behind = behind;
+    let mut sent = Vec::new();
+    while b.wall < end {
+        for _ in 0..200 {
+            let Some(fx) = b.fx.pop_front() else { break };
+            if let Effect::Admin { req, op: AdminRequest::RestoreTail { .. } } = &fx {
+                let relay_now = b.wall - behind;
+                let until = refuse(relay_now, sent.len());
+                sent.push((relay_now, until.is_some()));
+                if let Some(until) = until {
+                    let result = Err(RelayRefusal { status: 429, code: "relay/budget".into(), until: Some(until), head: None, index: None });
+                    b.feed(Event::AdminResult { req: *req, result });
+                    continue;
+                }
+            }
+            net.answer(b, fx);
+        }
+        b.tick(1_000);
+    }
+    sent
+}
+
+/// Moves `b`'s wall to an hour before the next 00:00 UTC of a relay clock `behind` ms behind it.
+/// Returns that midnight, on the relay's clock.
+fn an_hour_before_the_relays_midnight(b: &mut Node, behind: i64) -> i64 {
+    let mut midnight = super::sess::next_utc_midnight(b.wall - behind);
+    if midnight - 3_600_000 + behind <= b.wall {
+        midnight += 86_400_000;
+    }
+    b.advance((midnight - 3_600_000 + behind - b.wall) as u64);
+    midnight
+}
+
+// spec: ENG-EVID-004 RELAY-STORE-006
+#[test]
+fn a_budget_refusal_is_waited_out_on_the_relays_clock_whatever_the_skew() {
+    // H18 review: `until` is a time of the relay's clock. A device ten minutes ahead read it on its
+    // own clock, found it already past and sent its restore request again every second until the
+    // relay's midnight (602 requests where one waits).
+    for (seed, behind) in [(391u64, 600_000i64), (393, -600_000), (395, 3 * 3_600_000)] {
+        let (mut net, _a, mut b, full, head) = rolled_back_board(seed);
+        let midnight = an_hour_before_the_relays_midnight(&mut b, behind);
+        let sent = serve_with_relay_clock(&mut net, &mut b, behind, midnight + behind + 600_000, |relay_now, _| {
+            (relay_now < midnight).then_some(midnight)
+        });
+        let refused = sent.iter().filter(|s| s.1).count();
+        assert_eq!(refused, 1, "skew {behind}: {sent:?}");
+        let again = sent.iter().find(|s| !s.1).expect("sent again").0;
+        assert!((midnight..midnight + 120_000).contains(&again), "skew {behind}: again at {again}, midnight {midnight}");
+        assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol), "{:?}", b.e.status().alarms);
+        assert_eq!(net.log_len(), head, "skew {behind}");
+        for seq in 1..=head {
+            assert_eq!(net.relay().log()[&seq].frame, full.log()[&seq].frame, "{seq}");
+        }
+    }
+}
+
+// spec: ENG-EVID-004
+#[test]
+fn a_budget_refusal_whose_until_has_passed_backs_off_from_a_minute() {
+    // A refusal whose `until` is already past (a skew the measurement missed, or a relay that
+    // lies) waits a minute, then twice as long each time, up to an hour.
+    let (mut net, _a, mut b, _full, head) = rolled_back_board(397);
+    let start = b.wall;
+    let sent = serve_with_relay_clock(&mut net, &mut b, 0, start + 2 * 3_600_000, |relay_now, _| Some(relay_now - 1_000));
+    assert!(sent.len() >= 2 && sent.len() <= 8, "{sent:?}");
+    for w in sent.windows(2) {
+        assert!(w[1].0 - w[0].0 >= 60_000, "{sent:?}");
+    }
+    assert!(sent.windows(2).all(|w| w[1].0 - w[0].0 <= 3_600_000 + 60_000), "{sent:?}");
+    assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol), "{:?}", b.e.status().alarms);
+    assert!(net.log_len() < head);
+}
+
+// spec: ENG-EVID-004
+#[test]
+fn a_budget_refusal_waits_at_most_until_the_relays_next_midnight() {
+    // The budget resets at the relay's 00:00 UTC (RELAY-BUDGET-007): an `until` beyond it waits
+    // only that long, so that a relay that names the year 3000 does not stall the restore.
+    let behind = 600_000;
+    let (mut net, _a, mut b, _full, head) = rolled_back_board(399);
+    let midnight = an_hour_before_the_relays_midnight(&mut b, behind);
+    let far = 32_503_680_000_000; // 3000-01-01
+    let sent = serve_with_relay_clock(&mut net, &mut b, behind, midnight + behind + 600_000, |_, n| (n == 0).then_some(far));
+    assert!(sent.len() >= 2, "{sent:?}");
+    assert!((midnight..midnight + 120_000).contains(&sent[1].0), "{sent:?} midnight {midnight}");
+    assert_eq!(net.log_len(), head);
+}
+
 // spec: ENG-OPS-005
 #[test]
 fn the_engine_never_registers_a_recovery_key_change_and_says_so_after_a_restore() {

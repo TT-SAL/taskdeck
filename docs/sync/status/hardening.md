@@ -912,6 +912,17 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   Tests (`engine/relay_tests.rs`, each fails on the old code): the first `RestoreTail` refused with
   `until` (no alarm, no request before `until`, the restore completes), the same without `until`
   (waits for midnight), a repair refused `429`, and a restart while waiting.
+  Its reviewer found that `until`, a time of the relay's clock, was compared with the device's own: a
+  device ten minutes ahead found it already past and sent its restore request (up to 1 MiB) again every
+  second until the relay's midnight, 602 requests where one waits. `tail_wait` now reads `until` with
+  the measured skew (`until + skew`), caps it at the relay clock's next 00:00 UTC plus a minute (so a
+  relay naming the year 3000 delays a day, not until a restart), and waits a minute, doubling up to an
+  hour, after a refusal whose `until` is already past here. Spec: §21.3 step 4, ENG-EVID-004, §27.3 and
+  RELAY-STORE-006 (`relay_now` also reads that `until`), CHANGES.md. Tests (the test network gained a
+  relay clock behind the devices'): `a_budget_refusal_is_waited_out_on_the_relays_clock_whatever_the_skew`
+  (10 minutes ahead, 10 minutes behind, 3 hours ahead: one refusal, sent again within two minutes of the
+  relay's midnight; 601 refusals before), `a_budget_refusal_whose_until_has_passed_backs_off_from_a_minute`
+  and `a_budget_refusal_waits_at_most_until_the_relays_next_midnight`.
 
 - **N2 (recovery tool, the owner's Q14 as recommended; closes the H17-E2 reviewer's note).** The strict
   cap stays the default. The refusal's message now names the relay's `read_epoch` and says to run
