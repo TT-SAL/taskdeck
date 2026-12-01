@@ -523,5 +523,6 @@ Changes to this stage's paths after its exit.
 - **2026-12-01, by stage `hardening` (builder, H21-A): `docs/sync/runbooks/total-loss.md` (new), `README.md`, `cutover.md` part J,
   `lost-device.md`.** A runbook for losing every device at once or the relay: a trusted recovery tool from the sheet's release
   key, `check-sheet`, `verify`, `restore`, `top-up`, a new relay, the board made again from the restored folder with a new sheet,
-  `fence`, new devices and backups, what is lost. Part J copies the release's recovery tool to the backups' offline stick.
+  `fence`, new devices and backups, what is lost. Part J copies the release's recovery tool to the backups' offline stick;
+  after the review, the stick (exFAT, step 30) is kept unplugged away from the computers and plugged into the PC once a month.
   Details in `hardening.md`, H21-A.

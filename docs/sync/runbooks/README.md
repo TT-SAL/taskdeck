@@ -7,8 +7,9 @@ These are first for the owner's rehearsal: TaskDeck's new sync, tried on your ow
 **made-up board only**. Nothing of your real board, your real calendars or your legacy app is
 used. The cutover (`cutover.md`) and, after it, a lost device (`lost-device.md`), losing every
 device (`total-loss.md`) and the next release act on your real board, relay and keys, and send
-you back to the pages of the rehearsal. Each runbook is short and literal: numbered steps, one action each, every command in its own
-box for the system it runs on, what you should see after it, and where to Stop.
+you back to the pages of the rehearsal. Each runbook is short and literal: numbered steps, one
+action each, every command in its own box for the system it runs on, what you should see after
+it, and where to Stop.
 
 ## The words
 

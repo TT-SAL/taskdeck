@@ -1050,7 +1050,7 @@ Docs only (one `docs:` commit); no code, spec or API changed, so no test and no 
   installed unstarted, the chosen folder copied with `ditto` into its empty data folder, `--import-check`, then `cutover.md`
   steps 21 to 23 on the Mac with a new sheet; the old board fenced (`fence --address OLD --new-address NEW`, the old sheet's
   groups), what it prints, what the move code is for, `relay/fenced` on a rerun, and that a lost device reads the new address
-  through the fence (deleting the old Worker ends it); a new PC in `C:\TaskDeck` and a new phone paired, backups again
+  through the fence (step 24 follows at once); a new PC in `C:\TaskDeck` and a new phone paired, backups again
   (`cutover.md` steps 30 and 31 with the roles turned round), the tool back on the stick, a drill with the new sheet; what is
   lost (unsent edits with a top-up; everything after the backup's `written_ms` without the relay, read with `date -r`).
   Every printed line it quotes was read in `crates/taskdeck-recover/src/main.rs` and `online.rs` and
@@ -1069,6 +1069,30 @@ Left open: nothing ran against a real relay or a real backup (the owner's rule);
 reading the tool's code, not by running it on a made-up backup, and the H20 container run of `verify` and `restore` is the
 nearest test. The Mac's system prompt for a create on the Mac, the Local board row's folder and the fenced device's follow and
 re-pair screens are marked "(check the words)". The page gives Mac commands only; a borrowed Windows PC is not covered.
+
+**Review round** (a second `docs:` commit; still docs only, so no test):
+
+- **Blocking, fixed: the offline stick lived in the PC.** Part J ended "Then put the stick back in the PC", so a fire or
+  burglary that took the PC took the stick with the tool and the monthly backups, against SYNC.md §6.6 and device.md §15.6
+  (`offline`: "present only now and then"). Part J now ejects it and keeps it away from the computers (another room or place,
+  never with a sheet copy or the encrypted stick), and once a month plugs it into the PC for 15 minutes (`backup.rs`
+  `EVERY_MS` is 600,000; `offline_catch_up` copies the month's first nightly file and the segments), reading its
+  `removable drive` row (`deck_sync.rs` `destination_line`); the renewal register's monthly line names it; step 30 says the
+  stick is exFAT and stays in only until part J; part J stops at any copy error (`Read-only file system`: not exFAT).
+  total-loss.md steps 1 and 28 say the same.
+- **total-loss.md, from the non-blocking notes, all checked in the code on `h18-notes` first.** Step 14 picks `topped-up`
+  only when step 13 ended with `Open this folder in TaskDeck ...` (`main.rs` prints `topped up from seq` before
+  `replay_to_folder`, which can still fail); step 13 handles `recovery/older_backup` as step 11 does and a partly written
+  folder (`recovery/output_not_empty`), and `device/recovery_truncated` now says no other file helps (step 10 took the
+  newest) and that the fence fails the same way (`fence` runs `online::top_up` and `replay` first), so go to step 24. Step 23
+  fences with the start of the step 13 run that ended well; on a `relay/fenced` rerun the move code is gone (it is
+  `move_code(board, seq, frame_hash)` of the first run's frame), so a found device pairs as new; deleting the old Worker only
+  keeps devices that have not read the fence from reading it, so step 24 follows at once; a device that may have been in
+  someone's hands is erased first, then paired by `lost-device.md` section C. FileVault (step 3) and Device encryption or
+  BitLocker (step 25) come before the board lands in plain files. Part J takes `written_ms` from the last `segment:` line
+  when a segment was used. README.md's long line is rewrapped.
+- **Checked, nothing to change**: merging `h18-notes` conflicts in `lost-device.md` and three status files, but the same
+  conflicts come from base `56cfe89`; this branch adds none.
 
 ### H21-B: a create that failed halfway (builder B, branch `h21-create-resume`)
 

@@ -30,8 +30,9 @@ Time: about half a day, with a new Mac at hand. Have paper, a pen and a printer 
      nobody can read the backups, by design (SYNC.md §5.5), and the board is lost. If you changed the
      recovery key (`lost-device.md` section F), only the newest sheet works.
    - **A backup on a medium that survived**: the offline USB stick of `cutover.md` step 30 (the
-     **removable drive**), or the second destination (the OneDrive or iCloud Drive folder, reached
-     through its website, or the second disk). Backup files are named `TaskDeck-<date>-<seq>-<tag>.tdbk`;
+     **removable drive**, kept away from the computers, `cutover.md` part J), or the second
+     destination (the OneDrive or iCloud Drive folder, reached through its website, or the second
+     disk). Backup files are named `TaskDeck-<date>-<seq>-<tag>.tdbk`;
      they are sealed to the recovery key and safe to download anywhere. The stick holds only the first
      nightly file of each month (and the segments), and only what was written while it was plugged
      in, so the newest file is usually in the second destination.
@@ -60,7 +61,9 @@ the sheet's `Release key:` line is the fingerprint of the key that signs every r
 3. **The tools and the repository, on the new Mac**, in Terminal. Do the first block of
    `cutover.md` step 6 (`gh --version`, `gh auth login ...`, `gh auth status`: `Logged in to
    github.com account TT-SAL`). If macOS offers to install the command line developer tools for `git`,
-   accept and run the line again. Then clone:
+   accept and run the line again. Turn **FileVault** on first if it is off (**System Settings**,
+   **Privacy & Security**, **FileVault**, On; `cutover.md` step 6): this Mac will hold your whole
+   board in plain files and, later, your keys. Then clone:
 
 ```sh
 git clone https://github.com/TT-SAL/taskdeck.git ~/taskdeck
@@ -225,15 +228,26 @@ HOST="${ADDR#https://}"; curl -s "https://${HOST%%/*}/"; echo
       section G ("Topping up an old backup with the recovery tool") before anything else. If it applies
       (a device was revoked or reinstated, or the board was purged, after the backup), run the same
       line again with `--accept-read-epoch` and that number at the end.
-    - `device/recovery_truncated`: the relay no longer holds the entries right after this backup. Take
-      a newer nightly file if step 9 verified one; otherwise use `~/taskdeck-restore/backup`.
+    - `device/recovery_truncated`: the relay no longer holds the entries right after this backup,
+      and step 10 already took the newest nightly file, so no other file helps. Use
+      `~/taskdeck-restore/backup`. The old board then cannot be fenced either (step 23 reads the
+      same entries and fails the same way): skip step 23 and do step 24.
+    - `recovery/older_backup` (after the `topped up` line: the relay holds a restore to a point
+      before this backup): as step 11, set `START` to the next older nightly file and run this step
+      again. Keep `~/taskdeck-restore/backup` as it is.
     - a network or HTTP error: wait a while and run it again.
+    - `recovery/output_not_empty` on a rerun: an earlier run stopped while writing the folder.
+      Delete it (`rm -rf ~/taskdeck-restore/topped-up`; it is only this step's output) and run again.
     - **Stop** at `device/recovery_chain` (the relay serves entries that do not follow the backup) or
       any other code: use `~/taskdeck-restore/backup`, and write the code on paper.
 
-14. **The folder you use**: `~/taskdeck-restore/topped-up` if step 13 printed `topped up`, else
-    `~/taskdeck-restore/backup`. Write which on paper. Then clear the window, and quit Terminal
-    (**Terminal**, **Quit Terminal**):
+    The `topped up from seq` line comes **before** the folder is written, so it alone does not mean
+    the top-up worked: only the last line, `Open this folder in TaskDeck ...`, does. Write on paper
+    the start file (and segment) of the run that ended with it; step 23 uses the same.
+
+14. **The folder you use**: `~/taskdeck-restore/topped-up` if step 13 ended with the `Open this
+    folder in TaskDeck ...` line, else `~/taskdeck-restore/backup`. Write which on paper. Then clear
+    the window, and quit Terminal (**Terminal**, **Quit Terminal**):
 
 ```sh
 unset ADDR START HOST; clear && printf '\033[3J'
@@ -311,8 +325,12 @@ A fenced board answers reads only: no device can add, change or pair anything on
 lost device that someone opens can no longer use your old board. Skip this part if the old relay was
 gone at step 12.
 
-23. **Fence it**, pointing at the new board. In a new Terminal window, with the tag of step 5 and
-    the start file of step 10 (and its segment, if any, at the end of the last line):
+23. **Fence it**, pointing at the new board, and do step 24 right after it. In a new Terminal
+    window, with the tag of step 5 and the start file (and segment, if any, at the end of the last
+    line) of the step 13 run that ended with `Open this folder in TaskDeck ...`. The fence reads the
+    old relay as step 13 did, so if step 13 never ended with that line, it fails the same way: run
+    it once anyway with step 10's start, and if it gives step 13's code, the old board cannot be
+    fenced: go on to step 24.
 
 ```sh
 cd ~/Downloads/taskdeck-vX.Y.Z
@@ -329,7 +347,9 @@ START="$HOME/taskdeck-restore/files/TaskDeck-...tdbk"
     so you type it nowhere now: write the move code on paper (it only lets a device of the old board
     follow the fence; it reads nothing and pairs nothing).
     - `relay/fenced` (alone, or in the message after `device/recovery_token`): an earlier run fenced
-      it already (its answer was lost); that is done.
+      it already (its answer was lost); that is done. Its move code cannot be printed again (it comes
+      from that run's Fence entry), so a device of the old board that turns up later never follows:
+      it pairs as a new device (below).
     - `recovery/usage: the new board is the old one`: you gave the old address twice; run again.
     - `device/recovery_token` with a message naming the relay's read epoch: as step 13
       (`lost-device.md` section G), with `--accept-read-epoch` and that number at the end.
@@ -344,13 +364,17 @@ unset ADDR NEWADDR START; clear && printf '\033[3J'
     What the fence cannot do: a lost device that someone opens reads the fence, and with it the new
     relay's address. It cannot read or join the new board, but it can knock on its door and pause sync
     until 00:00 UTC (as `lost-device.md` section D's last paragraph says of a moved board). Deleting
-    the old Worker (step 24) ends that.
+    the old Worker (step 24) does not undo that for a device that has already read the fence; it
+    only keeps the devices that have not read it yet from ever reading it. So do step 24 at once.
 
     If a device you thought lost turns up and you know nobody else had it, its **SYNC** section says
     `The board moved to` and asks for the move code: typing it there and clicking **Follow** brings it
     to the new board, which offers to pair it again and send the edits it had not sent (check the
-    words). A device that may have been in someone's hands never follows: remove TaskDeck's data from
-    it and pair it as a new device (`lost-device.md` section C). Shred the move code after a month.
+    words); after step 24 it cannot read the fence any more and pairs as a new device instead. A
+    device that may have been in someone's hands never follows: erase it first (a Mac or PC: reinstall
+    its system; the phone: **Settings**, **System**, **Reset options**, **Erase all data**; check the
+    words), then install the app and pair it as a new device (`lost-device.md` section C, steps 1 to
+    3). Shred the move code after a month.
 
 24. **Delete the old Worker**, if you still have the Cloudflare account it is on: `deploy-relay.md`
     section G, steps 17 to 19 (with the tag check and steps 5, 7 and 10 first). Its name is the old
@@ -361,8 +385,9 @@ unset ADDR NEWADDR START; clear && printf '\033[3J'
 ## I. New devices, and backups again
 
 25. **A new PC.** On the Mac, `install-windows.md`, "A release", R1 (the window of step 5, or R1 of
-    `install-macos.md` again), then R2 on the PC. Not R3: put the app in a new folder of its own,
-    outside OneDrive, in PowerShell:
+    `install-macos.md` again), then R2 on the PC. Turn on **Device encryption** or **BitLocker** first
+    (as `cutover.md` step 6; **Stop** there if this PC has neither): the PC will hold the whole board
+    in plain files. Not R3: put the app in a new folder of its own, outside OneDrive, in PowerShell:
 
 ```powershell
 New-Item -ItemType Directory C:\TaskDeck
@@ -389,8 +414,9 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" C:\TaskDeck\TaskDeck.exe
     step 31 with the roles turned round (it pins the **new** sheet's `Recovery key:` first), then a
     folder and **Back up now**.
 
-28. **The recovery tool on the stick again**: `cutover.md` part J, the offline stick paragraph, with
-    this release's tag.
+28. **The recovery tool on the stick again**: `cutover.md` part J, the offline stick paragraphs, with
+    this release's tag. Then eject the stick and keep it away from the computers, and give it its
+    monthly copy on the PC, as that part says.
 
 29. **A restore drill on the new board**: `cutover.md` steps 32 and 33, with the **new** sheet's
     relay address and groups and a backup file written after step 19, never an old file. Then delete
@@ -407,8 +433,9 @@ rm -rf ~/taskdeck-restore
   section B says. Edits someone made on the old board after step 13 and before the fence are not
   carried either, which is what you want.
 - **The relay was gone (or the top-up failed)**: you lost **every edit made after the backup** of step
-  10, on every device. The start's `written_ms` (step 11's `start:` line) is when it was written, in
-  milliseconds; on the Mac, with that number in place of `WRITTEN_MS`:
+  10, on every device. The start's `written_ms` (step 11's `start:` line; when step 11 added a
+  segment, its last `segment:` line's, since the restore reaches that segment's last seq) is when it
+  was written, in milliseconds; on the Mac, with that number in place of `WRITTEN_MS`:
 
 ```sh
 date -r $(( WRITTEN_MS / 1000 ))
