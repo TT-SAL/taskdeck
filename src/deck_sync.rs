@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use taskdeck_core::apply::{Notice, RefusalRecord, SkipReason};
 use taskdeck_device::{
     CreateFlow, CreateRequest, CreateSource, CreatedBoard, Device, DeviceError, Mode, NoticeRecord, NoticeView, PairSheet,
+    PendingKind,
 };
 use zeroize::Zeroizing;
 
@@ -555,11 +556,19 @@ pub fn join(device: &Device, address: &str, code: Zeroizing<String>, device_name
 }
 
 /// "Pair this machine again" (§18.4), for a revoked, halted or stranded
-/// identity; its unsent edits are resubmitted after the join.
+/// identity; its unsent edits are resubmitted after the join. In key-lost
+/// mode nothing of the old identity can be read (its outbox neither), and
+/// `re_pair` needs it running (`device/wrong_mode`): there it is a `join`
+/// as a new device (§18.3, which key-lost mode allows), as the runbook's
+/// lost-device section C pairs a replacement.
 pub fn re_pair(device: &Device, address: &str, code: Zeroizing<String>, device_name: &str) -> Result<(), DeviceError> {
     let code = Zeroizing::new(code.trim().to_string());
     refuse_address_as_code(&code)?;
-    device.re_pair(address.trim(), code, &crate::deck::device_name_from(device_name))
+    let name = crate::deck::device_name_from(device_name);
+    if device.mode() == Mode::KeyLost {
+        return device.join(address.trim(), code, &name);
+    }
+    device.re_pair(address.trim(), code, &name)
 }
 
 /// The code when the text typed into Code has the address's shape.
@@ -668,25 +677,55 @@ pub fn folder_holds_board(device: &Device) -> bool {
 /// a Reset trust whose `create` failed after its sheet was printed, in this
 /// run or an earlier one. The SYNC section shows its row in place of what
 /// would print another sheet (Create and Join in local-only mode, Reset trust
-/// in synced mode), and the facade refuses a new one (`device/create_pending`).
-/// Which buttons it offers follows the mode, since that is what the facade
-/// can finish there.
+/// in synced mode, Pair again in key-lost mode), and the facade refuses a
+/// new one (`device/create_pending`). Which buttons it offers follows what
+/// waits (`Device::pending_kind`) and the mode, since that is what the
+/// facade can finish there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unfinished {
-    /// Local-only mode: a create. "Finish creating" and "Abandon".
+    /// A create, outside synced mode. "Finish creating" and "Abandon".
     Create,
-    /// Synced mode: a Reset trust beside the board it replaces, which it
+    /// A Reset trust in synced mode, beside the board it replaces, which it
     /// closes once the new board is on its relay. "Finish the new board"
     /// and "Abandon".
     Reset,
-    /// Key-lost mode: nothing can be finished without this computer's key
-    /// (a reset must close the board it replaces first). "Abandon" only.
+    /// A Reset trust in synced mode whose close of the current board has
+    /// begun: the close runs, or the current board is closed and points to
+    /// the new one. "Finish the new board" only: abandoning the new board
+    /// then would leave the current board closed towards a board nobody holds.
+    Closing,
+    /// Key-lost mode, a Reset trust: it cannot be finished without this
+    /// computer's key (a reset must close the board it replaces first).
+    /// "Abandon" only.
     KeyLost,
+    /// What cannot be finished in this mode: a Reset trust once the board
+    /// it replaces is no longer here (local-only mode, after a key-lost
+    /// Forget), or a create while this computer syncs a board. "Abandon" only.
+    Stranded,
 }
 
 /// What waits, as the SYNC section of this mode offers it, or `None`.
 pub fn unfinished(device: &Device) -> Option<Unfinished> {
-    device.create_pending().then(|| Unfinished::of_mode(device.mode()))
+    if !device.create_pending() {
+        return None;
+    }
+    let mode = device.mode();
+    let closing = || device.status().engine.as_ref().is_some_and(reset_closing);
+    Some(match (device.pending_kind(), mode) {
+        (Some(PendingKind::Reset), Mode::KeyLost) => Unfinished::KeyLost,
+        (Some(PendingKind::Reset), Mode::LocalOnly) | (Some(PendingKind::Create), Mode::Synced) => Unfinished::Stranded,
+        (Some(PendingKind::Create), _) => Unfinished::Create,
+        // A reset, or what could not be read, as the mode offers it.
+        (_, Mode::Synced) if closing() => Unfinished::Closing,
+        _ => Unfinished::of_mode(mode),
+    })
+}
+
+/// Whether the board a waiting Reset trust replaces is being closed or is
+/// closed: its `close_board` operation runs, or its accepted Fence points
+/// elsewhere (`engine.md` §28.3). Edits are refused meanwhile.
+pub fn reset_closing(engine: &taskdeck_sync::Status) -> bool {
+    engine.moving.is_some() || engine.ops.iter().any(|o| o.kind == "close_board")
 }
 
 /// Whether a create waits in local-only mode: the SYNC section shows
@@ -700,7 +739,8 @@ pub fn create_pending(device: &Device) -> bool {
 pub const RESET_OUTDATED: &str = "device/reset_outdated";
 
 impl Unfinished {
-    /// What a waiting create or reset is in `mode`.
+    /// What a waiting create or reset is in `mode` when what it is cannot
+    /// be read.
     pub fn of_mode(mode: Mode) -> Unfinished {
         match mode {
             Mode::LocalOnly => Unfinished::Create,
@@ -709,12 +749,15 @@ impl Unfinished {
         }
     }
 
+    /// Whether it is a Reset trust beside the board it replaces (its words
+    /// speak of the new board and the current one).
+    pub fn is_reset(self) -> bool {
+        matches!(self, Unfinished::Reset | Unfinished::Closing)
+    }
+
     /// The row's title.
     pub fn title(self) -> &'static str {
-        match self {
-            Unfinished::Create | Unfinished::KeyLost => "Unfinished board",
-            Unfinished::Reset => "Unfinished reset",
-        }
+        if self.is_reset() { "Unfinished reset" } else { "Unfinished board" }
     }
 
     /// What happened, under the title.
@@ -728,8 +771,16 @@ impl Unfinished {
                 "Reset trust started a new board here, but its relay did not confirm it. Its recovery sheet is printed. \
                  The current board is not closed: this computer still syncs it."
             }
+            Unfinished::Closing => {
+                "Reset trust started a new board here, and the current board's close has begun: it points, or will point, \
+                 to the new board. The board cannot be edited until the new board is finished here."
+            }
             Unfinished::KeyLost => {
                 "A new board was started here but never finished, and this computer's key is gone, so it cannot be finished here."
+            }
+            Unfinished::Stranded => {
+                "A board was started here earlier but never finished, and it cannot be finished in this mode: a Reset trust \
+                 only while this computer syncs the board it replaces, a create only while it syncs none."
             }
         }
     }
@@ -738,21 +789,31 @@ impl Unfinished {
     pub fn finish_button(self) -> Option<&'static str> {
         match self {
             Unfinished::Create => Some("Finish creating"),
-            Unfinished::Reset => Some("Finish the new board"),
-            Unfinished::KeyLost => None,
+            Unfinished::Reset | Unfinished::Closing => Some("Finish the new board"),
+            Unfinished::KeyLost | Unfinished::Stranded => None,
         }
+    }
+
+    /// Whether the row offers "Abandon".
+    pub fn abandon_offered(self) -> bool {
+        self != Unfinished::Closing
     }
 
     /// What Finish does, beside its button.
     pub fn finish_note(self) -> &'static str {
         match self {
-            Unfinished::Create | Unfinished::KeyLost => {
+            Unfinished::Create | Unfinished::KeyLost | Unfinished::Stranded => {
                 "type the create secret again: the board is sent to the relay, and the sheet you printed is its sheet"
             }
             Unfinished::Reset => {
                 "type the new relay's create secret again: the new board is sent to it, as the current board was when the sheet \
                  was printed; the current board is then closed and every other device pairs again; the sheet you printed is the \
                  new board's"
+            }
+            Unfinished::Closing => {
+                "type the new relay's create secret again: the new board is sent to it if it is not there yet, the current \
+                 board's close is waited for (no second one is sent), then this computer syncs the new board; the sheet you \
+                 printed is the new board's"
             }
         }
     }
@@ -763,11 +824,11 @@ impl Unfinished {
             Unfinished::Create => {
                 "the unfinished board is deleted from this computer; the sheet printed for it then belongs to no board: shred both copies"
             }
-            Unfinished::Reset => {
+            Unfinished::Reset | Unfinished::Closing => {
                 "the new board is deleted from this computer; the current board stays as it is and this computer goes on syncing it; \
                  the sheet printed for the new board then belongs to no board: shred both copies"
             }
-            Unfinished::KeyLost => {
+            Unfinished::KeyLost | Unfinished::Stranded => {
                 "the unfinished board is deleted from this computer; the sheet printed for it then belongs to no board: shred both \
                  copies; nothing else changes"
             }
@@ -776,11 +837,10 @@ impl Unfinished {
 
     /// The question before Finish (Linux test builds, [`screen_confirms`]).
     pub fn finish_question(self) -> &'static str {
-        match self {
-            Unfinished::Create | Unfinished::KeyLost => "Finish creating the board on its relay with this create secret?",
-            Unfinished::Reset => {
-                "Finish the new board on its relay with this create secret? The current board is then closed, and every other device must pair again."
-            }
+        if self.is_reset() {
+            "Finish the new board on its relay with this create secret? The current board is then closed, and every other device must pair again."
+        } else {
+            "Finish creating the board on its relay with this create secret?"
         }
     }
 
@@ -790,31 +850,27 @@ impl Unfinished {
             Unfinished::Create => {
                 "Abandon the unfinished board? Its recovery sheet then belongs to no board: shred both copies. This folder's files stay as they are."
             }
-            Unfinished::Reset => {
+            Unfinished::Reset | Unfinished::Closing => {
                 "Abandon the new board? The current board stays as it is. The new board's recovery sheet then belongs to no board: shred both copies."
             }
-            Unfinished::KeyLost => "Abandon the unfinished board? Its recovery sheet then belongs to no board: shred both copies.",
+            Unfinished::KeyLost | Unfinished::Stranded => {
+                "Abandon the unfinished board? Its recovery sheet then belongs to no board: shred both copies."
+            }
         }
     }
 
     /// The reason the system's authentication prompt gives for Finish.
     fn finish_reason(self) -> &'static str {
-        match self {
-            Unfinished::Create | Unfinished::KeyLost => "finish creating the board",
-            Unfinished::Reset => "finish the new board",
-        }
+        if self.is_reset() { "finish the new board" } else { "finish creating the board" }
     }
 
     /// The reason the system's authentication prompt gives for Abandon.
     fn abandon_reason(self) -> &'static str {
-        match self {
-            Unfinished::Create | Unfinished::KeyLost => "abandon the unfinished board",
-            Unfinished::Reset => "abandon the new board",
-        }
+        if self.is_reset() { "abandon the new board" } else { "abandon the unfinished board" }
     }
 
     /// The startup message (`OpenWarning::PendingCreate`): only the buttons
-    /// this mode's SYNC section shows.
+    /// the SYNC section shows for it.
     pub fn open_warning(self) -> &'static str {
         match self {
             Unfinished::Create => "A board created here earlier was never finished. Settings, SYNC: Finish creating it, or Abandon it.",
@@ -822,9 +878,16 @@ impl Unfinished {
                 "A Reset trust started here earlier was never finished: its new board is not on its relay, and this computer \
                  still syncs the current board. Settings, SYNC: Finish the new board, or Abandon it."
             }
+            Unfinished::Closing => {
+                "A Reset trust started here earlier was never finished, and the current board's close has begun. \
+                 Settings, SYNC: Finish the new board."
+            }
             Unfinished::KeyLost => {
                 "A board started here earlier was never finished, and this computer's key is gone, so it cannot be finished here. \
                  Settings, SYNC: Abandon it."
+            }
+            Unfinished::Stranded => {
+                "A board started here earlier was never finished, and it cannot be finished in this mode. Settings, SYNC: Abandon it."
             }
         }
     }
@@ -833,11 +896,11 @@ impl Unfinished {
     pub fn abandoned_line(self) -> &'static str {
         match self {
             Unfinished::Create => ABANDONED_LINE,
-            Unfinished::Reset => {
+            Unfinished::Reset | Unfinished::Closing => {
                 "The new board was abandoned. Shred both copies of its recovery sheet: they belong to no board. \
                  The current board is as it was, and this computer goes on syncing it. You can reset trust again."
             }
-            Unfinished::KeyLost => {
+            Unfinished::KeyLost | Unfinished::Stranded => {
                 "The unfinished board was abandoned. Shred both copies of its recovery sheet: they belong to no board."
             }
         }
@@ -848,7 +911,7 @@ impl Unfinished {
 /// answered ([`Done::CreateResumed`]).
 pub fn resumed_line(kind: Unfinished, result: &Result<CreatedBoard, DeviceError>) -> String {
     match (kind, result) {
-        (Unfinished::Reset, Ok(created)) => {
+        (k, Ok(created)) if k.is_reset() => {
             format!("Trust was reset: the new board is at {}. Pair the other devices with it again.", created.address)
         }
         (_, Ok(created)) => format!("The board was created at {}. This computer now syncs it.", created.address),
@@ -860,8 +923,23 @@ pub fn resumed_line(kind: Unfinished, result: &Result<CreatedBoard, DeviceError>
              was started in (a Reset trust only while this computer syncs the board it replaces). Abandon it \
              (device/wrong_mode)."
             .to_string(),
-        (Unfinished::Reset, Err(e)) => error_line("Trust was not reset", e),
+        (k, Err(e)) if k.is_reset() => error_line("Trust was not reset", e),
         (_, Err(e)) => error_line("The board was not created", e),
+    }
+}
+
+/// The section's line when "Create the new board" of a Reset trust
+/// (`CreateFlow::finish`) failed; `waits` when the new board then waits in
+/// `pending.tds` (the failure came after step 7).
+pub fn reset_failed_line(e: &DeviceError, waits: bool) -> String {
+    match (e.code, waits) {
+        (RESET_OUTDATED, false) => format!(
+            "Trust was not reset: the current board changed after the sheet was printed, so the new board would miss that \
+             change. Nothing was sent. Shred both copies of that sheet, then Reset trust again: a new sheet is printed \
+             ({RESET_OUTDATED})."
+        ),
+        (RESET_OUTDATED, true) => resumed_line(Unfinished::Reset, &Err(e.clone())),
+        _ => error_line("Trust was not reset", e),
     }
 }
 
@@ -869,7 +947,7 @@ pub fn resumed_line(kind: Unfinished, result: &Result<CreatedBoard, DeviceError>
 pub fn abandoned_line(kind: Unfinished, result: &Result<(), DeviceError>) -> String {
     match result {
         Ok(()) => kind.abandoned_line().to_string(),
-        Err(e) if kind == Unfinished::Reset => error_line("The new board was not abandoned", e),
+        Err(e) if kind.is_reset() => error_line("The new board was not abandoned", e),
         Err(e) => error_line("The unfinished board was not abandoned", e),
     }
 }

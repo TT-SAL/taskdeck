@@ -173,8 +173,8 @@ fn refused_message(error: &DeviceError) -> String {
 
 /// The startup message for an `open` warning, in the words today's
 /// `Board::open` and `paths::claim_data_dir` used; a create or reset that
-/// waits names only the buttons the SYNC section of `mode` shows.
-fn warning_message(warning: &OpenWarning, mode: Mode) -> String {
+/// waits (`pending`) names only the buttons the SYNC section shows for it.
+fn warning_message(warning: &OpenWarning, pending: crate::deck_sync::Unfinished) -> String {
     match warning {
         OpenWarning::FolderLocked => FOLDER_LOCKED.to_string(),
         OpenWarning::FolderUnlockable => {
@@ -191,7 +191,7 @@ fn warning_message(warning: &OpenWarning, mode: Mode) -> String {
             format!("A file of the sync store (kind {kind}) ended in a partial record; the part before it was kept.")
         }
         OpenWarning::SetAside { folder } => format!("A set of files was set aside in {folder}."),
-        OpenWarning::PendingCreate => crate::deck_sync::Unfinished::of_mode(mode).open_warning().to_string(),
+        OpenWarning::PendingCreate => pending.open_warning().to_string(),
     }
 }
 
@@ -275,7 +275,9 @@ impl Deck {
         let mut messages = Vec::new();
         match Device::open(options) {
             Ok((device, report)) => {
-                messages.extend(report.warnings.iter().map(|w| warning_message(w, report.mode)));
+                let pending = crate::deck_sync::unfinished(&device)
+                    .unwrap_or_else(|| crate::deck_sync::Unfinished::of_mode(report.mode));
+                messages.extend(report.warnings.iter().map(|w| warning_message(w, pending)));
                 deck.warnings = report.warnings.clone();
                 deck.identity = report.identity;
                 if let Some(import) = &report.import
@@ -753,9 +755,12 @@ pub fn board_error(error: &DeviceError) -> BoardError {
                 subscriptions::SUBSCRIPTIONS_FILE
             ),
             "device/needs_sync" => "That needs a synced board.".to_string(),
-            // fit f6-9: this folder's files are what the create sets aside.
-            "device/create_in_progress" => "Not changed: a board is being created from this folder. Finish or cancel the \
-                Create in the SYNC section first (an unfinished one: Finish creating or Abandon there)."
+            // fit f6-9: this folder's files are what the create sets aside;
+            // §18.6: a Reset trust is closing the board, and an edit would
+            // be on neither board.
+            "device/create_in_progress" => "Not changed: a new board is being created here, from this folder or by Reset \
+                trust while it closes the current board. Finish or cancel it in the SYNC section first (an unfinished one: \
+                Finish there, or Abandon)."
                 .to_string(),
             code => match &error.message {
                 Some(message) => format!("That change could not be made ({code}): {message}"),
@@ -826,19 +831,22 @@ mod tests {
     #[test]
     fn a_waiting_create_names_only_the_buttons_its_mode_shows() {
         use crate::deck_sync::Unfinished;
-        for mode in [Mode::LocalOnly, Mode::Synced, Mode::KeyLost] {
-            let line = warning_message(&OpenWarning::PendingCreate, mode);
-            let kind = Unfinished::of_mode(mode);
-            assert!(line.contains("Abandon"), "{mode:?}: {line}");
+        for kind in [Unfinished::Create, Unfinished::Reset, Unfinished::Closing, Unfinished::KeyLost, Unfinished::Stranded] {
+            let line = warning_message(&OpenWarning::PendingCreate, kind);
+            assert_eq!(line.contains("Abandon"), kind.abandon_offered(), "{kind:?}: {line}");
             match kind.finish_button() {
-                Some(finish) => assert!(line.contains(finish), "{mode:?}: {line}"),
-                None => assert!(!line.contains("Finish"), "{mode:?}: {line}"),
+                Some(finish) => assert!(line.contains(finish), "{kind:?}: {line}"),
+                None => assert!(!line.contains("Finish"), "{kind:?}: {line}"),
             }
-            if mode != Mode::LocalOnly {
-                assert!(!line.contains("Finish creating"), "{mode:?}: {line}");
+            if kind != Unfinished::Create {
+                assert!(!line.contains("Finish creating"), "{kind:?}: {line}");
             }
         }
         assert_eq!(Unfinished::of_mode(Mode::Synced).finish_button(), Some("Finish the new board"));
+        // H21-B, third review: the variant of what waits, not of the mode
+        // alone, so a waiting reset in local-only mode offers no Finish.
+        assert_eq!(Unfinished::Stranded.finish_button(), None);
+        assert!(!Unfinished::Closing.abandon_offered(), "a closing reset is only finished");
     }
 
     #[test]
@@ -854,7 +862,8 @@ mod tests {
         assert!(board_error(&frozen).message.contains(subscriptions::SUBSCRIPTIONS_FILE));
         let creating = DeviceError { code: "device/create_in_progress", status: None, message: None };
         assert_eq!(board_error(&creating).status, 409);
-        assert!(board_error(&creating).message.contains("being created from this folder"), "the desktop says why");
+        assert!(board_error(&creating).message.contains("being created here"), "the desktop says why");
+        assert!(board_error(&creating).message.contains("Reset trust"), "and names the reset too");
     }
 
     #[test]

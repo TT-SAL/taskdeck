@@ -3488,8 +3488,13 @@ impl TaskApp {
                 }
                 deck_sync::Done::Created(Err(e)) => {
                     self.sync_ui.from_folder = false;
-                    let what = if std::mem::take(&mut self.sync_ui.resetting) { "Trust was not reset" } else { "The board was not created" };
-                    self.sync_ui.message = Some(sync_error(what, &e));
+                    self.sync_ui.message = Some(if std::mem::take(&mut self.sync_ui.resetting) {
+                        // §18.6: a refusal before step 7 leaves nothing waiting.
+                        let waits = self.board.device().is_some_and(|d| deck_sync::unfinished(d).is_some());
+                        deck_sync::reset_failed_line(&e, waits)
+                    } else {
+                        sync_error("The board was not created", &e)
+                    });
                 }
                 deck_sync::Done::PairShown(Ok(sheet)) => self.sync_ui.pair_sheet = Some(sheet),
                 deck_sync::Done::PairShown(Err(e)) => self.sync_ui.message = Some(sync_error("Pairing did not start", &e)),
@@ -3655,7 +3660,7 @@ impl TaskApp {
             }
             SyncPending::FinishUnfinished(kind) => {
                 self.sync_flows.resume_create(&device, kind, &mut self.sync_ui.create_secret);
-                self.sync_ui.busy = Some(if kind == deck_sync::Unfinished::Reset {
+                self.sync_ui.busy = Some(if kind.is_reset() {
                     "Creating the new board and closing the old one…"
                 } else {
                     "Creating the board on the relay…"
@@ -3663,7 +3668,7 @@ impl TaskApp {
             }
             SyncPending::AbandonUnfinished(kind) => {
                 self.sync_flows.abandon_create(&device, kind);
-                self.sync_ui.busy = Some(if kind == deck_sync::Unfinished::Reset { "Abandoning the new board…" } else { "Abandoning the unfinished board…" });
+                self.sync_ui.busy = Some(if kind.is_reset() { "Abandoning the new board…" } else { "Abandoning the unfinished board…" });
             }
         }
     }
@@ -3714,10 +3719,16 @@ impl TaskApp {
                 }
                 taskdeck_device::Mode::KeyLost => {
                     settings_row(ui, "Now", |ui| settings_note(ui, "this device's key is gone from the system's key store"));
+                    // What waits first (lost-device.md section D): a join
+                    // or a Forget meanwhile would leave it behind.
                     if let Some(kind) = deck_sync::unfinished(&device) {
                         self.sync_unfinished(ui, kind);
+                        settings_row(ui, "Pair again", |ui| {
+                            settings_note(ui, "offered here once the unfinished board is abandoned")
+                        });
+                    } else {
+                        self.sync_old_identity(ui, &device);
                     }
-                    self.sync_old_identity(ui, &device);
                 }
             }
             if status.mode != taskdeck_device::Mode::KeyLost {
@@ -3819,10 +3830,10 @@ impl TaskApp {
         self.sync_pairing_rows(ui, device, &status.pairing, false);
     }
 
-    /// What waits (`deck_sync::unfinished`): a create in local-only mode, a
-    /// Reset trust in synced mode, either in key-lost mode. Finish (when the
-    /// mode can finish it) with the create secret typed again
-    /// (`resume_create`), and "Abandon" (`abandon_create`), each after the
+    /// What waits (`deck_sync::unfinished`): a create, or a Reset trust, as
+    /// this mode can end it. Finish (when the mode can finish it) with the
+    /// create secret typed again (`resume_create`), and "Abandon"
+    /// (`abandon_create`, not once a reset's close began), each after the
     /// same question or system prompt as the section's other actions, each
     /// with what it does to the board and the printed sheet.
     fn sync_unfinished(&mut self, ui: &mut Ui, kind: deck_sync::Unfinished) {
@@ -3841,6 +3852,9 @@ impl TaskApp {
                 }
                 settings_note(ui, kind.finish_note());
             });
+        }
+        if !kind.abandon_offered() {
+            return;
         }
         settings_row(ui, "", |ui| {
             if ui.add_enabled(idle, Button::new(RichText::new("Abandon").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
@@ -4205,8 +4219,13 @@ impl TaskApp {
         settings_row(ui, "Reset trust", |ui| {
             settings_note(ui, "a new board from this one, with a new recovery sheet; the other devices pair again");
         });
-        if deck_sync::unfinished(device).is_some() {
-            settings_row(ui, "", |ui| settings_note(ui, "an unfinished reset waits: Finish the new board or Abandon it, above"));
+        if let Some(kind) = deck_sync::unfinished(device) {
+            let note = if kind.abandon_offered() {
+                "an unfinished reset waits: Finish the new board or Abandon it, above"
+            } else {
+                "an unfinished reset waits: Finish the new board, above"
+            };
+            settings_row(ui, "", |ui| settings_note(ui, note));
         } else {
             settings_row(ui, "", |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.sync_ui.relay_host).hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));

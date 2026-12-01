@@ -24,6 +24,16 @@ process.stdin.on('end', () => s.close().then(() => process.exit(0)));
 process.stdin.resume();
 "#;
 
+/// Reads a board's row from its database (one file per board, `standby.js`):
+/// `fenced <host> <door hex>` once a Fence closed it, else `state <n>`.
+const BOARD_READER: &str = r#"
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync(process.env.TD_DB);
+const r = db.prepare('SELECT state, fence_host, hex(fence_door) AS door FROM board WHERE one = 1').get();
+process.stdout.write(r.state === 2 ? `fenced ${r.fence_host} ${String(r.door).toLowerCase()}` : `state ${r.state}`);
+db.close();
+"#;
+
 pub struct Standby {
     child: Option<Child>,
     url: String,
@@ -154,6 +164,28 @@ impl Standby {
     /// The create secret (64 hex characters). Never printed.
     pub fn create_secret(&self) -> &str {
         &self.create_secret
+    }
+
+    /// The Fence the board `board` holds on this relay, read from its
+    /// database: the new relay's host and door (hex) it names, or `None`
+    /// while the board is open.
+    pub fn fence_of(&self, board: &[u8; 16]) -> Option<(String, String)> {
+        let hex: String = board.iter().map(|b| format!("{b:02x}")).collect();
+        let db = self._root.path().join("relay-data").join(format!("{hex}.sqlite"));
+        assert!(db.is_file(), "the board's database on this relay: {}", db.display());
+        let out = Command::new(node::find_node())
+            .args(["--input-type=module", "-e", BOARD_READER])
+            .env("TD_DB", &db)
+            .output()
+            .expect("node starts");
+        assert!(out.status.success(), "the board's row: {}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut words = text.split_whitespace();
+        match (words.next(), words.next(), words.next()) {
+            (Some("fenced"), Some(host), Some(door)) => Some((host.to_string(), door.to_string())),
+            (Some("state"), Some(_), None) => None,
+            _ => panic!("the board's row: {text}"),
+        }
     }
 }
 
