@@ -265,8 +265,13 @@ pub(super) enum Staged {
     Violation(Violation),
     Cancelled([u8; 16]),
     /// An alarm of `check::is_evidence`'s kinds: (identity, kind, its trace
-    /// line). It counts once durable, with the frames held then (task D6).
-    Alarm(usize, AlarmKind, u64),
+    /// line, the engine's alarm id). It counts once durable, with the frames
+    /// held then (task D6).
+    Alarm(usize, AlarmKind, u64, u64),
+    /// The alarms a `WriteMeta` holds unresolved: (identity, their ids, its
+    /// trace line). Once durable, every evidence alarm of the identity not
+    /// among them is resolved at that line (the owner's answer to Q4).
+    Unresolved(usize, BTreeSet<u64>, u64),
     /// The snapshot duty a `WriteMeta` holds: (identity, value, its trace
     /// line). It counts once durable (task D9).
     SnapDuty(usize, check::SnapDuty, u64),
@@ -1319,7 +1324,7 @@ mod tests {
         w.acks.retain(|a| a.eid != eid);
         w.acks.push(AckFact { eid, ident: 0, sel: Sel::Main(0), seq, frame, line: 50 });
         w.acked.push((eid, 0, 51, true));
-        w.idents[0].evidence.push(EvidenceAlarm { line: 80, kind: AlarmKind::RelayBehind, held: BTreeSet::from([frame]) });
+        w.idents[0].evidence.push(EvidenceAlarm { line: 80, kind: AlarmKind::RelayBehind, held: BTreeSet::from([frame]), id: 1, resolved: None });
         let v = naming(w, &eid);
         assert!(
             v.iter().any(|d| d.contains("lost to a rolled-back relay state that is not removed") && d.contains("line 77")),
@@ -1713,7 +1718,7 @@ mod tests {
             w.acks.retain(|a| a.eid != eid);
             w.acks.push(AckFact { eid, ident: 1, sel: Sel::Fork, seq, frame, line: 50 });
             if alarm {
-                w.idents[2].evidence.push(EvidenceAlarm { line: 80, kind: AlarmKind::Fork, held: BTreeSet::from([frame]) });
+                w.idents[2].evidence.push(EvidenceAlarm { line: 80, kind: AlarmKind::Fork, held: BTreeSet::from([frame]), id: 1, resolved: None });
             }
             naming(w, &eid)
         };
@@ -1776,6 +1781,17 @@ mod tests {
         assert!(st.log.len() > 1 && st.live_outbox().iter().any(|r| r.frame.is_some()), "the device holds frames in its log and its outbox");
         let new: Vec<(AlarmKind, &BTreeSet<Hash32>)> = w.idents[1].evidence[before..].iter().map(|e| (e.kind, &e.held)).collect();
         assert_eq!(new, vec![(AlarmKind::RelayBehind, &held)]);
+        // The owner's answer to Q4: unresolved until a durable `WriteMeta`
+        // marks it resolved, at that write's trace line.
+        assert_eq!((w.idents[1].evidence[before].id, w.idents[1].evidence[before].resolved), (id + 1, None));
+        let mut m2 = w.idents[1].store.meta.clone().expect("a meta");
+        m2.alarms.iter_mut().filter(|a| a.id == id + 1).for_each(|a| a.resolved = true);
+        let ops = [PersistOp::WriteMeta(m2)];
+        let k = unapplied_write(&mut w, &ops);
+        assert_eq!(w.idents[1].evidence[before].resolved, None, "not durable yet");
+        w.idents[1].store.apply(&ops, None);
+        w.wrote(k);
+        assert_eq!(w.idents[1].evidence[before].resolved, Some(9), "the line of the write that resolved it");
     }
 
     // Task D6 (§31.7 invariant 4): each move of a device's board within a

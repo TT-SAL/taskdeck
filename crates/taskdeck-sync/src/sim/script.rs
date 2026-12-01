@@ -519,7 +519,12 @@ mod tests {
 
     /// A durable alarm of `kind` raised at trace line `line` by a device that held `held`.
     fn alarm(line: u64, kind: AlarmKind, held: &[Hash32]) -> EvidenceAlarm {
-        EvidenceAlarm { line, kind, held: held.iter().copied().collect() }
+        EvidenceAlarm { line, kind, held: held.iter().copied().collect(), id: line, resolved: None }
+    }
+
+    /// `a`, resolved by a durable write at trace line `r`.
+    fn resolved(a: EvidenceAlarm, r: u64) -> EvidenceAlarm {
+        EvidenceAlarm { resolved: Some(r), ..a }
     }
 
     /// A board where the recovery identity skipped Desk's healthy entry `t`
@@ -1330,23 +1335,33 @@ mod tests {
     // restore tail could have brought it back: here none was sent and none
     // was owed (the device that raised the alarm lost its session before one
     // fell due; `a_seq_a_restore_tail_was_owed_for_is_not_removed` has one
-    // owed). Not excused: no alarm; one raised before the fault; one of a
-    // kind that is no evidence of a relay state; one of a device that did not
-    // hold the frame; one more acknowledgement from a state no rollback or
-    // fork removed.
+    // owed). Excused too: an alarm raised before the fault and still
+    // unresolved at it, or resolved only after it (the owner's answer to Q4,
+    // H16). Not excused: no alarm; one raised before the fault and resolved
+    // before it; one of a kind that is no evidence of a relay state; one of a
+    // device that did not hold the frame; one more acknowledgement from a
+    // state no rollback or fork removed.
     #[test]
     fn an_entry_lost_with_an_overwritten_rolled_back_seq_needs_an_alarm() {
         let Rolled { case: mut c, e, q, frame, .. } = rolled(true, None);
         assert_ne!(c.reference[q as usize - 1].hash, frame, "the premise: another entry overwrote seq {q}");
         let base = format!("dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: [])", check::hexs(&e));
         let silent = format!(
-            "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it"
+            "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it"
         );
         assert_eq!(c.check(), vec![(2, 51, silent.clone())]);
         c.idents[0].evidence = vec![alarm(80, AlarmKind::RelayBehind, &[frame])];
         assert_eq!(c.check(), Vec::new());
         for (name, a) in [
-            ("before the fault", alarm(60, AlarmKind::RelayBehind, &[frame])),
+            ("before the fault, unresolved", alarm(60, AlarmKind::RelayBehind, &[frame])),
+            ("before the fault, resolved after it", resolved(alarm(60, AlarmKind::RelayBehind, &[frame]), 78)),
+        ] {
+            c.idents[0].evidence = vec![a];
+            assert_eq!(c.check(), Vec::new(), "{name}");
+        }
+        for (name, a) in [
+            ("before the fault, resolved before it", resolved(alarm(60, AlarmKind::RelayBehind, &[frame]), 70)),
+            ("before the fault, resolved at the fault's line", resolved(alarm(60, AlarmKind::RelayBehind, &[frame]), 77)),
             ("no evidence of a relay state", alarm(80, AlarmKind::SkippedFrame, &[frame])),
             ("a device that did not hold the frame", alarm(80, AlarmKind::Fork, &[[0xee; 32]])),
         ] {
@@ -1774,7 +1789,7 @@ mod tests {
         assert_eq!(
             c.check(),
             vec![(2, 51, format!(
-                "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it"
+                "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it"
             ))],
             "removed, and no alarm"
         );
@@ -1822,7 +1837,7 @@ mod tests {
         c.acked.push((e, 0, 51, true));
         c.enqueued.push((e, 0, 0, 8));
         c.idents.push(settled(reference.desk_dev(), 0, Vec::new()));
-        let silent = "lost to a removed relay state (the forked copy of the relay, fault at trace line 40), and no device that held its frame raised an alarm of §21.1 with evidence after it";
+        let silent = "lost to a removed relay state (the forked copy of the relay, fault at trace line 40), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it";
         let both = vec![
             (2, 51, format!("dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): {silent}", check::hexs(&e))),
             (3, 8, format!("dev 0: enqueued entry {} is accepted 0 times and not held or refused (in its outbox: false): {silent}", check::hexs(&e))),
@@ -1830,8 +1845,12 @@ mod tests {
         assert_eq!(c.check(), both);
         c.idents[0].evidence = vec![alarm(90, AlarmKind::Fork, &[frame])];
         assert_eq!(c.check(), Vec::new());
+        c.idents[0].evidence = vec![resolved(alarm(30, AlarmKind::Fork, &[frame]), 35)];
+        assert_eq!(c.check(), both, "an alarm before the fork, resolved before it");
+        // The owner's answer to Q4 (H16): one raised before the fork and
+        // still unresolved at it counts.
         c.idents[0].evidence = vec![alarm(30, AlarmKind::Fork, &[frame])];
-        assert_eq!(c.check(), both, "an alarm before the fork");
+        assert_eq!(c.check(), Vec::new(), "an alarm before the fork, unresolved at it");
     }
 
     // §31.7 invariant 4, "on the branch it followed" (task H22, gate seed
@@ -1961,7 +1980,7 @@ mod tests {
         c.acked.push((e, 0, 51, true));
         c.enqueued.push((e, 0, 0, 8));
         c.idents.push(settled(reference.desk_dev(), 0, Vec::new()));
-        let silent = "lost to a removed relay state (the forked copy of the relay, fault at trace line 40), and no device that held its frame raised an alarm of §21.1 with evidence after it";
+        let silent = "lost to a removed relay state (the forked copy of the relay, fault at trace line 40), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it";
         let both = |tail: &str| {
             vec![
                 (2, 51, format!("dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): {silent}{tail}", check::hexs(&e))),
@@ -2153,7 +2172,7 @@ mod tests {
         c.enqueued.push((lost, 0, 1, 8));
         let v = c.check();
         let fault = "(the forked copy of the relay, fault at trace line 77)";
-        let silent = format!("lost to a removed relay state {fault}, and no device that held its frame raised an alarm of §21.1 with evidence after it");
+        let silent = format!("lost to a removed relay state {fault}, and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it");
         assert_eq!(
             v,
             vec![

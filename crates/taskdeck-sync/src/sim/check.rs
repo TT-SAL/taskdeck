@@ -804,6 +804,12 @@ pub(crate) struct EvidenceAlarm {
     pub line: u64,
     pub kind: AlarmKind,
     pub held: BTreeSet<Hash32>,
+    /// The engine's id of the alarm (`AlarmRecord.id`).
+    pub id: u64,
+    /// The trace line of the first durable `WriteMeta` that marks it
+    /// resolved or no longer lists it (the cap of §21.1 drops resolved
+    /// alarms first); none while it is unresolved (the owner's answer to Q4).
+    pub resolved: Option<u64>,
 }
 
 /// One move of a device's confirmed head within a process (§31.7 invariant
@@ -1064,9 +1070,13 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
         }
     };
     // A device that held the frame a removed state acknowledged raised an
-    // alarm of §21.1 with evidence (`is_evidence`) after that fault.
+    // alarm of §21.1 with evidence (`is_evidence`) after that fault, or
+    // before it and still unresolved at it (the owner's answer to Q4, H16:
+    // §21.3 step 5 and ENG-SESS-008 keep the one alarm and raise no second).
     let alarmed = |a: &AckFact, b: &BranchLog| {
-        f.idents.iter().any(|x| x.evidence.iter().any(|e| is_evidence(e.kind) && e.line > b.line && e.held.contains(&a.frame)))
+        f.idents.iter().any(|x| {
+            x.evidence.iter().any(|e| is_evidence(e.kind) && e.held.contains(&a.frame) && (e.line > b.line || e.resolved.is_none_or(|r| r > b.line)))
+        })
     };
     let acks_of = |eid: &[u8; 16]| {
         let e = *eid;
@@ -1102,7 +1112,7 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
             Ok(())
         } else {
             Err(format!(
-                "lost to a removed relay state ({}, fault at trace line {}), and no device that held its frame raised an alarm of §21.1 with evidence after it",
+                "lost to a removed relay state ({}, fault at trace line {}), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it",
                 b0.why, b0.line
             ))
         }

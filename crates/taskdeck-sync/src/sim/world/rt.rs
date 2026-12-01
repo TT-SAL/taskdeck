@@ -424,9 +424,14 @@ impl World<'_> {
             Staged::Cancelled(e) => {
                 self.cancelled.insert(e);
             }
-            Staged::Alarm(id, kind, line) => {
+            Staged::Alarm(id, kind, line, aid) => {
                 let held = self.idents[id].store.held_frames();
-                self.idents[id].evidence.push(EvidenceAlarm { line, kind, held });
+                self.idents[id].evidence.push(EvidenceAlarm { line, kind, held, id: aid, resolved: None });
+            }
+            Staged::Unresolved(id, live, line) => {
+                for e in self.idents[id].evidence.iter_mut().filter(|e| e.resolved.is_none() && !live.contains(&e.id)) {
+                    e.resolved = Some(line);
+                }
             }
             Staged::SnapDuty(id, duty, line) => {
                 let d = &mut self.idents[id].snap_duty;
@@ -842,13 +847,19 @@ impl World<'_> {
                             ident.alarm_lines.push(l);
                             ident.expect_alarm = None;
                             if check::is_evidence(a.kind) {
-                                evidence.push((a.kind, l));
+                                evidence.push((a.kind, l, a.id));
                             }
                         }
                     }
-                    for (kind, l) in evidence {
-                        self.stage(Staged::Alarm(id, kind, l));
+                    for (kind, l, aid) in evidence {
+                        self.stage(Staged::Alarm(id, kind, l, aid));
                     }
+                    // The owner's answer to Q4 (H16): when each evidence
+                    // alarm stops being unresolved, once this write is
+                    // applied (after the raises above, so that an alarm a
+                    // write raises resolved is resolved at once).
+                    let live: BTreeSet<u64> = meta.alarms.iter().filter(|a| !a.resolved).map(|a| a.id).collect();
+                    self.stage(Staged::Unresolved(id, live, line));
                     // Task D9: the snapshot duty, once this write is applied.
                     self.stage(Staged::SnapDuty(id, meta.duties.snapshot, line));
                 }
