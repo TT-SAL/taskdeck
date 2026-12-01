@@ -864,6 +864,9 @@ pub(crate) struct Facts<'a> {
     /// Every restore tail a device owed and did not send (`Answer::Owed`).
     pub owed: &'a [RestoreTry],
     pub deletions: &'a [(usize, super::world::Deletion, u64, u64)],
+    /// The frames every identity's durable log and outbox held at each
+    /// rollback, by the rollback's trace line (the owner's answer to Q3).
+    pub held_at_rollback: &'a BTreeMap<u64, BTreeSet<Hash32>>,
     /// A retired device's exported unsent command and the entry its replacing
     /// device resubmitted it as (§24.5; old entry id, new entry id).
     pub resubmitted: &'a BTreeMap<[u8; 16], [u8; 16]>,
@@ -910,6 +913,8 @@ pub(crate) struct IdentFacts {
     pub snap_duty: Vec<(u64, SnapDuty)>,
     /// Its durable alarms of `is_evidence`'s kinds.
     pub evidence: Vec<EvidenceAlarm>,
+    /// Every frame its durable log ever held (`Store::by_hash`, never pruned).
+    pub logged: BTreeSet<Hash32>,
     pub outbox: Vec<([u8; 16], u64)>,
     pub refusal_seqs: BTreeSet<u64>,
     /// Its `PairFailed` notifications: (the device the pairing adds, trace line).
@@ -1078,6 +1083,35 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
             x.evidence.iter().any(|e| is_evidence(e.kind) && e.held.contains(&a.frame) && (e.line > b.line || e.resolved.is_none_or(|r| r > b.line)))
         })
     };
+    // The owner's answer to Q3 (H16, seed 15121885314429973668): an accepted
+    // purge deleted the frame a rolled-back state acknowledged from every
+    // device that held it, so no device that holds it can raise the alarm.
+    // Then an alarm with evidence raised after the rollback by a device that
+    // held the frame until the purge counts: no identity's durable log or
+    // outbox held the frame at the rollback (`Facts::held_at_rollback`), and
+    // the device's log held it (`IdentFacts::logged`) and lost it before the
+    // rollback to a durable `TruncateLogBelow(p)` with `p` above its seq that
+    // an accepted purge rotation (`purge_before = p`, at or below the
+    // device's `B` then) explains, on the reference log or on the rolled-back
+    // branch. Nothing wider: a fork, a frame some device still held, a
+    // truncation for retention or a join, an alarm before the rollback.
+    let purged = |a: &AckFact, b: &BranchLog| -> bool {
+        use super::world::Deletion;
+        if b.why != WHY_ROLLBACK || f.held_at_rollback.get(&b.line).is_none_or(|h| h.contains(&a.frame)) {
+            return false;
+        }
+        let on_b = lost_ledgers.iter().find(|(br, _)| std::ptr::eq(*br, b)).map(|(_, l)| l.as_slice());
+        let purge_to = |p: u64, at: u64| {
+            [Some(led.as_slice()), on_b].into_iter().flatten().any(|l| l.iter().any(|l| l.accept && l.new_epoch.is_some() && l.purge_before == Some(p) && l.seq <= at))
+        };
+        f.idents.iter().enumerate().any(|(i, x)| {
+            x.logged.contains(&a.frame)
+                && x.evidence.iter().any(|e| is_evidence(e.kind) && e.line > b.line)
+                && f.deletions.iter().any(|(d, del, at, line)| {
+                    *d == i && *line < b.line && matches!(del, Deletion::Truncate(p, false, _) if *p > a.seq && purge_to(*p, *at))
+                })
+        })
+    };
     let acks_of = |eid: &[u8; 16]| {
         let e = *eid;
         f.acks.iter().filter(move |a| a.eid == e)
@@ -1108,7 +1142,7 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
             }
         }
         let Some((_, b0)) = removed.first() else { return Err("no relay acknowledged it".to_owned()) };
-        if removed.iter().any(|(a, b)| alarmed(a, b)) {
+        if removed.iter().any(|(a, b)| alarmed(a, b) || purged(a, b)) {
             Ok(())
         } else {
             Err(format!(

@@ -756,6 +756,8 @@ impl World<'_> {
                 self.contra_since = self.t;
                 let line = self.fault_line("relay_rollback", ("r", 0), &[from as i64, to as i64]);
                 self.branches.push(BranchLog { rows: self.archive.clone(), why: check::WHY_ROLLBACK, line, removed_from: to + 1 });
+                let held: BTreeSet<Hash32> = self.idents.iter().flat_map(|x| x.store.held_frames()).collect();
+                self.held_at_rollback.insert(line, held);
                 self.relays[0].rollback_to(&snap);
                 self.archive.truncate(to as usize);
                 self.relay_line(Sel::Main(0), "rollback");

@@ -416,6 +416,9 @@ pub(crate) struct World<'a> {
     fork: Option<(ModelRelay, BTreeSet<usize>)>,
     withheld: Option<(usize, u64)>,
     rollback_marks: BTreeMap<u32, ModelRelay>,
+    /// The frames every identity's durable log and outbox held at each
+    /// rollback, by the rollback's trace line (the owner's answer to Q3).
+    pub(crate) held_at_rollback: BTreeMap<u64, BTreeSet<Hash32>>,
     /// Which relay is the reference (the board's current home).
     home: usize,
     pub(crate) idents: Vec<Ident>,
@@ -756,6 +759,7 @@ impl<'a> World<'a> {
             fork: None,
             withheld: None,
             rollback_marks: BTreeMap::new(),
+            held_at_rollback: BTreeMap::new(),
             home: 0,
             idents: Vec::new(),
             machines: Vec::new(),
@@ -1407,6 +1411,22 @@ mod tests {
         w.fault(FaultEv::Rollback(9));
         assert_eq!(w.relays[0].head(), Some(head), "the premise: the relay rolled back to the mark");
         (w, head, edits)
+    }
+
+    // The owner's answer to Q3: a rollback records, at its trace line, the
+    // frames every identity's durable log and outbox held then (Desk and
+    // Laptop hold the edit the rollback drops; the phone, down, holds the
+    // rows below it).
+    #[test]
+    fn a_rollback_records_the_frames_every_identity_held() {
+        let cfg = SimConfig::named("quiet").expect("quiet");
+        let (w, head, edits) = rolled_world(&cfg, &[2], 1);
+        let fault = w.branches.last().expect("the rollback's branch").line;
+        let held = w.held_at_rollback.get(&fault).expect("recorded at the rollback's line");
+        let all: BTreeSet<Hash32> = w.idents.iter().flat_map(|x| x.store.held_frames()).collect();
+        assert!(held.contains(&edits[0].1), "the dropped edit, which Desk holds");
+        assert!(held.contains(&w.archive[head.seq as usize - 1].hash), "the relay's head after the rollback");
+        assert_eq!(held, &all, "nothing ran between the rollback and now");
     }
 
     // The reproduction of D6's second fix pass (§31.7: "a dropped seq ...
