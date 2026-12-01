@@ -404,6 +404,9 @@ pub(crate) struct Runtime {
     /// The notes draft (§17.6).
     pub(crate) draft: Option<crate::draft::DraftState>,
     pub(crate) pending_create: Option<IdentityStore>,
+    /// Whether `sync/pending.tds` exists (§18.1): a create waits for
+    /// `resume_create` or `abandon_create`; published as `create_pending()`.
+    pub(crate) create_pending: bool,
     pub(crate) pair: Pairing,
     pub(crate) mode: Mode,
     pub(crate) identities: Vec<StoredIdentity>,
@@ -501,6 +504,7 @@ impl Runtime {
             plain: None,
             draft: None,
             pending_create: None,
+            create_pending: false,
             pair: Pairing::Idle,
             mode: s.mode,
             identities: s.identities,
@@ -546,8 +550,20 @@ impl Runtime {
             init.warnings = l.warnings;
             rt.dirty.overlay = true;
         }
+        rt.refresh_create_pending();
         rt.publish();
         Ok((rt, init))
+    }
+
+    /// Reads whether `sync/pending.tds` exists (§18.1), after a call that
+    /// may write or remove it; a change raises `Changes.status`. An
+    /// unreadable one counts as pending, as `submit_local` counts it.
+    pub(crate) fn refresh_create_pending(&mut self) {
+        let now = store::read_pending(&*self.files, &self.data_dir).map_or(true, |p| p.is_some());
+        if now != self.create_pending {
+            self.create_pending = now;
+            self.dirty.status = true;
+        }
     }
 
     pub(crate) fn ticket(&mut self) -> u64 {
@@ -942,6 +958,7 @@ impl Runtime {
             Call::Shutdown { reply } => self.begin_exit(Some(reply)),
             Call::CreatePersist { new, reply } => {
                 let r = crate::create::persist(self, *new);
+                self.refresh_create_pending();
                 self.deferred.push(later(reply, r));
             }
             Call::GenesisBoard { source, reply } => {
@@ -962,6 +979,7 @@ impl Runtime {
             Call::CreateFlowEnded => self.create_hold = false,
             Call::CreateActivate { token, set_aside, reply } => {
                 let r = crate::create::activate(self, token, set_aside);
+                self.refresh_create_pending();
                 self.deferred.push(later(reply, r));
             }
             Call::Pair(p) => self.pair_call(p),
@@ -1308,6 +1326,7 @@ impl Runtime {
         if self.pending_create.is_some() && self.synced.is_none() {
             p.device_name = self.default_name.clone();
         }
+        p.create_pending = self.create_pending;
         self.last_vv = p.version;
         self.last_status.clone_from(&status);
         p.status = status;

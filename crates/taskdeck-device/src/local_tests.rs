@@ -1095,3 +1095,39 @@ fn a_create_in_a_cloud_folder_is_refused_before_any_request() {
     }
     d.shutdown().expect("shutdown");
 }
+
+/// A create that failed after §18.1 step 7 leaves `pending.tds` (here written
+/// as such a run leaves it). From the next `open` on, `create_pending()` says
+/// so and `begin_create` is refused with `device/create_pending` before any
+/// request, so that a second Create never prints another sheet;
+/// `abandon_create` removes it, and a create can begin again (here it then
+/// fails at the door: no relay answers).
+#[test]
+fn a_pending_create_refuses_a_new_create_until_it_is_abandoned() {
+    let (_t, data) = copy_of("legacy-main/small");
+    std::fs::create_dir_all(data.join("sync")).expect("mkdir");
+    crate::store::write_pending(&OsFiles, &data, &[7; 16], &[8; 16]).expect("pending.tds");
+    let (d, report) = open_device(&data, berlin());
+    assert!(report.warnings.contains(&OpenWarning::PendingCreate));
+    assert_eq!(d.mode(), Mode::LocalOnly);
+    assert!(d.create_pending());
+    let request = |source| crate::CreateRequest {
+        relay_host: "https://relay.invalid".into(),
+        create_secret: zeroize::Zeroizing::new("ab".repeat(32)),
+        source,
+        device_name: "desk".into(),
+    };
+    for source in [crate::CreateSource::ThisFolder, crate::CreateSource::Empty] {
+        assert_eq!(d.begin_create(request(source)).err().map(|e| e.code), Some("device/create_pending"));
+    }
+    let palette = Intent::SetPalette { colors: [[0; 4]; 6] };
+    assert_eq!(d.submit(palette.clone()).err().map(|e| e.code), Some("device/create_in_progress"));
+    d.abandon_create().expect("abandoned");
+    assert!(!d.create_pending());
+    assert!(!data.join("sync").join("pending.tds").exists());
+    let code = d.begin_create(request(crate::CreateSource::ThisFolder)).err().map(|e| e.code);
+    assert_ne!(code, Some("device/create_pending"), "a create begins again");
+    assert!(code.is_some(), "no relay answers the door");
+    d.submit(palette).expect("a submit after the abandon");
+    d.shutdown().expect("shutdown");
+}

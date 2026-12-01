@@ -121,6 +121,8 @@ impl Runtime {
             }
             IdentityCall::RePair { host, board, door, code, name, reply } => self.re_pair(host, board, door, code, name, reply),
         }
+        // `forget_identity` and `abandon_create` may remove `pending.tds`.
+        self.refresh_create_pending();
     }
 
     /// `forget_identity` (§17.2): the key-store entry, then the directory;

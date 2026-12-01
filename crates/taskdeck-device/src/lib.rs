@@ -870,6 +870,15 @@ impl Device {
         Ok(CreateFlow { flow: Some(Box::new(flow)) })
     }
 
+    /// Whether a create waits for `resume_create` or `abandon_create`:
+    /// `sync/pending.tds` exists, from a create whose `finish` failed after
+    /// step 7 or a run that ended there (device.md §17.10, §18.1). While it
+    /// does, `begin_create` from local-only mode is refused with
+    /// `device/create_pending`.
+    pub fn create_pending(&self) -> bool {
+        self.view().create_pending
+    }
+
     /// Resumes a pending create (device.md §17.10, §18.1).
     pub fn resume_create(&self, create_secret: zeroize::Zeroizing<String>) -> Result<CreatedBoard, DeviceError> {
         if !self.inner.desktop {
@@ -1170,6 +1179,9 @@ pub struct Published {
     pub(crate) relay_address: Option<String>,
     pub(crate) device_name: String,
     pub(crate) identities: Vec<StoredIdentity>,
+    /// Whether `sync/pending.tds` exists: a create waits for
+    /// `resume_create` or `abandon_create` (§17.10, §18.1).
+    pub(crate) create_pending: bool,
     /// The device's current zone (§16, §17.5).
     pub(crate) zone: std::sync::Arc<runtime::DeviceZone>,
     /// The per-device overlay: today's cache in local-only mode, the sealed
@@ -1216,6 +1228,7 @@ impl Published {
             relay_address: None,
             device_name: String::new(),
             identities: Vec::new(),
+            create_pending: false,
             zone,
             overlay: std::sync::Arc::new(taskdeck_core::overlay::Overlay::default()),
             overlay_fetched: Vec::new(),

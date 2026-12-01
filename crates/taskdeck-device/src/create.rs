@@ -197,6 +197,12 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
     if (view.mode == Mode::Synced) != (kind == Kind::CurrentBoard) {
         return Err(err("device/wrong_mode"));
     }
+    // A create that failed after step 7 waits in `pending.tds` for
+    // `resume_create` or `abandon_create`; a new one would print another
+    // sheet, for a board `persist` refuses or that orphans the first (§18.1).
+    if kind != Kind::CurrentBoard && view.create_pending {
+        return Err(err("device/create_pending"));
+    }
     let host = relay_host(&request.relay_host)?;
     let secret = request.create_secret;
     if secret.len() != 64 || !secret.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
