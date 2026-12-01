@@ -99,7 +99,13 @@ every restore tail a device owed and did not send (`World::owed`, `Answer::Owed`
 welcomed session with relay 0 (the home a rollback rolls back, never moved) whose head is below the device's durable
 log head on its chain, not halted (§16.4), with no restore tail of its on its way, owes one from that head (§21.3:
 "as any device does that holds more than the relay", ENG-EVID-004) until it sends one, its session or process ends,
-or the run ends; owed when that took `RESTORE_DUE` (20,000 ms, the response timeout) or longer, recorded with the
+or the run ends; task H22: only from a head its engine was shown (`Conn::shown`: a welcome's, or a page's it reads,
+none while a stop of §21 has it read nothing, §12.2), and, judged again after each of its calls and each change of
+relay 0's head until it falls due, it lapses once that no longer holds (another device's entry at the head: the
+race; the head at its log's; not a frame the relay made up at the seq above the debt's head, `World::made_up`, which
+is no device's entry: the debt then keeps the head and log it held) and otherwise takes the relay's head and its log
+then; owed when that took
+`RESTORE_DUE` (20,000 ms, the response timeout) or longer, recorded with the
 relay's head and the device's durable log when it fell due (a correct engine sends a `ReadLog` and then the request
 within milliseconds: no seed of `gate`, `rollback` or the named configurations changed its verdict); the
 frames the relay made up, each with how (`World::made_up`: a bad signature, another board's frame); each alarm of
@@ -180,7 +186,9 @@ would hold it there). `OracleRun::moves` lists the `Fence`s it followed, with th
   enqueued it) retired while cut off, as 2 reads it. Task D9 changes nothing here: only an `Enqueue`d command gets
   `Notify(Enqueued)` with an entry id, and invariant 3's refusal outcome is its own (a refusal record).
 - 4: the confirmed state at every sampled `B` past the device's join against the oracle's first state at `B` on the
-  log it followed (`check::oracle`: a fresh engine, no faults; `keep_first`), except between a Skip's target `t` and
+  log it followed (`check::oracle`: a fresh engine, no faults; `keep_first`; at a `B` a branch shares with the
+  reference log, the log that also holds the class head `K` the device held when its board reached `B`, when that `K`
+  is off the reference log: §17.3 step 1, task H22, gate seed 16043638606318058504, as task D8 reads invariant 5), except between a Skip's target `t` and
   the Skip `s`: a state whose device last crossed `t` (before that state, on that log) with `K ≥ s` there is that of
   a device that never applied `t` (§12.4 step 1, §17.3 step 1; a crash halt on `t` holds the board below `t` until
   the Skip clears it) and is compared with `check::replay_without`: the toy applying the ledger's accepted `cmd`
@@ -249,7 +257,13 @@ The owner decided task D6's other two (a device retired while cut off; a dropped
   timeout, 20,000 ms) to send it once the relay shows a head below its log on its chain. One sent within that time
   is judged by what it met (another device's entry first: the race, removed); none sent by then is owed, judged by
   the relay's state when it fell due, also when a request it did send (a repair of §21.3 step 2) was lost on the way,
-  as a lost restore tail is. A debt that a session's or process's end cuts before it falls due is none. Every device
+  as a lost restore tail is. A debt that a session's or process's end cuts before it falls due is none, and so is one
+  whose relay state is gone before it falls due (task H22: it was recorded with the relay's state when it opened,
+  and gate seed 16043638606318058932 had three stopped devices owe one from a head they were only pushed, which
+  another device's entry took 4.4 s later). A frame the relay made up at the seq above the debt's head ends no debt:
+  it is no device's entry, and a restore tail sent before it came could have brought the seq back (the H22 review:
+  with an engine changed to send no restore tail, gate seed 2026120100000000105 failed before a810373 and passed once
+  a made-up frame ended the debt). Every device
   that holds more than the relay on its chain owes one, whatever other evidence it holds (§21.3: "as any device does
   that holds more than the relay"), except a halted one (§16.4). This replaces the reading that took a device that
   sent no next request after a stored one, or none after `relay/not_next`, for the race.

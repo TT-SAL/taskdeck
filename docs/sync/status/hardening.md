@@ -1358,7 +1358,225 @@ The audit's gap-create-halfway, its code part (H20 wrote the runbook's safe path
 
 ## H22: three simulator seeds
 
-Filled by the fixer (decision H22).
+Each seed was reproduced at 90cea1c (the H18 traces, the same `trace_sha256`) and its diagnosis checked against
+the code before any change. The engine (`src/engine/`) does not change: in all three it keeps the spec.
+
+- **16043638606318058932 (invariants 2 and 3, 16 entries): the simulator's oracle, fixed (a810373).** A
+  rollback from 89 to 61 went below the retained logs of devices 1 to 3 (floor 71), which raised `RelayBehind`
+  and could not restore (§21.3: they hold no `C_61`). Dev 0, asleep with its whole log, restored 62..73, ended
+  its stop (§21.3 step 5) and appended at 74, 4.4 s later. The page at 73 was pushed to devices 1 to 3, which
+  the evidence stop has reading nothing (§12.2, ENG-RECV-001); `World::owe_from` still opened a restore-tail
+  debt for each from that head, never judged it again, and pushed it at session end with the relay at 73, so
+  `could_restore` said 74..89 "a restore tail could have brought back". The devices raised `Fork` at their
+  next welcome: nothing was lost silently. `api-simulator.md` and `World::owed` already said an owed restore
+  tail is judged "by the relay's state when it fell due". Now an open debt is judged again after each of its
+  device's calls and each change of relay 0's head until it falls due (`owe_recheck`): it lapses once its
+  condition no longer holds (another device's entry at the head, the race) and otherwise takes the relay's head
+  and the device's log then; and a debt opens only from a head the engine was shown (`Conn::shown`: a welcome,
+  or a page it reads), not from a page pushed under a stop, which also closes the gap between `RESTORE_DUE`
+  (20 s) and the stop's 900 s Hello. Test (fails on the old code):
+  `a_debt_whose_relay_head_another_entry_takes_before_it_falls_due_is_not_owed`;
+  `a_restore_tail_is_owed_when_none_is_sent_in_time` also checks the shown head. Regression file
+  `16043638606318058932.json`. The `gate` seed 3996381313176634032 of `engine.md` had the same symptom and
+  passes since H1; its cause was never confirmed.
+- **16043638606318058504 (invariant 4): the simulator's oracle, fixed (6ec450a), with an editorial spec change
+  (4f4d133).** Dev 0 crash-halted on 182, the relay forked at 182, and dev 0's Skip of 182 took 183 on the
+  fork's copy; its board moved to 182 with 182 skipped (§17.3 step 1, ENG-HALT-004). Seq 182 is the last one
+  both logs share, so the check judged the state on the reference log, which holds no Skip of 182. A state at
+  `B` is fixed by `M_K` as well as by the rows up to `B`, so the log a device followed at `B` holds both `B`
+  and the class head `K` it held when its board reached `B`; the check now judges such a sample on the branch
+  that holds both when `K` is off the reference log, and as before otherwise (D8 read invariant 5 the same
+  way). §31.7 invariant 4 spells out "on the branch it followed" and says "the log it followed replayed with
+  `t` left out" (CHANGES.md row; `spec-lint` clean). Test (fails on the old code with the seed's message):
+  `a_skip_of_a_forks_last_shared_seq_on_the_forks_copy_is_judged_there`. Regression file
+  `16043638606318058504.json`.
+- **16043638606318058319 (invariant 2): the owner's question Q17, nothing changed.** A withholding relay
+  acknowledged dev 0's entry at 266 and never served it back; dev 0 raised `RelayBehind` (the ack as evidence)
+  and stopped, its durable log ending at 265; devices 1, 3 and 4 were on a fork and never took main's 266; a
+  rollback from 266 to 265 then dropped it. No device's durable log ever held the frame, so no restore tail can
+  bring it back (§21.3, ENG-EVID-007), and the stop can never end (§21.3 step 5; e-3: a re-home is the way
+  out). §31.7 counts such a seq neither as removed nor as one "a restore tail could have brought back" (the
+  check's `seq_removed`, the `None` arm), and `alarmed` wants an alarm raised after the fault, where dev 0's
+  came before it and was unresolved at it (Q4, answered option 1 in H16, not implemented). The diagnosis
+  checked both parts are needed. **Q17:** (1) §31.7's removed relay state also covers a dropped seq the
+  reference log holds none at because no device's log held its frame, so no restore tail could bring it back
+  (as Q8), and with Q4 option 1 the device's earlier, unresolved alarm meets "never lost silently"; (2)
+  invariant 2 gains invariant 3's outcome "still in the outbox of a device stopped with evidence naming this
+  acknowledgement"; (3) an engine change: §21.3 also restores the device's own acknowledged outbox records
+  just above `L` whose ack chain extends `C_L` (widens ENG-EVID-007); (4) keep the strict reading and the
+  seed as a known failure. **Recommended: 1**, with Q4 option 1 landed with it. Not prepared, and no
+  regression file until the owner answers. Another instance of e-3.
+- **Sweeps** (`gate`, 1,000 seeds each, 90cea1c against this branch, every violation line compared): base
+  16043638606318057955: 3 fail before (the three above), 1 after (16043638606318058319, unchanged); fresh base
+  2026120100000000000: 3 fail before and after, identically (2026120100000000194 and 2026120100000000529,
+  invariant 2 "acknowledged … by a relay state no rollback or fork removed"; 2026120100000000231, invariant 2
+  "lost to a removed relay state … and no device that held its frame raised an alarm … after it"); fresh
+  base 11400714819323198485: 1 fails before and after, identically (11400714819323198886, invariants 2 and 3,
+  as 231). No other verdict changed. Those four are new and not diagnosed.
+- Run: `cargo test --locked -p taskdeck-sync` (280 unit tests, regressions with the two new files,
+  conformance, the default seeds), `crates/taskdeck-sync/ci.sh`, clippy with `--features sim -D warnings`,
+  `scripts/spec-lint.sh`.
+
+**Second round (the four new seeds, and Q3, Q4, Q17).** One diagnostician per seed, read-only, then a
+synthesis; each diagnosis was checked again against the code and the traces before any change (every seed
+reproduced at 47650af with its recorded `trace_sha256`). Q3 and Q4, answered option 1 by the owner in H16
+and not implemented until now, **are now implemented**; **Q17 is taken as option 1 by the precedent of Q3,
+Q4 and Q8** ("count it as removed"), and is reverted if the owner answers otherwise. One family is an
+engine fault; one seed is the owner's question Q18. Two corrections to the first round: 11400714819323198886
+is not "as 231" (each one's fix leaves the other failing), and in it dev 2 was retired after the rollback
+(line 7577 > 7548), not before; nothing changes, since dev 2 ran nothing in between.
+
+- **Q4 option 1 (2026120100000000231, 9082504638601879953; invariant 2): the simulator's oracle (75f54c4),
+  spec (fff5674).** A withholding relay acknowledged dev 3's entry and served only the seq below it; dev 3
+  raised `RelayBehind` with the ack as evidence before the rollback that removed that state, and kept it
+  unresolved through it; §21.3 step 5 and ENG-SESS-008 rightly raise no second alarm, and `alarmed` wanted
+  one after the fault. `EvidenceAlarm` now carries the engine's alarm id and the line of the first durable
+  `WriteMeta` that marks it resolved or no longer lists it (`Staged::Unresolved`, applied with the write);
+  `alarmed` accepts an alarm raised after the fault, or before it and still unresolved at it. §31.7
+  invariant 2 says so (CHANGES.md row). Tests: the check's cases (unresolved, or resolved after the fault,
+  counts; resolved before it or at its line does not), the resolution's durability. Regression files
+  `2026120100000000231.json`, `9082504638601879953.json`. The engine keeps §11.2, §21.2, §21.3, §24.5.
+- **Q3 option 1 (15121885314429973668; invariants 2 and 3, 13 entries): the simulator's oracle (2f4e50b),
+  spec (57f24a7).** An accepted purge moved every device's log floor to 88; the relay rolled back to 74 and
+  made up a frame at 75; every device raised `RelayBehind` after the rollback, but none held the frames of
+  75..87 any more. A rollback now records what every identity's durable log and outbox held then
+  (`World::held_at_rollback`), and `IdentFacts::logged` every frame an identity's log ever held. `purged`
+  accepts an alarm with evidence after the rollback by a device whose log held the frame and lost it, before
+  the rollback, to a durable `TruncateLogBelow(p)` above its seq that an accepted purge rotation with
+  `purge_before = p` explains, when no identity held the frame at the rollback. Nothing wider (a fork, a
+  frame some device still held, a truncation for retention or a join). §31.7 invariant 2 says so (CHANGES.md
+  row). Test: the purge case and five that stay violations. Regression file `15121885314429973668.json`.
+- **Q17, taken as option 1 by precedent (16043638606318058319; invariant 2): the simulator's oracle
+  (ea88688), spec (d03c74b).** `seq_removed`'s `None` arm also counts a dropped seq removed when no
+  identity's durable log ever held its frame (a restore tail carries only rows of its sender's log, §21.3,
+  ENG-EVID-007); with Q4 option 1, dev 0's earlier, unresolved alarm meets "never lost silently". §31.7's
+  removed relay state says so (CHANGES.md row naming the precedent). Test: held by a log, not removed; by no
+  log, removed and excused by the alarm; with no alarm, silent. Regression file `16043638606318058319.json`.
+  **The owner can overrule it:** reverting ea88688 and d03c74b and the regression file restores the strict
+  reading.
+- **The engine: an `Append` answer after the push (2026120100000000194, 2026120100000000529; invariant 2):
+  b690a03 and 36145a9 (a type name for clippy), spec 3f5aa93 (ENG-ECHO-003).** The engine broke §24.3 (ENG-RESEAL-001) and §11.5
+  (ENG-ECHO-001) against an honest relay. An own `cmd` frame sealed one or more rotations behind was stored;
+  the read page showed it refused `seal/old_epoch` before the `Append`'s HTTP answer arrived (different
+  connections); §24.3 cleared the record; then `acknowledge`, matching by entry id, put `ack` on the cleared
+  record and, `seen` being cleared, raised `unechoed` (all-zero frame hashes) although the log held exactly
+  the acknowledged frame and chain value (194: one entry, line 8929; 529: nine, lines 12441-12449). The
+  acknowledged, frameless record was out of the send loop (§10.2 step 1) and of `ExportUnsent`: never sealed
+  again, sent or exported, behind a false stop only a re-home ends. A real user can meet it: a device behind
+  a rotation reconnecting on a slow network. `Send.append` now keeps each sent frame's hash; a `new`/`dup`
+  result for a record that left the outbox or no longer holds that frame records no ack, and where the log
+  holds the seq a chain value other than the answer's is `unechoed` (as ENG-ECHO-002 does for admin
+  answers); `carried_result` acknowledges only a record that still holds the frame it carried. §10.4 gains
+  "An answer after the push", §11.5 ENG-ECHO-003, ENG-RESULT-001 points to it (CHANGES.md row); this
+  restores §24.3 and narrows no rule. Test (fails on the old code with the seeds' false `unechoed`):
+  `an_append_answer_after_the_push_cleared_its_record_records_no_acknowledgement` (no alarm, no ack,
+  sealed again under a new counter, sent, applied once; a lying chain is still `unechoed`). Both seeds pass,
+  529's nine entries accepted once at 289..297. Regression files `2026120100000000194.json`,
+  `2026120100000000529.json`. The `carried_result` guard has no test of its own (the sweeps only).
+- **11400714819323198886 (invariants 2 and 3): the owner's question Q18, nothing changed on the branch.**
+  Dev 2's entry was stored at 147, read into dev 2's durable log and applied, so its outbox record was
+  dropped. Dev 7, withheld at 144, revoked dev 2 with replace; the rotation was acknowledged at 148, but dev
+  7 never saw it accepted, so §28.5 step 3's `ReplaceReady` never came. Dev 2 got `403 relay/revoked`
+  (source: relay; ENG-EPOCH-007 owed no alarm, b250 being seen). The relay rolled back from 148 to 129
+  (line 7548), undoing the edit and the revocation itself (dev 7 raised `unechoed` at 148, line 7903); at
+  line 7577 the simulated user followed §24.4's "re-pair and resubmit"; dev 1 later took 147. `retired_cut_off`
+  rejects the case only because §31.7 says "(§24.5, after `ReplaceReady` of §28.5 step 3)", task D7's spec
+  question (a) in `engine.md`. **Q18:** does "retired while cut off" also cover a device the user re-paired
+  on its own `403 relay/revoked` (source: relay) when a relay rollback later undid that revocation? (1) Yes,
+  as a known limit like Q7: §31.7's retired device (and invariant 3's resubmitted outcome) also accepts a
+  re-pair the device's own revoked state of §24.4 offered, and SYNC.md §11 risk 7 says so; (2) an engine
+  change: while the revocation's only source is the relay, §24.4 offers the re-pair only after the device
+  has seen the revoking entry or the relay answered `403` again an hour later (delays V2-21's offer; Q7
+  declined holding the export); (3) keep the strict reading and the seed as a known failure.
+  **Recommended: 1** (Q7's "accept as known limit" and §24.4's immediate offer; the loss needs a relay that
+  rolls back after a revocation, and only edits no other device had read are lost). Option 1 is prepared,
+  not merged: `docs/sync/status/hardening/q18-option1.patch` (`git apply`; `begin_repair` sets `retired_at`
+  on the identity's own `Revoked` stop, read after a sleeping identity starts; the spec, SYNC.md and
+  CHANGES.md text; test `a_re_pair_on_the_devices_own_revoked_state_is_a_retirement`; the regression file).
+  With it the seed passes all six invariants and spec-lint is clean.
+- **Low, not verified, no fix:** in 2026120100000000194, a pushed page of head 174 arrived after the ack at
+  175 and gave a false `relay_behind` against an honest relay (§11.5, §12.3 step 3 require it; it heals at
+  the next welcome). It is why dev 2 sealed two epochs behind. A possible later spec question, like §11.7's
+  admin rule.
+- **Sweeps** (`gate`, 1,000 seeds each, every violation line compared with 47650af): base
+  16043638606318057955: 1 failed before (…319), none after; base 2026120100000000000: 3 before (194, 231,
+  529), none after; base 11400714819323198485: 1 before and after (11400714819323198886, Q18), its lines
+  the same but for the reworded "after it, or before it and still unresolved at it". No other verdict
+  changed.
+- Run: `cargo test --locked -p taskdeck-sync` (all suites: unit tests, the regression files with the six
+  new ones, relay conformance, the default seeds), `crates/taskdeck-sync/ci.sh`, clippy with
+  `--features sim -D warnings`, `scripts/spec-lint.sh`, `scripts/spec-coverage.sh engine` (250 of 250).
+  a810373, 6ec450a, 4f4d133 and 47650af (the first round) are still unreviewed, as is this round.
+
+**Third round (the independent review of both rounds at 4fc93ba).** One blocking note, confirmed and fixed;
+the non-blocking notes checked one by one. Every comparison of this round was made in this worktree on its own
+target directory, the older oracles read from the review's logs (the review's process note: worktrees that
+share a target directory share the crate's artifacts, so a before/after across worktrees needs `cargo clean -p
+taskdeck-sync` or a target directory each).
+
+- **The owed restore tail's lapse, narrowed (ec73cb5, sim).** Confirmed: a810373 let an open debt lapse on
+  anything that made its condition fail before `RESTORE_DUE`, a frame the relay made up at the seq above the
+  debt's head included, though its message named two reasons only (another device's entry at the head, the
+  race; the relay reaching the log head). The review's mutation (repair.rs's prefix branch with `may` false,
+  env-gated, not committed) reproduced: gate seed 2026120100000000105 passed at 4fc93ba and fails again now,
+  invariants 2 and 3 for dev 2's entries at 90..93, "its device owed one while the relay was at 89 … and sent
+  none in time" (welcome 89 at t=23123148, nothing sent, the relay's made-up frame at 90 12.9 s later).
+  `World::owe_recheck` now keeps the debt, with the head and log it last held, when the relay's frame at the
+  debt's first seq is in `World::made_up` and the device is still in session, with no restore tail on its way,
+  and not halted (`World::may_owe`); every other lapse is as before. It reads the frame at the debt's first
+  seq rather than at the relay's newest head (the review's wording): a device's entry above a made-up frame
+  took no seq that restore tail would have brought back first, so it ends no debt either. `api-simulator.md`
+  says so. Test (fails on a810373's code):
+  `a_debt_whose_relay_head_a_made_up_frame_takes_before_it_falls_due_is_owed`. With the mutation, 300 `gate`
+  seeds at base 2026120100000000000 fail exactly the 154 seeds they fail at 90cea1c (only 231's count differs,
+  by Q4), and 300 `rollback` seeds from 100 agree with 90cea1c line for line. With the real engine: 1,000
+  `gate` seeds at base 16043638606318057955, 500 at 2026120100000000000 and the 300 `rollback` seeds pass;
+  16043638606318058932 and its test pass. No regression file: seed 105 passes with the real engine under
+  every oracle, so the unit test carries the case. **For the owner (the review's counterpoint):**
+  `could_restore` already excuses a device that sends its restore tail late (within 20 s) and meets a made-up
+  frame, so a device that never sends is now judged more strictly than one that sends late. That is the
+  conservative direction, and a correct engine sends within milliseconds.
+- **`carried_result` (ENG-ECHO-003's guard for a carried `Register` or `Fence`): a real gap, not fixed, the
+  owner's question Q19.** A probe against the model relay (not committed): a pairing's `register` sent,
+  §24.3's `reseal_from` clears its record while the answer travels, then the answer `Ok` at 4. The engine
+  reports `PairRegistered` at once (`carried_done` runs for the cleared record), seals the record again and
+  carries it in a second `register`; the model relay answers that one as a `dup` at 4, and the ticket gets
+  `PairRegistered` twice. A frame sealed again under a new counter would get `relay/duplicate_key` instead,
+  and with the pairing still open `carried_done(Err)` would report `PairFailed` and revoke the new device, for
+  a ticket already reported registered. The race is not needed: §24.3 clears "every later own record that has
+  been sealed and is not yet accepted", so an acknowledged `Register` record behind an own `cmd` record
+  refused `seal/old_epoch` takes the same path by the code (not probed; that path predates b690a03, where the
+  race left the record stuck instead), and a `register` cannot be repeated with another frame. **Q19:** what does §24.3 do with a later carried control record whose frame
+  the relay has stored (acknowledged, or answered while the record was cleared)? (1) §24.3 clears `cmd`
+  records and carried records not yet sent; a stored control record keeps its frame and its entry decides
+  (refused: §28.8 fails its stage, as §24.3's second paragraph says for a refused control entry, and §28.4
+  step 4 for a pairing); (2) clear it as now, but never carry again a record whose answer said stored; (3)
+  keep the current behaviour as a known limit. **Recommended: 1.** Not prepared.
+- **Q4 as built (no change).** As the owner worded option 1, an alarm raised before the fault and resolved
+  after it counts. An engine that ended the `RelayBehind` stop after the fault and also broke ENG-ECHO-001
+  would pass invariant 2; invariant 6 is the backstop (the acknowledged, unseen record stays in a Live
+  device's outbox). `resolved` takes the line of the durable `WriteMeta`, so a stop ended in memory but not yet
+  written counts as unresolved for the write's latency (the durable state is what a crash keeps). The
+  review's separate coverage gap stays open: with `echo_entry` made to raise nothing, no oracle (47650af or
+  4fc93ba) fails any of 300 `gate` seeds.
+- **Q3 as built (no change).** §31.7 and `purged` accept only an alarm by a device whose own purge deleted the
+  frame, stricter than option 1's words ("when a device raised an evidence alarm after the fault"). It hides
+  nothing; the owner can widen it.
+- **Q17 by precedent (no change).** Besides the seed, it drops the old oracle's verdict for a dropped seq no
+  durable log ever held, so an engine that applied rows without logging them durably would no longer show
+  through invariant 2 (it would elsewhere). Reverting ea88688, d03c74b and the regression file restores the
+  strict reading.
+- **ENG-RESULT-001, named for the owner.** It now reads "except as ENG-ECHO-003 states": this restores §24.3,
+  and it is still a change to a MUST's literal scope.
+- **Pre-existing, no test yet.** An `Append` answer with seq > `L` for a later record that §24.3 cleared
+  because an earlier record was refused: the record is sealed again at once while its old frame at that seq
+  is unread (the path the answer-first order already takes). If that old frame is refused `seal/stale_epoch`
+  after being opened (`seal.md` step 14), `settle_own` matches it by entry id to the newer frame and seals it
+  again. Worth a test with Q19's answer.
+- **Model names in committed patches.** `hardening/q18-option1.patch` and the earlier `q2-option1.patch` kept
+  their commits' trailers; both are stripped (q18's still applies with `git apply --check`).
+- Run: `cargo test --locked -p taskdeck-sync` (all suites), `crates/taskdeck-sync/ci.sh`, clippy with
+  `--features sim -D warnings`, `scripts/spec-lint.sh`. This round is not independently reviewed.
 
 ## Token ledger
 

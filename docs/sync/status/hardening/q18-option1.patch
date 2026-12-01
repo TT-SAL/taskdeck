@@ -1,0 +1,207 @@
+Subject: [PATCH] sim: (for the owner, Q18 option 1) a re-pair on the device's
+ own revoked state is a retirement while cut off
+
+Not for merging until the owner answers Q18 (H22). Option 1: §31.7
+invariant 2's retired device also covers a re-pair the device's own
+revoked state of §24.4 offered ("the relay says this device was
+removed: re-pair and resubmit"), not only one after the revoker's
+ReplaceReady (§28.5 step 3), as a known limit like Q7. Invariant 3's
+resubmitted outcome reads the same field (`retired_at`) and its text
+gains the same words. SYNC.md §11 risk 7 says so.
+
+The simulator: begin_repair sets retired_at also when the identity's
+engine shows a StopKind::Revoked stop, read after a sleeping identity's
+process is started for the export. Doc comments and the error text
+follow. Test: a_re_pair_on_the_devices_own_revoked_state_is_a_retirement.
+Gate seed 11400714819323198886 becomes a regression file and passes all
+six invariants with it; nothing else changes in the engine.
+
+Apply from the repository root with `git apply` (made against h22-seeds
+after the H22 commits); then run spec-lint, the crate's tests and give
+the CHANGES.md row its date.
+---
+diff --git a/crates/taskdeck-sync/src/sim/check.rs b/crates/taskdeck-sync/src/sim/check.rs
+index f1ac47c..7a588c9 100644
+--- a/crates/taskdeck-sync/src/sim/check.rs
++++ b/crates/taskdeck-sync/src/sim/check.rs
+@@ -880,7 +880,8 @@ pub(crate) struct IdentFacts {
+     pub desc: String,
+     pub retired: bool,
+     /// The trace line at which the user retired it, re-pairing its machine as
+-    /// a new device after `ReplaceReady` (§24.5, §28.5 step 3; task D7).
++    /// a new device after `ReplaceReady` (§24.5, §28.5 step 3; task D7) or on
++    /// its own revoked state of §24.4 (Q18 option 1).
+     pub retired_at: Option<u64>,
+     /// The highest trace line at which a relay state of the reference log (a
+     /// relay, not a fork's copy) produced a welcome, page or answer that
+@@ -1265,7 +1266,8 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
+     // "Its device was retired while cut off" (§31.7 invariant 2, last
+     // outcome; the owner's decision of 2026-11-25, task D7): every device of
+     // `devs` (the entry's device) was retired, its machine re-paired as a new
+-    // device after a `ReplaceReady` that named it (§24.5, §28.5 step 3), and
++    // device after a `ReplaceReady` that named it (§24.5, §28.5 step 3) or on
++    // its own revoked state of §24.4 (Q18 option 1), and
+     // before that it had not met what became of the entry: every
+     // acknowledgement of it came from a removed relay state (at least one, as
+     // for "never lost silently") and the device met no relay state of the
+@@ -1283,7 +1285,7 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
+             return Err(String::new());
+         }
+         if let Some((d, _)) = xs.iter().find(|(_, x)| x.retired_at.is_none()) {
+-            return Err(format!("; its device (dev {d}) was retired, but not after a ReplaceReady that named it"));
++            return Err(format!("; its device (dev {d}) was retired, but not after a ReplaceReady that named it nor on its own revoked state"));
+         }
+         let rows: &[&Ledger] = by_id.get(eid).map_or(&[], Vec::as_slice);
+         match rows {
+diff --git a/crates/taskdeck-sync/src/sim/script.rs b/crates/taskdeck-sync/src/sim/script.rs
+index 68d5d6f..90bd5e1 100644
+--- a/crates/taskdeck-sync/src/sim/script.rs
++++ b/crates/taskdeck-sync/src/sim/script.rs
+@@ -2102,7 +2102,7 @@ mod tests {
+             "it met the reference relay after the fault"
+         );
+         retire(&mut c.idents[0], 100, false, 39, q);
+-        assert_eq!(c.check(), both("; its device (dev 0) was retired, but not after a ReplaceReady that named it"), "retired otherwise");
++        assert_eq!(c.check(), both("; its device (dev 0) was retired, but not after a ReplaceReady that named it nor on its own revoked state"), "retired otherwise");
+         retire(&mut c.idents[0], 100, true, 39, q);
+         c.acks.push(AckFact { eid: e, ident: 0, sel: Sel::Main(0), seq: q, frame, line: 60 });
+         let v = c.check();
+@@ -2168,7 +2168,7 @@ mod tests {
+         retire(&mut c.idents[0], 100, true, 99, r);
+         assert_eq!(c.check(), both(&format!("; its device (dev 0) was retired, but its log reached {r} (the refusal is at {r})")), "its log reached it");
+         retire(&mut c.idents[0], 100, false, 99, r - 1);
+-        assert_eq!(c.check(), both("; its device (dev 0) was retired, but not after a ReplaceReady that named it"), "retired otherwise");
++        assert_eq!(c.check(), both("; its device (dev 0) was retired, but not after a ReplaceReady that named it nor on its own revoked state"), "retired otherwise");
+         c.idents[0] = settled(log.desk_dev(), 0, Vec::new());
+         retire(&mut c.idents[1], 100, true, 0, 0);
+         assert_eq!(c.check(), both(""), "another device retired");
+diff --git a/crates/taskdeck-sync/src/sim/world.rs b/crates/taskdeck-sync/src/sim/world.rs
+index 4d6dfe2..8e0d08a 100644
+--- a/crates/taskdeck-sync/src/sim/world.rs
++++ b/crates/taskdeck-sync/src/sim/world.rs
+@@ -363,8 +363,9 @@ pub(crate) struct Ident {
+     /// its machine was re-paired (task D7).
+     replace_ready: bool,
+     /// The trace line at which the simulated user retired this identity,
+-    /// re-pairing its machine as a new device after `ReplaceReady` (§24.5);
+-    /// none when it was not retired, or retired otherwise (task D7).
++    /// re-pairing its machine as a new device after `ReplaceReady` (§24.5),
++    /// or on its own revoked state of §24.4 (Q18 option 1); none when it was
++    /// not retired, or retired otherwise (task D7).
+     pub(crate) retired_at: Option<u64>,
+     /// The highest trace line at which a relay state of the reference log (a
+     /// relay, not a fork's copy) produced a message that then reached this
+@@ -2045,6 +2046,30 @@ mod tests {
+         assert_eq!(w.idents[1].retired_at, None, "re-paired with no ReplaceReady");
+     }
+ 
++    // Q18 option 1 (gate seed 11400714819323198886): a re-pair the device's
++    // own revoked state of §24.4 offered is a retirement of §31.7 invariant
++    // 2's last outcome (`retired_at`) as one after `ReplaceReady` is; a
++    // re-pair with neither (here a running identity with no stop) is not.
++    #[test]
++    fn a_re_pair_on_the_devices_own_revoked_state_is_a_retirement() {
++        let cfg = SimConfig::named("quiet").expect("quiet");
++        let mut w = quiet_world(&cfg, u64::MAX);
++        w.workload_on = true;
++        let refusal = crate::RelayRefusal { status: 403, code: "relay/revoked".into(), until: None, head: None, index: None };
++        w.deliver(1, Event::RelayRefused { req: None, refusal });
++        let revoked = |w: &World<'_>, id: usize| {
++            w.idents[id].proc.as_ref().is_some_and(|p| p.engine.status().stops.iter().any(|x| matches!(x.kind, StopKind::Revoked { .. })))
++        };
++        assert!(revoked(&w, 1), "the premise: dev 1 shows the revoked state");
++        assert!(!revoked(&w, 2) && !w.idents[2].replace_ready, "the premise: dev 2 neither");
++        w.begin_repair(1);
++        assert!(w.idents[1].retired);
++        assert_eq!(w.idents[1].retired_at, Some(w.trace.lines()), "retired on its own revoked state");
++        w.begin_repair(2);
++        assert!(w.idents[2].retired);
++        assert_eq!(w.idents[2].retired_at, None, "re-paired with neither");
++    }
++
+     // Invariant 3 (ruling 5): only the record dropped as a cancelled hold is accepted.
+     #[test]
+     fn an_edit_marked_cancelled_without_its_drop_is_not_excused() {
+diff --git a/crates/taskdeck-sync/src/sim/world/load.rs b/crates/taskdeck-sync/src/sim/world/load.rs
+index 146c4a7..42dad34 100644
+--- a/crates/taskdeck-sync/src/sim/world/load.rs
++++ b/crates/taskdeck-sync/src/sim/world/load.rs
+@@ -354,8 +354,10 @@ impl World<'_> {
+ 
+     /// Re-pair and resubmit (§24.5): export the unsent edits, retire the old
+     /// identity, pair the machine again as a new device. After a
+-    /// `ReplaceReady` that named it (§28.5 step 3), the retirement is the one
+-    /// §31.7 invariant 2's last outcome names (`retired_at`, task D7).
++    /// `ReplaceReady` that named it (§28.5 step 3), or when its own engine
++    /// shows the revoked state of §24.4 that offers the re-pair (Q18 option
++    /// 1), the retirement is the one §31.7 invariant 2's last outcome names
++    /// (`retired_at`, task D7).
+     pub(super) fn begin_repair(&mut self, o: usize) {
+         if self.idents[o].repair_started || self.idents[o].retired || !self.workload_on {
+             return;
+@@ -371,6 +373,12 @@ impl World<'_> {
+             self.start_proc(o);
+             self.machines[m].awake = awake;
+         }
++        // Q18 option 1: the re-pair §24.4 offers a device the relay says was
++        // removed (read after a sleeping identity's process started).
++        let own_revoked = self.idents[o]
++            .proc
++            .as_ref()
++            .is_some_and(|p| p.engine.status().stops.iter().any(|x| matches!(x.kind, StopKind::Revoked { .. })));
+         if let Some(p) = self.idents[o].proc.as_ref() {
+             // The entry ids of the `cmd` records the export carries, in its order.
+             self.idents[o].unsent_ids =
+@@ -379,7 +387,7 @@ impl World<'_> {
+         }
+         self.stop_proc(o);
+         self.idents[o].retired = true;
+-        if self.idents[o].replace_ready {
++        if self.idents[o].replace_ready || own_revoked {
+             self.idents[o].retired_at = Some(self.trace.lines());
+         }
+         let m = self.idents[o].machine;
+diff --git a/crates/taskdeck-sync/tests/regress/11400714819323198886.json b/crates/taskdeck-sync/tests/regress/11400714819323198886.json
+new file mode 100644
+index 0000000..4471658
+--- /dev/null
++++ b/crates/taskdeck-sync/tests/regress/11400714819323198886.json
+@@ -0,0 +1 @@
++{"spec": "engine.md \u00a731", "cases": [{"name": "gate seed 11400714819323198886: dev 2's last edit was acknowledged at 147 and applied only on dev 2; dev 7, withheld at 144, revoked dev 2 with replace and never saw it accepted, so no ReplaceReady came; dev 2 got 403 relay/revoked and the user re-paired it at once (\u00a724.4); a rollback from 148 to 129 undid the edit and the revocation, and dev 1 took 147 (invariants 2, 3; Q18 option 1: a re-pair on the device's own revoked state counts as a retirement while cut off)", "seed": 11400714819323198886, "config": {"devices": 4, "days": 1, "faults": {"loss_ppm": 20000, "dup_ppm": 10000, "delay_ms": 1500, "disconnects_per_hour": 1, "crash_ppm": 5000, "skew_ms": 900000, "rollbacks": 1, "fork": true, "withhold": true, "injected": 2}, "ops": {"revoke": 1, "skip": true, "rules_upgrade": true, "purge": 1, "move_relay": true, "restore": 1, "recovery_key": 1, "poison": 1}, "rules2": [false, true, false, true]}, "invariant": 2, "trace_sha256": "197d9181756096ba6412543867e155112286e7bcbbc6562798d246c1f77309d1", "first_bad_line": 7468}]}
+diff --git a/docs/sync/spec/engine.md b/docs/sync/spec/engine.md
+index 64ad821..978d74c 100644
+--- a/docs/sync/spec/engine.md
++++ b/docs/sync/spec/engine.md
+@@ -2259,8 +2259,8 @@ A **removed relay state** is a part of a relay's history that a rollback or fork
+    - the reference log holds it exactly once with class `Accept` (applied, or refused by `apply`), after any number of re-sealable refusals, and every device whose `B` is past that seq has applied it exactly once;
+    - the reference log holds it once, finally refused, and its device reported the refusal: with a refusal record, with the `PairFailed` of its pairing, or with the end of its operation; as for a pairing's `DeviceAdded` that a rotation made stale (§28.4 step 4), and for a Skip whose target another device skipped first (§17.1); or it is an entry of the engine's own duties (a `snap` entry or a beat), refused with a re-sealable code, for which no refusal record is written (ENG-REF-001) and no entry is sealed again (§24.3), and its duty went on: the snapshot duty counted the failure (§19.4), or the device beat again (§23), the owner's decision of 2026-11-25;
+    - it was never lost silently: every acknowledgement of it came from a removed relay state, and a device that holds its frame raised an alarm of §21.1 with evidence, after the fault that removed that state, or before it and still unresolved at it (a welcome raises no second alarm of a kind held unresolved, ENG-SESS-008); or, when an accepted purge (§28.2) deleted its frame from every device that held it before a rollback removed that state, one of the devices whose purge deleted it raised such an alarm after the rollback (both the owner's decisions of 2026-11-30);
+-   - its device was **retired** while cut off, a known limit (SYNC.md §11, the owner's decision of 2026-11-25): the user re-paired that device's machine as a new device (§24.5, after `ReplaceReady` of §28.5 step 3), so the old identity runs no more, and before that the device had not met what became of the entry: every acknowledgement of it came from a removed relay state and the device met no relay state of the reference log after the fault that removed it, or the reference log holds it finally refused at a seq the device's log never reached.
+-3. **Queued edits.** For every `Notify(Enqueued)` with an `entry_id`: at the end, either the reference log holds that `entry_id` exactly once with class `Accept`, or the record is still in the outbox of a device that is halted, stopped or revoked, or it was finally refused with a refusal record on its device, or it was never lost silently, or its device was retired while cut off, as invariant 2 states, or its device was retired after a `ReplaceReady` that named it, its unsent command was exported and resubmitted by the replacing device (§24.5 steps 1 and 3), and the reference log holds that command, under the entry id of the resubmission, exactly once with class `Accept`.
++   - its device was **retired** while cut off, a known limit (SYNC.md §11, the owner's decision of 2026-11-25): the user re-paired that device's machine as a new device (§24.5, after `ReplaceReady` of §28.5 step 3, or after its own revoked state of §24.4 offered it), so the old identity runs no more, and before that the device had not met what became of the entry: every acknowledgement of it came from a removed relay state and the device met no relay state of the reference log after the fault that removed it, or the reference log holds it finally refused at a seq the device's log never reached.
++3. **Queued edits.** For every `Notify(Enqueued)` with an `entry_id`: at the end, either the reference log holds that `entry_id` exactly once with class `Accept`, or the record is still in the outbox of a device that is halted, stopped or revoked, or it was finally refused with a refusal record on its device, or it was never lost silently, or its device was retired while cut off, as invariant 2 states, or its device was retired after a `ReplaceReady` that named it or on its own revoked state of §24.4, its unsent command was exported and resubmitted by the replacing device (§24.5 steps 1 and 3), and the reference log holds that command, under the entry id of the resubmission, exactly once with class `Accept`.
+ 4. **Tampering.** No device's confirmed state at any moment differs from the oracle's at the same `B` (on the branch it followed: at a `B` that branches share, the one that also holds the class head `K` the device held when its board reached `B`, since a Skip in its `M_K` then left its target skipped, §17.3 step 1), except, from a Skip's target `t` up to the Skip at `s` (`t ≤ B < s`), the state of a device that never applied `t` (it crash-halted on `t`, or the Skip was committed to its `M_K` before `t` reached its board, §17.3 step 1): that state is compared with the log it followed replayed with `t` left out, which the simulator computes from the oracle's classes without running the engine under test (ENG-SKIP-002, ENG-HALT-004); and every device that received a welcome or page contradicting its own log, or a page from a rolled-back or forked relay state that it would otherwise have applied, raised an alarm of §21.1 with evidence before applying any entry of it; every injected frame raised `SkippedFrame`, except one above a `Fence` that the relay showing it sequenced, which no device takes (§12.3 step 5).
+ 5. **No deletion by the relay.** Every `TruncateLogBelow`, `DeleteBases`, outbox `Drop`, `forget_roots_below` and identity change a device emits is explained by one of: the retention rules of §7.13; an accepted purge rotation (§28.2); a `ConfirmRejoin` (§19.7); a join (§19.8); an entry that reached the board head; a cancelled hold; an accepted epoch rotation or refused own rotation.
+ 6. **Settling.** At `T_f + 7,200,000`, every device is either `Live`, caught up, with no record older than `T_f + 600,000` in its outbox, or halted or stopped with a persisted reason; no request has been outstanding longer than 120,000 ms; and in the last 1,800,000 ms no device emitted an `Append` other than of beats and duty entries.
+diff --git a/SYNC.md b/SYNC.md
+index 39a8aec..fcb5ad6 100644
+--- a/SYNC.md
++++ b/SYNC.md
+@@ -435,7 +435,7 @@ Residual risks, plainly:
+ 4. **Cloudflare**: the DO incident rate rose in late 2026 [V R3], and the free tier could change; the exit plan is rehearsed in CI and yearly.
+ 5. **Android churn**: developer verification in 2027; One UI's sleeping lists; whether Auto Blocker or Advanced Protection blocks adb [U]; whether `about:blank` iframes get the document-start script [U].
+ 6. **chrono is unmaintained** (RUSTSEC-2026-0543): a reviewed ignore now, jiff later.
+-7. **A device retired while cut off** (accepted 2026-11-25): if you revoke a device with *replace* and re-pair its machine while a misbehaving relay keeps that device on a forked copy or shows it a stale view, what only that copy acknowledged is lost, and a refusal of its own entries that it never saw is not reported. No alarm fires, because the old identity never meets the real relay again (`engine.md` §31.7).
++7. **A device retired while cut off** (accepted 2026-11-25): if you revoke a device with *replace* and re-pair its machine while a misbehaving relay keeps that device on a forked copy or shows it a stale view, what only that copy acknowledged is lost, and a refusal of its own entries that it never saw is not reported. No alarm fires, because the old identity never meets the real relay again (`engine.md` §31.7). The same holds when you re-pair a device at once on its own "the relay says this device was removed" and the relay later rolls back to before that removal: its last edits that no other device had read are lost with no alarm naming them, where waiting an hour would have let it reconnect and report them.
+ 
+ **Open questions**
+ 1. Which phone, One UI version and Android version? This sets minSdk and the install procedure.
+diff --git a/docs/sync/spec/CHANGES.md b/docs/sync/spec/CHANGES.md
+index 246206e..a171785 100644
+--- a/docs/sync/spec/CHANGES.md
++++ b/docs/sync/spec/CHANGES.md
+@@ -97,3 +97,4 @@ Every change to a spec in this folder after stage `foundation` merges gets one r
+ | 2026-12-01 | engine | none | none in text (§31.7 invariant 2, "never lost silently": when an accepted purge deleted the frame from every device that held it before a rollback removed that state, an alarm with evidence after the rollback by one of the devices whose purge deleted it) | none | Decided by the owner on 2026-11-30 (H16, Q3 option 1), written in H22. An accepted purge moved every device's log floor above the entry, then a relay rolled back to a state from before the purge: every device raised `relay_behind`, but by design none held the frame any more, so "a device that holds its frame raised an alarm" could not hold (`gate` seed 15121885314429973668). Invariant 3 reads it through invariant 2. No rule for the engine changes. | engine |
+ | 2026-12-01 | engine | none | none in text (§31.7 the removed relay state: a dropped seq the reference log holds none at because no device's durable log ever held its frame) | none | H22, the owner's question Q17 (gate seed 16043638606318058319), taken as option 1 by the precedent of the owner's answers to Q3 and Q4 (2026-11-30) and Q8 (2026-11-25, "count it as removed"), and to be reverted if the owner answers otherwise. A withholding relay acknowledged an entry it never served, and a rollback dropped that seq: no device's log held the frame, so no restore tail could bring it back (ENG-EVID-007), and the text counted the seq neither removed nor repaired. Its device's alarm, raised before the rollback and unresolved at it, now meets "never lost silently". No rule for the engine changes. | engine |
+ | 2026-12-01 | engine | ENG-ECHO-003 (a `new` or `dup` result for a record that no longer holds the frame it carried records no acknowledgement; where the log holds that seq, a chain value other than the answer's is `unechoed`) | ENG-RESULT-001 ("except as ENG-ECHO-003 states"); §10.4 gains "An answer after the push" | none | H22, gate seeds 2026120100000000194 and 2026120100000000529, an engine fault against §24.3 (ENG-RESEAL-001) and §11.5 (ENG-ECHO-001). An own `cmd` frame sealed two rotations behind was stored by an honest relay, and the push of the page holding it, refused `seal/old_epoch`, came before the `Append`'s answer; §24.3 cleared the record, then the answer put an acknowledgement on it and raised `unechoed` because the cleared record had no `seen`, although the log held exactly the acknowledged frame and chain value. The record, acknowledged and frameless, was never sealed again, sent or exported: the edits were lost behind a false alarm that only a re-home ends. §11.7 already had this rule for admin answers (ENG-ECHO-002); §10.4 had none for `Append` answers. The change restores §24.3 and narrows no rule. | engine |
++| (on the owner's answer) | engine, SYNC.md | none | none in text (§31.7 invariant 2, the retired device: also a re-pair its own revoked state of §24.4 offered; invariant 3's resubmitted outcome likewise; SYNC.md §11 risk 7) | none | Option 1 of the owner's question Q18 (H22, gate seed 11400714819323198886), applied only if the owner chooses it. It extends the known limit of 2026-11-25 (Q7): a device re-paired on its own `403 relay/revoked` (source: relay) whose revocation a relay rollback later undid, with its last edit acknowledged and read by no other device, loses that edit with no alarm naming it. No rule for the engine changes. | engine |

@@ -279,7 +279,10 @@ fn engine_reconcile_gap_vectors() {
             }
         }
         // An append of the unacknowledged frames is outstanding; its answer is the gap.
-        let ids: Vec<[u8; 16]> = unacked.iter().map(|u| u.0).collect();
+        let ids: Vec<([u8; 16], crate::Hash32)> = unacked
+            .iter()
+            .map(|u| (u.0, n.e.outbox.iter().find(|r| r.r.entry_id == u.0).and_then(|r| r.r.frame_hash).unwrap_or([0; 32])))
+            .collect();
         n.e.send.append = Some((999, ids));
         n.fx.clear();
         n.feed(Event::AppendResults {

@@ -141,7 +141,7 @@ fn events_beyond_the_limits_or_out_of_time_are_ignored() {
     assert_eq!(n.persists.len(), before, "nothing of an oversized page is persisted");
     assert_eq!(n.e.status().head.seq, 10);
     // More results than a batch has frames.
-    n.e.send.append = Some((77, vec![[1; 16]]));
+    n.e.send.append = Some((77, vec![([1; 16], [0; 32])]));
     n.feed(Event::AppendResults { req: 77, results: vec![AppendResult::Skipped; 17] });
     // The third violation of one kind is a persistent local fault (§21.4).
     n.feed(Event::MissedRoots { first_epoch: 0, wraps: vec![] });

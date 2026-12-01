@@ -103,6 +103,7 @@ impl World<'_> {
                 took: ident.took.clone(),
                 snap_duty: ident.snap_duty.clone(),
                 evidence: ident.evidence.clone(),
+                logged: ident.store.by_hash.keys().copied().collect(),
                 outbox,
                 refusal_seqs,
                 pair_failed: ident.pair_failed_log.clone(),
@@ -142,6 +143,7 @@ impl World<'_> {
                 restore_tails: &self.restore_tails,
                 owed: &self.owed,
                 deletions: &self.deletions,
+                held_at_rollback: &self.held_at_rollback,
                 resubmitted: &self.resubmitted,
                 t_f: self.t_f,
             };

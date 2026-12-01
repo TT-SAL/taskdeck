@@ -216,6 +216,10 @@ struct Conn {
     welcomed_t: Option<u64>,
     /// Socket messages are delivered in order (TCP): the time of the last one.
     sock_t: u64,
+    /// The relay head this session last showed the engine in a message it
+    /// acts on: a welcome, or a page it reads (none under a stop of §21,
+    /// §12.2), task H22 (`World::owe_from`).
+    shown: Option<Head>,
 }
 
 /// One process of one identity.
@@ -261,8 +265,13 @@ pub(super) enum Staged {
     Violation(Violation),
     Cancelled([u8; 16]),
     /// An alarm of `check::is_evidence`'s kinds: (identity, kind, its trace
-    /// line). It counts once durable, with the frames held then (task D6).
-    Alarm(usize, AlarmKind, u64),
+    /// line, the engine's alarm id). It counts once durable, with the frames
+    /// held then (task D6).
+    Alarm(usize, AlarmKind, u64, u64),
+    /// The alarms a `WriteMeta` holds unresolved: (identity, their ids, its
+    /// trace line). Once durable, every evidence alarm of the identity not
+    /// among them is resolved at that line (the owner's answer to Q4).
+    Unresolved(usize, BTreeSet<u64>, u64),
     /// The snapshot duty a `WriteMeta` holds: (identity, value, its trace
     /// line). It counts once durable (task D9).
     SnapDuty(usize, check::SnapDuty, u64),
@@ -407,6 +416,9 @@ pub(crate) struct World<'a> {
     fork: Option<(ModelRelay, BTreeSet<usize>)>,
     withheld: Option<(usize, u64)>,
     rollback_marks: BTreeMap<u32, ModelRelay>,
+    /// The frames every identity's durable log and outbox held at each
+    /// rollback, by the rollback's trace line (the owner's answer to Q3).
+    pub(crate) held_at_rollback: BTreeMap<u64, BTreeSet<Hash32>>,
     /// Which relay is the reference (the board's current home).
     home: usize,
     pub(crate) idents: Vec<Ident>,
@@ -747,6 +759,7 @@ impl<'a> World<'a> {
             fork: None,
             withheld: None,
             rollback_marks: BTreeMap::new(),
+            held_at_rollback: BTreeMap::new(),
             home: 0,
             idents: Vec::new(),
             machines: Vec::new(),
@@ -870,6 +883,13 @@ impl<'a> World<'a> {
         );
         if sel == Sel::Main(self.home) {
             self.sync_archive();
+        }
+        // An open restore-tail debt is judged by the relay's state when it
+        // falls due (`owe_recheck`).
+        if sel == Sel::Main(0) {
+            for id in 0..self.idents.len() {
+                self.owe_recheck(id);
+            }
         }
     }
 
@@ -1308,7 +1328,7 @@ mod tests {
         w.acks.retain(|a| a.eid != eid);
         w.acks.push(AckFact { eid, ident: 0, sel: Sel::Main(0), seq, frame, line: 50 });
         w.acked.push((eid, 0, 51, true));
-        w.idents[0].evidence.push(EvidenceAlarm { line: 80, kind: AlarmKind::RelayBehind, held: BTreeSet::from([frame]) });
+        w.idents[0].evidence.push(EvidenceAlarm { line: 80, kind: AlarmKind::RelayBehind, held: BTreeSet::from([frame]), id: 1, resolved: None });
         let v = naming(w, &eid);
         assert!(
             v.iter().any(|d| d.contains("lost to a rolled-back relay state that is not removed") && d.contains("line 77")),
@@ -1391,6 +1411,22 @@ mod tests {
         w.fault(FaultEv::Rollback(9));
         assert_eq!(w.relays[0].head(), Some(head), "the premise: the relay rolled back to the mark");
         (w, head, edits)
+    }
+
+    // The owner's answer to Q3: a rollback records, at its trace line, the
+    // frames every identity's durable log and outbox held then (Desk and
+    // Laptop hold the edit the rollback drops; the phone, down, holds the
+    // rows below it).
+    #[test]
+    fn a_rollback_records_the_frames_every_identity_held() {
+        let cfg = SimConfig::named("quiet").expect("quiet");
+        let (w, head, edits) = rolled_world(&cfg, &[2], 1);
+        let fault = w.branches.last().expect("the rollback's branch").line;
+        let held = w.held_at_rollback.get(&fault).expect("recorded at the rollback's line");
+        let all: BTreeSet<Hash32> = w.idents.iter().flat_map(|x| x.store.held_frames()).collect();
+        assert!(held.contains(&edits[0].1), "the dropped edit, which Desk holds");
+        assert!(held.contains(&w.archive[head.seq as usize - 1].hash), "the relay's head after the rollback");
+        assert_eq!(held, &all, "nothing ran between the rollback and now");
     }
 
     // The reproduction of D6's second fix pass (§31.7: "a dropped seq ...
@@ -1499,7 +1535,8 @@ mod tests {
     // none, one that runs to it is owed (here when the dropped request's
     // timeout ends the session); none opens while Desk is halted (§16.4: a
     // halted device takes no restore tail), once the board moved, before the
-    // session is welcomed, or in a session with another relay. Desk's
+    // session is welcomed, from a head its engine was not shown (task H22),
+    // or in a session with another relay. Desk's
     // restore tail, no longer dropped, pays its debt at once and brings the
     // seq back.
     #[test]
@@ -1547,6 +1584,17 @@ mod tests {
         w.owe_from(0);
         assert!(!owes(&w, 0), "no debt before the session is welcomed");
         assert!(run_until(&mut w, 60_000, |w| session(w, 0) == Some(true)) && owes(&w, 0), "welcomed, Desk owes one");
+        // Task H22: not from a head its engine was not shown (a page pushed
+        // while a stop of §21 has it read nothing, §12.2).
+        let p = w.idents[0].proc.as_mut().expect("running");
+        p.owe = None;
+        let shown = p.conn.as_mut().expect("a session").shown.take();
+        assert_eq!(shown, Some(head), "the premise: the welcome showed the relay's head");
+        w.owe_from(0);
+        assert!(!owes(&w, 0), "no debt from a head the engine was not shown");
+        w.idents[0].proc.as_mut().and_then(|p| p.conn.as_mut()).expect("a session").shown = shown;
+        w.owe_from(0);
+        assert!(owes(&w, 0), "shown, it owes one");
         let p = w.idents[0].proc.as_mut().expect("running");
         p.owe = None;
         p.conn.as_mut().expect("a session").sel = Sel::Fork;
@@ -1561,6 +1609,71 @@ mod tests {
         assert!(run_until(&mut w, 60_000, |w| w.relays[0].head().is_some_and(|h| h.seq == q)), "Desk restores {q}");
         assert_eq!(w.archive.get(q as usize - 1).map(|r| r.hash), Some(frame));
         assert!(!owes(&w, 0) && w.owed.len() == n, "a restore tail sent at once pays its debt");
+    }
+
+    // Task H22 (gate seed 16043638606318058932; `World::owed`: "as it would
+    // have met the relay when it fell due"): a debt is judged by the relay's
+    // state when it falls due, not when it opened. Desk's edit dropped by a
+    // rollback; Desk (its restore tails dropped, as an engine that never
+    // sends one) owes a restore tail once in session; before it falls due
+    // the phone's edit takes the dropped seq, so the relay's head is another
+    // device's entry (the race): the debt lapses at once, nothing is owed,
+    // and Desk's edit is lost to a removed relay state with its alarm.
+    #[test]
+    fn a_debt_whose_relay_head_another_entry_takes_before_it_falls_due_is_not_owed() {
+        let cfg = SimConfig::named("quiet").expect("quiet");
+        let (mut w, head, edits) = rolled_world(&cfg, &[1, 2], 1);
+        let (eid, frame) = edits[0];
+        let q = head.seq + 1;
+        w.stop_proc(0);
+        w.start_proc(2);
+        run_for(&mut w, 70_000);
+        w.drop_restore_tails = Some(Box::new(|id, _| id == 0));
+        w.idents[0].failures = 0;
+        w.start_proc(0);
+        assert!(run_until(&mut w, 60_000, |w| owes(w, 0)), "the premise: Desk owes a restore tail once in session");
+        let (t0, x) = w.idents[0].proc.as_ref().and_then(|p| p.owe.clone()).expect("a debt");
+        assert_eq!((x.first_seq, x.head), (q, Some(head)), "the premise: from the relay's head");
+        edit(&mut w, 2, 9, 9);
+        assert!(run_until(&mut w, 10_000, |w| w.relays[0].head().is_some_and(|h| h.seq == q)), "the premise: the relay sequenced the phone's edit");
+        assert!(w.archive[q as usize - 1].hash != frame && w.t < t0 + RESTORE_DUE, "the premise: the phone's edit took {q} before the debt fell due");
+        assert!(!owes(&w, 0), "the debt lapses when the relay's head changes, before Desk's next call");
+        run_for(&mut w, 2 * RESTORE_DUE);
+        assert!(w.owed.is_empty(), "{:?}", w.owed);
+        assert_eq!(naming(w, &eid), Vec::<String>::new());
+    }
+
+    // Task H22, the reviewer's blocking note (gate seed 2026120100000000105
+    // under an engine that never sends a restore tail): a frame the relay
+    // makes up is no device's entry, so it does not end a debt the way the
+    // race does. Desk's edit dropped by a rollback; Desk (its restore tails
+    // dropped) owes a restore tail once in session; before it falls due the
+    // relay makes up a frame at the dropped seq: the debt stays open with the
+    // relay's head and Desk's log it held, falls due and is owed, and Desk's
+    // edit is not lost to a removed relay state (a restore tail sent before
+    // that frame came could have brought it back, §31.7).
+    #[test]
+    fn a_debt_whose_relay_head_a_made_up_frame_takes_before_it_falls_due_is_owed() {
+        let cfg = SimConfig::named("quiet").expect("quiet");
+        let (mut w, head, edits) = rolled_world(&cfg, &[1, 2], 1);
+        let (eid, frame) = edits[0];
+        let q = head.seq + 1;
+        w.drop_restore_tails = Some(Box::new(|id, _| id == 0));
+        assert!(run_until(&mut w, 60_000, |w| owes(w, 0)), "the premise: Desk owes a restore tail once in session");
+        let (t0, x) = w.idents[0].proc.as_ref().and_then(|p| p.owe.clone()).expect("a debt");
+        assert_eq!((x.first_seq, x.head), (q, Some(head)), "the premise: from the relay's head");
+        w.fault(FaultEv::Inject(1));
+        let made = w.injected_seqs.last().expect("an injected frame").clone();
+        assert_eq!(made.seq, q, "the premise: the relay made up a frame at {q}");
+        assert!(w.archive[q as usize - 1].hash != frame && w.t < t0 + RESTORE_DUE, "the premise: before the debt fell due");
+        run_for(&mut w, 1_000);
+        let kept = w.idents[0].proc.as_ref().and_then(|p| p.owe.clone());
+        assert_eq!(kept.map(|(t, x)| (t, x.first_seq, x.head)), Some((t0, q, Some(head))), "the debt stays open with the head it held");
+        assert!(run_until(&mut w, 2 * RESTORE_DUE, |w| !w.owed.is_empty()), "the debt falls due and is owed");
+        assert_eq!((w.owed[0].first_seq, w.owed[0].answer.clone(), w.owed[0].head), (q, Answer::Owed, Some(head)));
+        let v = naming(w, &eid);
+        let at = format!(": its device owed one while the relay was at {} on that tail, and sent none in time)", head.seq);
+        assert!(v.iter().any(|d| d.contains(&format!("a restore tail could have brought back {q} (trace line ")) && d.ends_with(&at)), "{v:?}");
     }
 
     // Task D6: a plain rollback an engine repairs owes nothing. Desk's edit
@@ -1658,7 +1771,7 @@ mod tests {
             w.acks.retain(|a| a.eid != eid);
             w.acks.push(AckFact { eid, ident: 1, sel: Sel::Fork, seq, frame, line: 50 });
             if alarm {
-                w.idents[2].evidence.push(EvidenceAlarm { line: 80, kind: AlarmKind::Fork, held: BTreeSet::from([frame]) });
+                w.idents[2].evidence.push(EvidenceAlarm { line: 80, kind: AlarmKind::Fork, held: BTreeSet::from([frame]), id: 1, resolved: None });
             }
             naming(w, &eid)
         };
@@ -1721,6 +1834,17 @@ mod tests {
         assert!(st.log.len() > 1 && st.live_outbox().iter().any(|r| r.frame.is_some()), "the device holds frames in its log and its outbox");
         let new: Vec<(AlarmKind, &BTreeSet<Hash32>)> = w.idents[1].evidence[before..].iter().map(|e| (e.kind, &e.held)).collect();
         assert_eq!(new, vec![(AlarmKind::RelayBehind, &held)]);
+        // The owner's answer to Q4: unresolved until a durable `WriteMeta`
+        // marks it resolved, at that write's trace line.
+        assert_eq!((w.idents[1].evidence[before].id, w.idents[1].evidence[before].resolved), (id + 1, None));
+        let mut m2 = w.idents[1].store.meta.clone().expect("a meta");
+        m2.alarms.iter_mut().filter(|a| a.id == id + 1).for_each(|a| a.resolved = true);
+        let ops = [PersistOp::WriteMeta(m2)];
+        let k = unapplied_write(&mut w, &ops);
+        assert_eq!(w.idents[1].evidence[before].resolved, None, "not durable yet");
+        w.idents[1].store.apply(&ops, None);
+        w.wrote(k);
+        assert_eq!(w.idents[1].evidence[before].resolved, Some(9), "the line of the write that resolved it");
     }
 
     // Task D6 (§31.7 invariant 4): each move of a device's board within a

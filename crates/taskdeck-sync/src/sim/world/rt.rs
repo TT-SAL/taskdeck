@@ -189,6 +189,23 @@ impl World<'_> {
         let wall = self.wall(m);
         let contra = self.contradiction(id, &ev);
         let Some(p) = self.idents[id].proc.as_mut() else { return };
+        // The relay head the engine is shown (`Conn::shown`): a welcome's, or
+        // a page's that it reads (a push or the first answer to its read,
+        // ENG-EFFECT-002, while its session reads: under a stop of §21 the
+        // engine reads nothing and looks again with a Hello, §12.2).
+        let shown = match &ev {
+            Event::Welcome(w) => Some(w.head),
+            Event::Page { req, page }
+                if req.is_none_or(|r| p.reads_open.contains(&r))
+                    && matches!(p.engine.status().session, SessionState::Live | SessionState::Reconciling | SessionState::Rejoining) =>
+            {
+                Some(page.head)
+            }
+            _ => None,
+        };
+        if let (Some(h), Some(c)) = (shown, p.conn.as_mut()) {
+            c.shown = Some(h);
+        }
         if let Event::Page { req: Some(r), .. } = &ev {
             p.reads_open.remove(r);
         }
@@ -264,42 +281,104 @@ impl World<'_> {
     /// its chain (§21.3: the relay is a prefix of its log, a plain rollback,
     /// "as any device does that holds more than the relay"; ENG-EVID-004),
     /// no restore tail of its is on its way (one sent and not answered), and
-    /// it is not halted (§16.4: a halted device takes no restore tail). The
-    /// debt runs from then, with the relay's head and the device's durable
-    /// log then, until the process sends a restore tail, its session or the
-    /// process ends, or the run ends (`owe_end`).
+    /// it is not halted (§16.4: a halted device takes no restore tail). Task
+    /// H22: the debt opens only from a head its engine was shown
+    /// (`Conn::shown`): a device that a stop of §21 has reading nothing learns
+    /// the relay's head from its Hello's welcome, not from a pushed page
+    /// (§12.2). The debt runs from then until the process sends a restore
+    /// tail, its session or the process ends, or the run ends (`owe_end`).
+    /// Until it falls due it is judged again (`owe_recheck`), so that one that
+    /// falls due carries the relay's head and the device's durable log then.
     pub(super) fn owe_from(&mut self, id: usize) {
         if self.moved {
             return;
         }
+        if self.idents[id].proc.as_ref().is_some_and(|p| p.owe.is_some()) {
+            self.owe_recheck(id);
+            return;
+        }
+        let Some(x) = self.owes_now(id, true) else { return };
+        let t = self.t;
+        if let Some(p) = self.idents[id].proc.as_mut() {
+            p.owe = Some((t, x));
+        }
+    }
+
+    /// The restore tail identity `id`'s process owes the home relay now, as
+    /// it would meet the relay (`owe_from`'s condition), if it owes one;
+    /// `open`: a debt that opens now, from a head its engine was shown.
+    fn owes_now(&self, id: usize, open: bool) -> Option<RestoreTry> {
+        if !self.may_owe(id) {
+            return None;
+        }
         let ident = &self.idents[id];
-        let Some(p) = ident.proc.as_ref() else { return };
-        if p.owe.is_some() || !p.conn.as_ref().is_some_and(|c| c.sel == Sel::Main(0) && c.welcomed_t.is_some()) {
-            return;
-        }
-        if p.outstanding.keys().any(|k| self.restore_sent.contains_key(&(id, p.no, *k))) {
-            return;
-        }
-        if ident.store.meta.as_ref().is_some_and(|m| m.halt.is_some()) {
-            return;
-        }
-        let (Some(h), Some((l, _))) = (self.relays[0].head(), ident.store.head()) else { return };
+        let p = ident.proc.as_ref()?;
+        let (Some(h), Some((l, _))) = (self.relays[0].head(), ident.store.head()) else { return None };
         if h.seq >= l || ident.store.chain_at(h.seq) != Some(h.chain) {
-            return;
+            return None;
         }
-        let holds = ident.store.run_head();
-        let x = RestoreTry {
+        if open && p.conn.as_ref().and_then(|c| c.shown) != Some(h) {
+            return None;
+        }
+        Some(RestoreTry {
             sel: Sel::Main(0),
             line: self.trace.lines(),
             first_seq: h.seq + 1,
             frames: Vec::new(),
             answer: Answer::Owed,
             head: Some(h),
-            holds,
-        };
-        let t = self.t;
-        if let Some(p) = self.idents[id].proc.as_mut() {
-            p.owe = Some((t, x));
+            holds: ident.store.run_head(),
+        })
+    }
+
+    /// `owe_from`'s condition apart from the relay's state: identity `id`'s
+    /// process is in a welcomed session with the home relay, no restore tail
+    /// of its is on its way, and it is not halted (§16.4).
+    fn may_owe(&self, id: usize) -> bool {
+        let ident = &self.idents[id];
+        let Some(p) = ident.proc.as_ref() else { return false };
+        p.conn.as_ref().is_some_and(|c| c.sel == Sel::Main(0) && c.welcomed_t.is_some())
+            && !p.outstanding.keys().any(|k| self.restore_sent.contains_key(&(id, p.no, *k)))
+            && !ident.store.meta.as_ref().is_some_and(|m| m.halt.is_some())
+    }
+
+    /// Whether the home relay's frame at the first seq of open debt `x` (the
+    /// one above the head it was recorded with) is one the relay made up
+    /// (`World::made_up`): no device's entry took that seq, so the race does
+    /// not end the debt (`owe_recheck`).
+    fn made_up_above(&self, x: &RestoreTry) -> bool {
+        x.head.and_then(|h| self.relays[0].log().get(&(h.seq + 1))).is_some_and(|r| self.made_up.contains_key(&r.hash))
+    }
+
+    /// An open debt before it falls due, judged again after each of the
+    /// device's calls and each change of the home relay's head (task H22):
+    /// owed "when it fell due" is judged "by the relay's state when it fell
+    /// due" (`World::owed`). One whose condition no longer holds lapses (the
+    /// relay took another device's entry at its head, the race, or reached
+    /// the device's log head; `owe_from` may open a new one later); one that
+    /// still holds takes the relay's head and the device's durable log now.
+    /// Not when the relay's frame at the debt's first seq is one it made up
+    /// (`made_up_above`): that is no device's entry, so not the race, and the
+    /// debt keeps the head and the log it last held (a restore tail sent
+    /// before that frame came could have brought the seq back, §31.7; the
+    /// reviewer's mutation of an engine that never sends one, gate seed
+    /// 2026120100000000105). A debt that has fallen due keeps what it held
+    /// then.
+    pub(super) fn owe_recheck(&mut self, id: usize) {
+        let Some(t0) = self.idents[id].proc.as_ref().and_then(|p| p.owe.as_ref()).map(|(t0, _)| *t0) else { return };
+        if self.moved || self.t >= t0 + RESTORE_DUE {
+            return;
+        }
+        let now = self.owes_now(id, false);
+        let keep = now.is_none()
+            && self.may_owe(id)
+            && self.idents[id].proc.as_ref().and_then(|p| p.owe.as_ref()).is_some_and(|(_, x)| self.made_up_above(x));
+        let Some(p) = self.idents[id].proc.as_mut() else { return };
+        match (now, p.owe.as_mut()) {
+            (None, _) if keep => {}
+            (None, _) => p.owe = None,
+            (Some(y), Some((_, x))) if (y.head, y.holds) != (x.head, x.holds) => *x = y,
+            _ => {}
         }
     }
 
@@ -368,9 +447,14 @@ impl World<'_> {
             Staged::Cancelled(e) => {
                 self.cancelled.insert(e);
             }
-            Staged::Alarm(id, kind, line) => {
+            Staged::Alarm(id, kind, line, aid) => {
                 let held = self.idents[id].store.held_frames();
-                self.idents[id].evidence.push(EvidenceAlarm { line, kind, held });
+                self.idents[id].evidence.push(EvidenceAlarm { line, kind, held, id: aid, resolved: None });
+            }
+            Staged::Unresolved(id, live, line) => {
+                for e in self.idents[id].evidence.iter_mut().filter(|e| e.resolved.is_none() && !live.contains(&e.id)) {
+                    e.resolved = Some(line);
+                }
             }
             Staged::SnapDuty(id, duty, line) => {
                 let d = &mut self.idents[id].snap_duty;
@@ -786,13 +870,19 @@ impl World<'_> {
                             ident.alarm_lines.push(l);
                             ident.expect_alarm = None;
                             if check::is_evidence(a.kind) {
-                                evidence.push((a.kind, l));
+                                evidence.push((a.kind, l, a.id));
                             }
                         }
                     }
-                    for (kind, l) in evidence {
-                        self.stage(Staged::Alarm(id, kind, l));
+                    for (kind, l, aid) in evidence {
+                        self.stage(Staged::Alarm(id, kind, l, aid));
                     }
+                    // The owner's answer to Q4 (H16): when each evidence
+                    // alarm stops being unresolved, once this write is
+                    // applied (after the raises above, so that an alarm a
+                    // write raises resolved is resolved at once).
+                    let live: BTreeSet<u64> = meta.alarms.iter().filter(|a| !a.resolved).map(|a| a.id).collect();
+                    self.stage(Staged::Unresolved(id, live, line));
                     // Task D9: the snapshot duty, once this write is applied.
                     self.stage(Staged::SnapDuty(id, meta.duties.snapshot, line));
                 }
@@ -964,7 +1054,7 @@ impl World<'_> {
             return;
         };
         p.conn_no += 1;
-        p.conn = Some(Conn { no: p.conn_no, sel, socket: None, welcomed_t: None, sock_t: 0 });
+        p.conn = Some(Conn { no: p.conn_no, sel, socket: None, welcomed_t: None, sock_t: 0, shown: None });
         let key = KEY_CONNECT | p.conn_no;
         self.send_up(id, Call::Login, key, 0);
     }
