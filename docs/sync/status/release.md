@@ -520,3 +520,8 @@ Changes to this stage's paths after its exit.
   the one `gate` check in the branch ruleset (step 10), a release signed and installed only from `~/taskdeck` at the verified tag
   (`install-macos.md` R5, R6; `deploy-relay.md`), the cutover's real screens and prompts (steps 21 to 33), the create secret's
   closing, wrangler's logout and new-window lines, `lost-device.md` sections D to F, `cutover.md` part L. Each item is in `hardening.md`, H20.
+- **2026-12-01, by stage `hardening` (builder, H21-A): `docs/sync/runbooks/total-loss.md` (new), `README.md`, `cutover.md` part J,
+  `lost-device.md`.** A runbook for losing every device at once or the relay: a trusted recovery tool from the sheet's release
+  key, `check-sheet`, `verify`, `restore`, `top-up`, a new relay, the board made again from the restored folder with a new sheet,
+  `fence`, new devices and backups, what is lost. Part J copies the release's recovery tool to the backups' offline stick.
+  Details in `hardening.md`, H21-A.

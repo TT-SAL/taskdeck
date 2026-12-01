@@ -506,10 +506,23 @@ rm -rf ~/taskdeck-drill
     and of the next re-home rehearsal (yearly); and, monthly, to look at each backup destination's
     last good time and for a new release.
 
-    Put the recovery tool on an **offline USB stick** of its own (not the stick with the encrypted
-    keys): the three `taskdeck-recover-...` files of the release and its `SHA256SUMS`, replaced at
-    every release. If every device is ever lost, they are what reads a
-    backup (SYNC.md §5.5); check them again against `SHA256SUMS` before use.
+    Put the recovery tool on the **offline USB stick** of step 30, beside the backups (never on the
+    stick with the encrypted keys, and never with a sheet copy): the three `taskdeck-recover-...`
+    files of the release and its `SHA256SUMS`. If every device is ever lost, they are what reads a
+    backup (SYNC.md §5.5, `total-loss.md`). Plug the stick into the Mac (a stick formatted exFAT is
+    read and written by both the PC and the Mac) and run, with the stick's name in Finder in place of
+    `STICK`:
+
+```sh
+TAG=v1.0.0
+mkdir "/Volumes/STICK/taskdeck-recover-$TAG"
+cp ~/Downloads/taskdeck-$TAG/taskdeck-recover-* ~/Downloads/taskdeck-$TAG/SHA256SUMS "/Volumes/STICK/taskdeck-recover-$TAG/"
+cd "/Volumes/STICK/taskdeck-recover-$TAG" && grep ' taskdeck-recover-' SHA256SUMS | shasum -a 256 -c
+```
+
+    You should see three lines, each ending in `OK`. **Stop** at `FAILED` or a missing file. Do the
+    same at every later release (part L, after step 41, with its tag), and delete the older folder
+    only after the new one shows its three `OK`. Then put the stick back in the PC.
 
     **Dated to-do, January 2027:** Android's developer verification may then refuse a sideloaded
     app of an unregistered developer. Installs by `adb install -r` stay exempt, so keep installing

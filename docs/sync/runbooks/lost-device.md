@@ -4,7 +4,8 @@ Written for the release you sign in the cutover, and for the builds of `day-plan
 
 Do this as soon as you know a device with TaskDeck on it is lost or stolen. You need **another
 device that is still on the board** (the Mac, the PC, or the phone from Android 11). Nothing here
-needs the lost device.
+needs the lost device. If no device of yours is left on the board, or the relay is gone, use
+`total-loss.md` instead.
 
 ## A. Revoke the lost device, from another device
 

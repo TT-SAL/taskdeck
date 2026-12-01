@@ -1034,7 +1034,41 @@ Skipped or partly done, and why: `gap-create-halfway` (the desktop's **Finish cr
 
 ### H21-A: losing every device (builder A, branch `h21-total-loss`)
 
-Filled by the builder.
+Docs only (one `docs:` commit); no code, spec or API changed, so no test and no CHANGES.md row.
+
+- **`docs/sync/runbooks/total-loss.md`, new** (the audit's `gap-total-loss`, the part H20 skipped). Parts A to K, 29 steps:
+  what you need (a sheet copy, a backup on the offline stick or the second destination, the recovery tool, a Mac of your own,
+  the accounts' recovery codes); a recovery tool you can trust without the lost Mac: `allowed_signers` rebuilt from
+  `origin/day-planner` and its `ssh-keygen -l -E sha256` fingerprint compared with the sheet's `Release key:` (run here with a
+  throwaway key: the same `SHA256:` as `release-mode.sh fingerprint`), then `install-macos.md` R1 to R4; a borrowed Mac only for
+  `check-sheet` and `verify`/`restore`, with what it sees said plainly and the weaker check it allows (the stick's `SHA256SUMS`
+  against the release page's, no attestation); `check-sheet`; every `.tdbk` file verified (`verify`), the start chosen by the
+  highest head seq of a verified nightly file, `restore` into `~/taskdeck-restore/backup`; the old relay probed with `curl`
+  (`relay/not_found` means it answers) and `top-up` into `~/taskdeck-restore/topped-up`, with each refusal's way on
+  (`device/recovery_token` points to `lost-device.md` section G for `--accept-read-epoch`, which lands with H18;
+  `device/recovery_truncated`, `device/recovery_chain`); a new Worker (`deploy-relay.md`, "Another real relay"); the Mac's app
+  installed unstarted, the chosen folder copied with `ditto` into its empty data folder, `--import-check`, then `cutover.md`
+  steps 21 to 23 on the Mac with a new sheet; the old board fenced (`fence --address OLD --new-address NEW`, the old sheet's
+  groups), what it prints, what the move code is for, `relay/fenced` on a rerun, and that a lost device reads the new address
+  through the fence (deleting the old Worker ends it); a new PC in `C:\TaskDeck` and a new phone paired, backups again
+  (`cutover.md` steps 30 and 31 with the roles turned round), the tool back on the stick, a drill with the new sheet; what is
+  lost (unsent edits with a top-up; everything after the backup's `written_ms` without the relay, read with `date -r`).
+  Every printed line it quotes was read in `crates/taskdeck-recover/src/main.rs` and `online.rs` and
+  `crates/taskdeck-device/src/recovery_online.rs` as on `h18-notes`, `crates/taskdeck-recover/src/lib.rs`,
+  `crates/taskdeck-backup/src/{names,retention,restore}.rs`, `src/paths.rs`, `src/import_check.rs` and `src/ui.rs`.
+- **One deviation from the order asked**: the fence comes after the new board is made, not before the new relay. `fence`
+  takes `--new-address`, which `address::parse` reads as host, board id and door, so the new board's sheet must exist first
+  (device.md §15.8: "Fencing the old board, once the new board exists").
+- **`cutover.md` part J**: the paragraph H20 added (tool and `SHA256SUMS` on an offline stick) now names the backups' stick of
+  step 30 and gives the copy and check commands (`cp`, then `shasum -a 256 -c` on the three `taskdeck-recover-` lines; run here
+  with stand-in files), repeated at every release.
+- **`README.md`**: a row "every device is lost at once ..., or the relay is gone"; the "Not here yet" line no longer names it.
+  **`lost-device.md`**: one line at the top sends a loss with no device left to `total-loss.md`.
+
+Left open: nothing ran against a real relay or a real backup (the owner's rule); the commands of parts C to H were checked by
+reading the tool's code, not by running it on a made-up backup, and the H20 container run of `verify` and `restore` is the
+nearest test. The Mac's system prompt for a create on the Mac, the Local board row's folder and the fenced device's follow and
+re-pair screens are marked "(check the words)". The page gives Mac commands only; a borrowed Windows PC is not covered.
 
 ### H21-B: a create that failed halfway (builder B, branch `h21-create-resume`)
 
