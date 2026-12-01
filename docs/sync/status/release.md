@@ -515,3 +515,8 @@ Changes to this stage's paths after its exit.
   owner's one key, so the cutover's key pull request (step 9) can go green; `apk-sign.sh keygen` removes the new keystore
   when the certificate export fails (a mistyped third password) instead of promising a `status` that writes nothing;
   the notes name the heading `A release: verify every file first` of `install-macos.md`. Items cut-B-1, and-3, rel-A-1.
+- **2026-12-01, by stage `hardening` (builder, H20): `docs/sync/runbooks/` (all pages except `install-android.md`'s own lines, below).** The
+  runbooks were audited step by step against the code and the cutover's one-time path fixed: `gh` and git sign-in and identity (steps 6, 9),
+  the one `gate` check in the branch ruleset (step 10), a release signed and installed only from `~/taskdeck` at the verified tag
+  (`install-macos.md` R5, R6; `deploy-relay.md`), the cutover's real screens and prompts (steps 21 to 33), the create secret's
+  closing, wrangler's logout and new-window lines, `lost-device.md` sections D to F, `cutover.md` part L. Each item is in `hardening.md`, H20.
