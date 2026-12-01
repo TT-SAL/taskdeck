@@ -1018,7 +1018,8 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   "the platform verifier's AAR is vendored by checksum") now say what is built and keep the old words
   in a parenthesis, and the second maps to `BRIDGE-TRUST-001` as well. `SYNC.md` §8's own sentence
   about the vendored AAR, which the row quoted, was stale for the same reason and is corrected.
-  `SYNC_PLAN.md` is untouched. `spec-lint` passes (990 clauses, 502 rows).
+  `SYNC_PLAN.md` is untouched. `spec-lint` passes (990 clauses, 502 rows). CHANGES.md has a row for the
+  two map edits, as earlier map edits do (its reviewer's note).
 
 ## Token ledger
 
