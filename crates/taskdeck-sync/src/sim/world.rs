@@ -1643,6 +1643,39 @@ mod tests {
         assert_eq!(naming(w, &eid), Vec::<String>::new());
     }
 
+    // Task H22, the reviewer's blocking note (gate seed 2026120100000000105
+    // under an engine that never sends a restore tail): a frame the relay
+    // makes up is no device's entry, so it does not end a debt the way the
+    // race does. Desk's edit dropped by a rollback; Desk (its restore tails
+    // dropped) owes a restore tail once in session; before it falls due the
+    // relay makes up a frame at the dropped seq: the debt stays open with the
+    // relay's head and Desk's log it held, falls due and is owed, and Desk's
+    // edit is not lost to a removed relay state (a restore tail sent before
+    // that frame came could have brought it back, §31.7).
+    #[test]
+    fn a_debt_whose_relay_head_a_made_up_frame_takes_before_it_falls_due_is_owed() {
+        let cfg = SimConfig::named("quiet").expect("quiet");
+        let (mut w, head, edits) = rolled_world(&cfg, &[1, 2], 1);
+        let (eid, frame) = edits[0];
+        let q = head.seq + 1;
+        w.drop_restore_tails = Some(Box::new(|id, _| id == 0));
+        assert!(run_until(&mut w, 60_000, |w| owes(w, 0)), "the premise: Desk owes a restore tail once in session");
+        let (t0, x) = w.idents[0].proc.as_ref().and_then(|p| p.owe.clone()).expect("a debt");
+        assert_eq!((x.first_seq, x.head), (q, Some(head)), "the premise: from the relay's head");
+        w.fault(FaultEv::Inject(1));
+        let made = w.injected_seqs.last().expect("an injected frame").clone();
+        assert_eq!(made.seq, q, "the premise: the relay made up a frame at {q}");
+        assert!(w.archive[q as usize - 1].hash != frame && w.t < t0 + RESTORE_DUE, "the premise: before the debt fell due");
+        run_for(&mut w, 1_000);
+        let kept = w.idents[0].proc.as_ref().and_then(|p| p.owe.clone());
+        assert_eq!(kept.map(|(t, x)| (t, x.first_seq, x.head)), Some((t0, q, Some(head))), "the debt stays open with the head it held");
+        assert!(run_until(&mut w, 2 * RESTORE_DUE, |w| !w.owed.is_empty()), "the debt falls due and is owed");
+        assert_eq!((w.owed[0].first_seq, w.owed[0].answer.clone(), w.owed[0].head), (q, Answer::Owed, Some(head)));
+        let v = naming(w, &eid);
+        let at = format!(": its device owed one while the relay was at {} on that tail, and sent none in time)", head.seq);
+        assert!(v.iter().any(|d| d.contains(&format!("a restore tail could have brought back {q} (trace line ")) && d.ends_with(&at)), "{v:?}");
+    }
+
     // Task D6: a plain rollback an engine repairs owes nothing. Desk's edit
     // dropped by a rollback while Laptop and the phone are down: Desk sends
     // its restore tail at once, no restore tail is owed, the reference log

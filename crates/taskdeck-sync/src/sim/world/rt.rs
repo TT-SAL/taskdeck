@@ -308,17 +308,11 @@ impl World<'_> {
     /// it would meet the relay (`owe_from`'s condition), if it owes one;
     /// `open`: a debt that opens now, from a head its engine was shown.
     fn owes_now(&self, id: usize, open: bool) -> Option<RestoreTry> {
+        if !self.may_owe(id) {
+            return None;
+        }
         let ident = &self.idents[id];
         let p = ident.proc.as_ref()?;
-        if !p.conn.as_ref().is_some_and(|c| c.sel == Sel::Main(0) && c.welcomed_t.is_some()) {
-            return None;
-        }
-        if p.outstanding.keys().any(|k| self.restore_sent.contains_key(&(id, p.no, *k))) {
-            return None;
-        }
-        if ident.store.meta.as_ref().is_some_and(|m| m.halt.is_some()) {
-            return None;
-        }
         let (Some(h), Some((l, _))) = (self.relays[0].head(), ident.store.head()) else { return None };
         if h.seq >= l || ident.store.chain_at(h.seq) != Some(h.chain) {
             return None;
@@ -337,6 +331,25 @@ impl World<'_> {
         })
     }
 
+    /// `owe_from`'s condition apart from the relay's state: identity `id`'s
+    /// process is in a welcomed session with the home relay, no restore tail
+    /// of its is on its way, and it is not halted (§16.4).
+    fn may_owe(&self, id: usize) -> bool {
+        let ident = &self.idents[id];
+        let Some(p) = ident.proc.as_ref() else { return false };
+        p.conn.as_ref().is_some_and(|c| c.sel == Sel::Main(0) && c.welcomed_t.is_some())
+            && !p.outstanding.keys().any(|k| self.restore_sent.contains_key(&(id, p.no, *k)))
+            && !ident.store.meta.as_ref().is_some_and(|m| m.halt.is_some())
+    }
+
+    /// Whether the home relay's frame at the first seq of open debt `x` (the
+    /// one above the head it was recorded with) is one the relay made up
+    /// (`World::made_up`): no device's entry took that seq, so the race does
+    /// not end the debt (`owe_recheck`).
+    fn made_up_above(&self, x: &RestoreTry) -> bool {
+        x.head.and_then(|h| self.relays[0].log().get(&(h.seq + 1))).is_some_and(|r| self.made_up.contains_key(&r.hash))
+    }
+
     /// An open debt before it falls due, judged again after each of the
     /// device's calls and each change of the home relay's head (task H22):
     /// owed "when it fell due" is judged "by the relay's state when it fell
@@ -344,15 +357,25 @@ impl World<'_> {
     /// relay took another device's entry at its head, the race, or reached
     /// the device's log head; `owe_from` may open a new one later); one that
     /// still holds takes the relay's head and the device's durable log now.
-    /// A debt that has fallen due keeps what it held then.
+    /// Not when the relay's frame at the debt's first seq is one it made up
+    /// (`made_up_above`): that is no device's entry, so not the race, and the
+    /// debt keeps the head and the log it last held (a restore tail sent
+    /// before that frame came could have brought the seq back, §31.7; the
+    /// reviewer's mutation of an engine that never sends one, gate seed
+    /// 2026120100000000105). A debt that has fallen due keeps what it held
+    /// then.
     pub(super) fn owe_recheck(&mut self, id: usize) {
         let Some(t0) = self.idents[id].proc.as_ref().and_then(|p| p.owe.as_ref()).map(|(t0, _)| *t0) else { return };
         if self.moved || self.t >= t0 + RESTORE_DUE {
             return;
         }
         let now = self.owes_now(id, false);
+        let keep = now.is_none()
+            && self.may_owe(id)
+            && self.idents[id].proc.as_ref().and_then(|p| p.owe.as_ref()).is_some_and(|(_, x)| self.made_up_above(x));
         let Some(p) = self.idents[id].proc.as_mut() else { return };
         match (now, p.owe.as_mut()) {
+            (None, _) if keep => {}
             (None, _) => p.owe = None,
             (Some(y), Some((_, x))) if (y.head, y.holds) != (x.head, x.holds) => *x = y,
             _ => {}

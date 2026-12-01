@@ -102,7 +102,9 @@ log head on its chain, not halted (§16.4), with no restore tail of its on its w
 or the run ends; task H22: only from a head its engine was shown (`Conn::shown`: a welcome's, or a page's it reads,
 none while a stop of §21 has it read nothing, §12.2), and, judged again after each of its calls and each change of
 relay 0's head until it falls due, it lapses once that no longer holds (another device's entry at the head: the
-race; the head at its log's) and otherwise takes the relay's head and its log then; owed when that took
+race; the head at its log's; not a frame the relay made up at the seq above the debt's head, `World::made_up`, which
+is no device's entry: the debt then keeps the head and log it held) and otherwise takes the relay's head and its log
+then; owed when that took
 `RESTORE_DUE` (20,000 ms, the response timeout) or longer, recorded with the
 relay's head and the device's durable log when it fell due (a correct engine sends a `ReadLog` and then the request
 within milliseconds: no seed of `gate`, `rollback` or the named configurations changed its verdict); the
@@ -258,7 +260,10 @@ The owner decided task D6's other two (a device retired while cut off; a dropped
   as a lost restore tail is. A debt that a session's or process's end cuts before it falls due is none, and so is one
   whose relay state is gone before it falls due (task H22: it was recorded with the relay's state when it opened,
   and gate seed 16043638606318058932 had three stopped devices owe one from a head they were only pushed, which
-  another device's entry took 4.4 s later). Every device
+  another device's entry took 4.4 s later). A frame the relay made up at the seq above the debt's head ends no debt:
+  it is no device's entry, and a restore tail sent before it came could have brought the seq back (the H22 review:
+  with an engine changed to send no restore tail, gate seed 2026120100000000105 failed before a810373 and passed once
+  a made-up frame ended the debt). Every device
   that holds more than the relay on its chain owes one, whatever other evidence it holds (§21.3: "as any device does
   that holds more than the relay"), except a halted one (§16.4). This replaces the reading that took a device that
   sent no next request after a stored one, or none after `relay/not_next`, for the race.
