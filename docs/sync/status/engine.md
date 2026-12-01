@@ -567,3 +567,4 @@ tail of a move), which are sent again; harmless.
   `relay_tests.rs`: `a_restore_tail_refused_for_its_budget_waits_for_until_and_raises_no_alarm` and
   three beside it.
 - **2026-11-30, by stage `hardening` (builder H18, N11): `docs/sync/spec/engine.md` §24.5.** One sentence: an acknowledged record the relay truly lost is not exported or resubmitted after `403 relay/revoked`; the alarm is its trace.
+- **2026-12-01, by stage `hardening` (H22): `crates/taskdeck-sync/src/sim/` and `tests/regress/`.** Gate seeds 16043638606318058932 (an owed restore tail was judged by the relay's state when the debt opened, not when it fell due) and 16043638606318058504 (invariant 4 judged a state at a fork's last shared seq on the reference log, not on the log holding its class head) were the simulator's oracle, fixed with regression files; §31.7 invariant 4 reworded (editorial). 16043638606318058319 waits on the owner's Q17 (`hardening.md`, H22).
