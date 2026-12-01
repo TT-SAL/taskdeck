@@ -168,6 +168,21 @@ pub enum Mode {
     KeyLost,
 }
 
+/// What waits in `sync/pending.tds` (device.md §17.10, §18.1, §18.6), as
+/// step 7 recorded it in the pending identity's `device.tdk`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingKind {
+    /// A create (`Empty`, `ThisFolder`, `Folder`): `resume_create` finishes
+    /// it outside synced mode only.
+    Create,
+    /// A reset trust (`CurrentBoard`): `resume_create` finishes it in synced
+    /// mode only, beside the board it replaces.
+    Reset,
+    /// `pending.tds` or the pending identity cannot be read (its key, its
+    /// `device.tdk`): what it is is not known.
+    Unreadable,
+}
+
 /// The active identity as the facade reports it (device.md §17.2).
 pub struct IdentityInfo {
     pub board_id: [u8; 16],
@@ -885,10 +900,19 @@ impl Device {
         self.view().create_pending
     }
 
+    /// What waits when `create_pending()` is true: a create or a reset
+    /// trust, which decides the mode `resume_create` can finish it in
+    /// (device.md §17.10, §18.1, §18.6); `None` when nothing waits.
+    pub fn pending_kind(&self) -> Option<PendingKind> {
+        self.view().pending_kind
+    }
+
     /// Resumes a pending create or reset trust (device.md §17.10, §18.1,
     /// §18.6): a reset only in synced mode, beside the board it replaces,
     /// while that board is still the one its genesis carries, and it closes
-    /// that board before step 10, as `finish` does.
+    /// that board before step 10, as `finish` does: checked again in the
+    /// sync thread's turn that sends the `CloseBoard`, and a close an earlier
+    /// try left running or ended is waited for or taken as done.
     pub fn resume_create(&self, create_secret: zeroize::Zeroizing<String>) -> Result<CreatedBoard, DeviceError> {
         if !self.inner.desktop {
             return Err(derr("device/not_on_this_platform"));
@@ -901,10 +925,9 @@ impl Device {
             // §18.6: the new board starts from the confirmed board as it was
             // when the sheet was drawn. A board changed since (confirmed, or
             // an edit of this device not yet confirmed) would lose that
-            // change once the old board is closed: refused before any request.
-            let v = self.view();
-            let confirmed = v.confirmed_state().is_some_and(|(b, _)| b == &genesis[..]);
-            if !confirmed || v.board().to_canonical_bytes() != *genesis {
+            // change once the old board is closed: refused before any request
+            // (and again before the close, `close_for_reset`).
+            if !create::reset_unchanged(&self.view(), genesis) {
                 return Err(derr("device/reset_outdated"));
             }
         }
@@ -913,8 +936,8 @@ impl Device {
         if let Some((bytes, reference)) = &r.genesis {
             create::upload_genesis(&self.inner, &r.host, &r.board, &token.token, bytes, reference)?;
         }
-        if r.reset_from.is_some() {
-            create::close_old_board(&self.inner, &r.host, r.door)?;
+        if let Some(genesis) = &r.reset_from {
+            create::close_for_reset(&self.inner, &r.host, r.door, genesis)?;
         }
         let set_aside = r.set_aside;
         runtime::ask(&self.inner.tx, |reply| runtime::Call::CreateActivate { token, set_aside, reply })??;
@@ -1205,6 +1228,8 @@ pub struct Published {
     /// Whether `sync/pending.tds` exists: a create waits for
     /// `resume_create` or `abandon_create` (§17.10, §18.1).
     pub(crate) create_pending: bool,
+    /// What waits there, when `create_pending` (§17.10 `pending_kind()`).
+    pub(crate) pending_kind: Option<PendingKind>,
     /// The device's current zone (§16, §17.5).
     pub(crate) zone: std::sync::Arc<runtime::DeviceZone>,
     /// The per-device overlay: today's cache in local-only mode, the sealed
@@ -1252,6 +1277,7 @@ impl Published {
             device_name: String::new(),
             identities: Vec::new(),
             create_pending: false,
+            pending_kind: None,
             zone,
             overlay: std::sync::Arc::new(taskdeck_core::overlay::Overlay::default()),
             overlay_fetched: Vec::new(),

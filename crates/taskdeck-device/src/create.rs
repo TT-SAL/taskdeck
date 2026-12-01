@@ -427,21 +427,104 @@ pub(crate) fn upload_genesis(
     Ok(())
 }
 
-/// §18.6: `Op(CloseBoard { host, door })` on the old board's engine, naming
-/// the new board's relay and door, waited for at most 600,000 ms; anything
-/// but `Ok` is `device/close_failed` (DEV-CREATE-006).
-pub(crate) fn close_old_board(inner: &crate::Inner, host: &str, door: [u8; 5]) -> Result<(), DeviceError> {
-    let op = taskdeck_sync::Operation::CloseBoard { host: host.to_string(), door };
-    let ticket = ask(&inner.tx, |reply| Call::Op { op, secret: None, reply })?.map_err(|_| err("device/close_failed"))?;
-    let end = std::time::Instant::now() + Duration::from_millis(600_000);
+/// §18.6: whether a reset's genesis board is still both the confirmed board
+/// and the pending view of a published view (`device/reset_outdated` else).
+pub(crate) fn reset_unchanged(v: &crate::Published, genesis: &[u8]) -> bool {
+    v.confirmed_state().is_some_and(|(b, _)| b == genesis) && v.board().to_canonical_bytes() == genesis
+}
+
+/// What the sync thread found for a reset's close (`Call::ResetClose`).
+pub(crate) enum ResetClose {
+    /// The old board's accepted `Fence` already names the new board: the
+    /// close of an earlier try ended after that try stopped waiting.
+    Closed,
+    /// The `CloseBoard` to wait for: sent now, or still running from an
+    /// earlier try.
+    Wait(u64),
+}
+
+fn close_failed(message: &str) -> DeviceError {
+    DeviceError { code: "device/close_failed", status: None, message: Some(message.to_string()) }
+}
+
+/// §18.6: the old board's close before step 10, for `finish` and
+/// `resume_create` of a reset trust. In one turn of the sync thread
+/// (`reset_close`): the outcome of a close an earlier try left, else the
+/// check that the board is still the genesis board (`device/reset_outdated`,
+/// nothing sent) and `Op(CloseBoard { host, door })` naming the new board's
+/// relay and door; this device's edits are refused from then on until step
+/// 10 (`device/create_in_progress`, `reset_closing`), so that none falls
+/// behind the `Fence`. The close is waited for at most 600,000 ms of the
+/// device's clock; anything but `Ok` is `device/close_failed`
+/// (DEV-CREATE-006), its message saying whether the close was refused (the
+/// board stays open) or may still end.
+pub(crate) fn close_for_reset(inner: &crate::Inner, host: &str, door: [u8; 5], genesis: &[u8]) -> Result<(), DeviceError> {
+    let (host, genesis) = (host.to_string(), genesis.to_vec());
+    let ticket = match ask(&inner.tx, |reply| Call::ResetClose { host, door, genesis, reply })?? {
+        ResetClose::Closed => return Ok(()),
+        ResetClose::Wait(t) => t,
+    };
+    let end = inner.clock.mono_ms().saturating_add(600_000);
     loop {
         match inner.shared.op_result(ticket) {
             Some(Ok(())) => return Ok(()),
-            Some(Err(_)) => return Err(err("device/close_failed")),
-            None if std::time::Instant::now() >= end => return Err(err("device/close_failed")),
+            Some(Err(code)) => {
+                return Err(close_failed(&format!(
+                    "the current board was not closed ({code}): it stays open, and this computer still syncs it"
+                )));
+            }
+            None if inner.clock.mono_ms() >= end => {
+                return Err(close_failed(
+                    "the current board's close did not end within 10 minutes and may still end; \
+                     the next try waits for it and sends no second close",
+                ));
+            }
             None => std::thread::sleep(Duration::from_millis(50)),
         }
     }
+}
+
+/// `Call::ResetClose` on the sync thread (§18.6): see `close_for_reset`.
+pub(crate) fn reset_close(rt: &mut Runtime, host: &str, door: [u8; 5], genesis: &[u8]) -> Result<ResetClose, DeviceError> {
+    let Some(s) = rt.synced.as_ref() else { return Err(err("device/wrong_mode")) };
+    let st = s.engine.status();
+    let m = s.engine.membership();
+    // A close that an earlier try stopped waiting for: its accepted Fence,
+    // or the operation still running (operations are exclusive, so a second
+    // `CloseBoard` would only be refused with `engine/op_busy`).
+    if st.moving.is_some() && m.home_host == host && m.home_door == door {
+        return Ok(ResetClose::Closed);
+    }
+    if let Some(o) = st.ops.iter().find(|o| o.kind == "close_board") {
+        return Ok(ResetClose::Wait(o.ticket));
+    }
+    let sm = CoreMachine::new();
+    if sm.canonical_bytes(s.engine.confirmed().0) != genesis || sm.canonical_bytes(s.engine.view()) != genesis {
+        return Err(err("device/reset_outdated"));
+    }
+    let ticket = rt.ticket();
+    rt.feed(taskdeck_sync::Event::Op { ticket, op: taskdeck_sync::Operation::CloseBoard { host: host.to_string(), door } });
+    rt.dirty.ops = true;
+    rt.dirty.status = true;
+    match rt.shared.op_result(ticket) {
+        Some(Err(code)) => Err(close_failed(&format!(
+            "the current board was not closed, its close could not start ({code}): it stays open, and this computer still syncs it"
+        ))),
+        _ => Ok(ResetClose::Wait(ticket)),
+    }
+}
+
+/// §18.6: whether this device's edits wait while a pending reset trust
+/// closes the board it replaces: its `CloseBoard` runs, or its `Fence` was
+/// accepted and step 10 has not followed. An edit then would go behind the
+/// `Fence`, onto neither board.
+pub(crate) fn reset_closing(rt: &Runtime) -> bool {
+    if rt.pending_kind != Some(crate::PendingKind::Reset) {
+        return false;
+    }
+    let Some(s) = rt.synced.as_ref() else { return false };
+    let st = s.engine.status();
+    st.moving.is_some() || st.ops.iter().any(|o| o.kind == "close_board")
 }
 
 impl Flow {
@@ -551,6 +634,12 @@ impl Flow {
             return Err(err("device/sheet_mismatch"));
         }
         let inner = self.inner.clone();
+        // §18.6: an edit made since the sheet was drawn (confirmed or not)
+        // would not be on the new board once the old one is closed: refused
+        // here, before anything is kept or sent, and again before the close.
+        if self.source == Kind::CurrentBoard && !reset_unchanged(&inner.shared.view(), &self.genesis) {
+            return Err(err("device/reset_outdated"));
+        }
         // 7.
         let mut settings = DeviceSettings::new(&self.name);
         settings.history_complete = true;
@@ -594,7 +683,7 @@ impl Flow {
         }
         // §18.6: the old board closed, pointing at the new one, before step 10.
         if self.source == Kind::CurrentBoard {
-            close_old_board(&inner, &self.host, self.door)?;
+            close_for_reset(&inner, &self.host, self.door, &self.genesis)?;
         }
         crate::crash_point("create_uploaded");
         // 10.
