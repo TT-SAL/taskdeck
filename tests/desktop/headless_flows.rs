@@ -234,7 +234,7 @@ fn scheme_other_than(schemes: &serde_json::Value, not: u32) -> (u32, [[u8; 4]; 6
 /* ───────────────────────── the synced flows (task 2) ───────────────────────── */
 
 use standby::Standby;
-use task_deck::deck_sync::{self, Approve, Done, PairState, SyncFlows};
+use task_deck::deck_sync::{self, Approve, Done, PairState, SyncFlows, Unfinished};
 use taskdeck_device::{Device, DeviceStatus, Mode};
 use zeroize::Zeroizing;
 
@@ -908,7 +908,11 @@ fn create_that_fails_halfway(a: &mut Node, standby: &mut Standby) -> String {
         other => panic!("finish: {other:?}"),
     }
     assert_eq!(a.device().mode(), Mode::LocalOnly);
+    // `sync_local_only`'s branch: the Unfinished board row with both
+    // buttons, in place of Create and Join.
     assert!(deck_sync::create_pending(a.device()), "the create waits: Finish creating and Abandon show");
+    assert_eq!(deck_sync::unfinished(a.device()), Some(Unfinished::Create));
+    assert_eq!(Unfinished::Create.finish_button(), Some("Finish creating"));
     address
 }
 
@@ -917,8 +921,50 @@ fn create_that_fails_halfway(a: &mut Node, standby: &mut Standby) -> String {
 fn second_create_is_refused(a: &Node, standby: &Standby) {
     a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk", true);
     match a.flows.wait(Duration::from_secs(60)) {
-        Some(Done::CreateBegun(Err(e))) => assert_eq!(e.code, "device/create_pending"),
+        Some(Done::CreateBegun(Err(e))) => {
+            assert_eq!(e.code, "device/create_pending");
+            assert_eq!(deck_sync::create_refused_line(&e), deck_sync::CREATE_PENDING_LINE);
+        }
         other => panic!("a second begin_create: {other:?}"),
+    }
+}
+
+/// "Finish creating" or "Finish the new board" as the SYNC section runs it
+/// (`SyncPending::FinishUnfinished`): the secret is taken out of the field,
+/// which is empty at once; the answer, and the section's line for it.
+fn finish_with(a: &mut Node, kind: Unfinished, secret: &str) -> (Result<String, &'static str>, String) {
+    let mut field = Zeroizing::new(secret.to_string());
+    a.flows.resume_create(a.device(), kind, &mut field);
+    assert!(field.is_empty(), "the secret field is emptied by the try");
+    // A reset's close waits for the current board's `Fence`: its clock goes on.
+    let end = Instant::now() + Duration::from_secs(300);
+    let done = loop {
+        if let Some(done) = a.flows.wait(Duration::from_millis(200)) {
+            break done;
+        }
+        assert!(Instant::now() < end, "resume_create did not answer");
+        a.clock.advance(2_000);
+    };
+    match done {
+        Done::CreateResumed(k, result) => {
+            assert_eq!(k, kind);
+            let line = deck_sync::resumed_line(k, &result);
+            (result.map(|c| c.address).map_err(|e| e.code), line)
+        }
+        other => panic!("resume_create: {other:?}"),
+    }
+}
+
+/// "Abandon" as the SYNC section runs it; its line.
+fn abandon(a: &Node, kind: Unfinished) -> String {
+    a.flows.abandon_create(a.device(), kind);
+    match a.flows.wait(Duration::from_secs(30)) {
+        Some(Done::CreateAbandoned(k, result)) => {
+            assert_eq!(k, kind);
+            assert_eq!(result.as_ref().err().map(|e| e.code), None, "abandon_create");
+            deck_sync::abandoned_line(k, &result)
+        }
+        other => panic!("abandon_create: {other:?}"),
     }
 }
 
@@ -926,18 +972,15 @@ fn second_create_is_refused(a: &Node, standby: &Standby) {
 /// sheet printed before is created and this computer syncs it.
 fn finish_creating(a: &mut Node, standby: &Standby, address: &str) {
     // A mistyped secret is refused by the relay; the create still waits.
-    a.flows.resume_create(a.device(), Zeroizing::new("0".repeat(64)));
-    match a.flows.wait(Duration::from_secs(120)) {
-        Some(Done::CreateResumed(Err(e))) => assert_eq!(e.code, "relay/unauthorized"),
-        other => panic!("resume_create with a wrong secret: {other:?}"),
-    }
+    let (result, line) = finish_with(a, Unfinished::Create, &"0".repeat(64));
+    assert_eq!(result, Err("relay/unauthorized"));
+    assert!(line.starts_with("The board was not created") && line.contains("relay/unauthorized"), "{line}");
     assert!(deck_sync::create_pending(a.device()), "still waiting after a wrong secret");
-    a.flows.resume_create(a.device(), Zeroizing::new(format!(" {}\n", standby.create_secret())));
-    match a.flows.wait(Duration::from_secs(120)) {
-        Some(Done::CreateResumed(Ok(created))) => assert_eq!(created.address, address, "the board of the printed sheet"),
-        other => panic!("resume_create: {other:?}"),
-    }
+    let (result, line) = finish_with(a, Unfinished::Create, &format!(" {}\n", standby.create_secret()));
+    assert_eq!(result.as_deref(), Ok(address), "the board of the printed sheet");
+    assert_eq!(line, format!("The board was created at {address}. This computer now syncs it."));
     assert!(!deck_sync::create_pending(a.device()));
+    assert_eq!(deck_sync::unfinished(a.device()), None);
     settle(&mut [&mut *a], 30_000, "the genesis", |n| synced(&n[0].status()));
     assert_eq!(a.status().relay_address.as_deref(), Some(address));
 }
@@ -987,12 +1030,9 @@ fn a_create_that_failed_halfway_then_abandon() {
         time_importance: None,
     });
     assert_eq!(refused.map(|_| ()).map_err(|e| e.status), Err(409));
-    a.flows.abandon_create(a.device());
-    match a.flows.wait(Duration::from_secs(30)) {
-        Some(Done::CreateAbandoned(Ok(()))) => {}
-        other => panic!("abandon_create: {other:?}"),
-    }
+    assert_eq!(abandon(&a, Unfinished::Create), deck_sync::ABANDONED_LINE);
     assert!(!deck_sync::create_pending(a.device()));
+    assert_eq!(deck_sync::unfinished(a.device()), None, "Create and Join are offered again");
     assert!(!data.join("sync").join("pending.tds").exists(), "pending.tds removed");
     assert!(a.device().identities().is_empty(), "no identity left");
     assert_eq!(plain_files(&data), before, "the legacy folder is unchanged");
@@ -1027,7 +1067,7 @@ fn a_create_that_failed_halfway_then_a_restart_then_finish_creating() {
     let address = create_that_fails_halfway(&mut a, &mut standby);
     a.restart();
     assert!(
-        a.opened.iter().any(|m| m.contains("never finished") && m.contains("Finish creating")),
+        a.opened.iter().any(|m| m == Unfinished::Create.open_warning() && m.contains("Finish creating")),
         "the open names the way forward: {:?}",
         a.opened
     );
@@ -1037,5 +1077,185 @@ fn a_create_that_failed_halfway_then_a_restart_then_finish_creating() {
     standby.start_again();
     second_create_is_refused(&a, &standby);
     finish_creating(&mut a, &standby, &address);
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/* ─────────────── a Reset trust that failed halfway (H21-B) ─────────────── */
+
+/// A board created on `old` with one item of its own, synced.
+fn synced_with_an_item(root: &Path, old: &Standby) -> Node {
+    let mut a = create(root, old);
+    a.add("Before the reset");
+    settle(&mut [&mut a], 30_000, "the item confirmed", |n| synced(&n[0].status()) && confirmed_holds(n[0], "Before the reset"));
+    a
+}
+
+/// Whether the board the relay confirmed (a reset's genesis) holds `name`.
+fn confirmed_holds(n: &Node, name: &str) -> bool {
+    n.device().view().confirmed_state().is_some_and(|(b, _)| String::from_utf8_lossy(b).contains(name))
+}
+
+/// Reset trust's first half on `a` towards the relay `new` (device
+/// authentication, `reset_trust`, the sheet retyped), then `new` stops (a
+/// network that is down) and `finish` fails at `create`, after the pending
+/// identity was saved and before the current board was closed. The sheet's
+/// relay address, the new board's.
+fn reset_that_fails_halfway(a: &mut Node, new: &mut Standby) -> String {
+    let current = a.status().relay_address.expect("the current board's address");
+    a.flows.reset_trust(a.device(), new.url(), Zeroizing::new(new.create_secret().to_string()), "desk");
+    let mut flow = match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::ResetBegun(Ok(flow))) => flow,
+        other => panic!("reset_trust: {other:?}"),
+    };
+    let sheet = flow.sheet();
+    deck_sync::confirm_sheet(&mut flow, Zeroizing::new(sheet.seed_groups.to_string())).expect("the sheet retyped");
+    let address = sheet.relay_address.clone();
+    drop(sheet);
+    assert_eq!(deck_sync::unfinished(a.device()), None, "nothing waits before Create the new board");
+    new.stop();
+    a.flows.finish_create(flow);
+    match a.flows.wait(Duration::from_secs(120)) {
+        Some(Done::Created(Err(e))) => assert_eq!(e.code, "device/create_failed", "no relay answered"),
+        other => panic!("finish: {other:?}"),
+    }
+    // The current board goes on: synced mode, its address, its items.
+    assert_eq!(a.device().mode(), Mode::Synced);
+    assert_eq!(a.status().relay_address.as_deref(), Some(current.as_str()));
+    assert!(a.has_item("Before the reset"));
+    // `sync_synced`'s row: Finish the new board and Abandon, and no Reset
+    // trust in part two meanwhile.
+    assert_eq!(deck_sync::unfinished(a.device()), Some(Unfinished::Reset));
+    assert!(!deck_sync::create_pending(a.device()), "not the local-only row");
+    assert_eq!(Unfinished::Reset.finish_button(), Some("Finish the new board"));
+    address
+}
+
+/// A second Reset trust while one waits prints no sheet: it is refused
+/// before the relay is asked (`device/create_pending`), as a second Create.
+fn second_reset_is_refused(a: &Node, new: &Standby) {
+    a.flows.reset_trust(a.device(), new.url(), Zeroizing::new(new.create_secret().to_string()), "desk");
+    match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::ResetBegun(Err(e))) => {
+            assert_eq!(e.code, "device/create_pending");
+            assert_eq!(deck_sync::reset_refused_line(&e), deck_sync::RESET_PENDING_LINE);
+        }
+        other => panic!("a second reset_trust: {other:?}"),
+    }
+}
+
+/// "Finish the new board": the new board of the sheet printed before is
+/// created with the current board's items, the current board is closed, and
+/// this computer syncs the new one; the old identity stays until forgotten.
+fn finish_the_new_board(a: &mut Node, new: &Standby, address: &str) {
+    let (result, line) = finish_with(a, Unfinished::Reset, new.create_secret());
+    assert_eq!(result.as_deref(), Ok(address), "the board of the printed sheet: {line}");
+    assert_eq!(line, format!("Trust was reset: the new board is at {address}. Pair the other devices with it again."));
+    assert_eq!(deck_sync::unfinished(a.device()), None);
+    settle(&mut [&mut *a], 30_000, "the new board", |n| synced(&n[0].status()));
+    assert_eq!(a.status().relay_address.as_deref(), Some(address));
+    assert!(a.has_item("Before the reset"), "the current board's items, carried");
+    assert_eq!(a.device().identities().len(), 2, "the old identity stays until it is forgotten");
+}
+
+/// H21-B: a Reset trust whose `create` fails (the new relay is down), then
+/// a second Reset trust refused, then "Finish the new board" ends it.
+#[test]
+fn a_reset_trust_that_failed_halfway_then_finish() {
+    let old = Standby::start();
+    let mut new = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = synced_with_an_item(root.path(), &old);
+    let address = reset_that_fails_halfway(&mut a, &mut new);
+    new.start_again();
+    second_reset_is_refused(&a, &new);
+    finish_the_new_board(&mut a, &new, &address);
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// H21-B: the same failure; the current board is edited meanwhile, so
+/// Finish refuses (the new board would miss the edit); "Abandon" leaves the
+/// current board as it was, synced and editable, and Reset trust begins again.
+#[test]
+fn a_reset_trust_that_failed_halfway_then_abandon() {
+    let old = Standby::start();
+    let mut new = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = synced_with_an_item(root.path(), &old);
+    let current = a.status().relay_address.expect("the current board's address");
+    let address = reset_that_fails_halfway(&mut a, &mut new);
+    new.start_again();
+    second_reset_is_refused(&a, &new);
+    a.add("After the sheet");
+    settle(&mut [&mut a], 30_000, "the edit confirmed", |n| synced(&n[0].status()) && confirmed_holds(n[0], "After the sheet"));
+    let (result, line) = finish_with(&mut a, Unfinished::Reset, new.create_secret());
+    assert_eq!(result, Err(deck_sync::RESET_OUTDATED), "{line}");
+    assert!(line.contains("Abandon the new board, then Reset trust again"), "{line}");
+    assert_eq!(deck_sync::unfinished(a.device()), Some(Unfinished::Reset), "still waiting");
+    assert_eq!(abandon(&a, Unfinished::Reset), Unfinished::Reset.abandoned_line());
+    assert_eq!(deck_sync::unfinished(a.device()), None, "Reset trust is offered again");
+    assert!(!a.data.join("sync").join("pending.tds").exists(), "pending.tds removed");
+    assert_eq!(a.device().identities().len(), 1, "only the current identity");
+    assert_eq!(a.device().mode(), Mode::Synced);
+    assert_eq!(a.status().relay_address.as_deref(), Some(current.as_str()), "the current board, not the new one");
+    assert_ne!(current, address);
+    assert!(a.has_item("Before the reset") && a.has_item("After the sheet"));
+    a.add("After the abandon");
+    settle(&mut [&mut a], 30_000, "the current board still syncs", |n| synced(&n[0].status()));
+    a.flows.reset_trust(a.device(), new.url(), Zeroizing::new(new.create_secret().to_string()), "desk");
+    match a.flows.wait(Duration::from_secs(60)) {
+        Some(Done::ResetBegun(Ok(flow))) => drop(flow),
+        other => panic!("a Reset trust after the abandon: {other:?}"),
+    }
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// H21-B: the same failure, then a restart: the open names "Finish the new
+/// board" and "Abandon" (not Finish creating), the reset still waits beside
+/// the current board, a second one is refused, and Finish ends it.
+#[test]
+fn a_reset_trust_that_failed_halfway_then_a_restart_then_finish() {
+    let old = Standby::start();
+    let mut new = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = synced_with_an_item(root.path(), &old);
+    let address = reset_that_fails_halfway(&mut a, &mut new);
+    a.restart();
+    assert!(a.opened.iter().any(|m| m == Unfinished::Reset.open_warning()), "the open names the way forward: {:?}", a.opened);
+    assert!(!a.opened.iter().any(|m| m.contains("Finish creating")), "no button the synced section lacks: {:?}", a.opened);
+    assert_eq!(a.device().mode(), Mode::Synced);
+    assert_eq!(deck_sync::unfinished(a.device()), Some(Unfinished::Reset), "still waiting after the restart");
+    settle(&mut [&mut a], 30_000, "the current board after the restart", |n| synced(&n[0].status()));
+    new.start_again();
+    second_reset_is_refused(&a, &new);
+    finish_the_new_board(&mut a, &new, &address);
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// H21-B: the same failure, then this computer's key for the current board
+/// is lost: the open says so and names only "Abandon", which the key-lost
+/// section shows (a reset cannot close the board it replaces without it).
+#[test]
+fn a_reset_trust_that_failed_halfway_then_the_key_is_lost() {
+    let old = Standby::start();
+    let mut new = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = synced_with_an_item(root.path(), &old);
+    reset_that_fails_halfway(&mut a, &mut new);
+    let active = a.device().identities().into_iter().find(|i| i.active).expect("the active identity");
+    let wall = a.clock.wall().max(real_now_ms());
+    a.deck.shutdown().expect("a clean shutdown");
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let key = a.data.with_file_name("taskdeck_data.testkeys").join(format!("{}-{}.testkey", hex(&active.board_id), hex(&active.dev)));
+    std::fs::remove_file(&key).expect("the current identity's key removed");
+    let mut a = Node::open(root.path(), "desk", wall);
+    assert_eq!(a.device().mode(), Mode::KeyLost);
+    assert!(a.opened.iter().any(|m| m == Unfinished::KeyLost.open_warning()), "{:?}", a.opened);
+    assert!(!a.opened.iter().any(|m| m.contains("Finish")), "no Finish in key-lost mode: {:?}", a.opened);
+    assert_eq!(deck_sync::unfinished(a.device()), Some(Unfinished::KeyLost));
+    assert_eq!(Unfinished::KeyLost.finish_button(), None);
+    assert_eq!(abandon(&a, Unfinished::KeyLost), Unfinished::KeyLost.abandoned_line());
+    assert_eq!(deck_sync::unfinished(a.device()), None);
+    assert!(!a.data.join("sync").join("pending.tds").exists(), "pending.tds removed");
+    assert_eq!(a.device().mode(), Mode::KeyLost, "the current identity is as it was");
     a.deck.shutdown().expect("a clean shutdown");
 }

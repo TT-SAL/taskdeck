@@ -172,8 +172,9 @@ fn refused_message(error: &DeviceError) -> String {
 }
 
 /// The startup message for an `open` warning, in the words today's
-/// `Board::open` and `paths::claim_data_dir` used.
-fn warning_message(warning: &OpenWarning) -> String {
+/// `Board::open` and `paths::claim_data_dir` used; a create or reset that
+/// waits names only the buttons the SYNC section of `mode` shows.
+fn warning_message(warning: &OpenWarning, mode: Mode) -> String {
     match warning {
         OpenWarning::FolderLocked => FOLDER_LOCKED.to_string(),
         OpenWarning::FolderUnlockable => {
@@ -190,9 +191,7 @@ fn warning_message(warning: &OpenWarning) -> String {
             format!("A file of the sync store (kind {kind}) ended in a partial record; the part before it was kept.")
         }
         OpenWarning::SetAside { folder } => format!("A set of files was set aside in {folder}."),
-        OpenWarning::PendingCreate => {
-            "A board created here earlier was never finished. Settings, SYNC: Finish creating it, or Abandon it.".to_string()
-        }
+        OpenWarning::PendingCreate => crate::deck_sync::Unfinished::of_mode(mode).open_warning().to_string(),
     }
 }
 
@@ -276,7 +275,7 @@ impl Deck {
         let mut messages = Vec::new();
         match Device::open(options) {
             Ok((device, report)) => {
-                messages.extend(report.warnings.iter().map(warning_message));
+                messages.extend(report.warnings.iter().map(|w| warning_message(w, report.mode)));
                 deck.warnings = report.warnings.clone();
                 deck.identity = report.identity;
                 if let Some(import) = &report.import
@@ -819,6 +818,27 @@ mod tests {
         assert_eq!(item_sids.iter().position(|s| *s == 40), Some(1));
         item.blocks.clear();
         assert!(active_from(&item).1.is_empty());
+    }
+
+    /// H21-B review: the startup message for a create or reset that waits
+    /// names only the buttons the SYNC section of the open mode shows (a
+    /// synced or key-lost section has no "Finish creating").
+    #[test]
+    fn a_waiting_create_names_only_the_buttons_its_mode_shows() {
+        use crate::deck_sync::Unfinished;
+        for mode in [Mode::LocalOnly, Mode::Synced, Mode::KeyLost] {
+            let line = warning_message(&OpenWarning::PendingCreate, mode);
+            let kind = Unfinished::of_mode(mode);
+            assert!(line.contains("Abandon"), "{mode:?}: {line}");
+            match kind.finish_button() {
+                Some(finish) => assert!(line.contains(finish), "{mode:?}: {line}"),
+                None => assert!(!line.contains("Finish"), "{mode:?}: {line}"),
+            }
+            if mode != Mode::LocalOnly {
+                assert!(!line.contains("Finish creating"), "{mode:?}: {line}");
+            }
+        }
+        assert_eq!(Unfinished::of_mode(Mode::Synced).finish_button(), Some("Finish the new board"));
     }
 
     #[test]
