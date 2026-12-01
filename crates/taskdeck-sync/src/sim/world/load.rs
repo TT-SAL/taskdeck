@@ -234,9 +234,12 @@ impl World<'_> {
                 self.idents[id].op_done.push((ticket, line));
                 match (self.op_tickets.get(&ticket), result) {
                     (Some(k), Ok(())) => *self.stats.ops_ok.entry(k).or_default() += 1,
-                    // A Skip that failed (refused at its commit under the halt, ENG-SKIP-007): the
-                    // user takes the halt screen's offer again when it is made.
-                    (Some(&"skip"), Err(_)) => self.idents[id].asked.retain(|k| !k.starts_with("skip ")),
+                    // A Skip the log refused (at its commit under the halt, ENG-SKIP-007): the user
+                    // takes the halt screen's offer again when it is made. An `engine/` refusal
+                    // (a stop, not current) would come back at once: the user does not retry it.
+                    (Some(&"skip"), Err(code)) if code.starts_with("seal/") => {
+                        self.idents[id].asked.retain(|k| !k.starts_with("skip "))
+                    }
                     _ => {}
                 }
             }
