@@ -1024,12 +1024,20 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
     // restore tail can bring back a frame whose chain no longer leads to
     // it), and no restore tail could have brought it back before that
     // (the general rule: such a seq is not removed). Nothing wider: one with
-    // no such lower seq is held to the rules above.
+    // no such lower seq is held to the rules above, but for `never_logged`
+    // (Q17, below).
     let mut logs: Vec<&[LogRow]> = vec![reference];
     logs.extend(f.branches.iter().map(|b| b.rows.as_slice()));
     let overwritten_below = |b: &'_ BranchLog, q: u64| -> bool {
         q > head.seq && b.rows.iter().any(|r| r.seq >= b.removed_from && r.seq < q && ref_frame.get(&r.seq).is_some_and(|h| *h != r.hash))
     };
+    // Q17, taken as option 1 by the precedent of Q3, Q4 and Q8 (H22, seed
+    // 16043638606318058319): a dropped seq the reference log holds none at
+    // is also removed when no identity's durable log ever held its frame
+    // (`IdentFacts::logged`): a restore tail carries only rows of the
+    // sender's durable log (§21.3, ENG-EVID-007), so none could bring it
+    // back.
+    let never_logged = |frame: &Hash32| !f.idents.iter().any(|x| x.logged.contains(frame));
     let seq_removed = |b: &'_ BranchLog, a: &AckFact| -> (bool, Option<&RestoreTry>) {
         let after: Vec<&RestoreTry> = f.restore_tails.iter().chain(f.owed).filter(|x| x.sel == Sel::Main(0) && x.line > b.line).collect();
         // A refusal for a frame the relay made up on `b`'s tail, at its seq.
@@ -1043,7 +1051,9 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
             Some(h) => *h != a.frame && could.is_none(),
             None => {
                 could.is_none()
-                    && (after.iter().any(|x| made_up_on_b(x).is_some_and(|p| p <= a.seq || x.carries(a.seq, &a.frame))) || overwritten_below(b, a.seq))
+                    && (after.iter().any(|x| made_up_on_b(x).is_some_and(|p| p <= a.seq || x.carries(a.seq, &a.frame)))
+                        || overwritten_below(b, a.seq)
+                        || never_logged(&a.frame))
             }
         };
         (removed, could)
@@ -1132,7 +1142,7 @@ pub(crate) fn check(f: &Facts<'_>) -> Vec<(u8, u64, String)> {
                         (Some(_), Some(x)) => format!("another entry took {}, but {}", a.seq, x.could_text(a.seq)),
                         (None, Some(x)) => format!("the reference log holds nothing at {}, and {}", a.seq, x.could_text(a.seq)),
                         (_, None) => format!(
-                            "the reference log holds nothing at {}, nor another entry at a lower seq the rollback dropped, and no restore tail that would have brought it back was refused for a frame the relay made up",
+                            "the reference log holds nothing at {}, nor another entry at a lower seq the rollback dropped; a device's durable log held its frame, and no restore tail that would have brought it back was refused for a frame the relay made up",
                             a.seq
                         ),
                     };

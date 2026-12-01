@@ -1317,6 +1317,8 @@ mod tests {
         case.acks.push(AckFact { eid: e, ident: 0, sel: Sel::Main(0), seq: q, frame, line: 50 });
         case.acked.push((e, 0, 51, true));
         case.idents.push(settled(after.desk_dev(), 0, Vec::new()));
+        // Desk's durable log held the lost tail (a restore tail could carry it; Q17).
+        case.idents[0].logged = case.branches[0].rows.iter().map(|r| r.hash).collect();
         Rolled { case, e, q, frame, made_up, prefix, over }
     }
 
@@ -1610,6 +1612,7 @@ mod tests {
         }
         let mut desk = settled(after.desk_dev(), 0, Vec::new());
         desk.evidence = vec![alarm(80, AlarmKind::RelayBehind, &frame)];
+        desk.logged = rows.iter().map(|r| r.hash).collect();
         case.idents.push(desk);
         (case, Rolled2 { e: [e0, e1], q: [q0, q1], frame, made_up, rows })
     }
@@ -1671,6 +1674,41 @@ mod tests {
     // a made-up frame above it that did not carry it; one a restore tail
     // could have brought back (refused at its own frame, refused as a whole,
     // stored by another request).
+    // Q17, taken as option 1 by the precedent of Q3, Q4 and Q8 (H22, gate
+    // seed 16043638606318058319): a dropped seq the reference log holds
+    // nothing at is removed when no identity's durable log ever held its
+    // frame, since a restore tail carries only rows of its sender's durable
+    // log (§21.3, ENG-EVID-007). Desk's entry at `q` was acknowledged and
+    // dropped by the rollback, and the reference log ends below `q`: with
+    // Desk's log holding the frame the seq is not removed (a plain rollback,
+    // not excused); with no log ever holding it the seq is removed, and
+    // Desk's alarm, which held the frame in its outbox, excuses the loss; and
+    // with no alarm the loss is silent.
+    #[test]
+    fn a_dropped_seq_no_durable_log_held_is_removed() {
+        let Rolled { case: mut c, e, q, frame, .. } = rolled(false, None);
+        assert!(c.reference.len() < q as usize, "the premise: the reference log holds nothing at {q}");
+        c.idents[0].evidence = vec![alarm(80, AlarmKind::RelayBehind, &[frame])];
+        let base = format!("dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: [])", check::hexs(&e));
+        assert_eq!(
+            c.check(),
+            vec![(2, 51, format!(
+                "{base}: lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q}, nor another entry at a lower seq the rollback dropped; a device's durable log held its frame, and no restore tail that would have brought it back was refused for a frame the relay made up"
+            ))],
+            "Desk's log held it"
+        );
+        c.idents[0].logged.remove(&frame);
+        assert_eq!(c.check(), Vec::new(), "no log held it: removed, and Desk's alarm held it");
+        c.idents[0].evidence.clear();
+        assert_eq!(
+            c.check(),
+            vec![(2, 51, format!(
+                "{base}: lost to a removed relay state (the relay before a rollback, fault at trace line 77), and no device that held its frame raised an alarm of §21.1 with evidence after it, or before it and still unresolved at it"
+            ))],
+            "removed, and no alarm"
+        );
+    }
+
     #[test]
     fn a_plain_rollback_no_restore_tail_brought_back_is_not_excused() {
         let Rolled { case: mut c, e, q, frame, made_up, prefix, .. } = rolled(false, Some(false));
@@ -1685,7 +1723,7 @@ mod tests {
             check::hexs(&e)
         );
         let repaired = format!(
-            "dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q}, nor another entry at a lower seq the rollback dropped, and no restore tail that would have brought it back was refused for a frame the relay made up",
+            "dev 0: acknowledged entry {} is accepted 0 times in the reference log (classes there: []): lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q}, nor another entry at a lower seq the rollback dropped; a device's durable log held its frame, and no restore tail that would have brought it back was refused for a frame the relay made up",
             check::hexs(&e)
         );
         assert_eq!(c.check(), vec![(2, 51, repaired.clone())], "no restore tail");
@@ -1828,6 +1866,7 @@ mod tests {
         case.acked.push((e, 0, 51, true));
         case.idents.push(settled(after.desk_dev(), 0, Vec::new()));
         case.idents[0].evidence = vec![alarm(80, AlarmKind::RelayBehind, &[frame])];
+        case.idents[0].logged = rows.iter().map(|r| r.hash).collect();
         (case, e, q1, q2, rows)
     }
 
@@ -1872,7 +1911,7 @@ mod tests {
             "a restore tail could have brought it back"
         );
         let plain = format!(
-            "{base}: lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q2}, nor another entry at a lower seq the rollback dropped, and no restore tail that would have brought it back was refused for a frame the relay made up"
+            "{base}: lost to a rolled-back relay state that is not removed (the relay before a rollback, fault at trace line 77): the reference log holds nothing at {q2}, nor another entry at a lower seq the rollback dropped; a device's durable log held its frame, and no restore tail that would have brought it back was refused for a frame the relay made up"
         );
         for (over, name) in [(None, "no lower seq taken"), (Some(false), "the lower seq holds the dropped frame again")] {
             let (c, e2, _, _, _) = rolled_above_head(over);
