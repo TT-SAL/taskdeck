@@ -946,7 +946,158 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
 
 ## H18: the H17 reviewers' notes
 
-Filled by the builder (decision H18).
+- **N1 (engine, closes the H17-E1 reviewer's note on the restore budget).** A `429` on a `RestoreTail`
+  or on a repair call keeps the restore, raises no alarm and sends the same request again, unchanged,
+  after `until` (the next 00:00 UTC when it is absent, and at least a second after the answer); the
+  tick is armed for it. `repair_result`'s old 429 path dropped the repair and went on: it now waits and
+  sends the repair again before the next restore request. A restart loses only the wait (the next
+  welcome starts the restore as before). Spec: engine.md §21.3 step 4 and ENG-EVID-004, CHANGES.md.
+  Tests (`engine/relay_tests.rs`, each fails on the old code): the first `RestoreTail` refused with
+  `until` (no alarm, no request before `until`, the restore completes), the same without `until`
+  (waits for midnight), a repair refused `429`, and a restart while waiting.
+  Its reviewer found that `until`, a time of the relay's clock, was compared with the device's own: a
+  device ten minutes ahead found it already past and sent its restore request (up to 1 MiB) again every
+  second until the relay's midnight, 602 requests where one waits. `tail_wait` now reads `until` with
+  the measured skew (`until + skew`), caps it at the relay clock's next 00:00 UTC plus a minute (so a
+  relay naming the year 3000 delays a day, not until a restart), and waits a minute, doubling up to an
+  hour, after a refusal whose `until` is already past here. Spec: §21.3 step 4, ENG-EVID-004, §27.3 and
+  RELAY-STORE-006 (`relay_now` also reads that `until`), CHANGES.md. Tests (the test network gained a
+  relay clock behind the devices'): `a_budget_refusal_is_waited_out_on_the_relays_clock_whatever_the_skew`
+  (10 minutes ahead, 10 minutes behind, 3 hours ahead: one refusal, sent again within two minutes of the
+  relay's midnight; 601 refusals before), `a_budget_refusal_whose_until_has_passed_backs_off_from_a_minute`
+  and `a_budget_refusal_waits_at_most_until_the_relays_next_midnight`. The copy of a request kept for a
+  `429` (up to 1 MiB) is dropped once the request is answered `Ok`, where it stayed until the next
+  request replaced it (`a_restore_request_answered_ok_is_not_kept`).
+  The recheck of the branch found that `tail_wait` took the relay's next midnight from `wall - skew`,
+  which is the relay's own `relay_now`, and that `next_utc_midnight` overflowed for one in the last
+  seven hours of the `i64` range: a relay could panic a debug build and wrap the wait in a release one.
+  `next_utc_midnight` now saturates, every sum in `tail_wait` saturates, and the wait is capped at a
+  day and a minute of the device's own clock, as step 4 already said (the skew measurement already
+  saturated). An out-of-range `relay_now` is not refused: an in-range lie (the year 9000) does the same,
+  and either only bounds this wait and moves the skew warning (§27.3). No other engine or device sum
+  takes `relay_now` or the skew. Test: `a_relay_now_at_either_end_of_the_range_neither_overflows_nor_stretches_a_budget_wait`
+  (`relay_now` of `i64::MAX - 1000` and of `i64::MIN + 1000`, `until` absent, at either end of the
+  range or equal to `relay_now`: sent again within a day and two minutes; it panicked before).
+  The recheck also found that an `until` in the future waited only until then, at least a second, and
+  reset the backoff: a relay answering `until = relay_now + 1 s` had the restore request (up to 1 MiB)
+  sent again about once a second. Every `429` now waits at least the backoff an already-passed `until`
+  gets (a minute, doubling for each `429` in a row, up to an hour), whatever its `until`; a legitimate
+  `until`, the relay's next midnight, is not delayed by it. Spec: §21.3 step 4 and ENG-EVID-004,
+  CHANGES.md. Test: `a_budget_refusal_whose_until_is_a_second_away_backs_off_as_a_passed_one_does` (ten
+  such refusals, spaced 1, 2, 4 ... 60 minutes; a second apart before). The count of `429`s in a row
+  was reset by a restore answered `Ok` but not when a welcome showing the relay's head moved dropped
+  the refused request; it now starts again there too (the wait already set stays: the relay's budget
+  still holds). Spec: §21.3 step 4, CHANGES.md. Test:
+  `a_welcome_that_drops_a_refused_restore_request_starts_the_backoff_again` (the first refusal from
+  the new head waits a minute; 32 minutes before).
+  The 1,000-seed simulator at base 16043638606318057955 fails three seeds (16043638606318058319 and
+  16043638606318058932 on invariant 2, 16043638606318058504 on invariant 4). They predate H18: run one at a time (`TD_SIM_BASE=<seed> SIM_SEEDS=1`) on
+  38971f8, before any H18 commit, they fail on the same invariants at the same trace lines with the
+  same `trace_sha256`, as they do at c142d46 and after this round's fixes (997 of the 1,000 pass). They
+  stay an open item of the simulator, with no regression file here.
+
+- **N2 (recovery tool, the owner's Q14 as recommended; closes the H17-E2 reviewer's note).** The strict
+  cap stays the default. The refusal's message now names the relay's `read_epoch` and says to run
+  again with `--accept-read-epoch <n>` only if devices were revoked or reinstated, or the board was
+  purged (its reviewer: a purge's rotation raises the relay's `read_epoch` too; the message, the usage
+  text, device.md §15.8 and the runbook now say so), since the backup.
+  With the flag the tool signs one mint at exactly the relay's value, never another value or above it.
+  The flag is on `top-up`, `fence` and `reinstate` (the later tokens of a reinstatement stay capped by
+  the replay); on any other command it is a usage error (its reviewer's note: it was silently ignored). `RecoveryLink::read_token` and `online::top_up` take the new parameter (device.md §15.8
+  and §25, CHANGES.md). Tests: `an_accepted_read_epoch_is_signed_only_when_it_is_the_relays_value`
+  (`recovery_online.rs`: refused without the flag, signed with the matching flag, refused when it
+  differs), `the_accepted_read_epoch_reaches_the_first_token_only` and `the_read_epoch_override_is_one_number`
+  (the tool), and the e2e `top_up_reinstate_and_a_truncated_top_up` against the real Worker (refused,
+  refused with a wrong value, a token signed with the relay's value). Runbook: `lost-device.md` section
+  G (no top-up step existed in the runbooks; the paragraph is new there; it was section E on its
+  branch and became G when H20's sections E and F were merged before it).
+
+- **N3 (relay, closes the H17-E1 reviewer's note on `deploy.sh`).** `list_secrets` now reads wrangler's
+  stdout as a whole with node: it must parse as an array of objects that each have a string `name`,
+  else the script fails closed as before (no secret changed, exit 1, wrangler's last lines printed;
+  stderr is kept apart and shown only in that failure). `has_secret` matches a whole name, so a field
+  that merely holds the string `TOKEN_KEY` no longer counts. Tests (`relay/test/deploy.test.mjs`, which
+  fail on the old script): a fake wrangler that exits 0 and prints `[WARNING] something [x]`, an
+  object without `name`, a non-array, a list followed by a warning line, each failing closed for
+  deploy, `--open` and `--close`; and a decoy whose `type` is `TOKEN_KEY`.
+
+- **N4 (supply chain, closes the H17-P reviewer's note on the baseline).** `scripts/crypto-closure.py`
+  holds `FROZEN_BASELINE`, the 48 (crate, version) pairs of the baseline lines at 38971f8; a baseline
+  line for another pair fails with "the baseline is frozen", so a new version needs a source or delta
+  line (`--suggest`, which printed baseline lines, is gone). `--frozen <file>` replaces the list for the
+  test's made-up records only; the gate never passes it. Test (`test-crypto-closure.sh`, fails on the
+  old script): a baseline line added for a new version on top of the shipped record fails, the same
+  version with a source line passes, and a made-up record's baseline line outside its frozen file fails.
+  SYNC.md section 7's residual 8 says so in a sentence, and (its reviewer's note) that the list itself is
+  reviewed like the record: a pull request that only extends it passes the check.
+
+- **N5 (supply chain, closes the H17-P reviewer's note on `.npmrc`).** `scripts/npm-cooldown.py` lists
+  the tracked files (`git ls-files`) and fails on any tracked `.npmrc`, at the root or below and its
+  name in any letter case (`.NPMRC` is the same file on the owner's Mac), whatever it holds, with or
+  without `--lockfile`. The first version failed only on a line that set `registry`, a
+  `@scope:registry` or `replace-registry-host`; its reviewer showed that npm's ini parser also reads
+  `registry #x=`, a key after a byte-order mark and `registry[]=` as the registry, which that check
+  passed. The repository tracks none, so the simpler rule costs nothing. The commit that made it so
+  also added a stray `scripts/__pycache__/npm-cooldown.cpython-313.pyc` (found by the recheck): it is
+  removed, `.gitignore` now ignores `__pycache__/` and `*.pyc`, and `git diff --stat 38971f8..HEAD`
+  shows no other unintended file. Tests in
+  `test-npm-cooldown.sh`: the three settings, a spaced and capitalised one and a quoted key (the first
+  version caught these too: it stripped quotes from the key; the recheck corrected this text and the
+  script's docstring, which listed a quoted key among the forms it missed), then, each failing on the
+  first version, a comment after the key, a byte-order mark, a trailing `[]`, a file without a registry
+  setting and a `.NPMRC`; a root file and an explicit lockfile; the repository itself tracks none (in
+  any letter case).
+
+- **N6 (test hygiene, closes the H17-P reviewer's note on `test-cooldown.sh`).** The case "no file was
+  written" used `--index-dir`, so curl never ran; it is renamed for what it checks, and a new case puts
+  a stand-in `curl` on the PATH that logs its arguments and the `-K` file, with a lockfile holding one
+  honest crate and the hostile name: https only and TLS 1.2, one `url` and one `output` (the honest
+  crate at the index), nothing of the hostile name. Shown to be real: with the name check in
+  `cooldown.py` disabled, three of its assertions fail.
+
+- **N7 (CI flakes, closes the H17-E2 reviewer's note on L5's timing test).** The test is
+  `fetch::ics::tests::ten_thousand_hostile_rules_parse_within_the_deadline` (in the device crate, not
+  core). It now accepts a parse that finishes or one that the 8 s deadline stops (`ParseTime`, and then
+  only at or after the deadline), refuses any other error, and bounds the time at the deadline plus 22 s
+  (it took 0.25 s a case here), so a slow runner cannot fail it while minutes of work still do. It bounds
+  the total time only: these files finish in a quarter of a second, so it passes with the deadline
+  ignored (its reviewer checked; the first wording here and in its comment said otherwise, and both now
+  say this). The deadline is pinned by `a_parse_past_its_deadline_or_the_quit_flag_is_parse_time`
+  (100 ms on a file of minutes of work, under 3 s), which fails when the deadline is ignored.
+
+- **N8 (test, closes the H17-S reviewer's note on M2's adapter branch).** Done, in 60 lines with the
+  existing helpers: `seal_sealer::tests::a_missed_wrap_that_does_not_open_at_its_rotation_is_dropped_by_the_adapter`
+  adds a second device with `AddDevice`, gives it a junk wrap for epoch 2 (kept, as the relay's wrap
+  is, until the rotation records its commitment), then classifies a rotation that revokes it from its
+  own view: accepted, no halt, no root learned, the wrap dropped. With the drop removed from
+  `classify` the test fails.
+
+- **N9 (docs, closes the H17-E1 reviewer's note on M1).** `relay.md` §6.2 (a paragraph after the
+  deadline's) and `SYNC.md` §7 (the DoS row's residual) say that a holder of the relay address can
+  fill an isolate's door and create-secret share of the body budget (16 MiB) with slow requests, so
+  door-credentialed requests there (recovery's admin nonces, tokenless logins, a new device's pairing
+  slots) get 503 while those requests last, and token requests are unaffected. Its reviewer: the holder
+  can send a new slow request as each one reaches its deadline, so the refusal can be kept up; both
+  texts now say so instead of reading as a one-off window. CHANGES.md has a row; no rule changed.
+
+- **N10 (docs, closes the H17-P reviewer's note on residual 11).** `SYNC.md` §7, residual 11, adds
+  `scripts/ci/changes.sh`, `scripts/ci/toolchain.sh` and `scripts/ci/rust-dist-pins.txt` to the files
+  a pull request still changes under its own rules.
+
+- **N11 (docs, closes the H17-S reviewer's note on M3).** `engine.md` §24.5 step 1 says that after a
+  `403 relay/revoked` an acknowledged record that the relay truly lost is neither exported nor
+  resubmitted, that the `relay_behind` alarm is its trace, and that the user enters the edit again.
+  CHANGES.md has a row; no rule changed.
+
+- **N12 (docs, closes the H17-E2 reviewer's note on the requirement map).** `spec-lint.sh` does not
+  check the quoted text of a row: it checks the section reference, the order, that each leaf section
+  has a row, and that the clause ids exist (`scripts/spec-lint.py`), so no quote has to match anything.
+  The two stale rows (README, §7 row 10 "TLS verified from the OS trust store everywhere", and §8
+  "the platform verifier's AAR is vendored by checksum") now say what is built and keep the old words
+  in a parenthesis, and the second maps to `BRIDGE-TRUST-001` as well. `SYNC.md` §8's own sentence
+  about the vendored AAR, which the row quoted, was stale for the same reason and is corrected.
+  `SYNC_PLAN.md` is untouched. `spec-lint` passes (990 clauses, 502 rows). CHANGES.md has a row for the
+  two map edits, as earlier map edits do (its reviewer's note).
 
 ## H20: the cutover runbooks' audit
 

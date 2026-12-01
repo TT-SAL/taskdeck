@@ -663,7 +663,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §7 | row 9 relay theft: Random ids | SEAL-PLAIN-002, SEAL-BLOB-005, SEAL-KEY-008 |
 | §7 | row 9 relay theft: A constant User-Agent | DEV-NET-004 |
 | §7 | row 9 relay theft: The relay keeps no logs | RELAY-SHAPE-005 |
-| §7 | row 10 network: TLS verified from the OS trust store everywhere | DEV-NET-002, BRIDGE-TRUST-001 |
+| §7 | row 10 network: TLS verified from the OS trust store on the desktop and the bundled roots on the phone, at every API level (SYNC.md §7 was "the OS trust store everywhere"; H17-H3 made the phone bundled) | DEV-NET-002, BRIDGE-TRUST-001 |
 | §7 | row 10 network: http:// is refused | DEV-NET-001, DEV-TRUST-004 |
 | §7 | row 10 network: Tokens travel only in headers | DEV-NET-005 |
 | §7 | row 11 backups: Backups are HPKE-sealed to the recovery key | SEAL-BKP-001, SEAL-BKP-006 |
@@ -724,7 +724,7 @@ The table that maps every requirement of SYNC.md §3 to §9 to a clause id, a st
 | §8 | Android: AGP 9.5, NDK r28 with 16 KB pages, compileSdk 37, targetSdk 36 and cargo-ndk 4.1.2 | BRIDGE-PLAT-001 |
 | §8 | Android: minSdk 29, raised to 31 or 33 once the phone is known | plan §2: Android floor |
 | §8 | Android: The cdylib uses panic = "unwind" with catch_unwind at every JNI entry | BRIDGE-GEN-003, BRIDGE-JNI-007 |
-| §8 | Android: Gradle verification covers the whole dependency set, and the platform verifier's AAR is vendored by checksum | BRIDGE-DEP-001 |
+| §8 | Android: Gradle verification covers the whole dependency set, and the app contains no platform verifier AAR (SYNC.md §8 was "vendored by checksum"; H17-H3 removed it) | BRIDGE-DEP-001, BRIDGE-TRUST-001 |
 | §8 | Android release: Sign with apksigner through PKCS#11 on a touch-to-sign token, or with a key file on an encrypted USB stick as the EUR 0 fallback | stage: release, plan §2: Cost |
 | §8 | Android release: Check apksigner verify --print-certs against the pinned fingerprint | stage: release |
 | §8 | Android release: Install with adb install -r, then revoke the debugging authorisations, turn developer options off and Auto Blocker back on | stage: release |

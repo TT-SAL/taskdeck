@@ -17,7 +17,10 @@ pins. The check fails when
 A line of the record: `<crate> <version> <kind> <date> <who> <note file or -> <text>`
 
   baseline  adopted when the rule began (BASELINE_DATE), without a source
-            review; the note file is `-`. No other date is accepted.
+            review; the note file is `-`. No other date is accepted, and only
+            the (crate, version) pairs of FROZEN_BASELINE below: the set of
+            baseline lines is fixed, so a new version needs a source or delta
+            review, never another baseline line (H18, N4).
   source    the version's source was read; the note file says what was read and
             found.
   delta     the difference from an earlier reviewed version was read; the note
@@ -35,6 +38,59 @@ import sys
 import tomllib
 
 BASELINE_DATE = "2026-11-30"
+# The (crate, version) pairs that the baseline lines of supply-chain/reviews.txt name, as they were
+# when the rule began (commit 38971f8). A baseline line for any other pair fails the check; this
+# list is not extended: a version that is not in it needs a source or delta review.
+FROZEN_BASELINE = """
+    aead 0.6.1
+    block-buffer 0.12.1
+    cc 1.2.65
+    chacha20 0.10.2
+    chacha20poly1305 0.11.0
+    cipher 0.5.2
+    cmov 0.5.4
+    const-oid 0.10.3
+    cpufeatures 0.3.0
+    crypto-common 0.2.2
+    ctutils 0.4.8
+    curve25519-dalek-derive 0.1.1
+    digest 0.11.3
+    ed25519 3.0.0
+    ed25519-dalek 3.0.0
+    fiat-crypto 0.3.0
+    getrandom 0.2.17
+    getrandom 0.3.4
+    getrandom 0.4.3
+    hkdf 0.13.0
+    hmac 0.13.0
+    hpke 0.15.1
+    hybrid-array 0.4.15
+    inout 0.2.6
+    openssl-probe 0.2.2
+    poly1305 0.9.1
+    rand_core 0.10.1
+    rand_core 0.6.4
+    rand_core 0.9.5
+    ring 0.17.14
+    rustls 0.23.46
+    rustls-native-certs 0.8.5
+    rustls-pki-types 1.15.1
+    rustls-platform-verifier 0.7.1
+    rustls-platform-verifier-android 0.2.0
+    rustls-webpki 0.103.17
+    sha2 0.11.1
+    signature 3.0.0
+    subtle 2.6.1
+    typenum 1.20.1
+    universal-hash 0.6.1
+    untrusted 0.9.0
+    ureq 3.5.2
+    webpki-root-certs 1.0.12
+    webpki-roots 1.0.12
+    x25519-dalek 3.0.0
+    zeroize 1.9.2
+    zeroize_derive 1.5.0
+"""
 KINDS = ("baseline", "source", "delta")
 NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$")
@@ -64,7 +120,17 @@ def read_closure(path):
     return names, errors
 
 
-def read_reviews(path, notes_dir):
+def read_frozen(path=None):
+    """The frozen baseline pairs: the built-in list, or (tests) the pairs of a file."""
+    if path is None:
+        text = FROZEN_BASELINE
+    else:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    return {tuple(line.split()[:2]) for line in text.splitlines() if line.strip() and not line.startswith("#")}
+
+
+def read_reviews(path, notes_dir, frozen):
     """{(crate, version): kind}, and the errors."""
     entries, errors = {}, []
     for n, line in data_lines(path):
@@ -93,6 +159,12 @@ def read_reviews(path, notes_dir):
                 errors.append(
                     f"{where}: a baseline entry is only for what was pinned when the rule "
                     f"began ({BASELINE_DATE}); {crate} {version} needs a source or delta review"
+                )
+                continue
+            if (crate, version) not in frozen:
+                errors.append(
+                    f"{where}: the baseline is frozen: {crate} {version} was not in it when the rule "
+                    f"began and needs a source or delta review"
                 )
                 continue
             if note != "-":
@@ -151,7 +223,7 @@ def main(argv):
     ap.add_argument("--dir", help="the record's directory (default: <repo>/supply-chain)")
     ap.add_argument("--lockfile", action="append", help="a lockfile to check (default: every Cargo.lock of the repository)")
     ap.add_argument("--exemptions", help="cooldown exemptions (default: scripts/cooldown-exemptions.txt)")
-    ap.add_argument("--suggest", action="store_true", help="print a baseline line for each missing entry, and stop")
+    ap.add_argument("--frozen", help="a file of `crate version` lines to use as the frozen baseline (tests only; default: FROZEN_BASELINE)")
     args = ap.parse_args(argv)
     here = os.path.dirname(os.path.abspath(__file__))
     repo = args.repo or os.path.dirname(here)
@@ -165,7 +237,7 @@ def main(argv):
             raise Fatal(f"{os.path.join(rec, needed)} is missing")
 
     closure, errors = read_closure(os.path.join(rec, "crypto-closure.txt"))
-    reviews, more = read_reviews(os.path.join(rec, "reviews.txt"), rec)
+    reviews, more = read_reviews(os.path.join(rec, "reviews.txt"), rec, read_frozen(args.frozen))
     errors += more
 
     missing, checked = [], 0
@@ -177,10 +249,6 @@ def main(argv):
             checked += 1
             if (name, version) not in reviews:
                 missing.append((rel, name, version))
-    if args.suggest:
-        for name, version in sorted({(n, v) for _, n, v in missing}):
-            print(f"{name} {version} baseline {BASELINE_DATE} owner - adopted before the review rule, no source review")
-        return 0
     for rel, name, version in missing:
         errors.append(
             f"{rel}: {name} {version} is pinned and has no entry in supply-chain/reviews.txt "

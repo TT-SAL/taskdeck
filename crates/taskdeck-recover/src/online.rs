@@ -31,8 +31,9 @@ pub struct PageView {
 
 /// What the steps send: `RecoveryLink`'s calls (device.md §15.8, §25).
 pub trait Relay {
-    /// `epoch_cap`: the highest read epoch the tool signs a mint for (device.md §15.8 step 1).
-    fn read_token(&mut self, backup_token: Option<&str>, epoch_cap: u32) -> Result<(), DeviceError>;
+    /// `epoch_cap`: the highest read epoch the tool signs a mint for, and `accept_read_epoch`:
+    /// the one value above it that the user accepted (device.md §15.8 step 1).
+    fn read_token(&mut self, backup_token: Option<&str>, epoch_cap: u32, accept_read_epoch: Option<u32>) -> Result<(), DeviceError>;
     fn read_after(&mut self, after: u64) -> Result<PageView, DeviceError>;
     fn fence(&mut self, frame: Vec<u8>, host: &str, door: [u8; 5], home_gen: u32) -> Result<FenceAnswer, DeviceError>;
     fn reinstate(&mut self, dev: [u8; 16], first_epoch: u32, wraps: Vec<[u8; 96]>) -> Result<(), DeviceError>;
@@ -41,8 +42,8 @@ pub trait Relay {
 }
 
 impl Relay for RecoveryLink<'_> {
-    fn read_token(&mut self, backup_token: Option<&str>, epoch_cap: u32) -> Result<(), DeviceError> {
-        RecoveryLink::read_token(self, backup_token, epoch_cap)
+    fn read_token(&mut self, backup_token: Option<&str>, epoch_cap: u32, accept_read_epoch: Option<u32>) -> Result<(), DeviceError> {
+        RecoveryLink::read_token(self, backup_token, epoch_cap, accept_read_epoch)
     }
     fn read_after(&mut self, after: u64) -> Result<PageView, DeviceError> {
         let p = RecoveryLink::read_after(self, after)?;
@@ -141,9 +142,12 @@ pub fn read_to_head(link: &mut dyn Relay, from: Head) -> Result<ReadToHead, Tool
 /// Steps 1 and 2 on a restore: the read token (the backup's or minted for
 /// `dev_R`), then the frames after the restore's head pushed into it (the
 /// replay of step 3 is the caller's). Returns the relay's clock.
-pub fn top_up(link: &mut dyn Relay, restore: &mut Restore) -> Result<i64, ToolError> {
+///
+/// `accept_read_epoch` is `--accept-read-epoch`: a read epoch above the restore's that the user
+/// read in an earlier refusal and accepts (device.md §15.8 step 1).
+pub fn top_up(link: &mut dyn Relay, restore: &mut Restore, accept_read_epoch: Option<u32>) -> Result<i64, ToolError> {
     // The restore's own epoch: nothing of the log is read yet.
-    link.read_token(restore.read_token(), restore.membership_epoch()).map_err(dev_err)?;
+    link.read_token(restore.read_token(), restore.membership_epoch(), accept_read_epoch).map_err(dev_err)?;
     read_more(link, restore)
 }
 
@@ -252,7 +256,7 @@ fn attempt(link: &mut dyn Relay, restore: &mut Restore, keys: &RecoveryKeys, dev
     let Some(s) = sequenced else { return Ok(None) };
     // 10. A new read token (`reinstate` revoked them all), the entries
     // after `h` classified from `M_h` with the replay.
-    link.read_token(None, replayed_epoch(&r)).map_err(dev_err)?;
+    link.read_token(None, replayed_epoch(&r), None).map_err(dev_err)?;
     read_more(link, restore)?;
     let r2 = restore.replay(keys).map_err(restore_err)?;
     let accepted = r2.control.iter().any(|c| c.seq == s && c.items.iter().any(|i| matches!(i, taskdeck_seal::CtlItem::DeviceReinstated(d) if *d == dev)));
@@ -278,7 +282,7 @@ pub fn reinstate(link: &mut dyn Relay, restore: &mut Restore, keys: &RecoveryKey
             break;
         }
         let replayed = restore.replay(keys).map_err(restore_err)?;
-        link.read_token(None, replayed_epoch(&replayed)).map_err(dev_err)?;
+        link.read_token(None, replayed_epoch(&replayed), None).map_err(dev_err)?;
         now = read_more(link, restore)?;
     }
     Err(ToolError::new(ops::REINSTATE, format!("device {} was not reinstated: undone twice", hex(&dev.0))))

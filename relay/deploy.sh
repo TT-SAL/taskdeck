@@ -58,23 +58,39 @@ if [[ "${CI:-}" == true || "${CLAUDE_CODE_REMOTE:-}" == true ]]; then
     exit 2
 fi
 command -v openssl >/dev/null || { echo "deploy.sh: openssl is needed" >&2; exit 2; }
+command -v node >/dev/null || { echo "deploy.sh: node is needed (wrangler runs on it)" >&2; exit 2; }
 # `wrangler secret list` fails closed: a list that could not be read is not "no secret". A redeploy
 # that took it for "no TOKEN_KEY" would write a new one and cut off every device (relay.md §5.3).
-# list_secrets prints the list; on any failure it says why on stderr, changes nothing and returns 1.
+# list_secrets prints the names, one JSON string a line; on any failure it says why on stderr, changes
+# nothing and returns 1. The answer must be one JSON array of objects that each have a string `name`
+# (wrangler's stdout as a whole, parsed by node, which wrangler needs anyway): a line that looks like a
+# list, a warning or a page is not one.
 list_secrets() {
-    local out status=0
-    out="$("$wrangler" secret list --name "$name" 2>&1)" || status=$?
-    if [[ "$status" -ne 0 ]] || ! grep -Eq '^[[:space:]]*\[' <<<"$out" || ! grep -Eq '\][[:space:]]*$' <<<"$out"; then
+    local out err status=0 names
+    err="$(mktemp)"
+    out="$("$wrangler" secret list --name "$name" 2>"$err")" || status=$?
+    if [[ "$status" -eq 0 ]]; then
+        names="$(printf '%s' "$out" | node -e '
+            let v;
+            try { v = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(1); }
+            if (!Array.isArray(v) || !v.every((x) => x !== null && typeof x === "object" && !Array.isArray(x) && typeof x.name === "string")) process.exit(1);
+            for (const x of v) console.log(JSON.stringify(x.name));
+        ')" || status=$?
+        [[ "$status" -eq 0 ]] || status=65
+    fi
+    if [[ "$status" -ne 0 ]]; then
         {
             echo "deploy.sh: could not read the list of secrets of $name (wrangler secret list, status $status)."
             echo "deploy.sh: nothing was changed and no secret was written. Fix the cause and run it again. Wrangler said:"
-            printf '%s\n' "$out" | tail -n 15 | sed 's/^/    /'
+            { printf '%s\n' "$out"; cat "$err"; } | tail -n 15 | sed 's/^/    /'
         } >&2
+        rm -f "$err"
         return 1
     fi
-    printf '%s\n' "$out"
+    rm -f "$err"
+    printf '%s\n' "$names"
 }
-has_secret() { grep -q "\"$1\"" <<<"$secrets"; }
+has_secret() { grep -qxF "\"$1\"" <<<"$secrets"; }
 new_create_secret() {
     local secret
     secret="$(openssl rand -hex 32)"

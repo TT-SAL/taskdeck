@@ -722,3 +722,15 @@ Changes to this stage's paths after its exit, each in a small pull request of it
 - **2026-11-30, by stage `hardening` (the lead, H19, the owner's answer to Q9): `.github/CODEOWNERS` and
   `CLAUDE.md` (both new).** The owner owns `.github/` and `scripts/ci/`; agents merge a change there only
   on the owner's word, and only pull requests from their own branch.
+- **2026-11-30, by stage `hardening` (builder H18, N4): `scripts/crypto-closure.py`,
+  `scripts/tests/test-crypto-closure.sh`, `supply-chain/reviews.txt` (its header).** The baseline is frozen:
+  `FROZEN_BASELINE` lists the 48 (crate, version) pairs of the baseline lines at 38971f8, and a baseline
+  line for any other pair fails the check. `--suggest` (which printed baseline lines) is removed.
+- **2026-11-30, by stage `hardening` (builder H18, N5): `scripts/npm-cooldown.py`, `scripts/tests/test-npm-cooldown.sh`.**
+  The gate fails on any tracked `.npmrc` (any directory, its name in any letter case), since npm's ini
+  parser reads registry settings in forms a line check misses; the repository tracks none.
+- **2026-11-30, by stage `hardening` (builder H18, N6): `scripts/tests/test-cooldown.sh`.** The case that asserted
+  "no file was written" never ran curl; it says what it checks now, and a stand-in `curl` logs the arguments and
+  configuration `load_index_curl` really gives curl (https only, one url and output per honest crate, nothing of a hostile name).
+- **2026-11-30, by stage `hardening` (builder H18, N10): `SYNC.md` §7, residual 11.** It names `scripts/ci/changes.sh`, `scripts/ci/toolchain.sh` and `scripts/ci/rust-dist-pins.txt` among the files a pull request still changes under its own rules.
+- **2026-11-30, by stage `hardening` (builder H18, N12): `docs/sync/spec/README.md` (the requirement map) and `SYNC.md` §8.** Two map rows say what H3 built (bundled roots on the phone at every API level, no platform verifier AAR); SYNC.md §8 no longer says the AAR is vendored.

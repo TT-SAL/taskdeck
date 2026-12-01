@@ -255,8 +255,16 @@ impl<'k> RecoveryLink<'k> {
     /// refusal, never above it (no device's token is revoked) and never above
     /// `epoch_cap`, the membership epoch of the verified restore: a relay
     /// that names a higher epoch gets nothing signed (H17, review finding
-    /// L3). A second refusal is `device/recovery_token`.
-    pub fn read_token(&mut self, backup_token: Option<&str>, epoch_cap: u32) -> Result<(), super::DeviceError> {
+    /// L3), unless the user passed that very epoch back as
+    /// `accept_read_epoch` after reading it in the refusal (H18, Q14): the
+    /// tool then signs one mint at exactly that epoch and at no other. A
+    /// second refusal is `device/recovery_token`.
+    pub fn read_token(
+        &mut self,
+        backup_token: Option<&str>,
+        epoch_cap: u32,
+        accept_read_epoch: Option<u32>,
+    ) -> Result<(), super::DeviceError> {
         self.token = None;
         if let Some(t) = backup_token.filter(|t| !t.is_empty()) {
             if !wire::is_token(t) {
@@ -268,7 +276,7 @@ impl<'k> RecoveryLink<'k> {
                 return Ok(());
             }
         }
-        let token = mint_for(&mut |epoch| self.mint(epoch), epoch_cap)?;
+        let token = mint_for(&mut |epoch| self.mint(epoch), epoch_cap, accept_read_epoch)?;
         self.token = Some(token);
         Ok(())
     }
@@ -382,22 +390,32 @@ pub fn home_gen(membership: &[u8]) -> Option<u32> {
 /// when that is no higher than `epoch_cap`. A refusal naming a higher epoch
 /// is `device/recovery_token` and nothing is signed for it: a relay could
 /// otherwise push the board's `read_epoch` up to 2^32 - 1 through the tool's
-/// signature (H17, review finding L3).
+/// signature (H17, review finding L3). Its message names the epoch and says
+/// when to run again with `--accept-read-epoch`: with `accept` equal to that
+/// epoch (and to nothing else) the second mint is signed at it (H18, Q14).
 #[allow(clippy::type_complexity)]
 fn mint_for(
     mint: &mut dyn FnMut(u32) -> Result<Result<Zeroizing<String>, (DeviceError, Option<u64>)>, DeviceError>,
     epoch_cap: u32,
+    accept: Option<u32>,
 ) -> Result<Zeroizing<String>, DeviceError> {
     let refused = |d: DeviceError| DeviceError { code: TOKEN, status: d.status, message: Some(d.code.to_string()) };
     match mint(1)? {
         Ok(t) => Ok(t),
         Err((d, Some(read_epoch))) if d.code == "relay/stale_epoch" => {
             let epoch = u32::try_from(read_epoch).map_err(|_| e(BAD_ANSWER))?;
-            if epoch > epoch_cap {
+            if epoch > epoch_cap && accept != Some(epoch) {
+                let given = match accept {
+                    Some(n) => format!(" (--accept-read-epoch {n} is not the relay's value)"),
+                    None => String::new(),
+                };
                 return Err(DeviceError {
                     code: TOKEN,
                     status: d.status,
-                    message: Some("the relay's read epoch is above this backup's".to_string()),
+                    message: Some(format!(
+                        "the relay's read epoch is {epoch}, above this backup's {epoch_cap}{given}; run again with \
+                         --accept-read-epoch {epoch} only if devices were revoked or reinstated, or the board was purged, since the backup was taken"
+                    )),
                 });
             }
             match mint(epoch)? {
@@ -463,25 +481,70 @@ mod tests {
                 Ok(if epoch == 1 { stale(4_294_967_295) } else { Ok(token()) })
             },
             3,
+            None,
         );
         assert_eq!(got.err().map(|d| d.code), Some(TOKEN));
         assert_eq!(asked, vec![1], "nothing was signed at the epoch the relay named");
         // One above the cap is refused too; the cap itself and below are minted, once.
         let mut asked = Vec::new();
-        assert!(mint_for(&mut |epoch| { asked.push(epoch); Ok(if epoch == 1 { stale(4) } else { Ok(token()) }) }, 3).is_err());
+        assert!(mint_for(&mut |epoch| { asked.push(epoch); Ok(if epoch == 1 { stale(4) } else { Ok(token()) }) }, 3, None).is_err());
         assert_eq!(asked, vec![1]);
         for within in [2u64, 3] {
             let mut asked = Vec::new();
-            let got = mint_for(&mut |epoch| { asked.push(epoch); Ok(if epoch == 1 { stale(within) } else { Ok(token()) }) }, 3);
+            let got = mint_for(&mut |epoch| { asked.push(epoch); Ok(if epoch == 1 { stale(within) } else { Ok(token()) }) }, 3, None);
             assert!(got.is_ok());
             assert_eq!(asked, vec![1, within as u32]);
         }
         // A second refusal is the same error as before.
-        let got = mint_for(&mut |_| Ok(stale(2)), 3);
+        let got = mint_for(&mut |_| Ok(stale(2)), 3, None);
         assert_eq!(got.err().map(|d| d.code), Some(TOKEN));
         // A read_epoch that is not a u32 is a bad answer.
-        let got = mint_for(&mut |_| Ok(stale(1 << 40)), u32::MAX);
+        let got = mint_for(&mut |_| Ok(stale(1 << 40)), u32::MAX, None);
         assert_eq!(got.err().map(|d| d.code), Some(BAD_ANSWER));
+    }
+
+    /// H18 (Q14): a backup older than the board's last revocation or reinstatement is topped up
+    /// only when the user passes back the epoch the relay named: refused without the flag (the
+    /// message names the epoch and the flag), signed at exactly that epoch with it, refused when
+    /// the flag differs from the relay's value, above or below it.
+    #[test]
+    fn an_accepted_read_epoch_is_signed_only_when_it_is_the_relays_value() {
+        let stale = |read_epoch: u64| {
+            Err((DeviceError { code: "relay/stale_epoch", status: Some(409), message: None }, Some(read_epoch)))
+        };
+        let token = || Zeroizing::new("t".to_string());
+        let run = |accept: Option<u32>, relay_says: u64| {
+            let mut asked = Vec::new();
+            let got = mint_for(
+                &mut |epoch| {
+                    asked.push(epoch);
+                    Ok(if epoch == 1 { stale(relay_says) } else { Ok(token()) })
+                },
+                3,
+                accept,
+            );
+            (got, asked)
+        };
+        // Without the flag: refused, and the message names the value and the flag.
+        let (got, asked) = run(None, 7);
+        let Err(err) = got else { panic!("refused") };
+        assert_eq!((err.code, asked), (TOKEN, vec![1]));
+        let m = err.message.expect("a message");
+        assert!(m.contains("read epoch is 7") && m.contains("--accept-read-epoch 7") && m.contains("revoked or reinstated, or the board was purged"), "{m}");
+        // With the matching flag: signed once, at exactly that epoch.
+        let (got, asked) = run(Some(7), 7);
+        assert!(got.is_ok());
+        assert_eq!(asked, vec![1, 7]);
+        // With a flag that differs from the relay's value, above or below it: nothing is signed.
+        for other in [6u32, 8, 4_294_967_295] {
+            let (got, asked) = run(Some(other), 7);
+            assert_eq!(got.err().map(|d| d.code), Some(TOKEN));
+            assert_eq!(asked, vec![1], "flag {other}");
+        }
+        // The flag does not lift the cap for a value the relay did not name.
+        let (got, asked) = run(Some(7), 9);
+        assert!(got.is_err());
+        assert_eq!(asked, vec![1]);
     }
 
     /// The relay's codes map to themselves; anything else is a bad answer.

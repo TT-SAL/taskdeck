@@ -28,6 +28,8 @@ struct Fake {
     calls: Vec<&'static str>,
     /// The epoch cap each `read_token` was given.
     caps: Vec<u32>,
+    /// The accepted read epoch each `read_token` was given.
+    accepts: Vec<Option<u32>>,
 }
 
 fn fake(fx: &Fx) -> Fake {
@@ -40,12 +42,14 @@ fn fake(fx: &Fx) -> Fake {
         appends: Vec::new(),
         calls: Vec::new(),
         caps: Vec::new(),
+        accepts: Vec::new(),
     }
 }
 
 impl Relay for Fake {
-    fn read_token(&mut self, _: Option<&str>, epoch_cap: u32) -> Result<(), DeviceError> {
+    fn read_token(&mut self, _: Option<&str>, epoch_cap: u32, accept: Option<u32>) -> Result<(), DeviceError> {
         self.caps.push(epoch_cap);
+        self.accepts.push(accept);
         self.calls.push("read_token");
         Ok(())
     }
@@ -91,6 +95,21 @@ fn restore_at(fx: &Fx, s: u64) -> Restore {
     Restore::new(fx.read(&fx.nightly(0, s)).expect("verifies"), Vec::new()).expect("chains")
 }
 
+/// H18 (Q14): `--accept-read-epoch` reaches the link's `read_token` of the top-up and of nothing
+/// else; the later tokens of a reinstatement are capped by the replay alone.
+#[test]
+fn the_accepted_read_epoch_reaches_the_first_token_only() {
+    let fx = busy();
+    let mut r = restore_at(&fx, fx.seq() - 10);
+    let mut relay = fake(&fx);
+    online::top_up(&mut relay, &mut r, Some(9)).expect("topped up");
+    assert_eq!(relay.accepts, vec![Some(9)]);
+    let mut r = restore_at(&fx, fx.seq() - 10);
+    let mut relay = fake(&fx);
+    online::top_up(&mut relay, &mut r, None).expect("topped up");
+    assert_eq!(relay.accepts, vec![None]);
+}
+
 /// DEV-BKP-012: an old nightly file topped up to the relay head replays to
 /// the board's state hash; a changed frame breaks the recomputed chain and
 /// stops the top-up with `device/recovery_chain`, the restore unchanged.
@@ -109,7 +128,7 @@ fn a_top_up_recomputes_the_chain_dev_bkp_012() {
     };
     let at_b = epoch_at(&r);
     assert!(at_b >= 1);
-    online::top_up(&mut relay, &mut r).expect("topped up");
+    online::top_up(&mut relay, &mut r, None).expect("topped up");
     assert_eq!(relay.caps, vec![at_b]);
     assert_eq!(r.membership_epoch(), at_b);
     assert_eq!(r.head(), fx.head());
@@ -118,7 +137,7 @@ fn a_top_up_recomputes_the_chain_dev_bkp_012() {
     let mut r = restore_at(&fx, b);
     let mut relay = fake(&fx);
     relay.tamper = Some(b + 3);
-    let e = online::top_up(&mut relay, &mut r).expect_err("refused");
+    let e = online::top_up(&mut relay, &mut r, None).expect_err("refused");
     assert_eq!(e.code, CHAIN);
     assert_eq!(r.head().seq, b, "nothing pushed");
 }
@@ -134,7 +153,7 @@ fn a_truncated_page_stops_the_top_up_dev_bkp_013() {
     let mut relay = fake(&fx);
     relay.truncated = true;
     relay.log.retain(|(s, _)| *s > b + 4);
-    let e = online::top_up(&mut relay, &mut r).expect_err("refused");
+    let e = online::top_up(&mut relay, &mut r, None).expect_err("refused");
     assert_eq!(e.code, TRUNCATED);
     assert_ne!(e.code, CHAIN);
     assert_eq!(r.head().seq, b, "the restore is unchanged");
@@ -151,7 +170,7 @@ fn an_unsequenced_reinstatement_is_undone_once_and_ends_dev_bkp_016() {
     let laptop = fx.dev(2);
     let mut r = restore_at(&fx, fx.seq());
     let mut relay = fake(&fx);
-    online::top_up(&mut relay, &mut r).expect("at the head");
+    online::top_up(&mut relay, &mut r, None).expect("at the head");
     relay.calls.clear();
     let e = online::reinstate(&mut relay, &mut r, &keys, laptop, fx.now).err().expect("ends");
     assert_eq!(e.code, REINSTATE);
@@ -170,7 +189,7 @@ fn an_unsequenced_reinstatement_is_undone_once_and_ends_dev_bkp_016() {
     // A `gap` is re-sealed once; a second `gap` leads to the undo as well.
     let mut r = restore_at(&fx, fx.seq());
     let mut relay = fake(&fx);
-    online::top_up(&mut relay, &mut r).expect("at the head");
+    online::top_up(&mut relay, &mut r, None).expect("at the head");
     relay.calls.clear();
     relay.appends = vec![
         Ok(AppendAnswer::Gap { last_ctr: 7, last_seq: 3 }),

@@ -184,3 +184,15 @@ The sheet with any backup reads the whole board, and alone it can revoke devices
   new groups back and check them. Then every desktop that writes backups pins the new sheet's
   `Recovery key:` line (`cutover.md` step 31). Store the new copies apart (`cutover.md` step 26), and shred
   the old copy last, only after the new sheet is checked.
+
+## G. Topping up an old backup with the recovery tool
+
+`taskdeck-recover top-up` (also `fence` and `reinstate`) reads the entries the backup lacks from the
+relay. It signs a read token for the recovery identity only up to the epoch of the backup itself. If a
+device was revoked or reinstated, or the board's history was purged, after the backup was taken, the
+relay's epoch is higher, and the tool stops with `device/recovery_token` and a message that names the
+relay's value `n`. Take a newer backup if you have one. Otherwise, if you know devices were revoked or
+reinstated, or the board was purged, since the backup, run the same command again with
+`--accept-read-epoch n` (that exact number; any other is refused). Do not use
+it for any other reason: a relay that lies about the value can make the tool raise the board's read
+epoch once, which stops the backup tokens of the devices that write backups until the board is moved.

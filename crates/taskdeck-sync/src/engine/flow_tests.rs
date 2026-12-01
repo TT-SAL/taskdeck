@@ -627,7 +627,7 @@ fn the_relays_times_decide_nothing() {
                         let mut w = hub.welcome(&a);
                         w.relay_now += skew;
                         a.feed(Event::Welcome(w));
-                        // The guard of §27.2 is the one use of `relay_now`: an hour or more off blocks
+                        // The guard of §27.2 is the one use of `relay_now` here: an hour or more off blocks
                         // composing until the user confirms the clock.
                         if a.e.status().clock.blocked {
                             a.feed(Event::User(UserAction::ConfirmClock));

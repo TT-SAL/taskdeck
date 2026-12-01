@@ -261,8 +261,28 @@ fn top_up_reinstate_and_a_truncated_top_up() {
     let r = tool("top-up", &sheet, &sheet.address, &["--out".into(), s(&out2)], &old);
     assert!(!r.ok, "{}", r.stdout);
     assert!(r.stderr.contains("device/recovery_token"), "{}", r.stderr);
-    assert!(r.stderr.contains("read epoch is above this backup's"), "{}", r.stderr);
+    assert!(r.stderr.contains("above this backup's"), "{}", r.stderr);
     assert!(!r.stderr.contains("device/recovery_chain"));
+    assert!(!out2.exists(), "nothing written");
+    // H18 (Q14): the refusal names the relay's read epoch and the override. A value that is not
+    // the relay's is refused; the relay's own value gets a token signed (devices were reinstated
+    // since the backup was taken).
+    let named: u32 = r
+        .stderr
+        .split("--accept-read-epoch ")
+        .nth(1)
+        .and_then(|t| t.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_else(|| panic!("the refusal names the epoch: {}", r.stderr));
+    let with = |n: u32| ["--out".to_string(), s(&out2), "--accept-read-epoch".to_string(), n.to_string()];
+    let r = tool("top-up", &sheet, &sheet.address, &with(named + 1), &old);
+    assert!(!r.ok && r.stderr.contains("device/recovery_token"), "{}", r.stderr);
+    assert!(!out2.exists(), "nothing written");
+    let r = tool("top-up", &sheet, &sheet.address, &with(named), &old);
+    // The token is minted now; the purge removed the entries after the old file, which ends the
+    // top-up with its own code (DEV-BKP-013), and nothing is written.
+    assert!(!r.ok && r.stderr.contains("device/recovery_truncated"), "with the relay's epoch: {}", r.stderr);
+    assert!(!r.stderr.contains("device/recovery_token"), "{}", r.stderr);
     assert!(!out2.exists(), "nothing written");
     for d in [&mut desk, &mut laptop] {
         assert_eq!(d.shutdown(), 0);
