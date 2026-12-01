@@ -216,6 +216,10 @@ struct Conn {
     welcomed_t: Option<u64>,
     /// Socket messages are delivered in order (TCP): the time of the last one.
     sock_t: u64,
+    /// The relay head this session last showed the engine in a message it
+    /// acts on: a welcome, or a page it reads (none under a stop of §21,
+    /// §12.2), task H22 (`World::owe_from`).
+    shown: Option<Head>,
 }
 
 /// One process of one identity.
@@ -871,6 +875,13 @@ impl<'a> World<'a> {
         if sel == Sel::Main(self.home) {
             self.sync_archive();
         }
+        // An open restore-tail debt is judged by the relay's state when it
+        // falls due (`owe_recheck`).
+        if sel == Sel::Main(0) {
+            for id in 0..self.idents.len() {
+                self.owe_recheck(id);
+            }
+        }
     }
 
     /// Appends the home relay's new rows to the reference log.
@@ -1499,7 +1510,8 @@ mod tests {
     // none, one that runs to it is owed (here when the dropped request's
     // timeout ends the session); none opens while Desk is halted (§16.4: a
     // halted device takes no restore tail), once the board moved, before the
-    // session is welcomed, or in a session with another relay. Desk's
+    // session is welcomed, from a head its engine was not shown (task H22),
+    // or in a session with another relay. Desk's
     // restore tail, no longer dropped, pays its debt at once and brings the
     // seq back.
     #[test]
@@ -1547,6 +1559,17 @@ mod tests {
         w.owe_from(0);
         assert!(!owes(&w, 0), "no debt before the session is welcomed");
         assert!(run_until(&mut w, 60_000, |w| session(w, 0) == Some(true)) && owes(&w, 0), "welcomed, Desk owes one");
+        // Task H22: not from a head its engine was not shown (a page pushed
+        // while a stop of §21 has it read nothing, §12.2).
+        let p = w.idents[0].proc.as_mut().expect("running");
+        p.owe = None;
+        let shown = p.conn.as_mut().expect("a session").shown.take();
+        assert_eq!(shown, Some(head), "the premise: the welcome showed the relay's head");
+        w.owe_from(0);
+        assert!(!owes(&w, 0), "no debt from a head the engine was not shown");
+        w.idents[0].proc.as_mut().and_then(|p| p.conn.as_mut()).expect("a session").shown = shown;
+        w.owe_from(0);
+        assert!(owes(&w, 0), "shown, it owes one");
         let p = w.idents[0].proc.as_mut().expect("running");
         p.owe = None;
         p.conn.as_mut().expect("a session").sel = Sel::Fork;
@@ -1561,6 +1584,38 @@ mod tests {
         assert!(run_until(&mut w, 60_000, |w| w.relays[0].head().is_some_and(|h| h.seq == q)), "Desk restores {q}");
         assert_eq!(w.archive.get(q as usize - 1).map(|r| r.hash), Some(frame));
         assert!(!owes(&w, 0) && w.owed.len() == n, "a restore tail sent at once pays its debt");
+    }
+
+    // Task H22 (gate seed 16043638606318058932; `World::owed`: "as it would
+    // have met the relay when it fell due"): a debt is judged by the relay's
+    // state when it falls due, not when it opened. Desk's edit dropped by a
+    // rollback; Desk (its restore tails dropped, as an engine that never
+    // sends one) owes a restore tail once in session; before it falls due
+    // the phone's edit takes the dropped seq, so the relay's head is another
+    // device's entry (the race): the debt lapses at once, nothing is owed,
+    // and Desk's edit is lost to a removed relay state with its alarm.
+    #[test]
+    fn a_debt_whose_relay_head_another_entry_takes_before_it_falls_due_is_not_owed() {
+        let cfg = SimConfig::named("quiet").expect("quiet");
+        let (mut w, head, edits) = rolled_world(&cfg, &[1, 2], 1);
+        let (eid, frame) = edits[0];
+        let q = head.seq + 1;
+        w.stop_proc(0);
+        w.start_proc(2);
+        run_for(&mut w, 70_000);
+        w.drop_restore_tails = Some(Box::new(|id, _| id == 0));
+        w.idents[0].failures = 0;
+        w.start_proc(0);
+        assert!(run_until(&mut w, 60_000, |w| owes(w, 0)), "the premise: Desk owes a restore tail once in session");
+        let (t0, x) = w.idents[0].proc.as_ref().and_then(|p| p.owe.clone()).expect("a debt");
+        assert_eq!((x.first_seq, x.head), (q, Some(head)), "the premise: from the relay's head");
+        edit(&mut w, 2, 9, 9);
+        assert!(run_until(&mut w, 10_000, |w| w.relays[0].head().is_some_and(|h| h.seq == q)), "the premise: the relay sequenced the phone's edit");
+        assert!(w.archive[q as usize - 1].hash != frame && w.t < t0 + RESTORE_DUE, "the premise: the phone's edit took {q} before the debt fell due");
+        assert!(!owes(&w, 0), "the debt lapses when the relay's head changes, before Desk's next call");
+        run_for(&mut w, 2 * RESTORE_DUE);
+        assert!(w.owed.is_empty(), "{:?}", w.owed);
+        assert_eq!(naming(w, &eid), Vec::<String>::new());
     }
 
     // Task D6: a plain rollback an engine repairs owes nothing. Desk's edit

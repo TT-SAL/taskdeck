@@ -189,6 +189,23 @@ impl World<'_> {
         let wall = self.wall(m);
         let contra = self.contradiction(id, &ev);
         let Some(p) = self.idents[id].proc.as_mut() else { return };
+        // The relay head the engine is shown (`Conn::shown`): a welcome's, or
+        // a page's that it reads (a push or the first answer to its read,
+        // ENG-EFFECT-002, while its session reads: under a stop of §21 the
+        // engine reads nothing and looks again with a Hello, §12.2).
+        let shown = match &ev {
+            Event::Welcome(w) => Some(w.head),
+            Event::Page { req, page }
+                if req.is_none_or(|r| p.reads_open.contains(&r))
+                    && matches!(p.engine.status().session, SessionState::Live | SessionState::Reconciling | SessionState::Rejoining) =>
+            {
+                Some(page.head)
+            }
+            _ => None,
+        };
+        if let (Some(h), Some(c)) = (shown, p.conn.as_mut()) {
+            c.shown = Some(h);
+        }
         if let Event::Page { req: Some(r), .. } = &ev {
             p.reads_open.remove(r);
         }
@@ -264,42 +281,81 @@ impl World<'_> {
     /// its chain (§21.3: the relay is a prefix of its log, a plain rollback,
     /// "as any device does that holds more than the relay"; ENG-EVID-004),
     /// no restore tail of its is on its way (one sent and not answered), and
-    /// it is not halted (§16.4: a halted device takes no restore tail). The
-    /// debt runs from then, with the relay's head and the device's durable
-    /// log then, until the process sends a restore tail, its session or the
-    /// process ends, or the run ends (`owe_end`).
+    /// it is not halted (§16.4: a halted device takes no restore tail). Task
+    /// H22: the debt opens only from a head its engine was shown
+    /// (`Conn::shown`): a device that a stop of §21 has reading nothing learns
+    /// the relay's head from its Hello's welcome, not from a pushed page
+    /// (§12.2). The debt runs from then until the process sends a restore
+    /// tail, its session or the process ends, or the run ends (`owe_end`).
+    /// Until it falls due it is judged again (`owe_recheck`), so that one that
+    /// falls due carries the relay's head and the device's durable log then.
     pub(super) fn owe_from(&mut self, id: usize) {
         if self.moved {
             return;
         }
-        let ident = &self.idents[id];
-        let Some(p) = ident.proc.as_ref() else { return };
-        if p.owe.is_some() || !p.conn.as_ref().is_some_and(|c| c.sel == Sel::Main(0) && c.welcomed_t.is_some()) {
+        if self.idents[id].proc.as_ref().is_some_and(|p| p.owe.is_some()) {
+            self.owe_recheck(id);
             return;
+        }
+        let Some(x) = self.owes_now(id, true) else { return };
+        let t = self.t;
+        if let Some(p) = self.idents[id].proc.as_mut() {
+            p.owe = Some((t, x));
+        }
+    }
+
+    /// The restore tail identity `id`'s process owes the home relay now, as
+    /// it would meet the relay (`owe_from`'s condition), if it owes one;
+    /// `open`: a debt that opens now, from a head its engine was shown.
+    fn owes_now(&self, id: usize, open: bool) -> Option<RestoreTry> {
+        let ident = &self.idents[id];
+        let p = ident.proc.as_ref()?;
+        if !p.conn.as_ref().is_some_and(|c| c.sel == Sel::Main(0) && c.welcomed_t.is_some()) {
+            return None;
         }
         if p.outstanding.keys().any(|k| self.restore_sent.contains_key(&(id, p.no, *k))) {
-            return;
+            return None;
         }
         if ident.store.meta.as_ref().is_some_and(|m| m.halt.is_some()) {
-            return;
+            return None;
         }
-        let (Some(h), Some((l, _))) = (self.relays[0].head(), ident.store.head()) else { return };
+        let (Some(h), Some((l, _))) = (self.relays[0].head(), ident.store.head()) else { return None };
         if h.seq >= l || ident.store.chain_at(h.seq) != Some(h.chain) {
-            return;
+            return None;
         }
-        let holds = ident.store.run_head();
-        let x = RestoreTry {
+        if open && p.conn.as_ref().and_then(|c| c.shown) != Some(h) {
+            return None;
+        }
+        Some(RestoreTry {
             sel: Sel::Main(0),
             line: self.trace.lines(),
             first_seq: h.seq + 1,
             frames: Vec::new(),
             answer: Answer::Owed,
             head: Some(h),
-            holds,
-        };
-        let t = self.t;
-        if let Some(p) = self.idents[id].proc.as_mut() {
-            p.owe = Some((t, x));
+            holds: ident.store.run_head(),
+        })
+    }
+
+    /// An open debt before it falls due, judged again after each of the
+    /// device's calls and each change of the home relay's head (task H22):
+    /// owed "when it fell due" is judged "by the relay's state when it fell
+    /// due" (`World::owed`). One whose condition no longer holds lapses (the
+    /// relay took another device's entry at its head, the race, or reached
+    /// the device's log head; `owe_from` may open a new one later); one that
+    /// still holds takes the relay's head and the device's durable log now.
+    /// A debt that has fallen due keeps what it held then.
+    pub(super) fn owe_recheck(&mut self, id: usize) {
+        let Some(t0) = self.idents[id].proc.as_ref().and_then(|p| p.owe.as_ref()).map(|(t0, _)| *t0) else { return };
+        if self.moved || self.t >= t0 + RESTORE_DUE {
+            return;
+        }
+        let now = self.owes_now(id, false);
+        let Some(p) = self.idents[id].proc.as_mut() else { return };
+        match (now, p.owe.as_mut()) {
+            (None, _) => p.owe = None,
+            (Some(y), Some((_, x))) if (y.head, y.holds) != (x.head, x.holds) => *x = y,
+            _ => {}
         }
     }
 
@@ -964,7 +1020,7 @@ impl World<'_> {
             return;
         };
         p.conn_no += 1;
-        p.conn = Some(Conn { no: p.conn_no, sel, socket: None, welcomed_t: None, sock_t: 0 });
+        p.conn = Some(Conn { no: p.conn_no, sel, socket: None, welcomed_t: None, sock_t: 0, shown: None });
         let key = KEY_CONNECT | p.conn_no;
         self.send_up(id, Call::Login, key, 0);
     }
