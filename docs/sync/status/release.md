@@ -509,3 +509,9 @@ Changes to this stage's paths after its exit.
 - **2026-11-30, by stage `hardening` (the lead, H19, the owner's answer to Q9): `docs/sync/runbooks/cutover.md`
   step 10.** A branch ruleset for `day-planner` (no deletion, no force push, a pull request required),
   and why code-owner review stays off while the agents open pull requests under the owner's account.
+- **2026-12-01, by stage `hardening` (builder, H20): `scripts/tests/test-release-mode.sh`, `scripts/release/apk-sign.sh`,
+  `scripts/tests/test-release-apk-sign.sh`, `.github/workflows/release.yml` (the release notes' pointer).** The release-mode
+  test now builds its "no key" fixtures from the committed file's comment lines and accepts the file empty or with the
+  owner's one key, so the cutover's key pull request (step 9) can go green; `apk-sign.sh keygen` removes the new keystore
+  when the certificate export fails (a mistyped third password) instead of promising a `status` that writes nothing;
+  the notes name the heading `A release: verify every file first` of `install-macos.md`. Items cut-B-1, and-3, rel-A-1.
