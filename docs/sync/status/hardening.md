@@ -978,9 +978,11 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   `fetch::ics::tests::ten_thousand_hostile_rules_parse_within_the_deadline` (in the device crate, not
   core). It now accepts a parse that finishes or one that the 8 s deadline stops (`ParseTime`, and then
   only at or after the deadline), refuses any other error, and bounds the time at the deadline plus 22 s
-  (it took 0.25 s a case here), so a slow runner cannot fail it while minutes of work, or a deadline
-  that is ignored, still do. The deadline itself stays pinned by
-  `a_parse_past_its_deadline_or_the_quit_flag_is_parse_time` (100 ms on a file of minutes of work, under 3 s).
+  (it took 0.25 s a case here), so a slow runner cannot fail it while minutes of work still do. It bounds
+  the total time only: these files finish in a quarter of a second, so it passes with the deadline
+  ignored (its reviewer checked; the first wording here and in its comment said otherwise, and both now
+  say this). The deadline is pinned by `a_parse_past_its_deadline_or_the_quit_flag_is_parse_time`
+  (100 ms on a file of minutes of work, under 3 s), which fails when the deadline is ignored.
 
 - **N8 (test, closes the H17-S reviewer's note on M2's adapter branch).** Done, in 60 lines with the
   existing helpers: `seal_sealer::tests::a_missed_wrap_that_does_not_open_at_its_rotation_is_dropped_by_the_adapter`
