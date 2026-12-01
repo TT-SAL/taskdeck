@@ -441,6 +441,20 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   tool names the relay's value and signs it only when the user passes it back
   (`--accept-read-epoch <n>`), after checking that devices were revoked or reinstated since the backup.
 
+- **Q15 (H20, cutover step 6): a Windows Home PC with neither Device encryption nor BitLocker.** The
+  design's protection at rest assumes an encrypted disk; step 6 now stops when the PC has neither and
+  names this as your decision. **Recommended:** turn on Device encryption if Settings offers it;
+  if the PC has neither, accept it for now (a stolen device is outside your threat model, H16) and
+  write it in the renewal register.
+- **Q16 (H20 and H19, CLAUDE.md): two changes under `.github/`.** (1) The release notes the
+  `release` workflow writes point to a heading that does not exist (rel-A-1, one line of
+  `release.yml`). (2) CI runs on every push to every branch as well as on each pull request, so a
+  pull request's commit carries two `gate` results, and the lead cancels the push one to save
+  runners, which leaves it marked failed. Which of the two the step-10 ruleset's required `gate`
+  check reads cannot be tested without changing the repository's settings. Running push CI only on
+  `day-planner` leaves one `gate` per pull request and makes the lead's cancelling (H13) needless.
+  **Recommended: approve both.**
+
 ## Spec text due (for H9)
 
 Filled from the builders' reports, beside what the earlier stages left (`device/fit.md`,
