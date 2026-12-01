@@ -808,3 +808,58 @@ fn engine_receipts_vectors() {
         }
     }
 }
+
+// spec: ENG-ECHO-003 ENG-RESEAL-001 ENG-ECHO-001
+// Gate seeds 2026120100000000194 and 2026120100000000529 (H22): an own `cmd`
+// frame sealed two rotations behind is stored, and the push of the page that
+// holds it, refused `seal/old_epoch`, comes before the `Append`'s answer. §24.3
+// clears the record for sealing again; the late `new` result then records no
+// acknowledgement (one would keep the record out of the send loop for ever,
+// §10.2 step 1) and raises no alarm, since the log holds the answer's chain
+// value at that seq; the record is sealed again under a new counter, sent,
+// and accepted once. An answer whose chain value differs from the log's is
+// still `unechoed`.
+#[test]
+fn an_append_answer_after_the_push_cleared_its_record_records_no_acknowledgement() {
+    for lying in [false, true] {
+        let b = 10;
+        let mut n = SNode::new(b, ScriptM { my_ctr: 3, other_ctr: 4, ..Default::default() }, vec![]);
+        n.live(Head { seq: b, chain: n.chain_b });
+        n.feed(Event::Enqueue { ticket: 1, command: ToyCommand::Set { key: 6, value: 9 }, at_ms: n.wall, origin_state: vec![0; 8], hold: false });
+        let (req, frames) = n.appended().expect("the edit was sent");
+        let frame = frames[0].clone();
+        let seq = b + 1;
+        let chain = n.s.chain_step(&n.chain_b, seq, &frame);
+        let mut p = n.s.plan_of(&frame).expect("sealed");
+        let eid = p.entry_id;
+        let old_ctr = n.e.rec_index(&eid).and_then(|i| n.e.outbox[i].r.ctr).expect("sealed with a counter");
+        p.class = Class::Refuse;
+        p.code = Some("seal/old_epoch");
+        n.s.plan(&frame, p);
+        n.page(seq, std::slice::from_ref(&frame));
+        let i = n.e.rec_index(&eid).expect("the premise: still queued");
+        assert!(n.e.outbox[i].r.frame.is_none() && n.e.outbox[i].r.reseals == 1, "the premise: cleared for re-sealing (§24.3)");
+        assert!(n.appended().is_none(), "the premise: nothing is sent while the Append is outstanding");
+        let answer = if lying { [0xEE; 32] } else { chain };
+        n.feed(Event::AppendResults { req, results: vec![AppendResult::New { seq, chain: answer }] });
+        let st = n.e.status();
+        if lying {
+            let al = st.alarms.iter().find(|a| a.kind == AlarmKind::Unechoed).unwrap_or_else(|| panic!("unechoed: {:?}", st.alarms));
+            assert_eq!(al.seq, Some(seq));
+            assert!(matches!(al.evidence, Evidence::Unechoed { ack_chain, log_chain, .. } if ack_chain == answer && log_chain == chain));
+            continue;
+        }
+        assert!(st.alarms.is_empty(), "no alarm: {:?}", st.alarms);
+        let i = n.e.rec_index(&eid).expect("still queued");
+        assert_eq!(n.e.outbox[i].r.ack, None, "no acknowledgement on the cleared record");
+        let (_, again) = n.appended().expect("sealed again and sent");
+        assert_eq!(again.len(), 1);
+        let i = n.e.rec_index(&eid).expect("still queued");
+        let ctr = n.e.outbox[i].r.ctr.expect("a new counter");
+        assert!(ctr > old_ctr && again[0] != frame, "a new counter: {ctr} after {old_ctr}");
+        n.page(seq + 1, &again);
+        assert!(n.e.rec_index(&eid).is_none(), "accepted and applied once");
+        assert_eq!(n.e.status().board_seq, seq + 1);
+        assert!(n.e.status().alarms.is_empty(), "{:?}", n.e.status().alarms);
+    }
+}

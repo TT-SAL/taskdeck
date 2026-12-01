@@ -10,14 +10,15 @@
 
 use super::{Engine, Want, lim};
 use crate::{
-    AdminOk, AdminRequest, AlarmKind, AppendResult, Body, CtlIntent, Effect, Evidence, Kind, OutboxOp, PersistOp,
+    AdminOk, AdminRequest, AlarmKind, AppendResult, Body, CtlIntent, Effect, Evidence, Hash32, Kind, OutboxOp, PersistOp,
     PlainEntry, RelayRefusal, Sealer, SessionState, StateMachine, Via,
 };
 
 #[derive(Default)]
 pub(crate) struct Send {
-    /// The outstanding `Append`: its id and the records of its frames, in order.
-    pub append: Option<(u64, Vec<[u8; 16]>)>,
+    /// The outstanding `Append`: its id and the records of its frames, in order, each with
+    /// the hash of the frame it carried (ENG-ECHO-003).
+    pub append: Option<(u64, Vec<([u8; 16], Hash32)>)>,
     /// The outstanding frame-carrying `Admin`: its id, the record and the counter it was sealed with.
     pub admin: Option<(u64, [u8; 16], u64)>,
     /// Records acknowledged since the last `Persist`: their `Put`s go into the next one (§10.4).
@@ -210,7 +211,8 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         let frames: Vec<Vec<u8>> = batch.iter().filter_map(|&i| self.outbox[i].r.frame.clone()).collect();
-        let ids: Vec<[u8; 16]> = batch.iter().map(|&i| self.outbox[i].r.entry_id).collect();
+        let ids: Vec<([u8; 16], Hash32)> =
+            batch.iter().map(|&i| (self.outbox[i].r.entry_id, self.outbox[i].r.frame_hash.unwrap_or([0; 32]))).collect();
         let req = self.id();
         self.send.append = Some((req, ids));
         self.fx(Effect::Append { req, frames });
@@ -307,10 +309,14 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             self.protocol("append_results");
             return;
         }
-        for (id, result) in ids.into_iter().zip(results) {
+        for ((id, sent), result) in ids.into_iter().zip(results) {
             match result {
                 AppendResult::New { seq, chain } | AppendResult::Dup { seq, chain } => {
-                    self.acknowledge(&id, seq, Some(chain));
+                    if self.rec_index(&id).is_some_and(|i| self.outbox[i].r.frame_hash == Some(sent)) {
+                        self.acknowledge(&id, seq, Some(chain));
+                    } else {
+                        self.answer_after_clear(seq, chain, sent);
+                    }
                     if self.meta.conflicts != 0 {
                         self.meta.conflicts = 0;
                         self.send.conflict_ctrs.clear();
@@ -322,6 +328,27 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 AppendResult::Refused { status, code } => self.on_frame_refused(&id, status, &code),
                 AppendResult::Skipped => {}
             }
+        }
+    }
+
+    /// ENG-ECHO-003: a `new` or `dup` result for a record that no longer holds the frame it
+    /// carried: it left the outbox, or the push showed that frame and the record was cleared
+    /// for sealing again (§24.3, §11.4, §11.3) before the answer came. No acknowledgement is
+    /// recorded (a cleared record is sealed again and sent, §10.2 step 1); when the log holds
+    /// that seq, its chain value must be the answer's.
+    fn answer_after_clear(&mut self, seq: u64, chain: Hash32, sent: Hash32) {
+        self.own_frame_sequenced(seq);
+        if seq > self.l {
+            return;
+        }
+        if let Some(log_chain) = self.chain_at(seq).filter(|c| *c != chain) {
+            self.raise_evidence(
+                AlarmKind::Unechoed,
+                Some(seq),
+                None,
+                None,
+                Evidence::Unechoed { ack_frame_hash: sent, ack_chain: chain, log_frame_hash: [0; 32], log_chain },
+            );
         }
     }
 
@@ -639,7 +666,10 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         match result {
             Ok(ok) => {
                 if let (Some(seq), Some(chain)) = (ok.seq, ok.chain) {
-                    if self.rec_index(&id).is_some() {
+                    // ENG-ECHO-003: only a record that still holds the frame it carried (§24.3
+                    // can clear a carried control record while its answer is on the way).
+                    let holds = |i: usize| self.outbox[i].r.frame.is_some() && self.outbox[i].r.ctr == Some(ctr);
+                    if self.rec_index(&id).is_some_and(holds) {
                         self.acknowledge(&id, seq, Some(chain));
                     } else if seq <= self.l && self.chain_at(seq) != Some(chain) {
                         // ENG-ECHO-002: the record left with the push; the answer must match the log.
@@ -656,7 +686,6 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                             },
                         );
                     }
-                    let _ = ctr;
                     self.carried_done(&id, Ok((seq, chain)));
                 }
             }
