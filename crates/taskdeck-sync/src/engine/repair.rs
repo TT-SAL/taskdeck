@@ -76,9 +76,12 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 Some(t) if t.busy => {}
                 Some(t) if t.next == head.seq + 1 => {}
                 Some(t) => {
+                    // The refused request is dropped, and with it its count of `429`s in a row; the
+                    // relay's budget still holds the restore until `wait_until`.
                     t.next = head.seq + 1;
                     t.repairs.clear();
                     t.retry = None;
+                    t.early = 0;
                     t.fix = fix;
                 }
                 None => {

@@ -1755,6 +1755,56 @@ fn a_budget_refusal_whose_until_is_a_second_away_backs_off_as_a_passed_one_does(
 
 // spec: ENG-EVID-004
 #[test]
+fn a_welcome_that_drops_a_refused_restore_request_starts_the_backoff_again() {
+    // H18 recheck: the count of `429`s in a row was reset by a restore answered `Ok` but not when a
+    // welcome showing the relay's head moved dropped the refused request: the next restore, from
+    // the new head, waited as if it were the sixth refusal of the old one.
+    let (mut net, mut a) = board(409);
+    let mut b = pair(&mut net, &mut a, 410, "Laptop", 1);
+    a.set(1, 1, 1);
+    net.settle(&mut [&mut a, &mut b]);
+    let earlier = net.relay().clone();
+    a.set(2, 2, 2);
+    a.set(3, 3, 3);
+    net.settle(&mut [&mut a, &mut b]);
+    let mid = net.relay().clone();
+    for k in 4..=6u64 {
+        a.set(k, k as u8, k as i64);
+    }
+    net.settle(&mut [&mut a, &mut b]);
+    let head = net.log_len();
+    net.relay().rollback_to(&earlier);
+    let end = b.wall + 4 * 3_600_000;
+    let mut sent: Vec<(i64, u64)> = Vec::new();
+    while b.wall < end {
+        for _ in 0..200 {
+            let Some(fx) = b.fx.pop_front() else { break };
+            if let Effect::Admin { req, op: AdminRequest::RestoreTail { first_seq, .. } } = &fx {
+                sent.push((b.wall, *first_seq));
+                if sent.len() <= 7 {
+                    let result = Err(RelayRefusal { status: 429, code: "relay/budget".into(), until: Some(b.wall - 1_000), head: None, index: None });
+                    b.feed(Event::AdminResult { req: *req, result });
+                    if sent.len() == 5 {
+                        // While the fifth refusal waits, the relay's head moves (another device restored a part).
+                        net.relay().rollback_to(&mid);
+                    }
+                    continue;
+                }
+            }
+            net.answer(&mut b, fx);
+        }
+        b.tick(1_000);
+    }
+    assert!(sent.len() >= 8, "{sent:?}");
+    assert!(sent[5].1 > sent[4].1, "the request from the new head: {sent:?}");
+    let gap = sent[6].0 - sent[5].0;
+    assert!((60_000..=120_000).contains(&gap), "the first refusal from the new head waits a minute: {gap} {sent:?}");
+    assert!(!has_alarm(&b, crate::AlarmKind::RelayProtocol), "{:?}", b.e.status().alarms);
+    assert_eq!(net.log_len(), head);
+}
+
+// spec: ENG-EVID-004
+#[test]
 fn a_budget_refusal_waits_at_most_until_the_relays_next_midnight() {
     // The budget resets at the relay's 00:00 UTC (RELAY-BUDGET-007): an `until` beyond it waits
     // only that long, so that a relay that names the year 3000 does not stall the restore.
