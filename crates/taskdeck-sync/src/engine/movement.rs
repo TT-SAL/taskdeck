@@ -22,7 +22,8 @@ use super::replay::{Job, Purpose, Replayed};
 use super::{Engine, Want, guard, lim};
 use crate::{
     AdminOk, AdminRequest, BlobOk, BlobRequest, Body, Class, CtlIntent, CtlItem, DeviceStatus, Effect, Hash32, Kind,
-    LocalReadResult, Notification, Operation, Page, RelayRefusal, RelayTarget, SealedBlob, Sealer, SeedDevice,
+    LocalReadResult, Notification, Operation, OutboxOp, Page, PersistOp, RelayRefusal, RelayTarget, SealedBlob, Sealer,
+    SeedDevice,
     SessionState, SnapInfo, SnapshotMaterial, StateMachine, Verdict, Via, state_hash,
 };
 
@@ -152,9 +153,40 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.sess.no_board = false;
         self.sess.fenced_alarmed = false;
         self.sess.w = None;
+        self.clear_disproved_acks();
         // ENG-EVID-005: an evidence stop ends when the device follows a Fence to a relay whose
         // log agrees with its own; the welcome there decides, so the alarms are resolved here.
         self.resolve_evidence(|_| true);
+    }
+
+    /// ENG-MOVE-013: an acknowledgement at a seq the log holds with another chain value (the
+    /// echo check of §11.5 proved it false) is not carried to the new relay. Only the ack goes:
+    /// the record keeps its counter and frame, rejoins `R` (§10.2 step 1) and is resent,
+    /// identical, after the reconcile there; the log then settles it once (§12.4, §24.3), and
+    /// the epoch gate of §24.2 opens. A new counter could apply the edit twice.
+    fn clear_disproved_acks(&mut self) {
+        let l = self.l;
+        let idx: Vec<usize> = (0..self.outbox.len())
+            .filter(|&i| {
+                let r = &self.outbox[i].r;
+                r.seen.is_none()
+                    && r.frame.is_some()
+                    && r.ack.is_some_and(|(s, c)| s <= l && self.chain_at(s).is_some_and(|x| x != c))
+            })
+            .collect();
+        if idx.is_empty() {
+            return;
+        }
+        let mut puts = Vec::new();
+        for &i in &idx {
+            self.outbox[i].r.ack = None;
+            puts.push(OutboxOp::Put(self.outbox[i].r.clone()));
+        }
+        let pid = self.persist(vec![PersistOp::Outbox(puts)]);
+        for i in idx {
+            self.outbox[i].pid = self.outbox[i].pid.max(pid);
+        }
+        self.status_dirty = true;
     }
 
     // ------------------------------------------------------------------ following an address (§28.3 step 4)

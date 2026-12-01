@@ -3085,3 +3085,78 @@ fn a_move_seeds_from_a_snapshot_at_the_seq_below_its_log() {
     net.settle(&mut [&mut a, &mut b]);
     assert_eq!(op_result(&b, 9), Some(Ok(())));
 }
+
+// spec: ENG-MOVE-013 ENG-ECHO-001 ENG-EPOCH-001 ENG-EVID-005 ENG-SEND-003
+#[test]
+fn a_followed_move_resends_a_frame_whose_acknowledgement_the_log_disproved() {
+    // `gate` 9017200000000000042 and 4433221100000000011 (H24): a relay acknowledged one of B's
+    // frames from a state that a rollback then removed, and another entry took that seq. B's
+    // echo check raised `unechoed`; a rotation followed; the user typed the move code, which
+    // ended the stop (ENG-EVID-005). The record kept the disproved acknowledgement, so the send
+    // loop left it out (§10.2 step 1) while the epoch gate (ENG-EPOCH-001) waited for its
+    // old-epoch frame to be seen: B sealed and sent nothing again, Live and with no stop.
+    const NEW: &str = "relay2.test";
+    let old = super::kit_tests::relay().host;
+    let (mut net, mut a) = board(581);
+    let mut b = pair(&mut net, &mut a, 582, "Laptop", 1);
+    let mut c = pair(&mut net, &mut a, 583, "Phone", 2);
+    net.settle(&mut [&mut a, &mut b, &mut c]);
+    let before = net.relays[&old].clone();
+    // B's edit is stored at `s` and acknowledged; then the relay goes back to `before`.
+    let from_b = b.persists.len();
+    b.set(10, 1, 11);
+    let i = b.fx.iter().position(|f| matches!(f, Effect::Append { .. })).expect("the edit is sent");
+    let append = b.fx.remove(i).expect("an append");
+    let Effect::Append { frames, .. } = &append else { unreachable!() };
+    let sent = frames[0].clone();
+    assert!(net.answer(&mut b, append));
+    let s = net.log_len();
+    let first = puts(&b, from_b).into_iter().rev().find(|r| r.frame.as_ref() == Some(&sent)).expect("the sealed record");
+    let epoch0 = first.epoch.expect("sealed under an epoch");
+    let rec = b.e.rec_index(&first.entry_id).expect("queued");
+    assert_eq!(b.e.outbox[rec].r.ack.map(|x| x.0), Some(s), "the premise: acknowledged at {s}");
+    // B's session ends before it reads that state.
+    b.fx.clear();
+    b.feed(Event::Disconnected { unreachable: false, paused_until_ms: None });
+    net.relays.get_mut(&old).expect("the relay").rollback_to(&before);
+    // A's entry takes `s`; A revokes C (a rotation) and moves the board.
+    a.set(11, 2, 22);
+    net.settle(&mut [&mut a]);
+    assert_eq!(net.log_len(), s);
+    a.feed(Event::Op { ticket: 12, op: Operation::Revoke { dev: c.dev(), replace: false } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 12), Some(Ok(())));
+    net.add_relay(NEW);
+    a.feed(Event::Op { ticket: 13, op: Operation::Move { host: NEW.to_owned() } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 13), Some(Ok(())));
+    let code = notes_of(&a, |x| match x {
+        crate::Notification::MoveCode { text } => Some(text.clone()),
+        _ => None,
+    })
+    .pop()
+    .expect("the move code");
+    // B reads it all: its acknowledgement at `s` does not echo, the epoch rotated, a move waits.
+    b.tick(30_000);
+    net.settle(&mut [&mut b]);
+    let st = b.e.status();
+    assert!(st.alarms.iter().any(|x| x.kind == crate::AlarmKind::Unechoed && x.seq == Some(s)), "{:?}", st.alarms);
+    assert!(st.moving.is_some(), "a move awaits its code");
+    assert!(b.e.vk.epoch > epoch0, "the premise: a rotation after the frame was sealed");
+    b.set(14, 3, 33);
+    let from_b = b.persists.len();
+    assert_eq!(type_code(&mut b, &code), Ok(()));
+    net.settle(&mut [&mut a, &mut b]);
+    // Both edits were sent and applied: nothing waits, under no stop.
+    let st = b.e.status();
+    assert_eq!((st.queued, st.stops.len(), st.session), (0, 0, crate::SessionState::Live), "{:?}", st.stops);
+    // The disproved acknowledgement was cleared, the frame and counter kept, in one write; the
+    // identical frame reached the new relay; the later edit was sealed under the new epoch.
+    let cleared = puts(&b, from_b).into_iter().find(|r| r.entry_id == first.entry_id).expect("the record is written again");
+    assert_eq!((cleared.ack, cleared.frame.as_ref(), cleared.ctr, cleared.epoch), (None, Some(&sent), first.ctr, first.epoch));
+    assert!(net.relays[NEW].log().values().any(|r| r.frame == sent), "the frame is resent identical");
+    let later = puts(&b, from_b).into_iter().rev().find(|r| matches!(&r.body, Body::Cmd(_)) && r.frame.is_some() && r.entry_id != first.entry_id);
+    assert_eq!(later.and_then(|r| r.epoch), Some(b.e.vk.epoch));
+    assert_eq!(a.board_bytes(), b.board_bytes());
+    assert_eq!((a.e.confirmed().0.keys[&1].0, a.e.confirmed().0.keys[&3].0), (11, 33));
+}
