@@ -5,10 +5,11 @@ things; if a step does not match what you see, that is a finding: Stop and write
 
 These are first for the owner's rehearsal: TaskDeck's new sync, tried on your own machines with a
 **made-up board only**. Nothing of your real board, your real calendars or your legacy app is
-used. The cutover (`cutover.md`) and, after it, a lost device (`lost-device.md`) and the next
-release act on your real board, relay and keys, and send you back to the pages of the rehearsal.
-Each runbook is short and literal: numbered steps, one action each, every command in its own
-box for the system it runs on, what you should see after it, and where to Stop.
+used. The cutover (`cutover.md`) and, after it, a lost device (`lost-device.md`), losing every
+device (`total-loss.md`) and the next release act on your real board, relay and keys, and send
+you back to the pages of the rehearsal. Each runbook is short and literal: numbered steps, one
+action each, every command in its own box for the system it runs on, what you should see after
+it, and where to Stop.
 
 ## The words
 
@@ -34,6 +35,7 @@ box for the system it runs on, what you should see after it, and where to Stop.
 | install or update the app on the Mac | `install-macos.md` |
 | install or update the app on the phone | `install-android.md` |
 | a device, the Mac (the signing machine) or a recovery-sheet copy is lost or stolen | `lost-device.md` |
+| every device is lost at once (no device left on the board), or the relay is gone | `total-loss.md` |
 | move your real board to the new TaskDeck (once, after the rehearsal) | `cutover.md` |
 | check a release's files (a signed `v*` tag) before using them | `install-macos.md`, "A release" |
 | make the next release, or change the relay (after the cutover) | `cutover.md`, part L |
@@ -71,6 +73,5 @@ own, checked before the first start. Do not start the old app during the rehears
 or delete anything of it.
 
 The cutover (`cutover.md`) is the one runbook that uses your real board, the real relay and the
-release you sign, and `lost-device.md` and `cutover.md` part L are for after it; everything else
-is for the rehearsal. Not here yet: a runbook for losing every device at once (SYNC.md §5.5, the
-recovery tool), measuring, and other runbooks.
+release you sign, and `lost-device.md`, `total-loss.md` and `cutover.md` part L are for after it;
+everything else is for the rehearsal. Not here yet: measuring, and other runbooks.

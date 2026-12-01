@@ -417,12 +417,14 @@ unset ADDR; clear && printf '\033[3J'
 Backups are written by the desktops (device.md §15), sealed to the recovery key: a cloud folder is
 fine for them.
 
-30. **The PC.** Plug the USB stick in first. **Settings**, **SYNC**, the **Backups** rows. The app has
-    no folder dialog: you type the full path of a folder that **already exists**, that you can write
-    to and that is outside TaskDeck's data folder (at most four folders in all). In the row **Add a
-    folder** (hint `full path: OneDrive, iCloud Drive, a second disk`) type the path of a folder on a
-    second disk or in OneDrive, leave `removable drive` unticked, and click **Add**; confirm with
-    Windows Hello or your PIN each time (`TaskDeck: change where backups are written`). If it says
+30. **The PC.** Plug the USB stick in first (formatted **exFAT**, which both the PC and the Mac
+    read and write; a stick formatted NTFS is read-only on the Mac). **Settings**, **SYNC**, the
+    **Backups** rows. The app has no folder dialog: you type the full path of a folder that
+    **already exists**, that you can write to and that is outside TaskDeck's data folder (at most
+    four folders in all). In the row **Add a folder** (hint `full path: OneDrive, iCloud Drive, a
+    second disk`) type the path of a folder on a second disk or in OneDrive, leave `removable drive`
+    unticked, and click **Add**; confirm with Windows Hello or your PIN each time (`TaskDeck: change
+    where backups are written`). If it says
     `Not added: type the full path of an existing folder ...`, look for a typo or a folder that does
     not exist yet, make it, and add again. After a minute or two click **Back up now**. The row
     **Backup folders** should then say `<name> (folder, <path>): 1 files, 0.x MB; last written just
@@ -430,7 +432,8 @@ fine for them.
     with `removable drive` **ticked**: it is given a copy of that file at once (`<name> (removable
     drive, <path>): 1 files, ...; last written just now`). A second ordinary folder added after
     the first backup says `nothing written yet` until the nightly file after 03:00 the next day: that
-    is not an error. **Stop** if a line says `the last attempt failed (...)`.
+    is not an error. **Stop** if a line says `the last attempt failed (...)`. Keep the stick in for
+    step 32 and part J; after part J it lives unplugged, away from the computers.
 
 31. **The Mac.** The Mac did not create the board, so it first pins the recovery key. In the **Backups**
     rows it says `Confirm the recovery key from the printed sheet to start backups here.` and a row
@@ -504,12 +507,51 @@ rm -rf ~/taskdeck-drill
     Local`, the encrypted stick); where the sheet copies are; the GitHub and Cloudflare accounts and
     where their recovery codes are; the date of the next restore drill (step 32, every six months)
     and of the next re-home rehearsal (yearly); and, monthly, to look at each backup destination's
-    last good time and for a new release.
+    last good time, to give the offline stick its monthly copy (below) and to look for a new release.
 
-    Put the recovery tool on an **offline USB stick** of its own (not the stick with the encrypted
-    keys): the three `taskdeck-recover-...` files of the release and its `SHA256SUMS`, replaced at
-    every release. If every device is ever lost, they are what reads a
-    backup (SYNC.md §5.5); check them again against `SHA256SUMS` before use.
+    Put the recovery tool on the **offline USB stick** of step 30, beside the backups (never on the
+    stick with the encrypted keys, and never with a sheet copy): the three `taskdeck-recover-...`
+    files of the release and its `SHA256SUMS`. If every device is ever lost, they are what reads a
+    backup (SYNC.md §5.5, `total-loss.md`). Plug the stick into the Mac (a stick formatted exFAT is
+    read and written by both the PC and the Mac) and run, with the stick's name in Finder in place of
+    `STICK`. **Stop** at any error (`Read-only file system` means the stick is not exFAT):
+
+```sh
+TAG=v1.0.0
+mkdir "/Volumes/STICK/taskdeck-recover-$TAG"
+cp ~/Downloads/taskdeck-$TAG/taskdeck-recover-* ~/Downloads/taskdeck-$TAG/SHA256SUMS "/Volumes/STICK/taskdeck-recover-$TAG/"
+cd "/Volumes/STICK/taskdeck-recover-$TAG" && grep ' taskdeck-recover-' SHA256SUMS | shasum -a 256 -c
+```
+
+    You should see three lines, each ending in `OK`. **Stop** at `FAILED` or a missing file. Do the
+    same at every later release (part L, after step 41, with its tag), and delete the older folder
+    only after the new one shows its three `OK`.
+
+    Then eject the stick (Finder, the eject button beside its name) and **keep it away from the
+    computers**: in another room or another place, never with a sheet copy and never with the
+    encrypted stick, so that what takes the PC and the Mac (a fire, a burglary) does not take it
+    too. It is the copy that survives them (SYNC.md §6.6; `total-loss.md` counts on it). **Once a
+    month** give it its copy: plug it into the PC while TaskDeck runs and leave it there for 15
+    minutes (the backups look every 10 minutes). First, in Explorer, look at the stick's drive
+    letter: its row in **Backups** (`removable drive`) names the path you added in step 30, and it
+    must start with that same letter. If Windows gave the stick another letter, the PC does not see
+    it there and copies nothing, while the row keeps its old time: click **Remove** on that row and
+    add the stick again with its new path, `removable drive` ticked (as step 30). After the 15
+    minutes the row should say `last written` a few minutes ago, or an earlier time if it already
+    had this month's file. **Stop** if it says `the last attempt failed (...)`. Then eject it
+    (Explorer, right-click it, **Eject**) and put it back in its place.
+
+    **Plug the stick in before you change any backup folder.** Each time you click **Add** or
+    **Remove**, the app checks the list of folders as it would be after the change and refuses the
+    change while any folder in it is missing, the unplugged stick's included. You see `Not added: type
+    the full path of an existing folder you can write to, outside TaskDeck's data folder (at most 4)`,
+    also after a **Remove** of another folder, and nothing changes. So between monthly visits, with the stick away, do not add or
+    remove a folder; when you need to (a new OneDrive folder, a second disk that changed), do it
+    during the monthly visit, with the stick plugged in at the path of its row. That is also why,
+    after a letter change, you click **Remove** on the old row first: while it stays in the list,
+    **Add** is refused. If the stick is lost or broken, click **Remove** on its row first (that
+    works while every other folder in the list is present); only then change anything else and, at
+    last, add a new stick as step 30 says.
 
     **Dated to-do, January 2027:** Android's developer verification may then refuse a sideloaded
     app of an unregistered developer. Installs by `adb install -r` stay exempt, so keep installing

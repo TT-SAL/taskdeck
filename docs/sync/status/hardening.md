@@ -1207,7 +1207,142 @@ Skipped or partly done, and why: `gap-create-halfway` (the desktop's **Finish cr
 
 ### H21-A: losing every device (builder A, branch `h21-total-loss`)
 
-Filled by the builder.
+Docs only (three `docs:` commits: the runbook and two review rounds); no code, spec or API changed, so no test and no
+CHANGES.md row.
+
+- **`docs/sync/runbooks/total-loss.md`, new** (the audit's `gap-total-loss`, the part H20 skipped). Parts A to K, 29 steps:
+  what you need (a sheet copy, a backup on the offline stick or the second destination, the recovery tool, a Mac of your own,
+  the accounts' recovery codes); a recovery tool you can trust without the lost Mac: `allowed_signers` rebuilt from
+  `origin/day-planner` and its `ssh-keygen -l -E sha256` fingerprint compared with the sheet's `Release key:` (run here with a
+  throwaway key: the same `SHA256:` as `release-mode.sh fingerprint`), then `install-macos.md` R1 to R4; a borrowed Mac only for
+  `check-sheet` and `verify`/`restore`, with what it sees said plainly and the weaker check it allows (the stick's `SHA256SUMS`
+  against the release page's, no attestation); `check-sheet`; every `.tdbk` file verified (`verify`), the start chosen by the
+  highest head seq of a verified nightly file, `restore` into `~/taskdeck-restore/backup`; the old relay probed with `curl`
+  (`relay/not_found` means it answers) and `top-up` into `~/taskdeck-restore/topped-up`, with each refusal's way on
+  (`device/recovery_token` points to `lost-device.md` section G for `--accept-read-epoch`, which lands with H18;
+  `device/recovery_truncated`, `device/recovery_chain`); a new Worker (`deploy-relay.md`, "Another real relay"); the Mac's app
+  installed unstarted, the chosen folder copied with `ditto` into its empty data folder, `--import-check`, then `cutover.md`
+  steps 21 to 23 on the Mac with a new sheet; the old board fenced (`fence --address OLD --new-address NEW`, the old sheet's
+  groups), what it prints, what the move code is for, `relay/fenced` on a rerun, and that a lost device reads the new address
+  through the fence (step 24 follows at once); a new PC in `C:\TaskDeck` and a new phone paired, backups again
+  (`cutover.md` steps 30 and 31 with the roles turned round), the tool back on the stick, a drill with the new sheet; what is
+  lost (unsent edits with a top-up; everything after the backup's `written_ms` without the relay, read with `date -r`).
+  Every printed line it quotes was read in `crates/taskdeck-recover/src/main.rs` and `online.rs` and
+  `crates/taskdeck-device/src/recovery_online.rs` as on `h18-notes`, `crates/taskdeck-recover/src/lib.rs`,
+  `crates/taskdeck-backup/src/{names,retention,restore}.rs`, `src/paths.rs`, `src/import_check.rs` and `src/ui.rs`.
+- **One deviation from the order asked**: the fence comes after the new board is made, not before the new relay. `fence`
+  takes `--new-address`, which `address::parse` reads as host, board id and door, so the new board's sheet must exist first
+  (device.md §15.8: "Fencing the old board, once the new board exists").
+- **`cutover.md` part J**: the paragraph H20 added (tool and `SHA256SUMS` on an offline stick) now names the backups' stick of
+  step 30 and gives the copy and check commands (`cp`, then `shasum -a 256 -c` on the three `taskdeck-recover-` lines; run here
+  with stand-in files), repeated at every release.
+- **`README.md`**: a row "every device is lost at once ..., or the relay is gone"; the "Not here yet" line no longer names it.
+  **`lost-device.md`**: one line at the top sends a loss with no device left to `total-loss.md`.
+
+Left open: nothing ran against a real relay or a real backup (the owner's rule); the commands of parts C to H were checked by
+reading the tool's code, not by running it on a made-up backup, and the H20 container run of `verify` and `restore` is the
+nearest test. The Mac's system prompt for a create on the Mac, the Local board row's folder and the fenced device's follow and
+re-pair screens are marked "(check the words)". The page gives Mac commands only; a borrowed Windows PC is not covered.
+
+**Review round** (a second `docs:` commit; still docs only, so no test):
+
+- **Blocking, fixed: the offline stick lived in the PC.** Part J ended "Then put the stick back in the PC", so a fire or
+  burglary that took the PC took the stick with the tool and the monthly backups, against SYNC.md §6.6 and device.md §15.6
+  (`offline`: "present only now and then"). Part J now ejects it and keeps it away from the computers (another room or place,
+  never with a sheet copy or the encrypted stick), and once a month plugs it into the PC for 15 minutes (`backup.rs`
+  `EVERY_MS` is 600,000; `offline_catch_up` copies the month's first nightly file and the segments), reading its
+  `removable drive` row (`deck_sync.rs` `destination_line`); the renewal register's monthly line names it; step 30 says the
+  stick is exFAT and stays in only until part J; part J stops at any copy error (`Read-only file system`: not exFAT).
+  total-loss.md steps 1 and 28 say the same.
+- **total-loss.md, from the non-blocking notes, all checked in the code on `h18-notes` first.** Step 14 picks `topped-up`
+  only when step 13 ended with `Open this folder in TaskDeck ...` (`main.rs` prints `topped up from seq` before
+  `replay_to_folder`, which can still fail); step 13 handles `recovery/older_backup` as step 11 does and a partly written
+  folder (`recovery/output_not_empty`), and `device/recovery_truncated` now says no other file helps (step 10 took the
+  newest) and that the fence fails the same way (`fence` runs `online::top_up` and `replay` first), so go to step 24. Step 23
+  fences with the start of the step 13 run that ended well; on a `relay/fenced` rerun the move code is gone (it is
+  `move_code(board, seq, frame_hash)` of the first run's frame), so a found device pairs as new; deleting the old Worker only
+  keeps devices that have not read the fence from reading it, so step 24 follows at once; a device that may have been in
+  someone's hands is erased first, then paired by `lost-device.md` section C. FileVault (step 3) and Device encryption or
+  BitLocker (step 25) come before the board lands in plain files. Part J takes `written_ms` from the last `segment:` line
+  when a segment was used. README.md's long line is rewrapped.
+- **Checked, nothing to change**: merging `h18-notes` conflicts in `lost-device.md` and three status files, but the same
+  conflicts come from base `56cfe89`; this branch adds none.
+
+**Second review round** (a third `docs:` commit; still docs only, so no test; every point checked in the code first, and all
+eight were right):
+
+- **Blocking, fixed: after a recovery the stick got no more backups.** total-loss.md step 27 added the stick as a
+  `removable drive` on the Mac only, while step 28 and `cutover.md` part J give it its monthly copy on the PC. Only a desktop's
+  own `DestinationKind::Offline` destinations are written (`backup.rs` `offline_catch_up`, and the tick's `offline_present`),
+  so the PC copied nothing. Step 27 now adds the stick on the PC, `removable drive` ticked, as `cutover.md` step 30, and not on
+  the Mac; it says why, and has the stick's path written on the renewal register.
+- **Blocking, fixed: step 9 named a code `verify` never prints.** `recovery/not_current_recovery` comes only from
+  `recovery_signer` (`fence`, `reinstate`); `verify` refuses a file sealed to another recovery key per file as
+  `seal/backup_recipient` (`read_backup` step 4). Step 9 now says so, and **Stops** when a file refused that way is newer than
+  every verified nightly file (an older sheet after `lost-device.md` section F), so that step 10 never picks a pre-change file;
+  with the newest sheet, older files refused that way are fine. `seal/backup_board` is named too.
+- **Non-blocking, fixed**: step 11 says a `segment:` line comes for every segment given, plus a `not needed ...` line for one
+  that added nothing (`main.rs` prints `r.segments`, then `r.unused`); part J takes the `written_ms` of the `segment:` line
+  whose last seq equals S. Step 26 checks `apk-sign.sh status` (and restores or makes the APK key) before R1 and R2, in
+  `~/taskdeck`. `cutover.md` part J's monthly check compares the stick's drive letter with its row's path
+  (`destination_line` prints the path; `present()` is false at another letter, so the row keeps its old time), and says to
+  remove and add it again at a new letter. `lost-device.md` section D's closing paragraph no longer says deleting the old
+  Worker "ends the risk" and agrees with total-loss.md step 23. Step 6: the sheet **and** one backup file can fence or
+  reinstate (`fence` and `reinstate` take `--start`). Step 9: "you type the groups again".
+- **Left open**: `lost-device.md` section F's first lines still say the sheet "alone" can revoke devices and fence the board
+  (the tool's `fence` and `reinstate` take a backup file too, and it has no revoke command); this branch did not touch
+  section F (fixed in the third round below).
+
+**Third review round** (a fourth `docs:` commit; docs only, so no test and no spec or CHANGES.md row; each note checked in the
+code first, four of the five were right; the fifth, on section F, was wrong, see the fourth round below):
+
+- **Part J's estimate for a segment was wrong.** A segment ends at the writer's newest base (`build_segments`: `last =
+  bases.last()`; the frames run from the start base `+ 1` to it), not at the moment of writing. A base is written only at a
+  seq that is a multiple of 64 (`STRIDE`) and only when the newest base is 604,800,000 ms of log clock old or a snapshot is
+  due (`engine.md` §18.2, `board.rs` `aligned`), so the restore stops a week or more before the segment's `written_ms`, and far
+  more on a quiet board; the tool prints no moment for it. Part J keeps `written_ms` for a nightly start with no segment. For
+  a segment it gives an interval: the start's `written_ms` (held for certain) to the segment's (nothing after it; the last
+  week or more before it may be missing).
+- **Step 13 lists every line `top-up` prints, in order** (`main.rs` `load`, then `top_up`, then `report`): `start:`, a
+  `segment:` line per segment given, `topped up from seq` S `to the relay head` H (S is the start's head, or the last
+  segment's last seq), a `not needed (nothing after the start):` line per unused segment, `restored to seq` H `with state
+  hash`, `N items and M archive rows written to`, and the `Open this folder ...` line. It also says to add the segment's path
+  to the command. Step 23 names the `segment:` lines that `fence` prints after `start:` (the same `load`).
+- **Step 23 points at the right paragraph** of `lost-device.md` section D: the bold "The old board stays alive after Reset
+  trust, and after any move of a board." (the last paragraph is now "Whatever you did, also: ...").
+- **`lost-device.md` section F** (wrong; corrected in the fourth round below): this bullet said the sheet without a file does
+  none of revoke, fence and reinstate. Only the recovery tool lacks a revoke command and needs `--start` for fence and
+  reinstate; the sheet itself signs those requests at the relay.
+- **The stick must be plugged in before any Add or Remove** (`cutover.md` part J, `total-loss.md` step 27, `lost-device.md`
+  section D item 5). `check_destinations` (`backup.rs`) runs over the whole new list on every `set_backup_destinations` and
+  refuses with `device/destination_invalid` when any listed path is not an existing, writable folder; the desktop shows `Not
+  added: type the full path of an existing folder you can write to, outside TaskDeck's data folder (at most 4)` for a Remove
+  as for an Add. Part J says what that means: no change between monthly visits while the stick is away; after a drive-letter
+  change the old row is removed first (while it stays, an Add is refused); a lost stick's row is removed before anything else
+  can change.
+- **The owner's decision, kept**: the offline stick holds the backups and the recovery tool together (as `cutover.md` part J
+  and `total-loss.md` step 1 already say); it is not split in two. The stick never lives with a sheet copy (the sheet is what
+  opens the sealed backups), and `cutover.md` part J says so.
+
+**Fourth review round** (a fifth `docs:` commit; docs only, so no test and no spec or CHANGES.md row; each note checked in the
+code and the specs first):
+
+- **`lost-device.md` section F was wrong about the sheet, and the third round's note 4 was only right about the tool.** The
+  relay accepts admin requests signed by the recovery identity and sent with the door, both of which come from the sheet alone
+  (`relay.md` §12.1: `revoke`, `fence`, `mint_read_token`; §12.4; `RecoveryLink::revoke` and `read_token` in
+  `taskdeck-device` `recovery_online.rs`; the sim relay's `admin.rs`; SYNC.md §5.5 "Alone it can disrupt sync"). Section F again
+  says that whoever holds a seen sheet can revoke devices and fence the board, and adds that the recovery tool itself has no
+  revoke command and needs a backup file as `--start` for fence and reinstate. The third round's header no longer says all five
+  notes were right.
+- **`total-loss.md` step 27** and **`cutover.md` part J**: the PC refuses every Add, and every Remove of another folder, while
+  the stick is away (`check_destinations` checks only the new list, so removing the stick's own row works; part J relies on it).
+- **Steps 11 and 13**: `not needed (nothing after the start):` is printed only for a segment that met no chain and ends at or
+  below the start's head (`Restore::unused`); a segment that chains but adds nothing gets no line. Step 13 says S is the last
+  seq of the last segment that was used.
+- **Part J**: the segment interval applies only when a `segment:` line's last seq equals S; otherwise the nightly rule
+  applies. Bases are no longer said to be written "only" at multiples of 64: the first base and the join bases can fall at any
+  seq, and only make a segment end later, so the interval stays safe.
+- **Not done**: no code changed, so no new test; `changes.sh` classes these paths as no-CI.
 
 ### H21-B: a create that failed halfway (builder B, branch `h21-create-resume`)
 

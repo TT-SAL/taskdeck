@@ -4,7 +4,8 @@ Written for the release you sign in the cutover, and for the builds of `day-plan
 
 Do this as soon as you know a device with TaskDeck on it is lost or stolen. You need **another
 device that is still on the board** (the Mac, the PC, or the phone from Android 11). Nothing here
-needs the lost device.
+needs the lost device. If no device of yours is left on the board, or the relay is gone, use
+`total-loss.md` instead.
 
 ## A. Revoke the lost device, from another device
 
@@ -101,7 +102,9 @@ in this order:
    the new board has none. On the desktop that reset trust the new key is already pinned: add the
    folders and click **Back up now** (`cutover.md` step 30). Every desktop that paired again pins
    the new sheet's `Recovery key:` line first, then adds a folder and clicks **Back up now** (step
-   31). Then run the restore drill (steps 32 and 33), with the **new** sheet's `Relay address:` and
+   31). Plug the offline stick in before you add it, and before any later **Add** or **Remove** of
+   a backup folder: the app refuses the change while a listed folder is missing (`cutover.md` part
+   J). Then run the restore drill (steps 32 and 33), with the **new** sheet's `Relay address:` and
    a file written after the reset, never an old file or the old address.
 6. **Delete the old board's Worker**, only when every device you keep is paired to the new board and
    the new sheet is checked: `deploy-relay.md` section G, steps 17 to 19. Step 17 has you type the
@@ -115,9 +118,12 @@ in this order:
 only fenced: its relay address still works, and a device you thought you had left behind can still
 log in on it and ask for logins. Cloudflare's free daily request allowance belongs to the whole
 **account**, not to one Worker, so a flood on the old Worker can pause the new board too, until
-00:00 UTC, even on a separate Worker of the same account. A separate Worker still keeps the new
-address unknown to the old board's devices and keeps the old board's own limits off the new board;
-deleting the old Worker (item 6) ends the risk.
+00:00 UTC, even on a separate Worker of the same account. A separate Worker still keeps the old
+board's own limits off the new board, and keeps the new address unknown to a device that has not
+read the fence (a revoked device cannot read it, item 1). Deleting the old Worker (item 6) ends the
+flood on the old Worker and keeps a device that has not read the fence yet from ever reading it; it
+does not end the risk: a device that read it already knows the new address and can still pause the
+new board until 00:00 UTC (`total-loss.md` step 23 says the same).
 
 Whatever you did, also: change the passwords and passkeys of accounts that were open on the lost
 device.
@@ -173,8 +179,9 @@ ssh-keygen -l -E sha256 -f /tmp/release-pub.txt; rm /tmp/release-pub.txt
 
 ## F. A recovery-sheet copy is lost, damaged or may have been seen
 
-The sheet with any backup reads the whole board, and alone it can revoke devices and fence the board
-(SYNC.md §5.5).
+The sheet with any backup reads the whole board. Alone, it signs recovery requests at the relay, so
+whoever has it can revoke devices and fence the board, which disrupts sync (SYNC.md §5.5). The recovery
+tool itself has no revoke command, and its fence and reinstate also need a backup file as `--start`.
 
 - If the copy **may be in someone's hands**: do section D. Backups already written are sealed to the
   old key, so only a new board closes that door.
