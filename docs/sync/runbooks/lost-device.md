@@ -87,7 +87,36 @@ in this order:
    matches.`), then click **Create the new board** (`Creating the new board and closing the old
    one…`). You should see `Trust was reset: the new board is at` and the address; click **OK**.
    (This sheet has no line of counts: a reset starts from the board as it is, not from a folder.)
-   **Stop** at `Trust was not reset`: write the message on paper, without the address.
+   If `Trust was not reset` comes **before** the sheet, nothing was made: check the relay and the
+   create secret you typed, and try again. If it comes **after** **Create the new board**, do
+   **not** look for **Reset trust** again (TaskDeck no longer offers it: the new board waits on this
+   computer, not yet on its relay). Write the message on paper, without the address. Nothing is
+   lost: the current board is not closed, and this computer still syncs it. **SYNC** now shows,
+   first, a row **Unfinished reset**, a **Create secret** field and two buttons, **Finish the new
+   board** and **Abandon** (also after a restart of TaskDeck, which then says at start `A Reset trust
+   started here earlier was never finished`). Do not edit the board meanwhile, on any device: the
+   new board starts from the board as it was when the sheet was printed, so an edit made after it
+   makes Finish refuse.
+   - **Finish the new board**: type the new Worker's create secret from paper again, compare its
+     first and last eight characters with the paper, click **Finish the new board**, then the
+     system's prompt (`TaskDeck: finish the new board`). You should see `Creating the new board and
+     closing the old one…`, then `Trust was reset: the new board is at` and the address; click
+     **OK** and go on below. If it says `Trust was not reset` again, the **Create secret** field is
+     empty: if the message names `relay/unauthorized`, the secret you typed does not match the
+     paper; otherwise check the network and the new Worker (`deploy-relay.md` step 15's `curl`
+     with the new Worker's address: `{"error":"relay/not_found"}` is right). Then type the secret
+     again and try once more. If it says `Not finished: the current board changed after the new
+     board's sheet was printed`, do **Abandon**, then this item again from the start.
+   - **Abandon**, if it still fails or the board changed: click **Abandon**, then the system's
+     prompt (`TaskDeck: abandon the new board`). You should see `The new board was abandoned.`
+     Shred both copies of the new sheet: they belong to no board. The current board is as it was,
+     and this computer goes on syncing it. Then this item again from the start (a new sheet).
+
+   **Stop** if neither works (`The new board was not abandoned`, or **Unfinished reset** still
+   shows), and ask. If SYNC says `this device's key is gone`, the row is **Unfinished board** with
+   **Abandon** only (a reset cannot close the old board without this device's key): abandon it,
+   shred the new sheet, and do this item on another desktop that is still on the board (check the
+   words).
    Then close the create secret: `deploy-relay.md` step 16 with the **new** Worker's name, and shred
    its paper. Store the two copies apart (`cutover.md` step 26).
 4. **Pair every device you keep again.** On another desktop, **Settings**, **SYNC**, **Pair again**

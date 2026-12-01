@@ -549,8 +549,8 @@ rm -rf ~/taskdeck-drill
 If the new system must be left. Before step 20 the old folder is unchanged: do step 37 with LEGACY
 in place of `C:\TaskDeckBack` and stop there. The same holds while step 23 shows **Unfinished
 board** (its old files were not moved): click **Abandon** first when you can, then quit TaskDeck on
-the PC (step 35, the PC only: the Mac and the phone have not started it yet) and wait until its
-window is gone, because step 37 replaces LEGACY's `TaskDeck.exe` and Windows cannot replace one that
+the PC (step 35, the PC only: the Mac has not started it yet, step 16, and the phone's, opened at
+step 18, is not paired and holds nothing of the board) and wait until its window is gone, because step 37 replaces LEGACY's `TaskDeck.exe` and Windows cannot replace one that
 is running; then step 37 with LEGACY.
 
 35. **Stop the new app** on the PC, the Mac and the phone (quit it; on the phone close it and leave

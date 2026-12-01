@@ -526,4 +526,7 @@ Changes to this stage's paths after its exit.
 - **2026-12-01, by stage `hardening` (builder, H21-B review round): `docs/sync/runbooks/cutover.md`.** Part K and step 23's
   **Stop** quit TaskDeck on the PC before step 37 with LEGACY (Windows cannot replace a running `TaskDeck.exe`); step 23 item 1
   names `relay/unauthorized` and the emptied secret field; step 21 compares fields still filled after an **Abandon**. Details:
-  `hardening.md`, H21-B.
+  `hardening.md`, H21-B. Second review round, also `docs/sync/runbooks/lost-device.md`: part K says which devices have
+  started TaskDeck at step 23 (the Mac has not, the phone's is open but not paired); section D item 3 says what to do
+  when Reset trust fails after its sheet (the **Unfinished reset** row, **Finish the new board** or **Abandon**, and
+  **Abandon** only on a desktop whose key is gone).
