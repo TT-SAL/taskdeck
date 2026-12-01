@@ -383,7 +383,12 @@ fn create(root: &Path, standby: &Standby) -> Node {
 /// source is this folder exactly when the folder holds a board (the screen's
 /// default, `device.md` §18.2).
 fn create_with(root: &Path, standby: &Standby, report: impl FnOnce(Option<&taskdeck_core::legacy::ImportReport>)) -> Node {
-    let mut a = Node::open(root, "desk", real_now_ms());
+    create_on(Node::open(root, "desk", real_now_ms()), standby, report)
+}
+
+/// The same create on a node already open in local-only mode (a create
+/// after another in the same run, as after "Abandon").
+fn create_on(mut a: Node, standby: &Standby, report: impl FnOnce(Option<&taskdeck_core::legacy::ImportReport>)) -> Node {
     assert_eq!(a.device().mode(), Mode::LocalOnly);
     let from_folder = deck_sync::folder_holds_board(a.device());
     a.flows.begin_create(a.device(), standby.url(), Zeroizing::new(standby.create_secret().to_string()), "desk", from_folder);
@@ -962,8 +967,9 @@ fn a_create_that_failed_halfway_then_finish_creating() {
 }
 
 /// H21-B: the same failure, then "Abandon": the pending identity is gone,
-/// the folder's files are as they were, the board can be edited again, and
-/// a new create starts (a new sheet) and ends on the same relay.
+/// the folder's files are as they were, and a new create in the same run
+/// (no restart, as the runbook goes on) prints a new sheet and ends on the
+/// same relay.
 #[test]
 fn a_create_that_failed_halfway_then_abandon() {
     let mut standby = Standby::start();
@@ -991,12 +997,20 @@ fn a_create_that_failed_halfway_then_abandon() {
     assert!(a.device().identities().is_empty(), "no identity left");
     assert_eq!(plain_files(&data), before, "the legacy folder is unchanged");
     assert_eq!(a.device().mode(), Mode::LocalOnly);
+    // The runbook's way on (cutover.md step 23, item 2): a new create in
+    // the same run, without a restart.
     standby.start_again();
-    a.deck.shutdown().expect("a clean shutdown");
-    let mut b = create_with(root.path(), &standby, |r| assert!(r.is_some(), "Create imports this folder again"));
+    let mut b = create_on(a, &standby, |r| assert!(r.is_some(), "Create imports this folder again"));
     assert_ne!(b.status().relay_address.as_deref(), Some(address.as_str()), "a new board, from a new sheet");
+    assert!(!deck_sync::create_pending(b.device()));
     b.deck.refresh();
     assert_eq!(b.deck.items.len(), 19, "the imported items");
+    // And it opens synced after a restart, with the same items.
+    b.restart();
+    assert_eq!(b.device().mode(), Mode::Synced);
+    assert!(!b.opened.iter().any(|m| m.contains("never finished")), "no warning: {:?}", b.opened);
+    b.deck.refresh();
+    assert_eq!(b.deck.items.len(), 19, "the imported items after a restart");
     b.deck.shutdown().expect("a clean shutdown");
 }
 

@@ -3468,8 +3468,9 @@ impl TaskApp {
                     self.sync_ui.create_secret = zeroize::Zeroizing::new(String::new());
                     self.sync_ui.message = Some(format!("The board was created at {}. This computer now syncs it.", created.address));
                 }
-                // The create still waits: its two buttons stay, the secret
-                // stays in its field to be corrected.
+                // The create still waits: its two buttons stay. The secret
+                // field is empty (FinishCreating took it), so it is typed
+                // again before the next try.
                 deck_sync::Done::CreateResumed(Err(e)) => self.sync_ui.message = Some(sync_error("The board was not created", &e)),
                 deck_sync::Done::CreateAbandoned(Ok(())) => self.sync_ui.message = Some(deck_sync::ABANDONED_LINE.to_string()),
                 deck_sync::Done::CreateAbandoned(Err(e)) => {
