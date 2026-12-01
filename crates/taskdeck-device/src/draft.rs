@@ -203,6 +203,16 @@ impl Runtime {
         self.dirty.view = true;
     }
 
+    /// Whether the draft holds text the board it is against lacks (not
+    /// flushed, refused, or the merge open): a reset trust's step 10 would
+    /// leave it behind (§18.6).
+    pub(crate) fn notes_unsent(&self) -> bool {
+        match (self.draft.as_ref(), self.notes_board()) {
+            (Some(d), Some(b)) => d.text != b.notes,
+            _ => false,
+        }
+    }
+
     /// When the draft's flush is due, in monotonic ms.
     pub(crate) fn draft_next_due(&self) -> Option<u64> {
         let d = self.draft.as_ref()?;
@@ -235,9 +245,20 @@ impl Runtime {
     /// there was nothing to flush.
     fn flush(&mut self, reply: Responder) -> bool {
         let local_rev = self.plain.as_ref().map(|p| p.board.notes_rev);
+        let closing = crate::create::reset_closing(self);
+        let mono = self.clock.mono_ms();
         let Some(d) = self.draft.as_mut() else { return false };
         if d.stale {
             return false;
+        }
+        if closing {
+            // §18.6: the `set_notes` would be refused (`submit`): the text
+            // stays unflushed, tried again on the schedule, and the refusal
+            // is answered rather than lost with the draft.
+            d.unflushed_since = Some(mono);
+            let e = err("device/create_in_progress");
+            self.deferred.push(Box::new(move || reply(Err(e))));
+            return true;
         }
         d.unflushed_since = None;
         let text = d.text.clone();
@@ -365,6 +386,12 @@ impl Runtime {
                     let _ = reply.send(Err(err("device/wrong_mode")));
                     return;
                 };
+                // §18.6: refused before the draft becomes `text`, which the
+                // refused `submit` would otherwise leave unsaved.
+                if crate::create::reset_closing(self) {
+                    let _ = reply.send(Err(err("device/create_in_progress")));
+                    return;
+                }
                 let base = Some(board.notes_rev);
                 // The draft becomes the resolved text; the submit flushes it.
                 self.local_draft_text(text.clone());
@@ -390,6 +417,11 @@ impl Runtime {
     /// current `notes_rev` when there was none; `core/notes_long` (after
     /// detab) as the compile step answers it.
     fn set_draft(&mut self, text: String) -> Result<(), DeviceError> {
+        // §18.6: while a reset trust closes the board, a draft could not be
+        // flushed onto either board, and step 10 starts without it.
+        if crate::create::reset_closing(self) {
+            return Err(err("device/create_in_progress"));
+        }
         let wall = self.clock.wall_ms();
         let mono = self.clock.mono_ms();
         let device_no = self.synced.as_ref().and_then(|s| s.engine.device_no()).unwrap_or(1);

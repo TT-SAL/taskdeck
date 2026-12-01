@@ -29,6 +29,10 @@ pub(crate) struct Resume {
     /// confirmed board at the time its sheet was drawn. Its resume closes
     /// the old board before step 10, and only while that board is unchanged.
     pub(crate) reset_from: Option<Vec<u8>>,
+    /// A reset trust whose close of the old board an earlier try began
+    /// (`create::close_begun`): the board may have changed since, and only
+    /// the close's own outcome decides (§18.6).
+    pub(crate) close_begun: bool,
 }
 
 pub(crate) enum IdentityCall {
@@ -225,8 +229,9 @@ impl Runtime {
         let keys = sealer.device_keys().ok_or_else(|| err("device/create_failed"))?;
         let pk = keys.public();
         let body = crate::create::create_body(&rsign_pk, &salt, &pk.dev.0, &pk.sign_pk, &frame_1);
+        let close_begun = reset && crate::create::close_begun(self, &host, door).is_some();
         self.pending_create = Some(opened.store);
-        Ok(Resume { host, board, door, body, genesis, set_aside, reset_from: reset.then_some(genesis_board) })
+        Ok(Resume { host, board, door, body, genesis, set_aside, reset_from: reset.then_some(genesis_board), close_begun })
     }
 
     /// `re_pair` (§18.4): `User(ExportUnsent)` (whose `Unsent` is written

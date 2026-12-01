@@ -428,9 +428,14 @@ pub(crate) fn upload_genesis(
 }
 
 /// §18.6: whether a reset's genesis board is still both the confirmed board
-/// and the pending view of a published view (`device/reset_outdated` else).
+/// and the pending view of a published view, with no notes draft holding
+/// text the pending view lacks (`device/reset_outdated` else): step 10
+/// starts the new identity without the old one's draft.
 pub(crate) fn reset_unchanged(v: &crate::Published, genesis: &[u8]) -> bool {
-    v.confirmed_state().is_some_and(|(b, _)| b == genesis) && v.board().to_canonical_bytes() == genesis
+    let board = v.board();
+    v.confirmed_state().is_some_and(|(b, _)| b == genesis)
+        && board.to_canonical_bytes() == genesis
+        && v.draft.as_ref().is_none_or(|d| d.text == board.notes)
 }
 
 /// What the sync thread found for a reset's close (`Call::ResetClose`).
@@ -486,20 +491,12 @@ pub(crate) fn close_for_reset(inner: &crate::Inner, host: &str, door: [u8; 5], g
 
 /// `Call::ResetClose` on the sync thread (§18.6): see `close_for_reset`.
 pub(crate) fn reset_close(rt: &mut Runtime, host: &str, door: [u8; 5], genesis: &[u8]) -> Result<ResetClose, DeviceError> {
+    if let Some(begun) = close_begun(rt, host, door) {
+        return Ok(begun);
+    }
     let Some(s) = rt.synced.as_ref() else { return Err(err("device/wrong_mode")) };
-    let st = s.engine.status();
-    let m = s.engine.membership();
-    // A close that an earlier try stopped waiting for: its accepted Fence,
-    // or the operation still running (operations are exclusive, so a second
-    // `CloseBoard` would only be refused with `engine/op_busy`).
-    if st.moving.is_some() && m.home_host == host && m.home_door == door {
-        return Ok(ResetClose::Closed);
-    }
-    if let Some(o) = st.ops.iter().find(|o| o.kind == "close_board") {
-        return Ok(ResetClose::Wait(o.ticket));
-    }
     let sm = CoreMachine::new();
-    if sm.canonical_bytes(s.engine.confirmed().0) != genesis || sm.canonical_bytes(s.engine.view()) != genesis {
+    if sm.canonical_bytes(s.engine.confirmed().0) != genesis || sm.canonical_bytes(s.engine.view()) != genesis || rt.notes_unsent() {
         return Err(err("device/reset_outdated"));
     }
     let ticket = rt.ticket();
@@ -514,12 +511,31 @@ pub(crate) fn reset_close(rt: &mut Runtime, host: &str, door: [u8; 5], genesis: 
     }
 }
 
-/// §18.6: whether this device's edits wait while a pending reset trust
-/// closes the board it replaces: its `CloseBoard` runs, or its `Fence` was
-/// accepted and step 10 has not followed. An edit then would go behind the
-/// `Fence`, onto neither board.
+/// §18.6: the close of the old board towards `host` and `door` that an
+/// earlier try began, if one did: its accepted `Fence` already names them
+/// (the membership's home), or a `CloseBoard` still runs (operations are
+/// exclusive, so a second one would only be refused with `engine/op_busy`).
+/// Once it has begun the board may change (another device's entry taken in
+/// ahead of the `Fence`) and no check of it applies any more: the new board
+/// can only be finished.
+pub(crate) fn close_begun(rt: &Runtime, host: &str, door: [u8; 5]) -> Option<ResetClose> {
+    let s = rt.synced.as_ref()?;
+    let st = s.engine.status();
+    let m = s.engine.membership();
+    if st.moving.is_some() && m.home_host == host && m.home_door == door {
+        return Some(ResetClose::Closed);
+    }
+    st.ops.iter().find(|o| o.kind == "close_board").map(|o| ResetClose::Wait(o.ticket))
+}
+
+/// §18.6: whether this device's edits (a `submit`, a notes draft and its
+/// flush) wait while a pending reset trust closes the board it replaces:
+/// its `CloseBoard` runs, or its `Fence` was accepted and step 10 has not
+/// followed. An edit then would go behind the `Fence`, onto neither board.
+/// A pending identity that cannot be read (its key store unavailable at a
+/// restart after the close, say) counts as such a reset.
 pub(crate) fn reset_closing(rt: &Runtime) -> bool {
-    if rt.pending_kind != Some(crate::PendingKind::Reset) {
+    if !matches!(rt.pending_kind, Some(crate::PendingKind::Reset | crate::PendingKind::Unreadable)) {
         return false;
     }
     let Some(s) = rt.synced.as_ref() else { return false };

@@ -912,7 +912,8 @@ impl Device {
     /// while that board is still the one its genesis carries, and it closes
     /// that board before step 10, as `finish` does: checked again in the
     /// sync thread's turn that sends the `CloseBoard`, and a close an earlier
-    /// try left running or ended is waited for or taken as done.
+    /// try left running or ended is waited for or taken as done, with no
+    /// check of the board (it may have changed since the close began).
     pub fn resume_create(&self, create_secret: zeroize::Zeroizing<String>) -> Result<CreatedBoard, DeviceError> {
         if !self.inner.desktop {
             return Err(derr("device/not_on_this_platform"));
@@ -921,12 +922,18 @@ impl Device {
             return Err(derr("device/create_secret"));
         }
         let r = runtime::ask(&self.inner.tx, |reply| runtime::Call::Identity(flows::IdentityCall::ResumePrepare { reply }))??;
-        if let Some(genesis) = &r.reset_from {
+        if let Some(genesis) = &r.reset_from
+            && !r.close_begun
+        {
             // §18.6: the new board starts from the confirmed board as it was
             // when the sheet was drawn. A board changed since (confirmed, or
-            // an edit of this device not yet confirmed) would lose that
-            // change once the old board is closed: refused before any request
-            // (and again before the close, `close_for_reset`).
+            // an edit of this device not yet confirmed, or a notes draft not
+            // on the board) would lose that change once the old board is
+            // closed: refused before any request (and again before the close,
+            // `close_for_reset`). Once an earlier try's close has begun, the
+            // old board is closing or closed towards the new one, and another
+            // device's entry taken in ahead of its `Fence` changes the
+            // confirmed board: no refusal then, the close decides.
             if !create::reset_unchanged(&self.view(), genesis) {
                 return Err(derr("device/reset_outdated"));
             }
