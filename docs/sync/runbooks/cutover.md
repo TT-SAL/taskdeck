@@ -542,10 +542,10 @@ cd "/Volumes/STICK/taskdeck-recover-$TAG" && grep ' taskdeck-recover-' SHA256SUM
     (Explorer, right-click it, **Eject**) and put it back in its place.
 
     **Plug the stick in before you change any backup folder.** Each time you click **Add** or
-    **Remove**, the app checks the whole list of folders and refuses the change while any folder in
-    it is missing, the unplugged stick's included. You see `Not added: type the full path of an
-    existing folder you can write to, outside TaskDeck's data folder (at most 4)`, also after
-    **Remove**, and nothing changes. So between monthly visits, with the stick away, do not add or
+    **Remove**, the app checks the list of folders as it would be after the change and refuses the
+    change while any folder in it is missing, the unplugged stick's included. You see `Not added: type
+    the full path of an existing folder you can write to, outside TaskDeck's data folder (at most 4)`,
+    also after a **Remove** of another folder, and nothing changes. So between monthly visits, with the stick away, do not add or
     remove a folder; when you need to (a new OneDrive folder, a second disk that changed), do it
     during the monthly visit, with the stick plugged in at the path of its row. That is also why,
     after a letter change, you click **Remove** on the old row first: while it stays in the list,

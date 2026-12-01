@@ -198,8 +198,9 @@ ls -l "$START"
 
     If step 10 found a segment, add its path at the end of the line, after a space. Type the groups
     again. You should see `start: nightly, head seq` and the start's seq, a `segment:` line for each
-    segment you gave, and for one that added nothing also a `not needed (nothing after the start):`
-    line, then
+    segment you gave, and for a segment that fits no chain and ends at or below the start's head also
+    a `not needed (nothing after the start):` line (one that chains but adds nothing gets no such
+    line), then
     `restored to seq` S `with state hash` and 64 hex characters, `N items and M archive rows written to`
     the folder, and `Open this folder in TaskDeck on a desktop and choose "Create board from this
     folder".` (part G does that). Write S, N and M on paper. A refused restore writes nothing. If it
@@ -231,8 +232,10 @@ HOST="${ADDR#https://}"; curl -s "https://${HOST%%/*}/"; echo
 
     Type the groups again. You should see, in this order: the `start:` line; a `segment:` line for
     each segment you gave (none for a start without one); `topped up from seq` S `to the relay
-    head` H (S is the start's head seq, or the last seq of the last segment you gave); a `not
-    needed (nothing after the start):` line for each segment that added nothing; then `restored to
+    head` H (S is the start's head seq, or the last seq of the last segment that was used; a segment
+    printed as `not needed` does not move it); a `not needed (nothing after the start):` line for
+    each segment that fits no chain and ends at or below the start's head (you may see fewer lines
+    than segments you gave, never an unlisted one); then `restored to
     seq` H `with state hash` and 64 hex characters, `N items and M archive rows written to` the
     folder and the same last line as step 11. Write H, N and M on paper. When it refuses, `top-up`
     writes nothing and `~/taskdeck-restore/backup` stays what you have:
@@ -440,7 +443,7 @@ cd ~/taskdeck && bash scripts/release/apk-sign.sh status
     monthly copy is made on the PC: only a desktop that has the stick as its own `removable drive`
     copies anything onto it. Write the stick's path (its drive letter, as in `E:\`) on the renewal
     register. Plug the stick into the PC for this step. From the moment its row is in the list, the PC
-    refuses every **Add** and **Remove** of any backup folder while the stick is not plugged in at
+    refuses every **Add**, and every **Remove** of another folder, while the stick is not plugged in at
     that path (`Not added: type the full path of an existing folder ...`): plug the stick in
     first, as `cutover.md` part J says.
 
@@ -475,16 +478,19 @@ date -r $(( WRITTEN_MS / 1000 ))
   It prints that moment in your time zone. A nightly file is written at the first chance after 03:00,
   so it is usually the night before the loss; a desktop that was off for days wrote none.
 
-  When step 11 added a **segment**, the segment's `written_ms` is **not** the moment the restore
-  reaches. A segment ends at the newest base its writer held when it wrote the segment, not at the
-  moment of writing; a base is written only at a seq that is a multiple of 64, and only when the
-  newest base is a week old or a snapshot is due. So the restore stops at a moment that can lie a
-  week or more before the segment's `written_ms`, and much more on a quiet board; the tool does not
-  print that moment. Take two numbers from step 11's lines, run the command above on each, and
-  treat the time between them as unsure: the start's `written_ms` (the `start:` line; the restore
-  holds everything up to it) and the segment's `written_ms` (the `segment:` line whose last seq,
-  after `to`, equals step 11's S; nothing after it is held, and the last week or more before it may
-  be missing).
+  When step 11 added a **segment** (a `segment:` line whose last seq, after `to`, equals step 11's S;
+  if none does, because the segment printed `not needed` or added nothing, the nightly rule above
+  applies and the rest of this paragraph does not), the segment's `written_ms` is **not** the moment
+  the restore reaches. A segment ends at the newest base its writer held when it wrote the segment,
+  not at the moment of writing; a regular base is written at a seq that is a multiple of 64, and when
+  the newest base is a week old or a snapshot is due (other bases, such as the first one or one
+  written when a desktop joins, can be written at any seq, and only make a segment end later). So the
+  restore stops at a moment that can lie a week or more before the segment's `written_ms`, and much
+  more on a quiet board; the tool does not print that moment. Take two numbers from step 11's lines,
+  run the command above on each, and treat the time between them as unsure: the start's `written_ms`
+  (the `start:` line; the restore holds everything up to it) and the segment's `written_ms` (the
+  `segment:` line whose last seq, after `to`, equals step 11's S; nothing after it is held, and the
+  last week or more before it may be missing).
 - **How to tell what is missing**: open the board and look for the last things you remember doing
   after the moment (for a segment, after the start's moment); enter them again by hand. No device
   is left to compare with, so that moment is your measure.

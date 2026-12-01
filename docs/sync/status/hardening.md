@@ -1121,7 +1121,7 @@ eight were right):
   section F (fixed in the third round below).
 
 **Third review round** (a fourth `docs:` commit; docs only, so no test and no spec or CHANGES.md row; each note checked in the
-code first, all five were right):
+code first, four of the five were right; the fifth, on section F, was wrong, see the fourth round below):
 
 - **Part J's estimate for a segment was wrong.** A segment ends at the writer's newest base (`build_segments`: `last =
   bases.last()`; the frames run from the start base `+ 1` to it), not at the moment of writing. A base is written only at a
@@ -1137,8 +1137,9 @@ code first, all five were right):
   to the command. Step 23 names the `segment:` lines that `fence` prints after `start:` (the same `load`).
 - **Step 23 points at the right paragraph** of `lost-device.md` section D: the bold "The old board stays alive after Reset
   trust, and after any move of a board." (the last paragraph is now "Whatever you did, also: ...").
-- **`lost-device.md` section F** no longer says the sheet "alone" can revoke and fence: with a backup file as `--start` the
-  tool fences and reinstates; it has no revoke command; the sheet without a file does none of it.
+- **`lost-device.md` section F** (wrong; corrected in the fourth round below): this bullet said the sheet without a file does
+  none of revoke, fence and reinstate. Only the recovery tool lacks a revoke command and needs `--start` for fence and
+  reinstate; the sheet itself signs those requests at the relay.
 - **The stick must be plugged in before any Add or Remove** (`cutover.md` part J, `total-loss.md` step 27, `lost-device.md`
   section D item 5). `check_destinations` (`backup.rs`) runs over the whole new list on every `set_backup_destinations` and
   refuses with `device/destination_invalid` when any listed path is not an existing, writable folder; the desktop shows `Not
@@ -1149,6 +1150,26 @@ code first, all five were right):
 - **The owner's decision, kept**: the offline stick holds the backups and the recovery tool together (as `cutover.md` part J
   and `total-loss.md` step 1 already say); it is not split in two. The stick never lives with a sheet copy (the sheet is what
   opens the sealed backups), and `cutover.md` part J says so.
+
+**Fourth review round** (a fifth `docs:` commit; docs only, so no test and no spec or CHANGES.md row; each note checked in the
+code and the specs first):
+
+- **`lost-device.md` section F was wrong about the sheet, and the third round's note 4 was only right about the tool.** The
+  relay accepts admin requests signed by the recovery identity and sent with the door, both of which come from the sheet alone
+  (`relay.md` §12.1: `revoke`, `fence`, `mint_read_token`; §12.4; `RecoveryLink::revoke` and `read_token` in
+  `taskdeck-device` `recovery_online.rs`; the sim relay's `admin.rs`; SYNC.md §5.5 "Alone it can disrupt sync"). Section F again
+  says that whoever holds a seen sheet can revoke devices and fence the board, and adds that the recovery tool itself has no
+  revoke command and needs a backup file as `--start` for fence and reinstate. The third round's header no longer says all five
+  notes were right.
+- **`total-loss.md` step 27** and **`cutover.md` part J**: the PC refuses every Add, and every Remove of another folder, while
+  the stick is away (`check_destinations` checks only the new list, so removing the stick's own row works; part J relies on it).
+- **Steps 11 and 13**: `not needed (nothing after the start):` is printed only for a segment that met no chain and ends at or
+  below the start's head (`Restore::unused`); a segment that chains but adds nothing gets no line. Step 13 says S is the last
+  seq of the last segment that was used.
+- **Part J**: the segment interval applies only when a `segment:` line's last seq equals S; otherwise the nightly rule
+  applies. Bases are no longer said to be written "only" at multiples of 64: the first base and the join bases can fall at any
+  seq, and only make a segment end later, so the interval stays safe.
+- **Not done**: no code changed, so no new test; `changes.sh` classes these paths as no-CI.
 
 ### H21-B: a create that failed halfway (builder B, branch `h21-create-resume`)
 

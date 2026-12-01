@@ -179,9 +179,9 @@ ssh-keygen -l -E sha256 -f /tmp/release-pub.txt; rm /tmp/release-pub.txt
 
 ## F. A recovery-sheet copy is lost, damaged or may have been seen
 
-The sheet with any backup reads the whole board. With a backup file given as `--start`, the recovery
-tool also fences the old board and reinstates a device that another device revoked (SYNC.md §5.5);
-it has no command that revokes a device, and the sheet without a backup file does none of this.
+The sheet with any backup reads the whole board. Alone, it signs recovery requests at the relay, so
+whoever has it can revoke devices and fence the board, which disrupts sync (SYNC.md §5.5). The recovery
+tool itself has no revoke command, and its fence and reinstate also need a backup file as `--start`.
 
 - If the copy **may be in someone's hands**: do section D. Backups already written are sealed to the
   old key, so only a new board closes that door.
