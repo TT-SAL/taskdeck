@@ -180,6 +180,11 @@ pub(crate) fn begin(inner: &Arc<crate::Inner>, request: CreateRequest) -> Result
     if !inner.desktop {
         return Err(err("device/not_on_this_platform"));
     }
+    // A cloud-synced folder is refused here, before any request and before the
+    // sheet, so that nothing is printed for a board `persist` would refuse (§5.3).
+    if inner.cloud {
+        return Err(err("device/cloud_folder"));
+    }
     // `CurrentBoard` needs the synced board (§18.6); the others start from
     // local-only or key-lost mode.
     let kind = match &request.source {
