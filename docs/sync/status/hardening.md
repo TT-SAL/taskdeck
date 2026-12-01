@@ -947,6 +947,11 @@ can still be topped up? With slack, a relay could still make the tool sign a rai
   still holds). Spec: §21.3 step 4, CHANGES.md. Test:
   `a_welcome_that_drops_a_refused_restore_request_starts_the_backoff_again` (the first refusal from
   the new head waits a minute; 32 minutes before).
+  The 1,000-seed simulator at base 16043638606318057955 fails three seeds (16043638606318058319 and
+  16043638606318058932 on invariant 2, 16043638606318058504 on invariant 4). They predate H18: run one at a time (`TD_SIM_BASE=<seed> SIM_SEEDS=1`) on
+  38971f8, before any H18 commit, they fail on the same invariants at the same trace lines with the
+  same `trace_sha256`, as they do at c142d46 and after this round's fixes (997 of the 1,000 pass). They
+  stay an open item of the simulator, with no regression file here.
 
 - **N2 (recovery tool, the owner's Q14 as recommended; closes the H17-E2 reviewer's note).** The strict
   cap stays the default. The refusal's message now names the relay's `read_epoch` and says to run
