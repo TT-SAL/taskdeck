@@ -42,7 +42,11 @@ informational_warnings = ["unmaintained", "unsound", "notice"]
 # Vulnerabilities fail the run, and so do unmaintained, unsound and yanked
 # crates; a notice does not (the lead's rulings for task baseline-1b, ruling 4).
 # cargo-deny agrees only because scripts/supply-chain.sh passes it -W notice.
-deny = ["unmaintained", "unsound", "yanked"]
+# Yanked crates are cargo-deny's to refuse (deny.toml: yanked = "deny"), which can
+# accept one reviewed version; cargo-audit cannot, so here a yanked crate is
+# printed, not failed (the owner's decision H29, 2026-12-03, pin-project-lite
+# 0.2.17). Put "yanked" back once deny.toml holds no yanked-crate entry.
+deny = ["unmaintained", "unsound"]
 quiet = false
 show_tree = true
 

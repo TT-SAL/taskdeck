@@ -365,6 +365,17 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   say 2.0.0 (`versionCode` stays 1, the phone app's first release); the runbooks' `v1.0.0` became
   `v2.0.0`, and cutover step 11 names the earlier release.
 
+- **H29. A yanked crate kept, the owner's option C (2026-12-03).** #101's supply-chain job failed:
+  every `pin-project-lite` before 0.2.19 was yanked on 2026-12-02, ours (0.2.17) included. The
+  maintainer's changelog: 0.2.19 fixes parsing bugs that let a crate using the macro write unsound
+  code; it only rejects more, and the tree builds the same under it, so no crate here writes that
+  code. 0.2.19 was a day old (the 7-day rule). The owner chose to keep 0.2.17: `deny.toml` accepts that
+  one yanked version (cargo-deny can name it; an unused entry fails, so it must go with the update),
+  and `.cargo/audit.toml` no longer fails on yanked crates (cargo-audit cannot name one; it prints
+  them). The base-commit gate refuses this relaxation by design, so #101 merges on the owner's word.
+  Undo after 2026-12-09: update `pin-project-lite` to 0.2.19 (or later), remove the `deny.toml`
+  entry, put `"yanked"` back into `.cargo/audit.toml`'s `deny`.
+
 ### Deferred, known (H27)
 
 Each is recorded where it was found; none blocks the cutover; each can come in a later update.
@@ -384,6 +395,10 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   devices' edits confirmed before a Reset trust's `Fence` stay on the old board.
 - **H24's limits**: an old relay's acknowledgement above `L` at a follow, and one below the chain
   floor, keep the old behaviour.
+- **pin-project-lite** (H29): after 2026-12-09 update it to 0.2.19 or later and undo H29's two
+  config lines.
+- **The backups e2e** (`backups.rs:328`, "a nightly file at the desk's head") failed on #96 and #101
+  and passed on a re-run each time: a timing flake to fix.
 - **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a
   restore waits for its budget; the append pause reads the relay's `until` without the skew.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
