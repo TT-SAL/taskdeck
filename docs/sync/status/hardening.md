@@ -1,8 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-12-03): #80 to #100 merged. The agent work is paused at the owner's word; nothing of
-it is needed before the cutover. Next: the owner's cutover (`docs/sync/runbooks/cutover.md`; a
-second rehearsal is optional). Deferred work is listed in "Deferred, known". Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-12-03): #80 to #101 merged; `day-planner` is ready for the owner's cutover with tag
+`v2.0.0` (`docs/sync/runbooks/cutover.md`). The agent work is paused at the owner's word; what is left
+is in "Deferred, known". Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -397,6 +397,11 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   floor, keep the old behaviour.
 - **pin-project-lite** (H29): after 2026-12-09 update it to 0.2.19 or later and undo H29's two
   config lines.
+- **Seed 13982742149086140467** (invariants 1 and 2: devices' B at 318 while the reference head is
+  225; two entries acknowledged at 197 and 198 accepted nowhere): found by #101's default seeds; fails
+  the same at b21778e (before #100) and dc85003, so older than H24. Not diagnosed: the oracle losing
+  a move (invariant 1) or a real lost acknowledged entry (invariant 2). Diagnose first in the next
+  engine round.
 - **The backups e2e** (`backups.rs:328`, "a nightly file at the desk's head") failed on #96 and #101
   and passed on a re-run each time: a timing flake to fix.
 - **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a
@@ -1862,6 +1867,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#101 | H28 (version 2.0.0; Q16, the release notes name a real heading) and H29 (`pin-project-lite` 0.2.17 kept after its yank, the owner's option C). Merged on the owner's decisions with two jobs red: the supply-chain job's base-commit gate, which refuses H29's relaxation by design (the tree's own five checks passed), and the engine's default seeds, whose one failure, 13982742149086140467, fails the same before #100 (H12); the backups e2e flake passed on a re-run | 21d75a3 |
 | TT-SAL/taskdeck#100 | H24 (two engine faults the sweep found: a disproved acknowledgement after a move, a Skip refused under a crash halt), H25 (the runbooks' cross-references after #99), H27 (disk encryption the user's choice, the pre-sync copy deleted after 30 days, the deferred list). Round 1: the Android jobs red on Maven Central's `429`; round 2 (with H27's commit): green | dc85003 |
 | TT-SAL/taskdeck#99 | H18 to H22: the reviewers' notes (H18), code owners and the owner's answers (H19), the audited runbooks (H20), the total-loss runbook and a halfway create or Reset trust (H21), the simulator's seeds and a late Append answer (H22); the release notes' heading fix held (Q16). Round 1: the foundation job red on the held line's own check, and the Windows desktop job on a new reset test whose name matched the `local_only` filter (both fixed in c239b0f); round 2: the supply-chain job red on a GitHub download (HTTP 618, a re-run: green on all 29 jobs and the release dry run) | b21778e |
 | TT-SAL/taskdeck#98 | H17-E, "relay, content and phone: the second outsider review's fixes": builder E1's M1, L7, L8 and unverified lows 1, 3, 6 and 31 (5 written); builder E2's H3 (L6 written), M5, L5, L3, L9 and unverified lows 25, 26, 28 and 30. No blocking review finding. Round 1: green; the landing agent's merge call refused by the session's permission check, merged by the lead | 0e58f67 |
