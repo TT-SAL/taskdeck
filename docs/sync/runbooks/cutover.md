@@ -218,48 +218,49 @@ git push origin release-key
     commit, so for those read only `git diff REHEARSAL_COMMIT..COMMIT -- scripts/release relay
     scripts/wrangler` (the commit you wrote on paper there). For every later release read
     `git diff <last signed tag>..COMMIT`, starting with `Cargo.lock`, the `build.rs` files and
-    `.github`. Then sign the tag on the release candidate's commit, `v1.0.0` for the first. It asks
+    `.github`. Then sign the tag on the release candidate's commit, `v2.0.0` for this one (`TaskDeck
+    v1.0.0`, tag `1.0.0-release`, was the release of 14 January 2026). It asks
     for the key's passphrase:
 
 ```sh
 cd ~/taskdeck
 git fetch origin
 git checkout --detach COMMIT
-git -c gpg.format=ssh -c user.signingkey="$HOME/.taskdeck-signing/taskdeck-release-tag" tag -s v1.0.0 -m "TaskDeck v1.0.0"
-bash scripts/release/release-mode.sh verify-tag v1.0.0 origin/day-planner
-git cat-file -p v1.0.0 | sed -n 1,5p
+git -c gpg.format=ssh -c user.signingkey="$HOME/.taskdeck-signing/taskdeck-release-tag" tag -s v2.0.0 -m "TaskDeck v2.0.0"
+bash scripts/release/release-mode.sh verify-tag v2.0.0 origin/day-planner
+git cat-file -p v2.0.0 | sed -n 1,5p
 ```
 
    You should see `Good "git" signature for taskdeck-release with ED25519 key` and RELEASE KEY, then
-   `release-mode: the tag v1.0.0 is signed by the release key`, `tag=`, `commit=` (your commit) and
+   `release-mode: the tag v2.0.0 is signed by the release key`, `tag=`, `commit=` (your commit) and
    `release_fp=` RELEASE KEY. **Stop** at `release-mode: STOP` (step 9's pull request must be merged
    first; the `git fetch origin` above brings it in). The last command shows the tag itself: its
    `tagger` line must hold `TT-SAL` and your noreply address of step 6, and nothing of this Mac's
    login name or hostname. **Stop** if it does, before the next step: the tag is not pushed yet, so
-   `git tag -d v1.0.0`, fix step 6's `git config` lines and sign again. After step 12 it cannot be
+   `git tag -d v2.0.0`, fix step 6's `git config` lines and sign again. After step 12 it cannot be
    changed.
 
 12. **Push the tag:**
 
 ```sh
-git push origin v1.0.0
+git push origin v2.0.0
 ```
 
-13. **Read the run.** On GitHub, **Actions**, workflow **release**, the run for `v1.0.0`. You should
+13. **Read the run.** On GitHub, **Actions**, workflow **release**, the run for `v2.0.0`. You should
     see every job green: `Release or rehearsal`, the Windows, macOS, APK, relay and Linux recovery
     tool builds, `Scan, controls, and the owner's artifacts`, and `Attest and publish`. Its summary
-    starts `Release v1.0.0` and names RELEASE KEY. On **Releases** you should see `TaskDeck v1.0.0`
+    starts `Release v2.0.0` and names RELEASE KEY. On **Releases** you should see `TaskDeck v2.0.0`
     with ten files (`TaskDeck.exe`, `TaskDeck-macos.zip`, `TaskDeck-unsigned.apk`, three
     `taskdeck-recover-...`, three `taskdeck-relay-...`, `SHA256SUMS`), and GitHub's own two `Source
     code` entries, which you do not use. **Stop** if a job is red: nothing was published, and the old
     app is untouched. If it is red because a runner was cancelled, lost the network or got a `429`,
     click **Re-run failed jobs** on that run, within a day (its intermediate files are kept a day),
-    and read it again. If a build or check step itself failed, never delete, move or push `v1.0.0`
+    and read it again. If a build or check step itself failed, never delete, move or push `v2.0.0`
     again (the ruleset forbids it): the fix goes through a pull request, and the release is then
     `v1.0.1`, signed on the new commit (steps 11 to 14).
 
 14. **Verify it**, on the Mac: `install-macos.md`, "A release: verify every file first", R1 to R4,
-    with `v1.0.0` in place of `vX.Y.Z`, in one Terminal window. **Stop** at any `STOP`.
+    with `v2.0.0` in place of `vX.Y.Z`, in one Terminal window. **Stop** at any `STOP`.
 
 ## D. The real relay, deployed once
 
@@ -274,8 +275,8 @@ git push origin v1.0.0
 ## E. Install the release
 
 16. **The Mac.** `install-macos.md`, "A release", R5 and R6 (in `~/taskdeck` at the tag, with the
-    zip `~/Downloads/taskdeck-v1.0.0/TaskDeck-macos.zip` and its SHA-256 from `grep
-    TaskDeck-macos.zip ~/Downloads/taskdeck-v1.0.0/SHA256SUMS`); not its steps 7 to 9, which are the
+    zip `~/Downloads/taskdeck-v2.0.0/TaskDeck-macos.zip` and its SHA-256 from `grep
+    TaskDeck-macos.zip ~/Downloads/taskdeck-v2.0.0/SHA256SUMS`); not its steps 7 to 9, which are the
     rehearsal's. If you kept the rehearsal's "TaskDeck Local", it signs with it (no `identity`
     again); else do its step 2 once, in `~/taskdeck`. You should see `bundle TaskDeck.app,
     app.taskdeck.desktop, arm64`, `installed` and the last line `mac-sign: its data folder:
@@ -296,7 +297,7 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
     another folder (put the old `TaskDeck.exe` back from the zip). **Do not start it yet.**
 
 18. **The phone.** `install-android.md`, "A release", R1 and R2 (both go to `~/taskdeck` by
-    themselves; put `v1.0.0` in place of `vX.Y.Z` in both), then steps 11 to 13. If you kept the
+    themselves; put `v2.0.0` in place of `vX.Y.Z` in both), then steps 11 to 13. If you kept the
     rehearsal's APK key, `apk-sign.sh` signs with it; if `sign` stops with `no keystore at`, you have
     none: do `install-android.md` steps 4 to 6 first. If the phone still has an app `TaskDeck` of
     another key, uninstall it first (it holds no real data).
@@ -402,7 +403,7 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
     so that it does not stay in the shell's history file:
 
 ```sh
-cd ~/Downloads/taskdeck-v1.0.0
+cd ~/Downloads/taskdeck-v2.0.0
 chmod +x taskdeck-recover-macos-arm64
 read -rs "ADDR?Relay address (copy 2): "; echo
 ./taskdeck-recover-macos-arm64 check-sheet --address "$ADDR"
@@ -497,7 +498,7 @@ mkdir ~/taskdeck-drill
     Copy the file in, then check that `ls ~/taskdeck-drill` shows exactly one `.tdbk` file, and run:
 
 ```sh
-cd ~/Downloads/taskdeck-v1.0.0
+cd ~/Downloads/taskdeck-v2.0.0
 read -rs "ADDR?Relay address (the sheet's): "; echo
 ./taskdeck-recover-macos-arm64 verify --address "$ADDR" ~/taskdeck-drill/TaskDeck-*.tdbk
 ./taskdeck-recover-macos-arm64 restore --address "$ADDR" --out ~/taskdeck-drill/restored --start ~/taskdeck-drill/TaskDeck-*.tdbk
@@ -556,7 +557,7 @@ rm -rf ~/taskdeck-drill
     `STICK`. **Stop** at any error (`Read-only file system` means the stick is not exFAT):
 
 ```sh
-TAG=v1.0.0
+TAG=v2.0.0
 mkdir "/Volumes/STICK/taskdeck-recover-$TAG"
 cp ~/Downloads/taskdeck-$TAG/taskdeck-recover-* ~/Downloads/taskdeck-$TAG/SHA256SUMS "/Volumes/STICK/taskdeck-recover-$TAG/"
 cd "/Volumes/STICK/taskdeck-recover-$TAG" && grep ' taskdeck-recover-' SHA256SUMS | shasum -a 256 -c

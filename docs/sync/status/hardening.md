@@ -1,8 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-12-03): #80 to #99 merged; #100 (H24, H25, and H27's runbook text) going in. The owner
-paused the agent work on 2026-12-01 (usage); what is left before the cutover is #100 and the owner's
-rehearsal. The rest is deferred, kept in "Deferred, known" below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-12-03): #80 to #100 merged. The agent work is paused at the owner's word; nothing of
+it is needed before the cutover. Next: the owner's cutover (`docs/sync/runbooks/cutover.md`; a
+second rehearsal is optional). Deferred work is listed in "Deferred, known". Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -357,6 +357,25 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   knowledge kept (the list below). **Q20** kept as built (in #100). **Q16** still held for the
   owner's word (`rel-a-1.patch`).
 
+- **H28. The owner's Q16 and the version (2026-12-03).** Q16: yes, the release notes' heading fix
+  (rel-A-1) and its check applied, its patch file removed. The version: `TaskDeck v1.0.0` was the
+  owner's release of 14 January 2026 (tag `1.0.0-release`), so this release is **v2.0.0**: a new
+  major version for the sealed store, sync and the cutover's move of the plain files. The desktop's
+  `Cargo.toml` (which the Mac bundle and the feeds' user agent read) and the Android `versionName`
+  say 2.0.0 (`versionCode` stays 1, the phone app's first release); the runbooks' `v1.0.0` became
+  `v2.0.0`, and cutover step 11 names the earlier release.
+
+- **H29. A yanked crate kept, the owner's option C (2026-12-03).** #101's supply-chain job failed:
+  every `pin-project-lite` before 0.2.19 was yanked on 2026-12-02, ours (0.2.17) included. The
+  maintainer's changelog: 0.2.19 fixes parsing bugs that let a crate using the macro write unsound
+  code; it only rejects more, and the tree builds the same under it, so no crate here writes that
+  code. 0.2.19 was a day old (the 7-day rule). The owner chose to keep 0.2.17: `deny.toml` accepts that
+  one yanked version (cargo-deny can name it; an unused entry fails, so it must go with the update),
+  and `.cargo/audit.toml` no longer fails on yanked crates (cargo-audit cannot name one; it prints
+  them). The base-commit gate refuses this relaxation by design, so #101 merges on the owner's word.
+  Undo after 2026-12-09: update `pin-project-lite` to 0.2.19 (or later), remove the `deny.toml`
+  entry, put `"yanked"` back into `.cargo/audit.toml`'s `deny`.
+
 ### Deferred, known (H27)
 
 Each is recorded where it was found; none blocks the cutover; each can come in a later update.
@@ -376,6 +395,10 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   devices' edits confirmed before a Reset trust's `Fence` stay on the old board.
 - **H24's limits**: an old relay's acknowledgement above `L` at a follow, and one below the chain
   floor, keep the old behaviour.
+- **pin-project-lite** (H29): after 2026-12-09 update it to 0.2.19 or later and undo H29's two
+  config lines.
+- **The backups e2e** (`backups.rs:328`, "a nightly file at the desk's head") failed on #96 and #101
+  and passed on a re-run each time: a timing flake to fix.
 - **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a
   restore waits for its budget; the append pause reads the relay's `until` without the skew.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
@@ -510,7 +533,7 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   names this as your decision. **Recommended:** turn on Device encryption if Settings offers it;
   if the PC has neither, accept it for now (a stolen device is outside your threat model, H16) and
   write it in the renewal register.
-- **Q16 (H20, CLAUDE.md): one change under `.github/`.** The release notes the `release` workflow
+- **Answered (H28): applied.** **Q16 (H20, CLAUDE.md): one change under `.github/`.** The release notes the `release` workflow
   writes point to a heading that does not exist (rel-A-1, one line of `release.yml`). Held out of the
   pull request until you say so: `docs/sync/status/hardening/rel-a-1.patch` (`git apply` it).
   **Recommended: approve.** (The second change asked earlier, push CI on `day-planner` only, is
@@ -1839,6 +1862,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#100 | H24 (two engine faults the sweep found: a disproved acknowledgement after a move, a Skip refused under a crash halt), H25 (the runbooks' cross-references after #99), H27 (disk encryption the user's choice, the pre-sync copy deleted after 30 days, the deferred list). Round 1: the Android jobs red on Maven Central's `429`; round 2 (with H27's commit): green | dc85003 |
 | TT-SAL/taskdeck#99 | H18 to H22: the reviewers' notes (H18), code owners and the owner's answers (H19), the audited runbooks (H20), the total-loss runbook and a halfway create or Reset trust (H21), the simulator's seeds and a late Append answer (H22); the release notes' heading fix held (Q16). Round 1: the foundation job red on the held line's own check, and the Windows desktop job on a new reset test whose name matched the `local_only` filter (both fixed in c239b0f); round 2: the supply-chain job red on a GitHub download (HTTP 618, a re-run: green on all 29 jobs and the release dry run) | b21778e |
 | TT-SAL/taskdeck#98 | H17-E, "relay, content and phone: the second outsider review's fixes": builder E1's M1, L7, L8 and unverified lows 1, 3, 6 and 31 (5 written); builder E2's H3 (L6 written), M5, L5, L3, L9 and unverified lows 25, 26, 28 and 30. No blocking review finding. Round 1: green; the landing agent's merge call refused by the session's permission check, merged by the lead | 0e58f67 |
 | TT-SAL/taskdeck#97 | H17-S, "engine: a relay's word alone no longer re-seals, halts or duplicates": builder S's H1, M2, M3, L4 and unverified low 20 (M4 written); the reviewer's blocking finding (a replayed own frame at another counter taken as the record's own) fixed in the fix round. Round 1: the macOS device job cancelled after 18 minutes with no failing step (re-run: green) | 23e123a |

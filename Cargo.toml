@@ -83,7 +83,7 @@ proptest = "1.12.0"
 
 [package]
 name = "task_deck"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 # The test targets are listed: `tests/e2e/main.rs` is the device crate's suite
 # (its own `[[test]]`), not one of this package's.

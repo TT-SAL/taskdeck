@@ -546,3 +546,6 @@ Changes to this stage's paths after its exit.
 - **2026-12-03, by stage `hardening` (the lead, H27, the owner's answer to Q15): `cutover.md` steps 6
   and 34, `total-loss.md` steps 3 and 25.** Disk encryption is recommended, never a stop; the
   pre-sync copy is deleted after its 30 days.
+- **2026-12-03, by stage `hardening` (the lead, H28): the version 2.0.0.** `Cargo.toml` and
+  `Cargo.lock` (task_deck), the Android `versionName`, and the runbooks' first tag `v2.0.0` (v1.0.0
+  was January's release, tag `1.0.0-release`); `release.yml`'s notes name a real heading (Q16).
