@@ -543,3 +543,6 @@ Changes to this stage's paths after its exit.
   and 6 check the release candidate contains it; `total-loss.md` step 19 gives the Finish creating / Abandon way on a halfway
   create; `lost-device.md` section C splits the replacement desktop's backups by machine; wrong or stale pointers fixed in
   `cutover.md` (steps 3, 25, 32), `deploy-relay.md` and `total-loss.md`. Details: `hardening.md`, H25.
+- **2026-12-03, by stage `hardening` (the lead, H27, the owner's answer to Q15): `cutover.md` steps 6
+  and 34, `total-loss.md` steps 3 and 25.** Disk encryption is recommended, never a stop; the
+  pre-sync copy is deleted after its 30 days.

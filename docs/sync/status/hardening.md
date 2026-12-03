@@ -1,8 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-12-01, about 11:00 UTC): #80 to #99 merged; H24 (two engine faults the sweep found)
-and H25 (the runbooks' cross-references after #99) going up as one pull request; the owner's
-questions Q15 to Q20 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-12-03): #80 to #99 merged; #100 (H24, H25, and H27's runbook text) going in. The owner
+paused the agent work on 2026-12-01 (usage); what is left before the cutover is #100 and the owner's
+rehearsal. The rest is deferred, kept in "Deferred, known" below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -342,6 +342,42 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   `relay/wrong_board`, which the check does not count). Each 1,000-seed base has shown 0 to 3 failures;
   of the eleven diagnosed in H22 and H24, three were engine faults (all fixed), the rest the check's or
   the owner's questions.
+- **H27. The owner's pause and answers (2026-12-01 and 2026-12-03).** The owner paused all agent
+  work on 2026-12-01 over usage (H26 was stopped at its first agent, before any commit). Answers:
+  **Q15**, whether a device's disk is encrypted is the user's concern, not TaskDeck's: the runbooks
+  recommend FileVault and Device encryption or BitLocker and never stop on them (cutover step 6,
+  total-loss steps 3 and 25), SYNC.md §5.6 says so, and cutover step 34 now has the pre-sync copy
+  deleted after its 30 days (the last plain copy of the board on the PC). Plaintext at rest, asked
+  by the owner: the synced board is sealed on every device already (SYNC.md §5.6: the store sealed
+  under `L_d`, which DPAPI, the Keychain or the Keystore holds); plain files remain only before sync
+  (local-only mode), in the set-aside copy and in exports and restores the user makes. Sealing
+  defeats copies of the files, not malware running as the user. Passwords, when TaskDeck gets them:
+  never in plain text (a slow salted hash where only a check is needed, sealed where they must be
+  read back). **Edge cases**: not severe or common and fixable later, so left for now with the
+  knowledge kept (the list below). **Q20** kept as built (in #100). **Q16** still held for the
+  owner's word (`rel-a-1.patch`).
+
+### Deferred, known (H27)
+
+Each is recorded where it was found; none blocks the cutover; each can come in a later update.
+
+- **Q17** (a dropped seq no durable log held counts as removed): merged in #99 as option 1, by the
+  precedent of Q3 and Q4; revert ea88688, d03c74b and its regression file for the strict reading.
+- **Q18** (a re-pair on the device's own `403 relay/revoked`, then a rollback that undoes the
+  revocation): option 1 prepared, `docs/sync/status/hardening/q18-option1.patch`; seed
+  11400714819323198886 fails until then.
+- **Q19** (a carried Register or Fence whose frame the relay stored, cleared by a re-seal): a known
+  limit; option 1, an engine change, recommended when it is built.
+- **Seeds** 1234500000000000844, 8888000000000000262, 8888000000000000897 (first looks: the
+  simulator's check or fault injector) and 8888000000000000268 (the e-2 family: an engine-side fix
+  after the cutover, H1).
+- **H21-B's leftovers**: `abandon_create` itself does not refuse once a reset's close began (the
+  desktop hides Abandon then); a device-layer `join` while `pending.tds` exists drops it; other
+  devices' edits confirmed before a Reset trust's `Fence` stay on the old board.
+- **H24's limits**: an old relay's acknowledgement above `L` at a follow, and one below the chain
+  floor, keep the old behaviour.
+- **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a
+  restore waits for its budget; the append pause reads the relay's `until` without the skew.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -469,7 +505,7 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   tool names the relay's value and signs it only when the user passes it back
   (`--accept-read-epoch <n>`), after checking that devices were revoked or reinstated since the backup.
 
-- **Q15 (H20, cutover step 6): a Windows Home PC with neither Device encryption nor BitLocker.** The
+- **Answered (H27).** **Q15 (H20, cutover step 6): a Windows Home PC with neither Device encryption nor BitLocker.** The
   design's protection at rest assumes an encrypted disk; step 6 now stops when the PC has neither and
   names this as your decision. **Recommended:** turn on Device encryption if Settings offers it;
   if the PC has neither, accept it for now (a stolen device is outside your threat model, H16) and
@@ -480,11 +516,11 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   **Recommended: approve.** (The second change asked earlier, push CI on `day-planner` only, is
   withdrawn: step 10's required `gate` check stays, and once that ruleset exists the lead stops
   cancelling push runs (H13 ends), so no failed `gate` sits beside a pull request's.)
-- **Q17 (H22, seed 16043638606318058319): taken as option 1 by the precedent of Q3 and Q4.** A dropped
+- **Answered (H27).** **Q17 (H22, seed 16043638606318058319): taken as option 1 by the precedent of Q3 and Q4.** A dropped
   seq that no device's durable log ever held counts as removed relay state (§31.7): nothing could
   restore it, and its device raised `RelayBehind` naming it. **Confirm, or say otherwise:** reverting
   ea88688, d03c74b and `tests/regress/16043638606318058319.json` restores the strict reading.
-- **Q18 (H22, seed 11400714819323198886, extends Q7): a re-pair on the device's own `403 relay/revoked`,
+- **Answered (H27).** **Q18 (H22, seed 11400714819323198886, extends Q7): a re-pair on the device's own `403 relay/revoked`,
   then a relay rollback that undoes the revocation.** The device's last edit, read only by itself, is
   lost and no alarm names it (it needs a relay that rolls back after a revocation). Options: (1) a known
   limit like Q7: §31.7's retired device also covers a re-pair on its own revoked state, and SYNC.md §11
@@ -492,14 +528,14 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   only after the device saw the revoking entry or a second `403` an hour later; (3) keep the strict
   reading and the seed as a known failure. **Recommended: 1** (prepared, not merged:
   `docs/sync/status/hardening/q18-option1.patch`).
-- **Q19 (H22, review): a carried control record (a pairing's Register, a Fence) whose frame the relay
+- **Answered (H27).** **Q19 (H22, review): a carried control record (a pairing's Register, a Fence) whose frame the relay
   already stored, cleared by a re-seal (§24.3).** Today it is carried again (a second `PairRegistered`).
   Options: (1) §24.3 clears only `cmd` records and carried records not yet sent; a stored control
   record keeps its frame and its entry decides; (2) clear as now but never carry again a record whose
   answer said stored; (3) keep as a known limit. **Recommended: 1** (an engine change, built after
   your answer).
 
-- **Q20 (H24): the follow by address now ends an evidence stop as a move code does.** H24's review
+- **Answered (H27).** **Q20 (H24): the follow by address now ends an evidence stop as a move code does.** H24's review
   found that following a moved board by its new address set the new relay without the move code's
   path, so a disproved acknowledgement was never cleared and an evidence stop never ended there; the
   follow now takes the same path (ENG-EVID-005 and §21.3 already say a follow ends the stop; the welcome

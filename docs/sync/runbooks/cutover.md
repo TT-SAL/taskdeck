@@ -133,15 +133,14 @@ gh attestation verify --help | grep -e --source-digest
    If `apk-sign.sh status` prints `keystore: none at`, you have no APK key: do `install-android.md`
    steps 4 to 6 now, from `~/taskdeck`, before step 7 (it makes the key and its encrypted backup).
 
-   Two things for the whole cutover. Your disks must be encrypted: **FileVault** on the Mac (**System
-   Settings**, **Privacy & Security**, **FileVault**, On) and **Device encryption** or **BitLocker** on
-   the PC (**Settings**, **Privacy & security**, **Device encryption**, On, with its recovery key kept
-   on paper); **Stop** and turn it on first if not, because the Mac holds your keys and the PC holds
-   the board's plain files. A PC on Windows Home may have no **Device encryption** page
-   (it needs hardware support) and no BitLocker. Then **Stop** as well: this is a decision for you,
-   not a step to skip. Either you upgrade that PC to an edition with BitLocker, or you decide in
-   writing to run the cutover on an unencrypted PC, and the board's plain files stay readable by
-   anyone who has the disk.
+   Two things for the whole cutover. Disk encryption is your choice; TaskDeck does not need it. From
+   step 23 on, TaskDeck keeps the board sealed on every device, its key held by the Keychain (Mac),
+   DPAPI (PC) or the Keystore (phone) (SYNC.md §5.6). Until then, and in the copies step 34 keeps for
+   30 days, the board is in plain files on the PC, and the Mac holds your release and APK keys behind
+   their passphrases. **FileVault** on the Mac (**System Settings**, **Privacy & Security**,
+   **FileVault**, On) and **Device encryption** or **BitLocker** on the PC (**Settings**, **Privacy &
+   security**, **Device encryption**, On, with its recovery key kept on paper) protect those too, so
+   turn them on where you can; a PC on Windows Home may have neither.
    And your accounts need a way back: GitHub's two-factor sign-in with its
    recovery codes, and the second passkey or backup codes of `deploy-relay.md` step 2, all kept on
    paper with the sheets.
@@ -533,6 +532,8 @@ rm -rf ~/taskdeck-drill
 
 34. Keep LEGACY`\taskdeck_data\pre-sync-<date>-<time>\` and the zips of steps 4 and 5 for at least 30
     days (SYNC.md §9 step 7). Never start the old app on those folders while the new one is in use.
+    After those 30 days, once you will not take the way back (part K), delete them and empty the
+    Recycle Bin: they are the last plain copies of the board on the PC.
 
     If you used the old app's phone view or its calendar feed (SYNC.md §9 step 5), do this only
     after step 33, since part K starts the old app again: in the old app turn off the phone view and

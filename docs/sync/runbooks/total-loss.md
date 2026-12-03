@@ -61,9 +61,9 @@ the sheet's `Release key:` line is the fingerprint of the key that signs every r
 3. **The tools and the repository, on the new Mac**, in Terminal. Do the first block of
    `cutover.md` step 6 (`gh --version`, `gh auth login ...`, `gh auth status`: `Logged in to
    github.com account TT-SAL`). If macOS offers to install the command line developer tools for `git`,
-   accept and run the line again. Turn **FileVault** on first if it is off (**System Settings**,
-   **Privacy & Security**, **FileVault**, On; `cutover.md` step 6): this Mac will hold your whole
-   board in plain files and, later, your keys. Then clone:
+   accept and run the line again. **FileVault** is your choice but worth turning on (**System
+   Settings**, **Privacy & Security**, **FileVault**, On; `cutover.md` step 6): until step 19 seals the
+   board again, this Mac holds your whole board in plain files, and later your keys. Then clone:
 
 ```sh
 git clone https://github.com/TT-SAL/taskdeck.git ~/taskdeck
@@ -439,9 +439,9 @@ unset ADDR NEWADDR START; clear && printf '\033[3J'
 ## I. New devices, and backups again
 
 25. **A new PC.** On the Mac, `install-windows.md`, "A release", R1 (the window of step 5, or R1 of
-    `install-macos.md` again), then R2 on the PC. Turn on **Device encryption** or **BitLocker** first
-    (as `cutover.md` step 6; **Stop** there if this PC has neither): the PC will hold the whole board
-    in plain files. Not R3: put the app in a new folder of its own, outside OneDrive, in PowerShell:
+    `install-macos.md` again), then R2 on the PC. **Device encryption** or **BitLocker** is your choice
+    (`cutover.md` step 6); the board reaches this PC sealed, by pairing. Not R3: put the app in a new
+    folder of its own, outside OneDrive, in PowerShell:
 
 ```powershell
 New-Item -ItemType Directory C:\TaskDeck
