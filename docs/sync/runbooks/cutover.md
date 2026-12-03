@@ -19,7 +19,10 @@ when it was written; if the screen says something close, go on; if it says somet
 ## A. Before
 
 1. **Pick the release candidate.** Stage `rc` names one commit and the hashes its dry run produced
-   (SYNC_PLAN.md §6.12 item 4). Write the commit on paper. Nothing below runs before that.
+   (SYNC_PLAN.md §6.12 item 4). Write the commit on paper. Nothing below runs before that. The
+   commit must contain the hardening pull request #99 (`README.md` says why): step 23's way on
+   after a halfway create and `lost-device.md` section G are not in an earlier build. Step 6
+   checks it.
 
 2. **Drain the old app.** If the phone page of the old app is in use, keep it open until it shows
    nothing waiting; on any client desktop, wait for `↑ 0` (SYNC.md §9 step 1). Then quit the old
@@ -45,11 +48,12 @@ $LEGACY = "C:\Tools\TaskDeck"
    `GoogleDrive`, `My Drive`, `Box`, `Box Sync`, `Sync`, `pCloud Drive`, `Nextcloud`, `ownCloud`,
    `MEGA`, `MEGAsync`, `SynologyDrive` or `Tresorit` (Windows 11 often backs up your Desktop and
    Documents to OneDrive).
-   The app refuses to make a board in such a folder, and it says so only at the end of part F, after
-   the recovery sheet is printed. The way out: do step 4's backup first, then copy the whole folder
-   out of the synced one (`Copy-Item -Recurse $LEGACY C:\Tools\TaskDeck`), write that new folder as
-   LEGACY from now on, and run this check again. The old folder stays where it is, untouched, as one
-   more copy.
+   The app refuses to make a board in such a folder: right after you click **Create board from this
+   folder** in step 21, before any recovery sheet is printed and before anything is made, it says
+   `The board was not created` with `device/cloud_folder` (step 23 says what to do). The way out: do
+   step 4's backup first, then copy the whole folder out of the synced one (`Copy-Item -Recurse
+   $LEGACY C:\Tools\TaskDeck`), write that new folder as LEGACY from now on, and run this check again. The old
+   folder stays where it is, untouched, as one more copy.
 
 4. **Back up the PC's old folder**, as a dated zip on two disks (SYNC.md §9 step 2). In PowerShell,
    with LEGACY from paper, and `D:` and `E:` your two disks (a USB stick is fine):
@@ -103,13 +107,15 @@ git config user.name TT-SAL
 git config user.email ID+TT-SAL@users.noreply.github.com
 git config user.useConfigOnly true
 git config user.email
+git merge-base --is-ancestor b21778e COMMIT && echo "has #99"
 ```
 
    with your numeric GitHub id in place of `ID`: it is the address GitHub shows under **Settings**,
-   **Emails** (with "Keep my email addresses private" on). The last line must print that address:
+   **Emails** (with "Keep my email addresses private" on). The `git config user.email` line must print that address:
    the commit of step 9 and the tag of step 11 go into a public repository with it, and
    `user.useConfigOnly` makes git refuse to guess a name or an address from this Mac's login and
-   hostname. The configuration is local to this folder. Then the tools:
+   hostname. The configuration is local to this folder. The last command must print `has #99`:
+   **Stop** if it prints nothing, the commit is older than #99 (go back to step 1). Then the tools:
 
 ```sh
 node --version
@@ -127,15 +133,14 @@ gh attestation verify --help | grep -e --source-digest
    If `apk-sign.sh status` prints `keystore: none at`, you have no APK key: do `install-android.md`
    steps 4 to 6 now, from `~/taskdeck`, before step 7 (it makes the key and its encrypted backup).
 
-   Two things for the whole cutover. Your disks must be encrypted: **FileVault** on the Mac (**System
-   Settings**, **Privacy & Security**, **FileVault**, On) and **Device encryption** or **BitLocker** on
-   the PC (**Settings**, **Privacy & security**, **Device encryption**, On, with its recovery key kept
-   on paper); **Stop** and turn it on first if not, because the Mac holds your keys and the PC holds
-   the board's plain files. A PC on Windows Home may have no **Device encryption** page
-   (it needs hardware support) and no BitLocker. Then **Stop** as well: this is a decision for you,
-   not a step to skip. Either you upgrade that PC to an edition with BitLocker, or you decide in
-   writing to run the cutover on an unencrypted PC, and the board's plain files stay readable by
-   anyone who has the disk.
+   Two things for the whole cutover. Disk encryption is your choice; TaskDeck does not need it. From
+   step 23 on, TaskDeck keeps the board sealed on every device, its key held by the Keychain (Mac),
+   DPAPI (PC) or the Keystore (phone) (SYNC.md §5.6). Until then, and in the copies step 34 keeps for
+   30 days, the board is in plain files on the PC, and the Mac holds your release and APK keys behind
+   their passphrases. **FileVault** on the Mac (**System Settings**, **Privacy & Security**,
+   **FileVault**, On) and **Device encryption** or **BitLocker** on the PC (**Settings**, **Privacy &
+   security**, **Device encryption**, On, with its recovery key kept on paper) protect those too, so
+   turn them on where you can; a PC on Windows Home may have neither.
    And your accounts need a way back: GitHub's two-factor sign-in with its
    recovery codes, and the second passkey or backup codes of `deploy-relay.md` step 2, all kept on
    paper with the sheets.
@@ -317,8 +322,10 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
 
 21. **Fill in Create board:** **Relay** the address from paper (step 15), **Create secret** from
     paper, **This device**: it opens filled with `Desktop`; select it and type `PC`, so that it holds
-    only that. Before you click, compare what you typed as the create secret with the paper: its
-    first and last eight characters. The button reads **Create board from this folder**; leave
+    only that. The create secret field shows only dots: as you type, read the paper's first eight and
+    last eight characters aloud against what your fingers type; do not expect to see them on the
+    screen. A wrong secret is refused before the sheet (`relay/unauthorized`, or `device/create_secret`
+    when it is not exactly 64 characters of 0 to 9 and a to f) and nothing is made: type it again. The button reads **Create board from this folder**; leave
     "start empty instead" unticked. Click it. On the PC nothing is asked on the screen: Windows asks
     at once for Windows Hello or your PIN (`TaskDeck: create a board`). If it says to set up Windows
     Hello, set up a PIN in Windows **Settings** and click again. If **SYNC** shows **Unfinished
@@ -355,9 +362,9 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
     field and two buttons, **Finish creating** and **Abandon** (also after a restart of TaskDeck,
     which then says at start `A board created here earlier was never finished.`):
 
-    1. **Finish creating**, with the sheets you have. Type the create secret from paper again,
-       compare its first and last eight characters with the paper, click **Finish creating**, then
-       Windows Hello or your PIN (`TaskDeck: finish creating the board`). You should see `The board
+    1. **Finish creating**, with the sheets you have. Type the create secret from paper again (the
+       field shows only dots: as you type, read the paper's first eight and last eight characters
+       aloud against what your fingers type), click **Finish creating**, then Windows Hello or your PIN (`TaskDeck: finish creating the board`). You should see `The board
        was created at` and the address, `This computer now syncs it.`: go on with this step's
        lines above (`Now:` `in sync`, the **Local board** row and its folder name). If it says `The
        board was not created` again, the **Create secret** field is empty: if the message names
@@ -390,8 +397,8 @@ Copy-Item "$env:USERPROFILE\Downloads\TaskDeck.exe" "$LEGACY\TaskDeck.exe" -Forc
     only for a later `--open`, `--close` or Worker deletion. Then shred the create secret's paper.
 
 25. **Retype the second copy**, on the Mac, offline, with the release's recovery tool. The groups
-    appear on the screen as you type (an open question for the owner, Q1), so clear the terminal and
-    close the window afterwards. The relay address is read by a prompt, not typed into the command,
+    appear on the screen as you type (the tool does not hide them), so clear the terminal and close
+    the window afterwards. The relay address is read by a prompt, not typed into the command,
     so that it does not stay in the shell's history file:
 
 ```sh
@@ -401,8 +408,9 @@ read -rs "ADDR?Relay address (copy 2): "; echo
 ./taskdeck-recover-macos-arm64 check-sheet --address "$ADDR"
 ```
 
-    Paste copy 2's `Relay address:` at the prompt (nothing shows while you paste) and press Enter
-    (the tool refuses to start without it: `recovery/usage: --address is required`). Type the
+    Paste copy 2's `Relay address:` at the prompt (nothing shows while you paste) and press Enter. If
+    the tool says `relay/address: the relay address does not parse`, the prompt got nothing or a typo:
+    run the `read` line again (and then the line that failed). Type the
     groups **from copy 2**, then Enter, as the tool's prompt says. You should see `The sheet reads back: its check characters match.`, then
     `recovery key fingerprint:`, `relay:` and `board id:`; the fingerprint equal to copy 2's
     `Recovery key:`.
@@ -496,7 +504,9 @@ read -rs "ADDR?Relay address (the sheet's): "; echo
 unset ADDR
 ```
 
-    Paste the sheet's `Relay address:` at the prompt. `verify` and `restore` each read the
+    Paste the sheet's `Relay address:` at the prompt (if a command says `relay/address: the relay
+    address does not parse`, the prompt got nothing or a typo: run the `read` line again, then the `verify` and `restore` lines). `verify`
+    and `restore` each read the
     groups as `check-sheet` did (type them from a copy; the screen shows them). You
     should see `verify` print the file's name and `verified:`, and `restore` print `restored to seq`
     with a state hash. Then check what it wrote (if it made
@@ -522,6 +532,8 @@ rm -rf ~/taskdeck-drill
 
 34. Keep LEGACY`\taskdeck_data\pre-sync-<date>-<time>\` and the zips of steps 4 and 5 for at least 30
     days (SYNC.md §9 step 7). Never start the old app on those folders while the new one is in use.
+    After those 30 days, once you will not take the way back (part K), delete them and empty the
+    Recycle Bin: they are the last plain copies of the board on the PC.
 
     If you used the old app's phone view or its calendar feed (SYNC.md §9 step 5), do this only
     after step 33, since part K starts the old app again: in the old app turn off the phone view and

@@ -275,11 +275,11 @@ An attacker with both the code and the relay gets one 10⁻⁶ guess per attempt
 
 | OS | Keys | Data |
 |---|---|---|
-| Windows | DPAPI-wrapped L_d (`CryptProtectData`, user scope) in `%LOCALAPPDATA%\TaskDeck`; not `keyring`, whose entries roam [C1] | sealed store; BitLocker or Device Encryption (its recovery key is in the Microsoft account) |
-| macOS | login-Keychain item (security-framework, via the platform verifier [V V3]), ACL tied to the signing identity | sealed store; FileVault |
+| Windows | DPAPI-wrapped L_d (`CryptProtectData`, user scope) in `%LOCALAPPDATA%\TaskDeck`; not `keyring`, whose entries roam [C1] | sealed store; BitLocker or Device Encryption recommended, the user's choice (its recovery key is in the Microsoft account) |
+| macOS | login-Keychain item (security-framework, via the platform verifier [V V3]), ACL tied to the signing identity | sealed store; FileVault recommended, the user's choice |
 | Android | Keystore AES-256-GCM key (StrongBox if present), not bound to user authentication, so jobs and reminders run while locked | app-private storage; backup and every transfer excluded (`allowBackup="false"`, `dataExtractionRules`); DOM storage off from M2 (today the page caches days and its queue, phone.html:1276-1478 [V]); reminder times and pending actions in device-protected storage (V2-14); optional `setUnlockedDeviceRequired` |
 
-Sealing defeats file copies, not malware running as the user, hence §8's development isolation. A device whose key cannot be unwrapped after a reset is replaced, risking only its unsent outbox. Code and seed screens exclude capture; notifications are `VISIBILITY_PRIVATE`.
+Sealing defeats file copies, not malware running as the user, hence §8's development isolation. Plain files remain only where the user asks for them or before sync: local-only mode's files, the copy a create sets aside (`pre-sync-…`, kept 30 days for the way back, then deleted by the user), and exports and restores the user makes. A device whose key cannot be unwrapped after a reset is replaced, risking only its unsent outbox. Code and seed screens exclude capture; notifications are `VISIBILITY_PRIVATE`.
 
 ## 6. Hosting and uptime
 

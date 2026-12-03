@@ -1,7 +1,14 @@
 # Runbooks
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs. A run of a later commit may differ in small
-things; if a step does not match what you see, that is a finding: Stop and write it down.
+Written for the release you sign in the cutover, and for the builds of `day-planner` from
+TT-SAL/taskdeck#99 (commit `b21778e`, 2026-12-01) on: the scripts and screens these pages name
+changed in #96 to #99, so an earlier commit differs (for example, `lost-device.md` section G,
+`total-loss.md` and `cutover.md` step 23's **Finish creating** need #99). These pages follow the
+latest merged hardening pull request: the number and commit in this paragraph are the place to change
+when a later one changes a screen or script they name (`cutover.md` steps 1 and 6 repeat the commit for the
+check); the other pages point here. A
+run of a later commit may differ in small things; if a step does not match what you see, that is a
+finding: Stop and write it down.
 
 These are first for the owner's rehearsal: TaskDeck's new sync, tried on your own machines with a
 **made-up board only**. Nothing of your real board, your real calendars or your legacy app is
@@ -45,9 +52,9 @@ it, and where to Stop.
 1. `rehearsal.md`, "Before you start".
 2. `deploy-relay.md`, up to "The create secret".
 3. `install-windows.md`, `install-macos.md`, `install-android.md`.
-4. `rehearsal.md` from "The made-up board" to the end; it tells you when to close the create secret
-   (`deploy-relay.md`) and, at the end, to delete the test relay (`deploy-relay.md`) and the test
-   data.
+4. `rehearsal.md` from "The made-up board and Create" to the end; it tells you when to close the
+   create secret (`deploy-relay.md`) and, at the end, to delete the test relay (`deploy-relay.md`)
+   and the test data.
 5. `rehearsal-report.md`, filled in as you go and handed back at the end.
 
 ## Secrets and what never goes in the report
@@ -72,6 +79,8 @@ The old TaskDeck (the legacy app) and its folders. The rehearsal's apps use data
 own, checked before the first start. Do not start the old app during the rehearsal, and do not move
 or delete anything of it.
 
-The cutover (`cutover.md`) is the one runbook that uses your real board, the real relay and the
-release you sign, and `lost-device.md`, `total-loss.md` and `cutover.md` part L are for after it;
-everything else is for the rehearsal. Not here yet: measuring, and other runbooks.
+The cutover (`cutover.md`) is the first runbook that uses your real board, the real relay and the
+release you sign. `lost-device.md`, `total-loss.md` and `cutover.md` part L are for after it.
+`deploy-relay.md` and the `install-*.md` pages serve both the rehearsal and the cutover.
+`rehearsal-report.md` is for the rehearsal only. `cutover.md` and `lost-device.md` send you into some
+steps of `rehearsal.md` (its `TASKDECK_HOME` check, its pairing steps), so keep it after the rehearsal. Not here yet: measuring, and other runbooks.

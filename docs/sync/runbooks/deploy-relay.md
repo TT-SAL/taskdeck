@@ -1,6 +1,6 @@
 # Deploying a relay of your own
 
-Written for the release you sign in the cutover, and for the builds of `day-planner` from TT-SAL/taskdeck#98 (commit `0e58f67`, 2026-12-01) on: the scripts and screens these pages name changed in #96 to #98, so an earlier commit differs.
+Written for the release you sign in the cutover, and for the builds of `day-planner` named at the top of `README.md` (the pull request and commit from which these pages are true): the scripts and screens these pages name changed in the pull requests it lists, so an earlier commit differs.
 
 This puts the TaskDeck relay on **your own** free Cloudflare account, as a Worker with a random
 name. In the rehearsal it is the **test relay**; for your real board it is the cutover's relay
@@ -118,7 +118,9 @@ echo "$NAME"
 
 You should see one line like `td-` and twelve letters and digits. **Write it on paper.**
 
-12. The relay's address is `https://` + the name + `.` + your subdomain (step 3) + `.workers.dev`.
+12. The relay's address is `https://` + the name + `.` + your subdomain (step 3; if you no longer
+    have the paper, the dashboard shows it under **Workers & Pages**, and it stays the same for the
+    account) + `.workers.dev`.
     Write the whole address on paper. Run the first line, type your subdomain (lowercase, as the
     dashboard shows it) and press Enter (this keeps it out of the shell's history); then the other
     two, to keep the address in this window:
@@ -185,7 +187,7 @@ it (step 17) and do steps 11 to 13 again.
 ## F. The create secret, and closing it
 
 The create secret lets a device make a board on this relay. It is typed once into the desktop
-(`rehearsal.md`, "The made-up board"). **As soon as the board exists, close it:**
+(`rehearsal.md`, "The made-up board and Create", step 13). **As soon as the board exists, close it:**
 
 16. Close the create secret:
 

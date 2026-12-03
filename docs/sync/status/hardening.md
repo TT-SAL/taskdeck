@@ -1,9 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-12-01, about 05:00 UTC): #80 to #98 merged; H18 to H22 integrated on the branch and
-going up as one pull request (the reviewers' notes, the owner's answers and code owners, the audited
-runbooks, the total-loss runbook, a halfway create or Reset trust, the simulator's seeds and a late
-Append answer); the owner's questions Q15 to Q19 below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-12-03): #80 to #99 merged; #100 (H24, H25, and H27's runbook text) going in. The owner
+paused the agent work on 2026-12-01 (usage); what is left before the cutover is #100 and the owner's
+rehearsal. The rest is deferred, kept in "Deferred, known" below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -334,6 +333,51 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   `unechoed` stop ended by a move and a later rotation, a record with an ack and no seen holds the epoch
   gate, so the device sends nothing again; 9017200000000000787: a Skip sealed under the old epoch behind
   an unsent rotation), both failing before H18 too; they are H24.
+- **H26 (planned). The sweep after H24.** 1,000 seeds at each of 5550000000000000000,
+  1234500000000000000 and 8888000000000000000: four fail, all at H24's base too: 1234500000000000844 (a
+  lost restore tail judged by the relay state when it was sent, kin to H22's 932: the check's),
+  8888000000000000262 (re-seals accepted only on a fork's copy: the check's or a §31.7 question),
+  8888000000000000268 (the known e-2 family: a move that ends `engine/move_tail` after fencing leaves
+  every device on the fenced relay), 8888000000000000897 (the fault injector's made-up frame refused
+  `relay/wrong_board`, which the check does not count). Each 1,000-seed base has shown 0 to 3 failures;
+  of the eleven diagnosed in H22 and H24, three were engine faults (all fixed), the rest the check's or
+  the owner's questions.
+- **H27. The owner's pause and answers (2026-12-01 and 2026-12-03).** The owner paused all agent
+  work on 2026-12-01 over usage (H26 was stopped at its first agent, before any commit). Answers:
+  **Q15**, whether a device's disk is encrypted is the user's concern, not TaskDeck's: the runbooks
+  recommend FileVault and Device encryption or BitLocker and never stop on them (cutover step 6,
+  total-loss steps 3 and 25), SYNC.md §5.6 says so, and cutover step 34 now has the pre-sync copy
+  deleted after its 30 days (the last plain copy of the board on the PC). Plaintext at rest, asked
+  by the owner: the synced board is sealed on every device already (SYNC.md §5.6: the store sealed
+  under `L_d`, which DPAPI, the Keychain or the Keystore holds); plain files remain only before sync
+  (local-only mode), in the set-aside copy and in exports and restores the user makes. Sealing
+  defeats copies of the files, not malware running as the user. Passwords, when TaskDeck gets them:
+  never in plain text (a slow salted hash where only a check is needed, sealed where they must be
+  read back). **Edge cases**: not severe or common and fixable later, so left for now with the
+  knowledge kept (the list below). **Q20** kept as built (in #100). **Q16** still held for the
+  owner's word (`rel-a-1.patch`).
+
+### Deferred, known (H27)
+
+Each is recorded where it was found; none blocks the cutover; each can come in a later update.
+
+- **Q17** (a dropped seq no durable log held counts as removed): merged in #99 as option 1, by the
+  precedent of Q3 and Q4; revert ea88688, d03c74b and its regression file for the strict reading.
+- **Q18** (a re-pair on the device's own `403 relay/revoked`, then a rollback that undoes the
+  revocation): option 1 prepared, `docs/sync/status/hardening/q18-option1.patch`; seed
+  11400714819323198886 fails until then.
+- **Q19** (a carried Register or Fence whose frame the relay stored, cleared by a re-seal): a known
+  limit; option 1, an engine change, recommended when it is built.
+- **Seeds** 1234500000000000844, 8888000000000000262, 8888000000000000897 (first looks: the
+  simulator's check or fault injector) and 8888000000000000268 (the e-2 family: an engine-side fix
+  after the cutover, H1).
+- **H21-B's leftovers**: `abandon_create` itself does not refuse once a reset's close began (the
+  desktop hides Abandon then); a device-layer `join` while `pending.tds` exists drops it; other
+  devices' edits confirmed before a Reset trust's `Fence` stay on the old board.
+- **H24's limits**: an old relay's acknowledgement above `L` at a follow, and one below the chain
+  floor, keep the old behaviour.
+- **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a
+  restore waits for its budget; the append pause reads the relay's `until` without the skew.
 - **H16. The owner's threat model and answers (2026-11-30, about 12:00 UTC).** A stolen or compromised
   device of the owner's is not TaskDeck's focus (revoke, reset trust, the backups; such a device
   exposes far more than TaskDeck). The focus: an attacker with no access to the owner's devices.
@@ -461,7 +505,7 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   tool names the relay's value and signs it only when the user passes it back
   (`--accept-read-epoch <n>`), after checking that devices were revoked or reinstated since the backup.
 
-- **Q15 (H20, cutover step 6): a Windows Home PC with neither Device encryption nor BitLocker.** The
+- **Answered (H27).** **Q15 (H20, cutover step 6): a Windows Home PC with neither Device encryption nor BitLocker.** The
   design's protection at rest assumes an encrypted disk; step 6 now stops when the PC has neither and
   names this as your decision. **Recommended:** turn on Device encryption if Settings offers it;
   if the PC has neither, accept it for now (a stolen device is outside your threat model, H16) and
@@ -472,11 +516,11 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   **Recommended: approve.** (The second change asked earlier, push CI on `day-planner` only, is
   withdrawn: step 10's required `gate` check stays, and once that ruleset exists the lead stops
   cancelling push runs (H13 ends), so no failed `gate` sits beside a pull request's.)
-- **Q17 (H22, seed 16043638606318058319): taken as option 1 by the precedent of Q3 and Q4.** A dropped
+- **Answered (H27).** **Q17 (H22, seed 16043638606318058319): taken as option 1 by the precedent of Q3 and Q4.** A dropped
   seq that no device's durable log ever held counts as removed relay state (§31.7): nothing could
   restore it, and its device raised `RelayBehind` naming it. **Confirm, or say otherwise:** reverting
   ea88688, d03c74b and `tests/regress/16043638606318058319.json` restores the strict reading.
-- **Q18 (H22, seed 11400714819323198886, extends Q7): a re-pair on the device's own `403 relay/revoked`,
+- **Answered (H27).** **Q18 (H22, seed 11400714819323198886, extends Q7): a re-pair on the device's own `403 relay/revoked`,
   then a relay rollback that undoes the revocation.** The device's last edit, read only by itself, is
   lost and no alarm names it (it needs a relay that rolls back after a revocation). Options: (1) a known
   limit like Q7: §31.7's retired device also covers a re-pair on its own revoked state, and SYNC.md §11
@@ -484,12 +528,20 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   only after the device saw the revoking entry or a second `403` an hour later; (3) keep the strict
   reading and the seed as a known failure. **Recommended: 1** (prepared, not merged:
   `docs/sync/status/hardening/q18-option1.patch`).
-- **Q19 (H22, review): a carried control record (a pairing's Register, a Fence) whose frame the relay
+- **Answered (H27).** **Q19 (H22, review): a carried control record (a pairing's Register, a Fence) whose frame the relay
   already stored, cleared by a re-seal (§24.3).** Today it is carried again (a second `PairRegistered`).
   Options: (1) §24.3 clears only `cmd` records and carried records not yet sent; a stored control
   record keeps its frame and its entry decides; (2) clear as now but never carry again a record whose
   answer said stored; (3) keep as a known limit. **Recommended: 1** (an engine change, built after
   your answer).
+
+- **Answered (H27).** **Q20 (H24): the follow by address now ends an evidence stop as a move code does.** H24's review
+  found that following a moved board by its new address set the new relay without the move code's
+  path, so a disproved acknowledgement was never cleared and an evidence stop never ended there; the
+  follow now takes the same path (ENG-EVID-005 and §21.3 already say a follow ends the stop; the welcome
+  on the new relay checks the chain). **Recommended: keep it.** (H24's optional question, a Skip made
+  under a crash halt behind the device's own unsent rotation failing once before a second Skip
+  succeeds: **recommended: leave it**; either change widens a MUST for a rare, self-healing case.)
 
 ## Spec text due (for H9)
 
@@ -1606,6 +1658,128 @@ taskdeck-sync` or a target directory each).
 - Run: `cargo test --locked -p taskdeck-sync` (all suites), `crates/taskdeck-sync/ci.sh`, clippy with
   `--features sim -D warnings`, `scripts/spec-lint.sh`. This round is not independently reviewed.
 
+## H24: two engine faults the sweep found
+
+Both diagnoses were checked against the code at c6f7131 before any change, and each fault was first shown by a
+unit test that fails on the old code. Both are engine faults that need no owner decision: the spec already
+meant the outcome (§28.3 step 3, §16.2, §17.1, §24.3, §28.8), and each gains a clarifying clause on the
+precedent of ENG-ECHO-003 (decision H2); no rule narrows. One cargo command at a time, in
+`/home/user/taskdeck-h24` with its own target directory.
+
+- **9017200000000000042 and 4433221100000000011 (invariants 3 and 6): a follow kept an acknowledgement the
+  log disproved (spec c0c49b3, engine 6610753).** A relay acknowledged one of dev 2's frames (epoch 2) from a
+  state a rollback (042) or a fork (011) then removed, and another device's entry took that seq. Dev 2's echo
+  check raised `unechoed`; a revoke rotated the epoch to 3; the user typed the move code, and `switch_relay`
+  ended the stop (ENG-EVID-005). The record kept its ack, so the send loop left it out (§10.2 step 1), while
+  its old-epoch frame, never seen, kept the epoch gate of ENG-EPOCH-001 closed: dev 2 sealed and sent nothing
+  for the rest of the run, Live, with no stop and no alarm shown (61 and 58 records queued). Now
+  `switch_relay` (the move code, the mover's stage 5, and since the review round below the follow by address)
+  clears the ack of every record that is
+  not seen, holds a frame, and whose ack `(s, c)` has `s ≤ L` with `C_s` known and not `c`; counter, frame,
+  epoch and re-seal count stay, in one `Outbox` write. The identical frame is resent after the reconcile on
+  the new relay, which stores it or answers `dup`; the log settles it once, the gate opens, and later records
+  are sealed under the new epoch. No new counter: if any relay held the old frame, the edit could apply twice.
+  ENG-MOVE-013 and a sentence in §28.3 step 3 and §11.5 (CHANGES.md row). Test (fails on the old code: Live,
+  no stop, one edit queued for good): `a_followed_move_resends_a_frame_whose_acknowledgement_the_log_disproved`.
+  Regression files `9017200000000000042.json`, `4433221100000000011.json`. Not covered, the limits of the
+  rule: an old-relay ack above `L` at the follow (an old relay that did not sequence the `Fence`); and an ack
+  whose seq the log holds but below the device's chain floor (`retained`, `chain_first`: a disproved ack the
+  device has since compacted past), where `chain_at` gives no value, so the ack stays and the old deadlock
+  with it. Each waits for a seed of its own.
+- **9017200000000000787 (invariant 2): a Skip refused under a crash halt never ended (spec e832424, engine
+  b1bb7d2, simulator 414769b).** Dev 1's revoke sealed its rotation (epoch 2 to 3) and the `Append` was
+  lost; dev 1 then crash-halted on the poison entry at 132. The halted send path resent the rotation and
+  sealed the Skip behind it under epoch 2 (§16.4; the gate was open), so 133 was accepted and 134 refused
+  `seal/stale_epoch`. A refusal was handled only at the board apply (`settle_own`), which the halt held at
+  131: the operation never ended, and `skip_allowed` counted the refused Skip as on its way, so the halt
+  screen never offered Skip again. Now `commit_entry` ends a Skip operation at the membership commit of its
+  refused entry above the halting seq (`Ok(())` on `seal/ctl_target` with the target in the committed
+  membership's skips, ENG-SKIP-006, else the refusal's code); the record stays until the board reaches it,
+  and `settle_own` then finds no operation. §17.1 check 2 counts only a Skip record not yet seen. ENG-SKIP-007
+  and a passage in §16.2 (CHANGES.md row). Test (fails on the old code: no `OpDone` for the Skip):
+  `a_skip_refused_under_a_crash_halt_ends_its_operation_and_may_be_made_again` (a second Skip clears the
+  halt; the revoke then ends `Ok`). Regression file `9017200000000000787.json`. The simulated user now takes
+  the Skip offer again after a Skip's `OpDone` with an error (414769b): in this seed dev 1's second
+  Skip clears the halt and its revoke ends.
+- **The independent review of 4a554b1 (one blocking finding, four notes).** *Blocking, confirmed:* the
+  follow by address (§28.3 step 4) did not run `switch_relay`: `follow_end` set `meta.relay` itself, so
+  neither ENG-MOVE-013's clearing nor the ENG-EVID-005 resolution ran there (the second older than H24), and
+  the sentence above said otherwise. `follow_end`'s success now calls `switch_relay` (engine 5d45cd8; spec
+  59d861d says in step 4 what a successful follow does: as a move code, the stop ends, as §21.3's re-home
+  already says). Test (fails on the old code: one stop, `Connecting`, one edit queued):
+  `a_follow_by_address_resends_a_frame_whose_acknowledgement_the_log_disproved`. *Notes:* (1) a refused
+  Skip's record keeps its ticket after ENG-SKIP-007 ended the operation, and a ticket given again could end
+  a later operation with that refusal; the device runtime never gives one twice
+  (`crates/taskdeck-device/src/runtime.rs`, tickets above the wall clock and the resumed operations), and §28
+  now says so (59d861d); clearing the record's ticket in the same write was not done (a second write beside
+  the meta write, with its own crash window). (2) The simulated user retried a Skip after any error,
+  `engine/not_eligible` under a stop included, at every poll; it now retries only after a `seal/` refusal
+  (sim f3f1443). (3) The ack below the chain floor: recorded above as a limit. (4) For anyone re-running
+  these checks: two worktrees sharing one `CARGO_TARGET_DIR` and checked out before a build can run each
+  other's test binaries (cargo goes by mtime); build each worktree right after creating it, or use a target
+  directory of its own, as this round did (`/home/user/target-lead`).
+- **Not changed, for the owner if wanted.** Two options from diagnosis B would spare the user the
+  predictable failed first Skip, each changing a MUST: (a) extend the §24.2 gate to wait for the device's own
+  unseen rotation before sealing a Skip under a halt (ENG-EPOCH-001, §16.4); (b) have a Skip compose again after
+  `seal/stale_epoch` or `seal/old_epoch`, as a Revoke does (ENG-OPS-002, §28.8's default). Recommendation:
+  neither for now; reconsider (a) if rotations behind unsent frames cost re-seals in normal operation. A
+  related minor point: a halted device's own Revoke whose target is already revoked in `M_K` still ends only
+  at the board apply (after the halt clears, or after 30 days with `engine/op_timeout`).
+- **Checks.** Each seed passes alone at the head (again after the review round, at f3f1443);
+  `cargo test --locked -p taskdeck-sync` (all suites, 46 regression files; 288 unit tests after the review
+  round), `bash crates/taskdeck-sync/ci.sh`, `cargo clippy -p taskdeck-sync --all-targets
+  --features sim -- -D warnings`, `bash scripts/spec-lint.sh` and `bash scripts/spec-coverage.sh engine`
+  (252 of 252) are clean. 1,000 `gate` seeds at base 9017200000000000000 (490 s) and at base
+  4433221100000000000 (460 s): no failure; after the review round, 1,000 at base 9017200000000000000
+  again (497 s): no failure.
+
+## H25: the runbooks' cross-references after #99
+
+A re-check of the runbooks' cross-references and quoted words against the files at `83d90ef` (after #99), read only: no
+build, no run. Every item below was checked against the code or the page it names before it was changed. Only
+`docs/sync/runbooks/*.md` changed (and this section and one line of `release.md`).
+
+- **The version stamp (two reports, one fix).** The line "Written for ... #98 (commit `0e58f67`)" was wrong for
+  pages that describe #99's **Finish creating**, **Finish the new board**, **Abandon**, the `Unfinished board` row and
+  `--accept-read-epoch`. `README.md` now names #99 (commit `b21778e`, the squash commit; its merge is `aca26e1`) once,
+  says the pages follow the latest merged hardening pull request, and says that paragraph is the one to change next time.
+  The other pages' line 3 (deploy-relay, install-windows, install-macos, install-android, rehearsal, lost-device,
+  total-loss, and the blank form `rehearsal-report.md`) points to it and names no number. `cutover.md` step 1 says the
+  release candidate must contain #99 and step 6 checks it (`git merge-base --is-ancestor b21778e COMMIT`). Left as they are,
+  because this section is the only place of this file that changed: the old anchor in the dr-10 and and-9 lines of the
+  earlier audit (history), and Q1's "Until then" paragraph (the owner answered Q1 in H16).
+- **cutover.md.** Step 3 said the synced-folder refusal comes at the end of part F, after the sheet; the code refuses before
+  any request and before the sheet (`create.rs`, `begin`), as step 23 says. Step 3 now says so and points to step 23. Step 25
+  no longer cites Q1 as open and no longer quotes `recovery/usage: --address is required` (the command always passes the
+  flag; an empty prompt gives `relay/address: the relay address does not parse`); step 32 got the same note. Steps 21 and 23
+  say what the masked create-secret field shows.
+- **The create secret's "first and last eight characters".** The fields are password fields with no reveal, so the owner
+  cannot compare what was typed. One wording now, in `cutover.md` steps 21 and 23, `lost-device.md` section D and
+  `total-loss.md` step 19: the field shows only dots, read the paper's first and last eight characters aloud while
+  typing. No reveal toggle was added (it would put a secret on screen).
+- **total-loss.md.** Step 19 pointed at cutover step 23's pre-#99 shredding. It now says in Mac words what to do: before
+  the sheet nothing was made; after **Create the board** never click Create again, **Finish creating** (Touch ID or password,
+  `TaskDeck: finish creating the board`), **Abandon** only if Finish keeps failing (then shred that sheet and start again at
+  step 19), and that part K, step 37 and LEGACY do not apply. Step 7 keeps its window open until step 14 (which closes it).
+  Step 23's `relay/fenced` bullet is the bare `taskdeck-recover: relay/fenced: HTTP 403` (the "after `device/recovery_token`"
+  form is reachable only in a race). The last paragraph of step 23 (part H) cites `lost-device.md` section C steps 1 and 2 (3 is step 27's).
+- **lost-device.md.** Section C item 3 splits by machine: the Mac does step 31; the PC pins the key, then does step 30's
+  folder, **Back up now**, the line check and, if the lost device was the PC and the stick is at hand, the stick with
+  `removable drive` ticked. Section D item 3: the **Unfinished reset** row is right under the **Now** line, not first.
+- **deploy-relay.md.** Step 12 says where the subdomain is when the paper is gone (the dashboard, **Workers & Pages**), so
+  cutover step 15 and the rehearsal need no change (the rehearsal shreds the paper on purpose). Section F cites
+  `rehearsal.md`'s real heading, "The made-up board and Create", step 13; `README.md` quotes the same heading.
+- **README.md.** The closing paragraph no longer says the cutover is "the one runbook" on the real board: `deploy-relay.md`
+  and the `install-*.md` pages serve both; only `rehearsal-report.md` is for the rehearsal alone (`cutover.md` steps 5, 27
+  and 28 and `lost-device.md` section D use some steps of `rehearsal.md`, so the paragraph says to keep it).
+- **After review.** `README.md` no longer calls `rehearsal.md` rehearsal-only, and says `cutover.md` steps 1 and 6 repeat the
+  commit. `lost-device.md` section C names `cutover.md` part J. `cutover.md` step 32 and step 21 and `total-loss.md` step 19:
+  which lines to rerun after a failed `read`, and that `device/create_secret` wants exactly 64 characters of 0 to 9 and a to f.
+  Left as is: the pre-prompt wording of step 3 (step 21 describes the prompt); step 6's check assumes a candidate cut from
+  `day-planner` (it cannot pass wrongly).
+- Run: `bash scripts/spec-lint.sh`. Not independently reviewed; no runbook step was tried.
+
+
 ## Token ledger
 
 Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is; at 5 M it stops.
@@ -1637,6 +1811,8 @@ Booked by `device.md`'s decision L5. At 4 M the owner is told where the stage is
 | W22 (wf_923858c9-484): H21-B's third round (resumed) | 5 | — | 0.93 M | 0.93 M | (beyond the budget) |
 | W23 (wf_4caddef6-cd9): H22's first run (stopped by two restarts; its results reused by W24) | 7 | — | not reported | — | (beyond the budget) |
 | W24 (wf_e4c3e2ba-875): H22 continued: diagnoses, synthesis, fixer, review, a fix round, the sweep (resumed) | 11 | — | 1.55 M (resumed run) | 1.55 M | (beyond the budget) |
+| W25 (wf_f66cc0ac-514): H24, two diagnosticians, a fixer, a review, a fix round, the sweep | 7 | — | 1.41 M | 1.41 M | (beyond the budget) |
+| W26 (wf_bc9e225a-5b6): H25, four checkers, the verifiers, a fixer, two reviews | 24 | — | 2.47 M | 2.47 M | (beyond the budget) |
 
 **The budget is spent: 5.00 M of 5 M** (2026-11-30, about 04:50 UTC). No agent runs after this; the
 lead finishes alone what needs no agent: the pull requests, the integration, the rest of the freeze
@@ -1663,6 +1839,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#99 | H18 to H22: the reviewers' notes (H18), code owners and the owner's answers (H19), the audited runbooks (H20), the total-loss runbook and a halfway create or Reset trust (H21), the simulator's seeds and a late Append answer (H22); the release notes' heading fix held (Q16). Round 1: the foundation job red on the held line's own check, and the Windows desktop job on a new reset test whose name matched the `local_only` filter (both fixed in c239b0f); round 2: the supply-chain job red on a GitHub download (HTTP 618, a re-run: green on all 29 jobs and the release dry run) | b21778e |
 | TT-SAL/taskdeck#98 | H17-E, "relay, content and phone: the second outsider review's fixes": builder E1's M1, L7, L8 and unverified lows 1, 3, 6 and 31 (5 written); builder E2's H3 (L6 written), M5, L5, L3, L9 and unverified lows 25, 26, 28 and 30. No blocking review finding. Round 1: green; the landing agent's merge call refused by the session's permission check, merged by the lead | 0e58f67 |
 | TT-SAL/taskdeck#97 | H17-S, "engine: a relay's word alone no longer re-seals, halts or duplicates": builder S's H1, M2, M3, L4 and unverified low 20 (M4 written); the reviewer's blocking finding (a replayed own frame at another counter taken as the record's own) fixed in the fix round. Round 1: the macOS device job cancelled after 18 minutes with no failing step (re-run: green) | 23e123a |
 | TT-SAL/taskdeck#96 | H17-P, "supply: the release tools and the compiler pinned, a review record for crypto crates, the gate also run from the base": builder P's H2, H5, H4, M8, M7, M6 and lows 32 and 34 (M9 written); the reviewer's blocking finding (the pin check ran the compiler it checks) fixed in the fix round. Round 1: the device job red on the backups e2e (`backups.rs:328`, "a nightly file at the desk's head") and the macOS desktop job cancelled, in code the pull request does not touch (re-run: green, the release dry run too) | 538b10b |

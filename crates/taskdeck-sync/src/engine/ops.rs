@@ -414,8 +414,10 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return Err(NO); // this device's own entry
         }
         let on_its_way = |b: &Body| matches!(b, Body::Ctl(CtlIntent::Skip { targets }) if targets.iter().any(|x| x.0 == t));
-        if self.outbox.iter().any(|r| on_its_way(&r.r.body)) {
-            // This device's Skip of it is in its outbox: a second one would be refused for good.
+        if self.outbox.iter().any(|r| r.r.seen.is_none() && on_its_way(&r.r.body)) {
+            // This device's Skip of it is in its outbox and not yet classified: a second one would
+            // be refused for good. A classified one was accepted (its target is in `M_K.skips`)
+            // or refused, and a refused Skip leaves no mark on the target (ENG-SKIP-007).
             return Err(NO);
         }
         if self.meta.halt.as_ref().is_some_and(|h| h.seq == t && h.author == self.own) {
