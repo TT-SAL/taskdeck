@@ -1,8 +1,8 @@
 # Stage `hardening`: status
 
-**State (2026-12-03): #80 to #99 merged; #100 (H24, H25, and H27's runbook text) going in. The owner
-paused the agent work on 2026-12-01 (usage); what is left before the cutover is #100 and the owner's
-rehearsal. The rest is deferred, kept in "Deferred, known" below. Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
+**State (2026-12-03): #80 to #100 merged. The agent work is paused at the owner's word; nothing of
+it is needed before the cutover. Next: the owner's cutover (`docs/sync/runbooks/cutover.md`; a
+second rehearsal is optional). Deferred work is listed in "Deferred, known". Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
 ## The report (2026-11-30)
@@ -1839,6 +1839,7 @@ text where it is short, and the report.
 
 | Pull request | What | On day-planner |
 |---|---|---|
+| TT-SAL/taskdeck#100 | H24 (two engine faults the sweep found: a disproved acknowledgement after a move, a Skip refused under a crash halt), H25 (the runbooks' cross-references after #99), H27 (disk encryption the user's choice, the pre-sync copy deleted after 30 days, the deferred list). Round 1: the Android jobs red on Maven Central's `429`; round 2 (with H27's commit): green | dc85003 |
 | TT-SAL/taskdeck#99 | H18 to H22: the reviewers' notes (H18), code owners and the owner's answers (H19), the audited runbooks (H20), the total-loss runbook and a halfway create or Reset trust (H21), the simulator's seeds and a late Append answer (H22); the release notes' heading fix held (Q16). Round 1: the foundation job red on the held line's own check, and the Windows desktop job on a new reset test whose name matched the `local_only` filter (both fixed in c239b0f); round 2: the supply-chain job red on a GitHub download (HTTP 618, a re-run: green on all 29 jobs and the release dry run) | b21778e |
 | TT-SAL/taskdeck#98 | H17-E, "relay, content and phone: the second outsider review's fixes": builder E1's M1, L7, L8 and unverified lows 1, 3, 6 and 31 (5 written); builder E2's H3 (L6 written), M5, L5, L3, L9 and unverified lows 25, 26, 28 and 30. No blocking review finding. Round 1: green; the landing agent's merge call refused by the session's permission check, merged by the lead | 0e58f67 |
 | TT-SAL/taskdeck#97 | H17-S, "engine: a relay's word alone no longer re-seals, halts or duplicates": builder S's H1, M2, M3, L4 and unverified low 20 (M4 written); the reviewer's blocking finding (a replayed own frame at another counter taken as the record's own) fixed in the fix round. Round 1: the macOS device job cancelled after 18 minutes with no failing step (re-run: green) | 23e123a |
