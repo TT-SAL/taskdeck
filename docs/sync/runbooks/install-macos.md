@@ -25,7 +25,7 @@ file of a release, check here, on the Mac, that it is what that workflow built f
 rehearsal's runs have no attestation; for them skip to step 1.
 
 R1. In the repository's folder (`~/taskdeck`, `cutover.md` step 6), put the release's tag (for
-    example `v1.0.0`) in place of `vX.Y.Z`. R1 to R6 run in **one Terminal window**: `TAG` and
+    example `v2.0.0`) in place of `vX.Y.Z`. R1 to R6 run in **one Terminal window**: `TAG` and
     `COMMIT` are variables of that window, so in a new one run R1 again. Check the tag **before anything of the tag runs**: with
     `git` alone and the copy of the release key's line you keep outside the repository
     (`~/.taskdeck-signing/allowed_signers`, `cutover.md` step 8), never with a script of the

@@ -54,7 +54,7 @@ Time: about half a day, with a new Mac at hand. Have paper, a pen and a printer 
 
 ## B. A recovery tool you can trust
 
-The Mac that held the verified release folder (`~/Downloads/taskdeck-v1.0.0`) and the release key's
+The Mac that held the verified release folder (`~/Downloads/taskdeck-v2.0.0`) and the release key's
 trust file (`~/.taskdeck-signing/allowed_signers`) is gone. The anchor you still have is the paper:
 the sheet's `Release key:` line is the fingerprint of the key that signs every release tag.
 

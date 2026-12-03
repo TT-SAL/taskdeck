@@ -357,6 +357,14 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   knowledge kept (the list below). **Q20** kept as built (in #100). **Q16** still held for the
   owner's word (`rel-a-1.patch`).
 
+- **H28. The owner's Q16 and the version (2026-12-03).** Q16: yes, the release notes' heading fix
+  (rel-A-1) and its check applied, its patch file removed. The version: `TaskDeck v1.0.0` was the
+  owner's release of 14 January 2026 (tag `1.0.0-release`), so this release is **v2.0.0**: a new
+  major version for the sealed store, sync and the cutover's move of the plain files. The desktop's
+  `Cargo.toml` (which the Mac bundle and the feeds' user agent read) and the Android `versionName`
+  say 2.0.0 (`versionCode` stays 1, the phone app's first release); the runbooks' `v1.0.0` became
+  `v2.0.0`, and cutover step 11 names the earlier release.
+
 ### Deferred, known (H27)
 
 Each is recorded where it was found; none blocks the cutover; each can come in a later update.
@@ -510,7 +518,7 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   names this as your decision. **Recommended:** turn on Device encryption if Settings offers it;
   if the PC has neither, accept it for now (a stolen device is outside your threat model, H16) and
   write it in the renewal register.
-- **Q16 (H20, CLAUDE.md): one change under `.github/`.** The release notes the `release` workflow
+- **Answered (H28): applied.** **Q16 (H20, CLAUDE.md): one change under `.github/`.** The release notes the `release` workflow
   writes point to a heading that does not exist (rel-A-1, one line of `release.yml`). Held out of the
   pull request until you say so: `docs/sync/status/hardening/rel-a-1.patch` (`git apply` it).
   **Recommended: approve.** (The second change asked earlier, push CI on `day-planner` only, is

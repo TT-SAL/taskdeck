@@ -139,7 +139,7 @@ Sign **only from `~/taskdeck`, at the tag R1 checked out**: never from `~/taskde
 may be gone, or an older commit whose `apk-sign.sh` nothing verified, and that script receives the
 key's password), and not from the folder R3 left you in. Each block below goes to `~/taskdeck`
 itself and sets `TAG` itself, so it works in any Terminal window: put the release's tag (for the
-cutover `v1.0.0`) in place of `vX.Y.Z`, in both.
+cutover `v2.0.0`) in place of `vX.Y.Z`, in both.
 
 R1. Check that `~/taskdeck` is at the tag and untouched, and show the APK's SHA-256 from the
     verified list:
