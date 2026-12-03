@@ -35,6 +35,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The simulator's default seeds start from one fixed base here, the batch of
+  # #100's green run (e1c0ca3), so a check fails only when a change breaks
+  # something; without it the base is each commit's id (ENG-SIM-004) and a pull
+  # request could meet one of the rare older failures it did not cause. The
+  # nightly workflow keeps trying new bases (hardening decision H30).
+  TD_SIM_BASE: "16267224223486090354"
 
 jobs:
   changes:

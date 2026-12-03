@@ -376,6 +376,14 @@ pushes; the lead pushes (decision H1). Two agents run at a time (four CPUs, plan
   Undo after 2026-12-09: update `pin-project-lite` to 0.2.19 (or later), remove the `deny.toml`
   entry, put `"yanked"` back into `.cargo/audit.toml`'s `deny`.
 
+- **H30. CI's simulator seeds fixed (the owner's word, 2026-12-03).** #101's run met an older failing
+  seed (13982742149086140467) that its change could not cause: the default 50 seeds start from each
+  commit's id (ENG-SIM-004), so about one pull request in ten could meet one of the rare older
+  failures, and cutover step 9 says Stop at any red check. `ci.yml` now sets `TD_SIM_BASE` to the base
+  of #100's green run (16267224223486090354, its 50 seeds checked again on day-planner's code); the
+  nightly workflow still starts from the date, so new failures are still found there. When the
+  deferred seeds are fixed, the fixed base can go.
+
 ### Deferred, known (H27)
 
 Each is recorded where it was found; none blocks the cutover; each can come in a later update.
