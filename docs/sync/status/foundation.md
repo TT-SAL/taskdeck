@@ -737,3 +737,6 @@ Changes to this stage's paths after its exit, each in a small pull request of it
 - **2026-12-03, by stage `hardening` (the lead, H29, the owner's option C): `deny.toml`,
   `.cargo/audit.toml`.** `pin-project-lite` 0.2.17 (yanked 2026-12-02) kept until 0.2.19 passes the
   7-day rule: one reviewed `deny.toml` entry; cargo-audit prints yanked crates without failing.
+- **2026-12-03, by stage `hardening` (the lead, H30, the owner's word): `.github/workflows/ci.yml`.**
+  `TD_SIM_BASE` fixed for every job (the base of #100's green run), so CI's simulator seeds no longer
+  change per commit; the nightly still varies them.
