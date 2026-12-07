@@ -10,3 +10,4 @@
 # The line's form (git's gpg.ssh.allowedSignersFile, ssh-keygen ALLOWED SIGNERS):
 #   taskdeck-release namespaces="git" ssh-ed25519 AAAA...
 # The public key only. Never the private key, which stays on the owner's Mac.
+taskdeck-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHIMIUGzJVoL+ypXJ5L13lOH6QHuS2oLgsPBxqziZZE6
