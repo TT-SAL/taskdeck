@@ -410,6 +410,17 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   the same at b21778e (before #100) and dc85003, so older than H24. Not diagnosed: the oracle losing
   a move (invariant 1) or a real lost acknowledged entry (invariant 2). Diagnose first in the next
   engine round.
+- **Found during the cutover (2026-12-08), for v2.0.1:** (1) the legacy import refused the owner's
+  real folder with `device/legacy_unreadable (field_range: 0)`: about 250 archived rows from the old
+  app's earlier 1 to 10 importance scale, all with id 0; the old app clamps importance to 4 where it
+  uses it (`src/tasks.rs` `weight_for`, `calendar_item_color`), the importer (core.md §15.3 step 12)
+  refuses above 4. The owner's `archived.jsonl` was clamped to 4 at cutover step 19 (the original kept
+  beside the backup zip); the importer should clamp as the old app does, with a test from such rows.
+  (2) The desktop's background looks blurred on the PC at step 20 (scaling or DPI; to look at).
+  (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
+  nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
+  `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
+  0.2.19 (H29) in the same update.
 - **The backups e2e** (`backups.rs:328`, "a nightly file at the desk's head") failed on #96 and #101
   and passed on a re-run each time: a timing flake to fix.
 - **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a
