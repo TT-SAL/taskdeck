@@ -453,9 +453,12 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   from `set_background` or pictures not freed, the feeds' overlay or per-day caches growing,
   egui's text-layout cache filled with unique strings) or the restart changed the scene (the
   background photo was added just before). To find out: memory and frame time logged over hours
-  with the same scene. Separately, 300 frames a second means the window repaints without pause: a
-  calendar should repaint only on input, a timer or new data (egui `request_repaint_after`), which
-  also saves the laptop's battery.
+  with the same scene. Separately, 300 frames a second means the window repaints without pause. That
+  is on purpose: the owner's earlier attempts to repaint only on demand broke the app each time
+  (animations stopped, the app froze, or the first draw came too slowly), so the continuous repaint
+  stays. The safer lever is a frame cap (the display's refresh, or 60), which keeps the model and
+  cuts the work about fivefold; any change is tested on the animations, on a frozen window and on the
+  first draw before it ships.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
