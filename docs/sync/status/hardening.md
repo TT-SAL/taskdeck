@@ -466,6 +466,11 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   (12) **A button that opens the images folder (the owner, 2026-12-08):** beside the background
   setting, open the data root's `images/` in Finder or Explorer (made if missing), so a picture can be
   dropped in without knowing where the folder lives.
+  (13) **The settings screen turns fat on Windows (the owner, 2026-12-08):** oversized and too wide
+  there, unlike on the Mac. Likely the same cause as the blurred background (2): Windows display
+  scaling (125 or 150 %) against fixed sizes (`SETTINGS_CONTROL_WIDTH` and the rows' widths in
+  `src/ui.rs`). Check egui's pixels-per-point on the PC and lay the settings out in points that
+  follow it.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
