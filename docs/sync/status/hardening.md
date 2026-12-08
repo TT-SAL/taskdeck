@@ -464,7 +464,12 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   for the app (`defaults write app.taskdeck.desktop NSAppSleepDisabled -bool YES`). Fixes to weigh:
   pace by the display (vsync, a display link) instead of sleeping; mark the render thread
   user-interactive; hold an activity assertion while the window is visible and awake. The 360 bursts
-  also show the pacing not applied at those moments.
+  also show the pacing not applied at those moments. And: with Activity Monitor on top of TaskDeck (TaskDeck
+  visible, not focused) the counter stays at 360. So the pacing depends on focus: unfocused, the
+  cap is not applied at all (the ceiling); focused, it drifts down to about 80 over time. Both point
+  at the app's own loop (how focus, occlusion and the idle lock pick the pacing path), not at macOS:
+  one pacing path for every state, slower (never faster) when not focused, and the counter measuring
+  presented frames.
   (11) **The frame cap and the counter (the owner, 2026-12-08, Mac):** the automatic cap is twice the
   display's refresh rate by design (`auto_frame_cap` in `src/initialization.rs`), so 240 on the
   MacBook Pro's 120 Hz screen; the counter still reads 240 to 380 when capped. Find out whether the
