@@ -455,6 +455,14 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   caches growing, egui's text-layout cache filled with unique strings) or the restart changed the
   scene (the background photo was added just before). To find out: memory and frame time logged
   over hours, uncapped, with the same scene.
+  (11) **The frame cap and the counter (the owner, 2026-12-08, Mac):** the automatic cap is twice the
+  display's refresh rate by design (`auto_frame_cap` in `src/initialization.rs`), so 240 on the
+  MacBook Pro's 120 Hz screen; the counter still reads 240 to 380 when capped. Find out whether the
+  pacing overshoots the cap or the counter counts something other than presented frames (egui can
+  run more than one pass a frame), and whether twice the refresh rate is still wanted (it doubles
+  the work over the display's own rate). When the 10-second idle lock puts the app to sleep, the
+  counter reads 5 or 0.1: it should say idle, or hold its last value, instead of averaging the sleep
+  in.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
