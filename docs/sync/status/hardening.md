@@ -471,6 +471,11 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   scaling (125 or 150 %) against fixed sizes (`SETTINGS_CONTROL_WIDTH` and the rows' widths in
   `src/ui.rs`). Check egui's pixels-per-point on the PC and lay the settings out in points that
   follow it.
+  (14) **Jerky scrolling on the Mac (the owner, 2026-12-08):** scrolling, at least in the settings,
+  stutters in a way that looks like tearing. Possibly the frame pacing of (11) against the 120 Hz
+  ProMotion display (a cap of twice the refresh rate, or frames presented off the display's beat),
+  or the trackpad's many small scroll events each moving the view without smoothing. Check with the
+  cap at the display's own rate and vsync on before changing the scroll handling.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
