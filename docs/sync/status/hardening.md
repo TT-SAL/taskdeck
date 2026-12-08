@@ -448,17 +448,13 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   `pexels-francesco-ungaro-1525041.jpg`. Ship the default photo with the Mac bundle (and the Windows
   release, for a new PC) and seed `images/` from it on first start; make the embedded fallback look
   right at window size. Worked around on the owner's Mac by copying the photo from the repository.
-  (10) **A possible leak (the owner, 2026-12-08, Mac):** after running a while the desktop was at
-  about 80 frames a second; after a restart, over 300. Either something grows with time (textures
-  from `set_background` or pictures not freed, the feeds' overlay or per-day caches growing,
-  egui's text-layout cache filled with unique strings) or the restart changed the scene (the
-  background photo was added just before). To find out: memory and frame time logged over hours
-  with the same scene. Separately, 300 frames a second means the window repaints without pause. That
-  is on purpose: the owner's earlier attempts to repaint only on demand broke the app each time
-  (animations stopped, the app froze, or the first draw came too slowly), so the continuous repaint
-  stays. The safer lever is a frame cap (the display's refresh, or 60), which keeps the model and
-  cuts the work about fivefold; any change is tested on the animations, on a frozen window and on the
-  first draw before it ships.
+  (10) **A possible leak (the owner, 2026-12-08, Mac):** with the frame rate set to uncapped (the
+  default cap follows the display's refresh rate, found automatically), the desktop had fallen to
+  about 80 frames a second after running a while; after a restart, over 300. Either something grows
+  with time (textures from `set_background` or pictures not freed, the feeds' overlay or per-day
+  caches growing, egui's text-layout cache filled with unique strings) or the restart changed the
+  scene (the background photo was added just before). To find out: memory and frame time logged
+  over hours, uncapped, with the same scene.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
