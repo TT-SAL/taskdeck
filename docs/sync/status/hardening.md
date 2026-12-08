@@ -480,7 +480,12 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   still, about 100. So input events seem to run frames outside the cap's pacing, up to that ceiling,
   and the auto cap may follow the ProMotion screen's variable refresh (lower when still). Frames in
   bursts rather than on the display's beat would look like this tearing; look first at how input
-  wakes the loop relative to the pacing.
+  wakes the loop relative to the pacing. More (the owner): with the cap fixed at 120 the
+  counter reads about 110 when still, with auto about 210; scrolling about doubles it under either
+  cap (auto runs into 360). So something adds about one frame per paced frame while scrolling: most
+  likely egui's second pass in a frame (a discard and re-run when the scrolled layout changes),
+  counted by the counter as a frame, or each scroll event waking a frame between paced ones. First
+  make the counter count presented frames, then measure what the extra passes cost.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
