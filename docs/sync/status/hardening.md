@@ -463,6 +463,9 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   the work over the display's own rate). When the 10-second idle lock puts the app to sleep, the
   counter reads 5 or 0.1: it should say idle, or hold its last value, instead of averaging the sleep
   in.
+  (12) **A button that opens the images folder (the owner, 2026-12-08):** beside the background
+  setting, open the data root's `images/` in Finder or Explorer (made if missing), so a picture can be
+  dropped in without knowing where the folder lives.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
