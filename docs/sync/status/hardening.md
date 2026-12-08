@@ -457,7 +457,14 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   over hours, uncapped, with the same scene. Seen again the same evening: after a while the
   counter sits at about 80 whether scrolling or not (auto cap, about 210 when fresh). Suspects to
   rule out first: the feeds' overlay growing at each periodic refresh (events added rather than
-  replaced), memory growth (Activity Monitor over time), the overlay rebuilt every frame.
+  replaced), memory growth (Activity Monitor over time), the overlay rebuilt every frame. Then:
+  switching to another app and back gives 360 for a few seconds before the slump returns. That
+  points at macOS rather than a leak: on activation the system boosts the app, then App Nap, timer
+  coalescing or a low thread QoS stretch the sleeps the frame pacing relies on. Test: App Nap off
+  for the app (`defaults write app.taskdeck.desktop NSAppSleepDisabled -bool YES`). Fixes to weigh:
+  pace by the display (vsync, a display link) instead of sleeping; mark the render thread
+  user-interactive; hold an activity assertion while the window is visible and awake. The 360 bursts
+  also show the pacing not applied at those moments.
   (11) **The frame cap and the counter (the owner, 2026-12-08, Mac):** the automatic cap is twice the
   display's refresh rate by design (`auto_frame_cap` in `src/initialization.rs`), so 240 on the
   MacBook Pro's 120 Hz screen; the counter still reads 240 to 380 when capped. Find out whether the
