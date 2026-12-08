@@ -436,6 +436,11 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   it (logistic regression or boosted trees over those features, plus a small local sentence
   embedding of titles so "Daily" and "Exam" are told apart), never a cloud service. A local large
   language model is possible but heavy for the gain.
+  (8) **Performance on the Mac (the owner, 2026-12-08):** with the subscribed calendars' events on
+  screen (dozens of cards in the month view), the desktop runs badly on the Mac. To measure before
+  changing anything: frame time with that many cards (egui redraws every frame: the month grid's
+  per-card layout and text shaping, the blurred background, the feeds' overlay gathered per frame,
+  `subscribed_by_day` in `src/ui.rs`), then cache per-day layouts and repaint only on change.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
