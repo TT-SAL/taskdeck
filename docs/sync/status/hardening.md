@@ -441,6 +441,13 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   changing anything: frame time with that many cards (egui redraws every frame: the month grid's
   per-card layout and text shaping, the blurred background, the feeds' overlay gathered per frame,
   `subscribed_by_day` in `src/ui.rs`), then cache per-day layouts and repaint only on change.
+  (9) **No background photo on a fresh Mac (the owner, 2026-12-08):** the desktop reads its backdrop
+  from the data root's `images/` (`set_background` in `src/ui.rs`); `scripts/mac-bundle.sh` ships only
+  the binary and the icon, so a new Mac has no `images/` and shows the embedded `noback.png`,
+  stretched and blurred (the "smeared" look). The PC had the old app's `images/` with
+  `pexels-francesco-ungaro-1525041.jpg`. Ship the default photo with the Mac bundle (and the Windows
+  release, for a new PC) and seed `images/` from it on first start; make the embedded fallback look
+  right at window size. Worked around on the owner's Mac by copying the photo from the repository.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
