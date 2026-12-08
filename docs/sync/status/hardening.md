@@ -448,6 +448,14 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   `pexels-francesco-ungaro-1525041.jpg`. Ship the default photo with the Mac bundle (and the Windows
   release, for a new PC) and seed `images/` from it on first start; make the embedded fallback look
   right at window size. Worked around on the owner's Mac by copying the photo from the repository.
+  (10) **A possible leak (the owner, 2026-12-08, Mac):** after running a while the desktop was at
+  about 80 frames a second; after a restart, over 300. Either something grows with time (textures
+  from `set_background` or pictures not freed, the feeds' overlay or per-day caches growing,
+  egui's text-layout cache filled with unique strings) or the restart changed the scene (the
+  background photo was added just before). To find out: memory and frame time logged over hours
+  with the same scene. Separately, 300 frames a second means the window repaints without pause: a
+  calendar should repaint only on input, a timer or new data (egui `request_repaint_after`), which
+  also saves the laptop's battery.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
