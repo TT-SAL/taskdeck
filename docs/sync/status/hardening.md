@@ -454,7 +454,10 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   with time (textures from `set_background` or pictures not freed, the feeds' overlay or per-day
   caches growing, egui's text-layout cache filled with unique strings) or the restart changed the
   scene (the background photo was added just before). To find out: memory and frame time logged
-  over hours, uncapped, with the same scene.
+  over hours, uncapped, with the same scene. Seen again the same evening: after a while the
+  counter sits at about 80 whether scrolling or not (auto cap, about 210 when fresh). Suspects to
+  rule out first: the feeds' overlay growing at each periodic refresh (events added rather than
+  replaced), memory growth (Activity Monitor over time), the overlay rebuilt every frame.
   (11) **The frame cap and the counter (the owner, 2026-12-08, Mac):** the automatic cap is twice the
   display's refresh rate by design (`auto_frame_cap` in `src/initialization.rs`), so 240 on the
   MacBook Pro's 120 Hz screen; the counter still reads 240 to 380 when capped. Find out whether the
