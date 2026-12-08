@@ -417,6 +417,14 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   refuses above 4. The owner's `archived.jsonl` was clamped to 4 at cutover step 19 (the original kept
   beside the backup zip); the importer should clamp as the old app does, with a test from such rows.
   (2) The desktop's background looks blurred on the PC at step 20 (scaling or DPI; to look at).
+  (4) Subscribed events in the desktop's month view are named `◇ <summary>` (`src/ui.rs`, the
+  month preview), and the desktop's font has no `◇`: every feed event shows as `? <summary>`. Use
+  a glyph the font has, with a test that every marker glyph the UI draws is in the bundled fonts.
+  (5) The owner's feeds flood the calendar with recurring events (a daily stand-up, weekly
+  meetings): today a feed can only be shown, hidden (its checkbox) or removed; wanted: hiding one
+  recurring series, or events whose title matches, per feed. (6) Usability and look in general
+  (the owner, after the first day): the phone's unpaired screen has a large "TaskDeck" title; a
+  polish round once the owner has used it daily.
   (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
