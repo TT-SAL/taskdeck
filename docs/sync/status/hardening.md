@@ -505,6 +505,11 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
   `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
   0.2.19 (H29) in the same update.
+- **Down the road (the owner's ideas, 2026-12-08; not for the polish round):** (a) optional sets of
+  public days (Finland's to start: New Year's Day, Mother's Day, Independence Day on 6 December and
+  so on), shown on their days as a colour or a short label rather than as events, each set switched
+  on or off in Settings; (b) the desktop's cards thought through again: the owner likes them, and
+  they could be refined, together with what they show (polish item 7).
 - **The backups e2e** (`backups.rs:328`, "a nightly file at the desk's head") failed on #96 and #101
   and passed on a re-run each time: a timing flake to fix.
 - **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a
