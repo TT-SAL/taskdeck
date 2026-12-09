@@ -141,6 +141,10 @@ const MAX_SUBSCRIPTIONS: usize = 20;
 /// Today's `planner::DEFAULT_BLOCK_MINUTES` and `MIN_BLOCK_MINUTES`.
 const DEFAULT_BLOCK_MINUTES: u32 = 30;
 const MIN_BLOCK_MINUTES: u32 = 15;
+/// The highest `importance` (§6.2). Today's app reads a stored level above it
+/// as this one (tasks.rs `weight_for`); the `main` build's archive can hold
+/// levels from its earlier 1 to 10 scale, so step 12 reads them the same way.
+const MAX_IMPORTANCE: u8 = 4;
 
 // ---------------------------------------------------------------- today's shapes
 
@@ -497,7 +501,7 @@ fn run(folder: &LegacyFolder) -> Result<(BoardData, ImportReport), ImportFailure
             created: at(&raw.created, id),
             deadline: raw.deadline.as_ref().map(|t| at(t, id)),
             name: raw.name,
-            importance: raw.importance,
+            importance: raw.importance.map(read_importance),
             time_importance: raw.time_importance,
             duration_minutes: raw.duration_minutes,
             recurrence: raw.recurrence.map(recurrence),
@@ -523,7 +527,7 @@ fn run(folder: &LegacyFolder) -> Result<(BoardData, ImportReport), ImportFailure
             deadline: raw.deadline.as_ref().map(|t| at(t, id)),
             archived_at: at(&raw.archived_at, id),
             name: raw.name,
-            importance: raw.importance,
+            importance: raw.importance.map(read_importance),
             time_importance: raw.time_importance,
             duration_minutes: raw.duration_minutes,
             recurrence: raw.recurrence.map(recurrence),
@@ -655,6 +659,11 @@ fn run(folder: &LegacyFolder) -> Result<(BoardData, ImportReport), ImportFailure
     Ok((board, report))
 }
 
+/// Step 12: a level above 4 is read as 4, as today's app reads it.
+fn read_importance(level: u8) -> u8 {
+    level.min(MAX_IMPORTANCE)
+}
+
 fn recurrence(r: LegacyRecurrence) -> Recurrence {
     Recurrence { days: r.days, anchor: r.anchor, start_minutes: r.start_minutes, minutes: r.minutes }
 }
@@ -670,7 +679,7 @@ fn fields_ok(
 ) -> bool {
     use chrono::Datelike;
     name.len() <= NAME_BYTES
-        && importance.is_none_or(|x| x <= 4)
+        && importance.is_none_or(|x| x <= MAX_IMPORTANCE)
         && time_importance.is_none_or(|x| x <= 3)
         && duration.is_none_or(|x| x <= 1440)
         && recurrence.is_none_or(|r| {
