@@ -123,7 +123,7 @@ cargo build --release
 | `<root>/taskdeck_data/` | Tasks, archive, notepad, colour schemes, config (see below). |
 | `weather_svgs_2/` | Weather icon SVGs, **embedded at compile time** via `include_image!`. |
 | `fonts/` | TTF fonts, **embedded at compile time** (`FSEX300`, `DejaVuSans`, `Anton`, `SpaceMono`, `LexendGiga`, `FacultyGlyphic`). |
-| `1920px-Blue_Marble_2002.png`, `icon.png`, `noback.png` | Embedded at compile time. |
+| `1920px-Blue_Marble_2002.png`, `icon.png`, `images/pexels-francesco-ungaro-1525041.jpg` | Embedded at compile time. The photograph is the default backdrop: written into an `images/` folder that holds no picture, and drawn when the chosen picture cannot be read. |
 
 Only the first two exist at runtime; everything else is baked into the binary, so the
 executable plus those two folders is the whole install.
@@ -825,14 +825,18 @@ nothing at all near the pole, and the flat comparison also breaks completely at 
   **26 ms per megapixel**, so the shipped 3000×2000 picture is 155 ms of startup and a
   fifty-megapixel photograph would be well over a second of frozen window. The cap is set above
   4K on purpose — a picture the window can actually show never meets it.
-- **The desktop blurs its backdrop from the same dial the phone turns.** `background_blur_percent`
-  is read as a fraction of the picture's own width (`phone::LookDials::blur_for`), so one number
-  means the same *look* on a 720-pixel phone crop and a 3000-pixel wall picture, and the two
-  surfaces look like one program. It is baked into the texture once rather than done per frame,
-  because a backdrop changes at most a few times in a session. The **other** half of the phone's
-  pipeline — AVIF, and the scale down to 1.12 MP — deliberately does *not* cross over: both are
-  transfer optimisations for a picture crossing a link, and the desktop reads its picture off the
-  local disk straight into a GPU texture. Encoding it smaller would cost quality and buy nothing.
+- **The desktop blurs its backdrop from its own dial,** `background_blur_percent`, set in
+  Settings → Appearance → Picture blur. It is read as a fraction of the picture's own width, so a
+  number means the same softness whatever the picture's size. It is baked into the texture once
+  rather than done per frame, because a backdrop changes at most a few times in a session, and the
+  slider makes the picture again only when its drag ends. The phone has a dial of the same name in
+  its own device file, turned from its Look sheet (§23); in v2 neither reaches the other, and the
+  desktop's default (3, about one to two pixels on a desktop screen) is lower than the phone's (11,
+  on a 720-pixel crop), which on a desktop screen was four to seven pixels. The **other** half of
+  the phone's pipeline — AVIF, and the scale down to 1.12 MP — deliberately does *not* cross over:
+  both are transfer optimisations for a picture crossing a link, and the desktop reads its picture
+  off the local disk straight into a GPU texture. Encoding it smaller would cost quality and buy
+  nothing.
 
 ---
 
@@ -856,7 +860,7 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `window_size_startup` | `[f32; 2]` | `[1280, 720]` | rejected if either dim `< 200` |
 | `calendar_weeks_to_show` | usize | `100` | clamped `CALENDAR_WEEKS_MIN..=MAX` (`6..=520`, ~10 years) |
 | `background_image_tint_percent` | u32 | `30` | clamped `1..=100` |
-| `background_blur_percent` | u32 | `11` | clamped `0..=100`; a fraction of the picture's width, not a pixel radius, so it means the same on both surfaces. Turned from the phone's Look sheet (§23) and applied to the desktop backdrop too |
+| `background_blur_percent` | u32 | `3` | clamped `0..=100`; a fraction of the picture's width, not a pixel radius. The desktop's own (Settings → Appearance → Picture blur, a slider to 30); the phone keeps its own dial (§23) |
 | `background_light_percent` | u32 | `39` | clamped `0..=100`; the ceiling the phone's darkening solves against (`39` → 0.13 relative luminance, where 14px text still clears 4.5:1). Phone only — the desktop has `background_image_tint_percent` |
 | `selected_monitor_name` | string | `""` | matched against `available_monitors()`; Settings shows "No monitors detected" (no crash) if the list is empty |
 | `selected_colorscheme_id` | u32 | `0` | clamped `0..=200000` |

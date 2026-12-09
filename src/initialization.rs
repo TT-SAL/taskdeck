@@ -158,8 +158,11 @@ pub const DESIGN_WIDTH_POINTS: f32 = 1920.0;
 /// `ui_scale_percent = 0` means "fit the layout to the window automatically".
 /// Any other value is an explicit scale the user picked.
 pub const UI_SCALE_AUTO: u32 = 0;
-/// Default blur: a fraction of the picture's width, gentle.
-pub const BACKGROUND_BLUR_DEFAULT: u32 = 11;
+/// Default blur: a fraction of the picture's width (`set_background`), gentle.
+/// 3 is about one to two pixels on a desktop screen; the 11 it was, taken from
+/// the phone's dial (a 720-pixel crop), was four to seven, which the owner
+/// found far too much (v2.0.1).
+pub const BACKGROUND_BLUR_DEFAULT: u32 = 3;
 /// Default lightness ceiling, where text sits on the picture.
 pub const BACKGROUND_LIGHT_DEFAULT: u32 = 39;
 /// Bounds for an explicit `ui_scale_percent`, and for the automatic fit. The

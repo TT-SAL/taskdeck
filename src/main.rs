@@ -67,6 +67,10 @@ async fn run() {
         })
     };
 
+    // A first start, or an images folder with no picture in it, gets the
+    // default photograph, so a new Mac or PC has a backdrop to show and to
+    // choose (v2.0.1).
+    dirs.seed_images(task_deck::ui::DEFAULT_BACKGROUND_NAME, task_deck::ui::DEFAULT_BACKGROUND_JPEG);
     let background_options = dirs.background_options();
 
     // Same treatment for the colour schemes: a corrupt file falls back to the

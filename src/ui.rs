@@ -5555,7 +5555,7 @@ impl TaskApp {
                 if !is_event
                     && !is_routine
                     && ui
-                        .button(RichText::new("＋ Block").size(PLANNER_META_SIZE))
+                        .button(RichText::new("+ Block").size(PLANNER_META_SIZE))
                         .on_hover_text("Another block on this day")
                         .clicked()
                 {
@@ -7213,6 +7213,27 @@ impl TaskApp {
     /// Persist the background brightness. The value itself is live — it is one
     /// multiply in the draw — so only the write to disk waits for the drag to
     /// stop.
+    /// Reads the images folder's pictures again (the window has the focus
+    /// back: one may have been added there), keeping the chosen one chosen.
+    fn refresh_background_options(&mut self) {
+        let options = self.dirs.background_options();
+        if options == self.background_options {
+            return;
+        }
+        self.selected_background_index = reselect(&self.background_options, self.selected_background_index, &options);
+        self.background_options = options;
+    }
+
+    /// Applies the blur dial: the picture made again with it, and the dial
+    /// written to the file.
+    fn set_background_blur(&mut self, ctx: &Context) {
+        self.background_blur_percent = self.background_blur_percent.min(100);
+        if let Some(name) = self.background_options.get(self.selected_background_index).cloned() {
+            self.background_image_texture = Some(set_background(ctx, &self.dirs, name, self.background_blur_percent));
+        }
+        self.persist_config_value("background_blur_percent", self.background_blur_percent as i64);
+    }
+
     fn set_background_tint(&mut self) {
         let clamped = self.background_image_tint_percent.clamp(0, 100);
         self.background_image_tint_percent = clamped;
@@ -7226,6 +7247,17 @@ impl TaskApp {
     fn settings_appearance(&mut self, ui: &mut Ui, ctx: &Context) {
         settings_section(ui, "APPEARANCE", "settings_appearance", |ui| {
             settings_row(ui, "Background", |ui| {
+                // The folder the pictures come from, opened in Finder or
+                // Explorer (made if missing), so one can be dropped in without
+                // knowing where the data folder lives; the list is read again
+                // when the window has the focus back.
+                let open = settings_button(ui, "Open folder")
+                    .on_hover_text("Show the images folder, to add or remove pictures");
+                if open.clicked()
+                    && let Err(e) = open_folder(&self.dirs.images)
+                {
+                    self.show_error(format!("Could not open the images folder {}:\n{e}", self.dirs.images.display()));
+                }
                 if self.background_options.is_empty() {
                     settings_note(ui, "nothing in the images folder");
                 } else {
@@ -7274,6 +7306,23 @@ impl TaskApp {
                 // waits for the drag to end.
                 if slider.drag_stopped() || slider.lost_focus() {
                     self.set_background_tint();
+                }
+            });
+
+            // How soft the picture is (the owner: "a little bit of blur"). The
+            // blur is baked into the texture on the CPU (about 26 ms a
+            // megapixel), so the picture is made again only when the drag
+            // ends, not at every step. The file's dial runs to 100; the slider
+            // to 30, which is already very soft, and a larger number from the
+            // file is shown, not cut, until the slider is moved.
+            settings_row(ui, "Picture blur", |ui| {
+                let slider = ui.add(
+                    egui::Slider::new(&mut self.background_blur_percent, 0..=BACKGROUND_BLUR_SLIDER_MAX)
+                        .clamping(egui::SliderClamping::Edits)
+                        .trailing_fill(true),
+                );
+                if slider.drag_stopped() || slider.lost_focus() {
+                    self.set_background_blur(ctx);
                 }
             });
 
@@ -7466,6 +7515,7 @@ impl TaskApp {
     /// told to reconnect now, at most once per 10 s (rehearsal r-6; the only
     /// hook on Linux, which has no network-change one here).
     pub fn on_focus_gained(&mut self) {
+        self.refresh_background_options();
         let Some(device) = self.board.device() else { return };
         if device.mode() != taskdeck_device::Mode::Synced {
             return;
@@ -7963,7 +8013,7 @@ impl TaskApp {
                 ctx.layer_painter(egui::LayerId::background()).image(
                     background_texture.id(),
                     screen_rect,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                    cover_uv(background_texture.size_vec2(), screen_rect.size()),
                     egui::Color32::WHITE.gamma_multiply((self.background_image_tint_percent as f32 / 100.0).clamp(0.0, 1.0)),
                 );
             }
@@ -8975,6 +9025,12 @@ pub fn set_styles(ctx: &egui::Context) {
 }
 
 pub fn load_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+}
+
+/// The fonts and the families the UI draws with: egui's own, the bundled ones
+/// under `fonts/`, and each family's fallbacks.
+fn font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
     fonts.font_data.insert(
@@ -9025,17 +9081,21 @@ pub fn load_fonts(ctx: &egui::Context) {
         .unwrap()
         .push("spaceb".to_owned());
 
-    fonts.families.insert(FontFamily::Name("anton".into()), vec!["anton".to_owned()]);
-
+    // A glyph a family's own font lacks is drawn from DejaVu Sans, which has
+    // every glyph the UI draws (`every_ui_glyph_is_in_the_fonts`). Without the
+    // fallback egui drew its replacement mark: the feeds' ◇ in the month view
+    // read "?" (cutover finding 4), and the arrows and ticks were the same.
+    for name in ["anton", "space", "spaceb", "bungee"] {
+        fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_owned(), "dejavu".to_owned()]);
+    }
     fonts.families.insert(FontFamily::Name("dejavu".into()), vec!["dejavu".to_owned()]);
+    fonts
+        .families
+        .get_mut(&egui::FontFamily::Proportional)
+        .unwrap()
+        .push("dejavu".to_owned());
 
-    fonts.families.insert(FontFamily::Name("space".into()), vec!["space".to_owned()]);
-
-    fonts.families.insert(FontFamily::Name("spaceb".into()), vec!["spaceb".to_owned()]);
-
-    fonts.families.insert(FontFamily::Name("bungee".into()), vec!["bungee".to_owned()]);
-
-    ctx.set_fonts(fonts);
+    fonts
 }
 
 fn attempt_background(path: PathBuf) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, Box<dyn Error>> {
@@ -9046,19 +9106,32 @@ fn attempt_background(path: PathBuf) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, B
     Ok(image)
 }
 
+/// The default backdrop: Francesco Ungaro's photograph from Pexels (README,
+/// credits). Embedded, so every build carries it, the Mac bundle and the
+/// Windows release included: written into an images folder that holds no
+/// picture (`AppDirs::seed_images`, at start), and drawn whenever the chosen
+/// picture cannot be read (v2.0.1; a fresh Mac had no picture and drew a
+/// 210-by-125 placeholder stretched to the window).
+pub const DEFAULT_BACKGROUND_NAME: &str = "pexels-francesco-ungaro-1525041.jpg";
+pub const DEFAULT_BACKGROUND_JPEG: &[u8] = include_bytes!("../images/pexels-francesco-ungaro-1525041.jpg");
+
+/// The blur slider's end (Settings, Appearance): the file's dial runs to 100,
+/// but past about 30 the picture is a wash of colour.
+const BACKGROUND_BLUR_SLIDER_MAX: u32 = 30;
+
 /// Longest side a backdrop texture may have. Above 4K on purpose: this is a
 /// guard against a photograph nobody meant to use as wallpaper, not a quality
 /// setting, and a picture the window can actually show should never meet it.
 const BACKDROP_MAX_SIDE: u32 = 4608;
 
 fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32) -> TextureHandle {
-    // Fall back to the bundled placeholder if the name is unusable or the file
-    // can't be loaded. `image_path` keeps this confined to `images/`.
+    // Fall back to the embedded default photograph if the name is unusable or
+    // the file can't be loaded. `image_path` keeps this confined to `images/`.
     let image = dirs.image_path(&name)
         .and_then(|path| attempt_background(path).ok())
         .unwrap_or_else(|| {
-            image::load_from_memory(include_bytes!("../noback.png"))
-                .expect("Did not get access to fallback background")
+            image::load_from_memory(DEFAULT_BACKGROUND_JPEG)
+                .expect("the embedded default background decodes")
                 .to_rgba8()
         });
 
@@ -9094,9 +9167,9 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
     // The radius is a fraction of the picture's own width — a pixel radius
     // that reads on a 720-pixel crop is invisible across three thousand — and
     // it is baked into the texture rather than done per frame, because this is
-    // a backdrop that changes once in a session. The scale puts the default 11
-    // near two pixels on screen.
-    let sigma = image.width() as f32 * blur_percent.min(100) as f32 * 0.0002;
+    // a backdrop that changes once in a session. The scale puts the default 3
+    // near one to two pixels on a desktop screen.
+    let sigma = blur_sigma(image.width(), blur_percent);
     let image = if sigma >= 0.1 { image::imageops::blur(&image, sigma) } else { image };
 
     let size = [image.width() as usize, image.height() as usize];
@@ -9104,6 +9177,58 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
     let texture = ColorImage::from_rgba_unmultiplied(size, image.as_flat_samples().as_slice());
 
     ctx.load_texture("background", texture, Default::default())
+}
+
+/// The blur's radius (the Gaussian's sigma) in the picture's own pixels for a
+/// dial of `percent`: a fraction of the picture's width, so a number means the
+/// same softness whatever the picture's size (DOCUMENTATION.md §10).
+fn blur_sigma(picture_width: u32, percent: u32) -> f32 {
+    picture_width as f32 * percent.min(100) as f32 * 0.0002
+}
+
+/// The chosen picture's place in a list read again: the same picture where
+/// it still is, else the first.
+fn reselect(old: &[String], index: usize, new: &[String]) -> usize {
+    old.get(index).and_then(|name| new.iter().position(|n| n == name)).unwrap_or(0)
+}
+
+/// Opens `dir` in the platform's file manager (Finder, Explorer, or the
+/// desktop's own opener on Linux), made first if missing. The opener is
+/// waited for on a thread of its own, so it leaves no zombie behind.
+fn open_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut child = Command::new(opener).arg(dir).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The part of a picture of size `image` that covers a rect of size `screen`
+/// without stretching it, as texture coordinates: the picture's middle, cut to
+/// the screen's shape (v2.0.1). The whole picture used to be stretched to the
+/// window, so a 3:2 photograph was drawn wide on a 16:9 screen.
+fn cover_uv(image: Vec2, screen: Vec2) -> Rect {
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    if image.x <= 0.0 || image.y <= 0.0 || screen.x <= 0.0 || screen.y <= 0.0 {
+        return whole;
+    }
+    let (picture, window) = (image.x / image.y, screen.x / screen.y);
+    if window > picture {
+        // A wider window: the whole width, the top and bottom cut evenly.
+        let h = picture / window;
+        Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))
+    } else {
+        let w = window / picture;
+        Rect::from_min_max(pos2((1.0 - w) / 2.0, 0.0), pos2((1.0 + w) / 2.0, 1.0))
+    }
 }
 
 fn set_world_map(ctx: &Context) -> TextureHandle {
@@ -9181,6 +9306,190 @@ fn pairing_codes(ui: &mut Ui, address: &str, code: &str, family: &FontFamily) {
 #[cfg(test)]
 mod tests {
     use super::{preview_color, snap_font_points, Color32, PreviewItem, FIXEDSYS_GRID_PX};
+
+    /// The text of the string and char literals of a Rust source, without its
+    /// comments and without its test module (the part from
+    /// `#[cfg(test)] mod tests` on): what the program itself can draw.
+    fn literal_text(source: &str) -> String {
+        let source = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(source);
+        let b: Vec<char> = source.chars().collect();
+        let (mut i, mut out) = (0, String::new());
+        let at = |i: usize, s: &str| s.chars().enumerate().all(|(k, c)| b.get(i + k) == Some(&c));
+        while i < b.len() {
+            if at(i, "//") {
+                while i < b.len() && b[i] != '\n' {
+                    i += 1;
+                }
+            } else if at(i, "/*") {
+                while i < b.len() && !at(i, "*/") {
+                    i += 1;
+                }
+                i += 2;
+            } else if b[i] == 'r' && (at(i + 1, "\"") || at(i + 1, "#")) && !b.get(i.wrapping_sub(1)).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
+                let hashes = b[i + 1..].iter().take_while(|c| **c == '#').count();
+                if b.get(i + 1 + hashes) != Some(&'"') {
+                    i += 1;
+                    continue;
+                }
+                let close: String = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
+                i += 2 + hashes;
+                while i < b.len() && !at(i, &close) {
+                    out.push(b[i]);
+                    i += 1;
+                }
+                i += close.chars().count();
+            } else if b[i] == '"' {
+                i += 1;
+                while i < b.len() && b[i] != '"' {
+                    if b[i] == '\\' {
+                        i += 1;
+                    } else {
+                        out.push(b[i]);
+                    }
+                    i += 1;
+                }
+                i += 1;
+            } else if b[i] == '\'' && b.get(i + 2) == Some(&'\'') {
+                out.push(b[i + 1]);
+                i += 3;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// Whether a TrueType or OpenType font maps `c` to a glyph: its `cmap`
+    /// table's format 4 and format 12 subtables, read directly. (epaint's own
+    /// `has_glyph` says no for every glyph of the font that also holds the
+    /// replacement mark, so a family of one font looked empty to it.)
+    fn font_maps(font: &[u8], c: char) -> bool {
+        let u16_at = |o: usize| font.get(o..o + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as usize);
+        let u32_at = |o: usize| font.get(o..o + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        let c = c as usize;
+        let Some(cmap) = (0..u16_at(4)).map(|i| 12 + 16 * i).find(|&r| font.get(r..r + 4) == Some(b"cmap")).map(|r| u32_at(r + 8)) else {
+            return false;
+        };
+        (0..u16_at(cmap + 2)).any(|i| {
+            let sub = cmap + u32_at(cmap + 4 + 8 * i + 4);
+            match u16_at(sub) {
+                4 => {
+                    let segs = u16_at(sub + 6) / 2;
+                    let (ends, starts) = (sub + 14, sub + 16 + 2 * segs);
+                    let (deltas, ranges) = (starts + 2 * segs, starts + 4 * segs);
+                    (0..segs).any(|k| {
+                        let (start, end) = (u16_at(starts + 2 * k), u16_at(ends + 2 * k));
+                        if c < start || c > end || c == 0xFFFF {
+                            return false;
+                        }
+                        let (delta, range) = (u16_at(deltas + 2 * k), u16_at(ranges + 2 * k));
+                        let glyph = if range == 0 {
+                            c + delta
+                        } else {
+                            match u16_at(ranges + 2 * k + range + 2 * (c - start)) {
+                                0 => return false,
+                                g => g + delta,
+                            }
+                        };
+                        glyph & 0xFFFF != 0
+                    })
+                }
+                12 => (0..u32_at(sub + 12)).any(|g| {
+                    let group = sub + 16 + 12 * g;
+                    (u32_at(group)..=u32_at(group + 4)).contains(&c) && u32_at(group + 8) + (c - u32_at(group)) != 0
+                }),
+                _ => false,
+            }
+        })
+    }
+
+    /// v2.0.1: the backdrop keeps its shape: the middle of the picture, cut
+    /// to the window's, and the whole picture when the shapes agree.
+    #[test]
+    fn the_backdrop_covers_the_window_without_stretching() {
+        use egui::{pos2, vec2, Rect};
+        let near = |a: Rect, b: Rect| (a.min - b.min).length() < 1e-5 && (a.max - b.max).length() < 1e-5;
+        // A 3:2 photograph on a 16:9 window: the full width, a band cut from top and bottom.
+        let uv = super::cover_uv(vec2(3000.0, 2000.0), vec2(1920.0, 1080.0));
+        let h = 1.5 / (16.0 / 9.0);
+        assert!(near(uv, Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))), "{uv:?}");
+        // The same picture on a tall window: the full height, the sides cut.
+        let uv = super::cover_uv(vec2(3000.0, 2000.0), vec2(800.0, 1000.0));
+        let w = 0.8 / 1.5;
+        assert!(near(uv, Rect::from_min_max(pos2((1.0 - w) / 2.0, 0.0), pos2((1.0 + w) / 2.0, 1.0))), "{uv:?}");
+        // Equal shapes, and a degenerate size: the whole picture.
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        assert!(near(super::cover_uv(vec2(3000.0, 2000.0), vec2(1500.0, 1000.0)), whole));
+        assert!(near(super::cover_uv(vec2(0.0, 2000.0), vec2(1500.0, 1000.0)), whole));
+        // The drawn part always has the window's shape.
+        let uv = super::cover_uv(vec2(210.0, 125.0), vec2(2560.0, 1440.0));
+        assert!(((uv.width() * 210.0) / (uv.height() * 125.0) - 2560.0 / 1440.0).abs() < 1e-4);
+    }
+
+    /// v2.0.1: the default blur is a little, on a desktop screen: the default
+    /// photograph across a 1920-pixel and a 3024-pixel (Retina) window blurs
+    /// by under two and a half pixels there (the dial of 11 it had was four and
+    /// seven, which the owner found far too much).
+    #[test]
+    fn the_default_blur_is_gentle_on_a_desktop_screen() {
+        let default = crate::initialization::BACKGROUND_BLUR_DEFAULT;
+        for window in [1920.0_f32, 3024.0] {
+            let on_screen = super::blur_sigma(3000, default) * window / 3000.0;
+            assert!(on_screen > 0.5 && on_screen < 2.5, "{on_screen} pixels on a {window}-pixel window");
+        }
+        assert_eq!(super::blur_sigma(3000, 100), super::blur_sigma(3000, 250), "the dial ends at 100");
+    }
+
+    /// v2.0.1: the picture list read again keeps the chosen picture chosen
+    /// where it still is, and falls back to the first.
+    #[test]
+    fn a_new_picture_list_keeps_the_chosen_one() {
+        let v = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::reselect(&v(&["b.jpg", "c.jpg"]), 1, &v(&["a.png", "b.jpg", "c.jpg"])), 2);
+        assert_eq!(super::reselect(&v(&["b.jpg", "c.jpg"]), 1, &v(&["a.png", "b.jpg"])), 0);
+        assert_eq!(super::reselect(&v(&[]), 0, &v(&["a.png"])), 0);
+    }
+
+    /// v2.0.1: the embedded default picture is the photograph, whole: what a
+    /// fresh desktop seeds its images folder with and falls back to.
+    #[test]
+    fn the_embedded_default_background_is_the_photograph() {
+        let picture = image::load_from_memory(super::DEFAULT_BACKGROUND_JPEG).expect("decodes");
+        assert_eq!((picture.width(), picture.height()), (3000, 2000));
+        assert!(super::DEFAULT_BACKGROUND_NAME.ends_with(".jpg"));
+    }
+
+    /// Cutover finding 4: every character beyond ASCII that the desktop's own
+    /// text holds (its literals, outside the tests) is in every font family the
+    /// UI draws with, own font or fallback; the feeds' ◇ was in none of the
+    /// month view's and drew as "?".
+    #[test]
+    fn every_ui_glyph_is_in_the_fonts() {
+        let sources = [
+            include_str!("archive.rs"), include_str!("board.rs"), include_str!("calendarwidgets.rs"),
+            include_str!("color.rs"), include_str!("deck.rs"), include_str!("deck_sync.rs"),
+            include_str!("import_check.rs"), include_str!("initialization.rs"), include_str!("paths.rs"),
+            include_str!("planner.rs"), include_str!("resume_watch.rs"), include_str!("secret_field.rs"),
+            include_str!("sheet_print.rs"), include_str!("subscriptions.rs"), include_str!("tasks.rs"),
+            include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
+        ];
+        let mut glyphs: Vec<char> = sources.iter().flat_map(|s| literal_text(s).chars().collect::<Vec<_>>()).filter(|c| !c.is_ascii()).collect();
+        glyphs.sort_unstable();
+        glyphs.dedup();
+        assert!(glyphs.contains(&'◇') && glyphs.contains(&'…'), "the scan finds the UI's own glyphs: {glyphs:?}");
+        let fonts = super::font_definitions();
+        // The reader against a known font: DejaVu Sans has ◇ and ä, and no U+0378 (unassigned).
+        let dejavu = &fonts.font_data["dejavu"].font;
+        assert!(font_maps(dejavu, '◇') && font_maps(dejavu, 'ä') && font_maps(dejavu, 'A') && !font_maps(dejavu, '\u{378}'));
+        let mut missing = Vec::new();
+        for (family, names) in &fonts.families {
+            let lacking: String = glyphs.iter().filter(|c| !names.iter().any(|n| font_maps(&fonts.font_data[n].font, **c))).collect();
+            if !lacking.is_empty() {
+                missing.push(format!("{family:?}: {lacking}"));
+            }
+        }
+        assert!(missing.is_empty(), "glyphs no font of the family has: {missing:?}");
+    }
 
     /// r-5: the sheet's text items at the window's smallest size (200 by
     /// 200 points, `initialization.rs`): both captions, and the address on

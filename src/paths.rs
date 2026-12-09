@@ -190,17 +190,41 @@ impl AppDirs {
         Some(self.images.join(file_name))
     }
 
-    /// Names of the pictures available as backgrounds. Unreadable directory →
-    /// empty list, same as before; the Settings dropdown just has nothing to
-    /// offer.
+    /// Names of the pictures available as backgrounds, sorted. Unreadable
+    /// directory → empty list, same as before; the Settings dropdown just has
+    /// nothing to offer. Only files, and no hidden ones: Finder leaves a
+    /// `.DS_Store` in a folder it shows, and that is no picture.
     pub fn background_options(&self) -> Vec<String> {
-        match fs::read_dir(&self.images) {
+        let mut names: Vec<String> = match fs::read_dir(&self.images) {
             Ok(entries) => entries
                 .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.path().is_file())
                 .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| !name.starts_with('.'))
                 .collect(),
             Err(_) => Vec::new(),
+        };
+        names.sort();
+        names
+    }
+
+    /// Writes `bytes` as `name` into `images/` when the folder holds no picture
+    /// (a first start, or every picture taken out): a new desktop then has the
+    /// default photo to show and to choose (v2.0.1; a fresh Mac had none, and
+    /// drew the fallback). Best effort, through a temporary file; `true` when
+    /// the picture was written.
+    pub fn seed_images(&self, name: &str, bytes: &[u8]) -> bool {
+        if !self.background_options().is_empty() {
+            return false;
         }
+        let _ = fs::create_dir_all(&self.images);
+        let Some(path) = self.image_path(name) else { return false };
+        let tmp = self.images.join(".seeding.tmp");
+        let written = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, &path)).is_ok();
+        if !written {
+            let _ = fs::remove_file(&tmp);
+        }
+        written
     }
 }
 
@@ -436,6 +460,31 @@ mod tests {
             dirs.image_path(r"..\..\win.png"),
             Some(dirs.images.join("win.png"))
         );
+    }
+
+    /// v2.0.1: an images folder with no picture gets the default one; one
+    /// with a picture, or only hidden files besides it, is left alone; the
+    /// list is sorted and leaves out hidden files and folders.
+    #[test]
+    fn the_default_picture_is_seeded_only_into_a_folder_without_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = dirs_at(tmp.path());
+        // A folder that does not exist yet: made, and seeded.
+        assert!(dirs.seed_images("default.jpg", b"jpeg"));
+        assert_eq!(fs::read(dirs.images.join("default.jpg")).unwrap(), b"jpeg");
+        assert_eq!(dirs.background_options(), vec!["default.jpg".to_string()]);
+        // A picture present: nothing is written.
+        assert!(!dirs.seed_images("other.jpg", b"x"));
+        assert!(!dirs.images.join("other.jpg").exists());
+        // Only hidden files and a folder: they are no pictures, so it is seeded.
+        fs::remove_file(dirs.images.join("default.jpg")).unwrap();
+        fs::write(dirs.images.join(".DS_Store"), b"finder").unwrap();
+        fs::create_dir_all(dirs.images.join("sub")).unwrap();
+        assert!(dirs.background_options().is_empty());
+        assert!(dirs.seed_images("default.jpg", b"jpeg"));
+        fs::write(dirs.images.join("a.png"), b"png").unwrap();
+        assert_eq!(dirs.background_options(), vec!["a.png".to_string(), "default.jpg".to_string()]);
+        assert!(!dirs.images.join(".seeding.tmp").exists());
     }
 
     #[test]
