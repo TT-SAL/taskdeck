@@ -6,7 +6,7 @@ set -uo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 CHANGES="$SCRIPTS_DIR/ci/changes.sh"
-unset GITHUB_OUTPUT CI_EVENT CI_BEFORE CI_AFTER CI_HEAD_MESSAGE
+unset GITHUB_OUTPUT CI_EVENT CI_BEFORE CI_AFTER CI_HEAD_MESSAGE CI_PR_TITLE
 ALL="root supply foundation core seal engine device recovery relay android"
 
 verdict() {   # verdict <case> <got> <want>
@@ -26,7 +26,8 @@ on_areas() {
 value_of() { sed -n "s/^$1=//p" <<<"$2"; }
 
 # paths <case> <expected areas> <path>...: test mode, paths on standard input.
-# EV and MSG set the event and the head commit message (default: a push).
+# EV, MSG and TITLE set the event, the head commit message and the pull
+# request's title (default: a push).
 # The list reaches standard input from a file, not through a pipe: for a head
 # message that asks for [ci full] changes.sh answers without reading its
 # input, and a writer left on a pipe the reader has closed fails the pipeline
@@ -35,7 +36,7 @@ paths() {
     local name="$1" want="$2" out
     shift 2
     printf '%s\n' "$@" >"$TMP/paths.in"
-    if ! out="$(CI_EVENT="${EV-push}" CI_HEAD_MESSAGE="${MSG-}" \
+    if ! out="$(CI_EVENT="${EV-push}" CI_HEAD_MESSAGE="${MSG-}" CI_PR_TITLE="${TITLE-}" \
         bash "$CHANGES" --paths-from - <"$TMP/paths.in" 2>/dev/null)"; then
         FAILS=$((FAILS + 1)); echo "FAIL  $name: changes.sh exited non-zero"; return
     fi
@@ -149,9 +150,29 @@ echo "-- wide, oses and [ci full]"
 EV=push paths "push: narrow" "root" src/ui.rs
 verdict "push: wide=false" "$(value_of wide "$LAST")" "false"
 verdict "push: Linux only" "$(value_of oses "$LAST")" '["ubuntu-latest"]'
-EV=pull_request paths "pull request: still only what changed" "root" src/ui.rs
-verdict "pull request: wide=true" "$(value_of wide "$LAST")" "true"
-verdict "pull request: three systems" "$(value_of oses "$LAST")" '["ubuntu-latest","windows-latest","macos-latest"]'
+EV=pull_request paths "pull request: only what changed" "root" src/ui.rs
+verdict "pull request without a release path: wide=false (v2.0.1)" "$(value_of wide "$LAST")" "false"
+verdict "pull request without a release path: Linux only" "$(value_of oses "$LAST")" '["ubuntu-latest"]'
+for p in Cargo.lock crates/taskdeck-core/Cargo.toml rust-toolchain.toml .cargo/config.toml build.rs resources.rc \
+    icon.png .github/workflows/release.yml scripts/ci/changes.sh scripts/release/update-mac.sh scripts/mac-bundle.sh \
+    android/app/build.gradle.kts android/gradle/libs.versions.toml ANDROID/APP/BUILD.GRADLE.KTS; do
+    want="$(on_areas "$(printf '%s\n' src/ui.rs "$p" | CI_EVENT=push bash "$CHANGES" --paths-from - 2>/dev/null)")"
+    EV=pull_request paths "pull request with the release path $p: the areas a push would have" "$want" src/ui.rs "$p"
+    verdict "pull request with the release path $p: wide" "$(value_of wide "$LAST")" "true"
+done
+EV=pull_request paths "pull request with a phone source: its areas" "root foundation device recovery android" crates/taskdeck-device/src/lib.rs android/app/src/main/kotlin/x.kt
+verdict "pull request with a phone source: Linux only" "$(value_of wide "$LAST")" "false"
+EV=pull_request TITLE='desktop: the pacing [CI full]' paths "pull request titled [ci full]: only what changed" "root" src/ui.rs
+verdict "pull request titled [ci full]: wide" "$(value_of wide "$LAST")" "true"
+EV=pull_request TITLE='ci full' paths "a title without brackets is not [ci full]" "root" src/ui.rs
+verdict "a title without brackets: Linux only" "$(value_of wide "$LAST")" "false"
+EV=push TITLE='[ci full]' paths "a title on a push is not read" "root" src/ui.rs
+verdict "a title on a push: Linux only" "$(value_of wide "$LAST")" "false"
+for ev in schedule workflow_dispatch; do
+    out="$(CI_EVENT=$ev bash "$CHANGES" 2>/dev/null)"
+    verdict "$ev: everything" "$(on_areas "$out")" "$ALL"
+    verdict "$ev: wide" "$(value_of wide "$out")" "true"
+done
 EV=pull_request paths "pull request, docs only: nothing" "none" README.md
 EV=push MSG=$'fix the planner\n\n[ci full]' paths "[ci full]: everything" "$ALL" README.md
 verdict "[ci full]: wide" "$(value_of wide "$LAST")" "true"
@@ -246,7 +267,7 @@ g add -A && g commit -qm feature
 g checkout -q day-planner
 g merge -q --no-ff -m merge feature
 git_case "pull request: the merge commit's changes against its base" "root device relay android" CI_EVENT=pull_request
-verdict "pull request: wide" "$(value_of wide "$LAST")" "true"
+verdict "pull request without a release path: not wide" "$(value_of wide "$LAST")" "false"
 g checkout -q feature
 git_case "pull request: a HEAD with one parent means everything" "$ALL" CI_EVENT=pull_request
 

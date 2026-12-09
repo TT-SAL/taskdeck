@@ -16,11 +16,24 @@ a container (`bash scripts/tests/run.sh`, the `test-ci-*.sh` files).
 
 ## When jobs run
 
-Pushes run only Linux jobs. Pull requests, and pushes whose head commit message
-contains `[ci full]` (in any case: `[CI full]` too, as the old workflow's `contains()` matched it), are *wide*: the desktop matrix and the emulator run, and
-the stage jobs `core`, `seal`, `engine`, `device`, `recovery` and `android` run
-on Ubuntu, Windows and macOS (`oses`; `relay` runs on Ubuntu only). Within that,
-a job runs only when its area is true.
+Pushes and pull requests run Linux jobs for the areas that changed (the
+desktop's too). A run is *wide*, every system: the nightly run (`schedule`) and
+one asked for (`workflow_dispatch`), which test every area; a pull request that
+changes a release path (below), whose title contains `[ci full]`, or whose
+changes cannot be worked out; and a push whose head commit message contains
+`[ci full]` (in any case: `[CI full]` too, as the old workflow's `contains()`
+matched it). On a wide run the emulator runs, and the desktop and the stage jobs
+`core`, `seal`, `engine`, `device`, `recovery` and `android` run on Ubuntu,
+Windows and macOS (`oses`; `relay` runs on Ubuntu only). Within that, a job runs
+only when its area is true. (The owner's decision of v2.0.1: before it every
+pull request was wide, about an hour of emulator for any change.)
+
+**Release paths** (`is_release_path` in `changes.sh`, matched in any case): every
+`Cargo.toml` and `Cargo.lock`, `rust-toolchain.toml`, `.cargo/**`, `build.rs`,
+`resources.rc`, `icon.ico`, `icon.png`, `.github/workflows/**`, `scripts/ci/**`,
+`scripts/release/**`, `scripts/mac-bundle.sh`, and the phone's build files
+(`android/build.gradle.kts`, `android/app/build.gradle.kts`,
+`android/settings.gradle.kts`, `android/gradle.properties`, `android/gradle/**`).
 
 The changed paths are the pull request's changes against its base (the merge
 commit against its first parent), or a push's `before..after`. When that cannot

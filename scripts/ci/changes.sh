@@ -7,17 +7,23 @@
 #   bash scripts/ci/changes.sh --paths-from -        test mode: the paths on standard input
 #
 # Inputs are environment variables, never shell text built from event data:
-#   CI_EVENT         push or pull_request (github.event_name)
+#   CI_EVENT         push, pull_request, schedule or workflow_dispatch (github.event_name)
 #   CI_BEFORE        push only: the commit before the push (github.event.before)
 #   CI_AFTER         push only: the commit after the push (github.sha); default HEAD
 #   CI_HEAD_MESSAGE  push only: the head commit's message (may be empty)
+#   CI_PR_TITLE      pull_request only: the pull request's title (may be empty)
 #
 # Outputs, one key=value per line on standard output, and appended to
 # $GITHUB_OUTPUT when that is set:
 #   root supply foundation core seal engine device recovery relay android
 #                    true or false: does that area need CI
-#   wide             true on pull_request, and on a push whose head commit
-#                    message contains "[ci full]"
+#   wide             true on schedule and workflow_dispatch (the nightly run, and
+#                    one asked for); on a pull_request that changes a release
+#                    path (is_release_path), or whose title contains "[ci full]",
+#                    or whose changes cannot be worked out; and on a push whose
+#                    head commit message contains "[ci full]". Otherwise Linux
+#                    only: the owner's decision of v2.0.1, Windows, macOS and the
+#                    emulator nightly and on release paths
 #   oses             the JSON array the per-stage matrices run on
 # A human-readable account of the decision goes to standard error.
 #
@@ -43,6 +49,7 @@ declare -A ON=()
 for a in "${AREAS[@]}"; do ON[$a]=false; done
 EVERYTHING=""   # the reason, once "everything" has been decided
 HIT=0           # did the path being classified match an area rule
+RELEASE=0       # does a changed path need every system (is_release_path)
 
 # The runner reads workflow commands ("::add-mask::...") from any line of a
 # step's output, and a changed path can hold a newline: never print a control
@@ -72,6 +79,26 @@ is_shared() {
         Cargo.lock | Cargo.toml | rust-toolchain.toml | .github/workflows/* | scripts/ci/* | .cargo/* \
             | scripts/dev-setup.sh | scripts/wrangler/*) return 0 ;;
     esac
+    return 1
+}
+
+# Paths whose change runs a pull request on every system (wide): what every
+# system's build reads (the manifests and lockfiles, the toolchain, cargo's
+# configuration, the build script and the Windows resources), the CI's and the
+# release's own scripts and workflows, the Mac bundle's script, and the phone's
+# build files. Anything else runs on Linux; Windows, macOS and the emulator run
+# nightly (the owner's decision of v2.0.1). Matched in any case, as the areas are.
+is_release_path() {
+    shopt -s nocasematch
+    case "$1" in
+        Cargo.toml | Cargo.lock | */Cargo.toml | */Cargo.lock | rust-toolchain.toml | .cargo/* \
+            | build.rs | resources.rc | icon.ico | icon.png \
+            | .github/workflows/* | scripts/ci/* | scripts/release/* | scripts/mac-bundle.sh \
+            | android/build.gradle.kts | android/app/build.gradle.kts | android/settings.gradle.kts \
+            | android/gradle.properties | android/gradle/*)
+            shopt -u nocasematch; return 0 ;;
+    esac
+    shopt -u nocasematch
     return 1
 }
 
@@ -242,14 +269,19 @@ main() {
     done
 
     local wide=false
-    if [[ "${CI_EVENT:-}" == pull_request ]]; then
-        wide=true
-    fi
+    case "${CI_EVENT:-}" in
+        schedule | workflow_dispatch) wide=true ;;
+    esac
     # In any case, as GitHub's contains() matched it before: [CI full] too.
     local msg="${CI_HEAD_MESSAGE:-}"
     if [[ "${msg,,}" == *"[ci full]"* ]]; then
         wide=true
         everything "the head commit message asks for [ci full]"
+    fi
+    local title="${CI_PR_TITLE:-}"
+    if [[ "${CI_EVENT:-}" == pull_request && "${title,,}" == *"[ci full]"* ]]; then
+        wide=true
+        say "the pull request's title asks for [ci full]: every system"
     fi
 
     if [[ -z "$EVERYTHING" ]]; then
@@ -257,6 +289,18 @@ main() {
             paths_from_file "$paths_from"
         else
             paths_from_git
+        fi
+    fi
+
+    if [[ "${CI_EVENT:-}" == pull_request ]]; then
+        local r
+        for r in "${PATHS[@]}"; do
+            if is_release_path "$r"; then RELEASE=1; break; fi
+        done
+        # A release path, or changes that could not be worked out: every system.
+        if [[ $RELEASE == 1 || ( -n "$EVERYTHING" && ${#PATHS[@]} -eq 0 ) ]]; then
+            wide=true
+            say "a release path changed, or the changes are not known: every system"
         fi
     fi
 
