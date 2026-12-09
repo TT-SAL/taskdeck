@@ -143,6 +143,16 @@ test('A-01, A-02, A-04, A-05: the removed names are absent', () => {
   assert.ok(!script.includes("Don\\u2019t warn") && !script.includes("Don't warn"));
 });
 
+test('v2.0.1: the panel names the app in a small label, not a headline', () => {
+  // The panel (§5.8) over a board that cannot be shown, "Opening the board…"
+  // on a first start: its "TaskDeck" was the browser's default h2, the
+  // largest thing on the phone's screen.
+  const rule = html.match(/\.gate h2 \{([^}]*)\}/);
+  assert.ok(rule, 'the panel heading has a rule of its own');
+  const size = Number((rule[1].match(/font-size:\s*(\d+)px/) || [])[1]);
+  assert.ok(size > 0 && size <= 15, `the panel heading is ${size}px`);
+});
+
 test('S-12, S-14, S-16, S-18, S-19, A-08: the bridge wiring is there', () => {
   assert.ok(script.includes("showPanel('Opening the board…')"));
   assert.ok(script.includes("TaskDeck is taking too long to open the board. Close the app and open it again."));

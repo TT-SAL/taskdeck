@@ -838,6 +838,9 @@
      to read the name and change your mind, short enough not to be a dialog. */
   .toast button { margin-left: 14px; padding: 6px 2px; font-weight: 800; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .gate { padding: 24px 18px; max-width: 420px; margin: 40px auto; }
+  /* The app's name over the panel's one line: a quiet label, not a headline
+     (v2.0.1: the browser's default h2 was the largest thing on the screen). */
+  .gate h2 { margin: 0 0 10px; font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
   .gate p { color: var(--muted); }
   .gate input { width: 100%; background: var(--plate); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 8px 0; }
   [hidden] { display: none !important; }
