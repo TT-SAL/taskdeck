@@ -274,8 +274,9 @@ Created in `App::set_window` (called from `resumed`). Sets up:
 - a `HighPerformance` wgpu adapter + device,
 - a surface preferring `Bgra8Unorm`, falling back through `Rgba8Unorm` and the sRGB variants
   to whatever the surface reports (some Linux GL / software adapters offer no `Bgra8Unorm`;
-  `egui-wgpu` selects an sRGB-aware shader from the format it is given). `present_mode =
-  AutoNoVsync` — see §14.1.
+  `egui-wgpu` selects an sRGB-aware shader from the format it is given). It starts at
+  `AutoNoVsync`, and the first frame configures it for the presentation setting (Mailbox,
+  Immediate or Fifo) — see §14.1.
 - the `egui_winit::State` and `egui-wgpu::Renderer`.
 
 The window is sized in **logical** units (`with_inner_size(LogicalSize)`), and centred on the
@@ -872,6 +873,7 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `phone_bind_address` | string | `"127.0.0.1"` | an IP address (trimmed) to listen on alone; anything that is not one falls back to this machine alone (§21.7). The default is what `tailscale serve` proxies to, which is the recommended setup and the only one that gets HTTPS (and so the installed app); `100.x.y.z` serves the tailnet over plain HTTP on the raw port, `0.0.0.0` every interface. **Do not set the tailnet address while `tailscale serve` is configured** — the proxy's upstream is loopback, and it answers 502. File only — not on the settings sheet — and read at start: a change takes effect at the next start |
 | `phone_token` | string | `""` → minted | the key in the phone's link; `main` mints one on the first start and keeps it. **A credential**: anyone holding the link can edit the calendar |
 | `frame_cap_mode` | string | `"auto"` | `"auto"` = twice the refresh rate of the window's display, clamped `15..=360`, `120` when the display does not say (§14.1); `"fixed"` = `frame_cap_fps`; `"uncapped"` = the uncapped loop of §14.1. Missing (a file from before the key existed): `frame_cap_fps = 0` or none reads as `"auto"`, any other number as `"fixed"` at it |
+| `present_mode` | string | `"low_latency"` (`"vsync"` on macOS) | `"low_latency"` = Mailbox where the driver offers it, else Immediate: the newest frame at each refresh, paced by the frame cap; `"vsync"` = Fifo: every frame on the display's beat, about a frame of delay, paced by the display (§14.1). Missing or unknown: the platform's default. Settings → Window → Presentation; applied on the next frame |
 | `frame_cap_fps` | u32 | `0` | The fixed cap when `frame_cap_mode = "fixed"`, clamped `FRAME_CAP_MIN..=MAX` (`15..=360`); written `0` for the other two modes |
 | `server_url` | string | `""` | a `taskdeck-server` to keep the board on, `http://host:port`; empty means the board lives here (§22) |
 | `server_token` | string | `""` | that server's `phone_token`. **A credential** |
@@ -1059,10 +1061,10 @@ changes in these areas.**
 
 ### 14.1 Uncapped, forced-repaint render loop
 
-`present_mode = AutoNoVsync` (`AppState` in `initialization.rs`) together with an unconditional
-`window.request_redraw()` after every `RedrawRequested` while awake means the app renders as fast
-as the GPU allows, up to the frame cap (by default twice the display's refresh rate, below), whenever
-it is focused/active.
+A present mode that does not wait for the display (low latency, below; vsync waits) together with
+a frame asked for after every `RedrawRequested` while awake means the app renders as fast as the
+GPU allows, up to the frame cap (by default twice the display's refresh rate, below), whenever it
+is focused/active.
 
 This is **wanted**, for two reasons:
 
@@ -1088,14 +1090,38 @@ rehearsal) it is "auto": twice the refresh rate of the display the window is on
 (`MonitorHandle::refresh_rate_millihertz`, read again on `WindowEvent::Moved` and
 `ScaleFactorChanged`), clamped `15..=360`, 120 when the display does not say — so a 60 Hz screen
 draws at 120 fps and a 144 Hz one at 288. Settings → Window → Frame rate (`frame_cap_mode` and
-`frame_cap_fps`, §11) offers it beside a fixed number and uncapped. A cap paces only the
-self-chasing loop: `App::schedule_next_frame` defers the `request_redraw` that follows a frame until
-the frame's share of a second has passed (`ControlFlow::WaitUntil`, answered in `new_events`).
-Frames still arrive continuously, only slower, so the `dt`-driven animations are untouched, and
-input still draws immediately — the `CursorMoved` and friends arms call `handle_redraw` themselves
-and are not gated. The uncapped loop is still one setting away; the default is capped because the
-"secondary monitor, mostly idle" case above does not hold on a laptop with one screen, where the
-window is nearly always focused or under the cursor and a calendar drawn flat out is a fan.
+`frame_cap_fps`, §11) offers it beside a fixed number and uncapped. The uncapped loop is still one
+setting away; the default is capped because the "secondary monitor, mostly idle" case above does
+not hold on a laptop with one screen, where the window is nearly always focused or under the
+cursor and a calendar drawn flat out is a fan.
+
+**One pacing path (v2.0.1).** Every frame starts from `RedrawRequested`, and only the pacing asks
+for one: `App::schedule_next_frame`, after each frame, takes the rate from `paced_fps` and the time
+from `next_frame_due` (a fixed beat from the last due time; a late frame starts the beat again
+rather than running a burst). Input, the focus, a window shown again and the background threads
+only *wake* a loop that sleeps (`App::wake`); they draw no frame of their own. Before, each
+`CursorMoved` drew a frame and asked for another outside the cap: measured under Xvfb with the cap
+at 120, a pointer moving over the window ran 214 frames a second (two thirds of them from input);
+now 120. A window with neither the focus nor the pointer runs at half the rate (at least 30), and
+one that macOS reports hidden (`WindowEvent::Occluded`) draws nothing until shown. The 10 s idle
+lock is as before.
+
+**Presentation (v2.0.1).** `present_mode` (§11), Settings → Window → Presentation, applied on the
+next frame by configuring the surface again (no restart): **low latency** is Mailbox where the
+driver offers it (at each refresh the newest finished frame, without tearing, at most a refresh of
+delay), else Immediate, paced by the cap; **vsync** is Fifo with one frame in flight, every frame
+on the display's beat, paced by the display (`paced_fps` asks for no more than the display's rate
+and then leaves the beat to it). The default is vsync on macOS, where Metal offers no Mailbox and
+Immediate under a timer put frames off the display's beat (the jerky scrolling seen there), and
+low latency elsewhere, which the owner prefers. Settings shows what draws the window
+("Vulkan · Mailbox · <GPU>").
+
+**The frame counter** (Settings → Window → Diagnostics) counts frames *presented*, over the last
+second; a gap of half a second (the idle lock's sleep) starts it again, and it holds its last value
+until a quarter second of frames has come, instead of averaging the sleep in (it read 5 or 0.1).
+**The frame log:** started with `TASKDECK_FRAME_LOG=<file>`, the app writes the GPU and the
+swapchain, then one line per presented frame (its time, what asked for it, focus and pointer, how
+long it took), for measuring on a real machine.
 
 ### 14.2 Single-file `ui.rs` / large `TaskApp`
 

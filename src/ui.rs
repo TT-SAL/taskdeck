@@ -1334,10 +1334,39 @@ fn confirmation_key_hint(ui: &mut Ui) {
     );
 }
 
-struct FpsCounter {
-    last_update: Instant,
-    frame_count: u32,
-    fps_text: String,
+/// The frame counter (Settings → Window → Diagnostics), v2.0.1: frames
+/// *presented* (`App` reports each one after `present`), over the last second.
+/// A gap of half a second or more (the idle lock's sleep, a stall) starts the
+/// count again, and until a quarter second of frames has come the last value
+/// is held: the old counter averaged a ten-second sleep in and read 5 or 0.1.
+#[derive(Default)]
+struct FrameCounter {
+    presented: std::collections::VecDeque<Instant>,
+    text: String,
+}
+
+impl FrameCounter {
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
+    const GAP: std::time::Duration = std::time::Duration::from_millis(500);
+    const SETTLED: std::time::Duration = std::time::Duration::from_millis(250);
+
+    fn presented(&mut self, at: Instant) {
+        if self.presented.back().is_some_and(|last| at.saturating_duration_since(*last) >= Self::GAP) {
+            self.presented.clear();
+        }
+        self.presented.push_back(at);
+        while self.presented.front().is_some_and(|first| at.saturating_duration_since(*first) > Self::WINDOW) {
+            self.presented.pop_front();
+        }
+        let span = self.presented.front().map_or(std::time::Duration::ZERO, |first| at.saturating_duration_since(*first));
+        if span >= Self::SETTLED {
+            self.text = format!("FPS: {:.0}", (self.presented.len() - 1) as f64 / span.as_secs_f64());
+        }
+    }
+
+    fn text(&self) -> &str {
+        if self.text.is_empty() { "FPS: ..." } else { &self.text }
+    }
 }
 
 struct PressState {
@@ -1431,28 +1460,6 @@ struct DayCell {
     label: String,
 }
 
-impl FpsCounter {
-    fn new() -> Self {
-        Self {
-            last_update: Instant::now(),
-            frame_count: 0,
-            fps_text: String::from("FPS: ..."),
-        }
-    }
-
-    fn update(&mut self) {
-        self.frame_count += 1;
-        let now = Instant::now();
-        let elapsed = now.duration_since(self.last_update);
-        if elapsed >= std::time::Duration::from_secs(1) {
-            let fps = self.frame_count as f32 / elapsed.as_secs_f32();
-            self.fps_text = format!("FPS: {:.1}", fps);
-            self.frame_count = 0;
-            self.last_update = now;
-        }
-    }
-}
-
 pub struct TaskAppConfig {
     pub colorschemes: HashMap<u32, ColorScheme>,
     pub selected_colorscheme_id: u32,
@@ -1478,6 +1485,8 @@ pub struct TaskAppConfig {
     pub event_proxy: EventLoopProxy<()>,
     /// Frame cap while awake, `FRAME_CAP_AUTO` or `FRAME_CAP_UNCAPPED`.
     pub frame_cap_fps: u32,
+    /// How frames reach the screen (v2.0.1).
+    pub presentation: crate::initialization::Presentation,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -1763,6 +1772,12 @@ pub struct TaskApp {
     /// The rate the settings slider edits, kept while the cap is off so
     /// switching it on has a number to switch on *to*.
     frame_cap_input: u32,
+    /// How frames reach the screen (v2.0.1). Read by `App` every frame, which
+    /// configures the surface again when it changed.
+    presentation: crate::initialization::Presentation,
+    /// What draws the window, as `App` last configured it: the API, the
+    /// present mode and the GPU, for Settings → Window.
+    gpu_summary: String,
     /// The window's focus rule for `notify_resume` (rehearsal r-6).
     focus_resume: crate::resume_watch::Debounce,
 
@@ -1774,7 +1789,7 @@ pub struct TaskApp {
     error_text: String,
 
     /* ───────────────────────── FPS / Monitor ───────────────────────── */
-    fps_counter: FpsCounter,
+    fps_counter: FrameCounter,
     selected_monitor_name: String,
     pub monitor_options: Vec<String>, //this needs to be set as public because it is edited by the owner of the taskapp struct at runtime
     selected_monitor_index: usize,
@@ -1945,6 +1960,8 @@ impl TaskApp {
             },
             last_font_ppp: 0.0,
             frame_cap_fps: config.frame_cap_fps,
+            presentation: config.presentation,
+            gpu_summary: String::new(),
             focus_resume: crate::resume_watch::Debounce::new(crate::resume_watch::FOCUS_EVERY),
             frame_cap_input: if config.frame_cap_fps == FRAME_CAP_UNCAPPED || config.frame_cap_fps == FRAME_CAP_AUTO {
                 FRAME_CAP_DEFAULT
@@ -1958,7 +1975,7 @@ impl TaskApp {
             error_text: config.startup_error.unwrap_or_default(),
 
             /* FPS / Monitor */
-            fps_counter: FpsCounter::new(),
+            fps_counter: FrameCounter::default(),
             selected_monitor_name: config.selected_monitor_name,
             monitor_options: Vec::new(),
             selected_monitor_index: 0,
@@ -7595,6 +7612,30 @@ impl TaskApp {
                 }
             });
 
+            // How frames reach the screen (v2.0.1). Applied on the next frame:
+            // `App` configures the surface again.
+            settings_row(ui, "Presentation", |ui| {
+                use crate::initialization::Presentation;
+                let before = self.presentation;
+                ui.radio_value(&mut self.presentation, Presentation::LowLatency, RichText::new("Low latency").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut self.presentation, Presentation::Vsync, RichText::new("Vsync").size(SETTINGS_LABEL_SIZE));
+                if self.presentation != before {
+                    self.persist_config_value("present_mode", crate::initialization::presentation_to_file(self.presentation));
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(
+                    ui,
+                    match self.presentation {
+                        crate::initialization::Presentation::LowLatency => "the newest frame at each refresh, as fast as the cap allows",
+                        crate::initialization::Presentation::Vsync => "every frame on the display's beat: smoothest, a frame of delay",
+                    },
+                );
+            });
+            if !self.gpu_summary.is_empty() {
+                settings_row(ui, "", |ui| settings_note(ui, format!("now: {}", self.gpu_summary)));
+            }
+
             settings_row(ui, "", |ui| {
                 let capped = FrameCapChoice::of(self.frame_cap_fps) == FrameCapChoice::Fixed;
                 let slider = ui.add_enabled(
@@ -7609,7 +7650,7 @@ impl TaskApp {
                 settings_note(
                     ui,
                     match FrameCapChoice::of(self.frame_cap_fps) {
-                        FrameCapChoice::Auto => "twice the refresh rate of the display the window is on",
+                        FrameCapChoice::Auto => "twice the display's refresh rate; under vsync, the display's own",
                         FrameCapChoice::Fixed => "easier on a laptop battery",
                         FrameCapChoice::Uncapped => "as fast as the GPU allows",
                     },
@@ -7662,6 +7703,21 @@ impl TaskApp {
     /// `FRAME_CAP_UNCAPPED`. For `App`.
     pub fn frame_cap_fps(&self) -> u32 {
         self.frame_cap_fps
+    }
+
+    /// How frames reach the screen. For `App`, every frame.
+    pub fn presentation(&self) -> crate::initialization::Presentation {
+        self.presentation
+    }
+
+    /// `App` presented a frame at `at`: the frame counter counts it.
+    pub fn frame_presented(&mut self, at: Instant) {
+        self.fps_counter.presented(at);
+    }
+
+    /// `App` configured the surface: what draws the window now.
+    pub fn set_gpu_summary(&mut self, summary: String) {
+        self.gpu_summary = summary;
     }
 
     /// One row of the colour-scheme list: the name, and the palette itself as
@@ -8020,9 +8076,6 @@ impl TaskApp {
             }
         }
 
-        if self.enable_fps_counter {
-            self.fps_counter.update();
-        }
         // F11 is the fullscreen key on Windows and Linux. macOS reserves it for
         // Mission Control's "show desktop" and never delivers it to the app, so
         // accept the platform's own Ctrl+Cmd+F there too.
@@ -8119,7 +8172,7 @@ impl TaskApp {
                     ui.add_space(45.0);
 
                     if self.enable_fps_counter {
-                        ui.label(self.fps_counter.fps_text.clone());
+                        ui.label(self.fps_counter.text().to_owned());
                     }
                 });
             });
@@ -9636,6 +9689,28 @@ mod tests {
         // The drawn part always has the window's shape.
         let uv = super::cover_uv(vec2(210.0, 125.0), vec2(2560.0, 1440.0));
         assert!(((uv.width() * 210.0) / (uv.height() * 125.0) - 2560.0 / 1440.0).abs() < 1e-4);
+    }
+
+    /// v2.0.1: the counter counts presented frames over the last second,
+    /// holds its value over a sleep instead of averaging it in, and counts
+    /// again once a quarter second of frames has come.
+    #[test]
+    fn the_frame_counter_counts_presents_and_holds_over_a_sleep() {
+        let mut counter = super::FrameCounter::default();
+        let t0 = std::time::Instant::now();
+        let at = |ms: u64| t0 + std::time::Duration::from_millis(ms);
+        assert_eq!(counter.text(), "FPS: ...");
+        for n in 0..=240 {
+            counter.presented(at(n * 5)); // 200 a second for 1.2 s
+        }
+        assert_eq!(counter.text(), "FPS: 200");
+        // Ten seconds asleep, then a frame: the old counter read about 0.1 here.
+        counter.presented(at(1200 + 10_000));
+        assert_eq!(counter.text(), "FPS: 200", "the last value is held");
+        for n in 1..=60 {
+            counter.presented(at(11_200 + n * 10)); // 100 a second
+        }
+        assert_eq!(counter.text(), "FPS: 100");
     }
 
     /// v2.0.1: the default blur is a little, on a desktop screen: the default

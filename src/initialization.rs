@@ -221,6 +221,83 @@ pub fn effective_frame_cap(setting: u32, auto_fps: u32) -> u32 {
     if setting == FRAME_CAP_AUTO { auto_fps } else { setting }
 }
 
+/// How frames reach the screen (v2.0.1; Settings → Window → Presentation,
+/// `present_mode` in the file). The surface is configured again when it
+/// changes, so it takes effect on the next frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presentation {
+    /// No waiting for the display: Mailbox where the driver offers it (at each
+    /// refresh the newest finished frame, without tearing), else Immediate.
+    /// The frame cap paces the loop. `"low_latency"` in the file.
+    LowLatency,
+    /// Every frame shown at a refresh (Fifo): an even beat, about one frame of
+    /// delay; the display paces the loop. `"vsync"` in the file.
+    Vsync,
+}
+
+/// The default: vsync on macOS, where Metal has no Mailbox and Immediate under
+/// a timer's pacing put frames off the display's beat (the owner's jerky
+/// scrolling there); low latency elsewhere, which the owner prefers.
+pub const PRESENTATION_DEFAULT: Presentation = if cfg!(target_os = "macos") { Presentation::Vsync } else { Presentation::LowLatency };
+
+/// The setting from the file's `present_mode`; missing or unknown is the
+/// platform's default.
+pub fn presentation_from(text: Option<&str>) -> Presentation {
+    match text.map(str::trim) {
+        Some("vsync") => Presentation::Vsync,
+        Some("low_latency") => Presentation::LowLatency,
+        _ => PRESENTATION_DEFAULT,
+    }
+}
+
+/// The setting as the file spells it.
+pub fn presentation_to_file(presentation: Presentation) -> &'static str {
+    match presentation {
+        Presentation::LowLatency => "low_latency",
+        Presentation::Vsync => "vsync",
+    }
+}
+
+/// The rate the loop paces to now, `FRAME_CAP_UNCAPPED` (0) for "as soon as
+/// the last frame is presented" (v2.0.1: one pacing path for every state).
+/// `cap` is the setting with auto resolved; `display_hz` the window's display
+/// (0 when it does not say). Under vsync no more than the display's rate is
+/// asked for, and at that rate the display keeps the beat itself (0). A window
+/// with neither the focus nor the pointer runs at half its rate, at least 30:
+/// slower, never faster, than one in use.
+pub fn paced_fps(cap: u32, display_hz: u32, vsync: bool, attended: bool) -> u32 {
+    let mut fps = cap;
+    if vsync && display_hz > 0 && (fps == FRAME_CAP_UNCAPPED || fps > display_hz) {
+        fps = display_hz;
+    }
+    if !attended {
+        let base = if fps == FRAME_CAP_UNCAPPED { if display_hz > 0 { display_hz } else { FRAME_CAP_UNKNOWN_DISPLAY } } else { fps };
+        fps = (base / 2).max(30).min(base);
+    }
+    if vsync && display_hz > 0 && fps >= display_hz {
+        fps = FRAME_CAP_UNCAPPED;
+    }
+    fps
+}
+
+/// When the frame after one presented at `now` is due, `None` for at once: a
+/// fixed beat of `fps` from the last due time `previous` (so the frames come
+/// evenly, not each a period after the last one happened to finish), and a
+/// beat started again from `now` when the frame ran past its slot, rather than
+/// a burst to catch up.
+pub fn next_frame_due(previous: Option<std::time::Instant>, now: std::time::Instant, fps: u32) -> Option<std::time::Instant> {
+    if fps == FRAME_CAP_UNCAPPED {
+        return None;
+    }
+    let period = std::time::Duration::from_secs_f64(1.0 / fps as f64);
+    match previous {
+        Some(due) if due + period > now => Some(due + period),
+        Some(_) => None,
+        None => Some(now + period),
+    }
+}
+
 /// The setting from the file's `frame_cap_mode` and `frame_cap_fps`. Before
 /// r-7 there was no mode and `frame_cap_fps = 0`, uncapped, was the default
 /// that `write_normalized_config` wrote into every file; so with no mode a
@@ -339,6 +416,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
             .unwrap_or(BACKGROUND_LIGHT_DEFAULT)
             .min(100),
         frame_cap_fps: frame_cap_from(extracted.get("frame_cap_mode").map(String::as_str), extracted.get("frame_cap_fps").map(String::as_str)),
+        presentation: presentation_from(extracted.get("present_mode").map(String::as_str)),
     }
 }
 
@@ -406,6 +484,7 @@ fn write_normalized_config(path: &Path, config: &Config) {
     let (mode, fps) = frame_cap_to_file(config.frame_cap_fps);
     doc["frame_cap_mode"] = value(mode);
     doc["frame_cap_fps"] = value(fps);
+    doc["present_mode"] = value(presentation_to_file(config.presentation));
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -441,6 +520,8 @@ pub struct Config {
     /// `FRAME_CAP_UNCAPPED` (0) for the flat-out loop of §14.1; see
     /// `App::schedule_next_frame` and [`frame_cap_from`].
     pub frame_cap_fps: u32,
+    /// How frames reach the screen: `present_mode` in the file (v2.0.1).
+    pub presentation: Presentation,
 }
 
 #[cfg(feature = "desk")]
@@ -450,6 +531,13 @@ pub struct AppState<'a> {
     pub surface_config: wgpu::SurfaceConfiguration,
     pub surface: wgpu::Surface<'a>,
     pub egui_winit_state: State,
+    /// What the frame log says of the GPU and its swapchain.
+    gpu: String,
+    /// The present modes the surface offers, and the API and GPU that draw
+    /// (v2.0.1: the presentation is applied from these, and shown in Settings).
+    present_modes: Vec<wgpu::PresentMode>,
+    backend: wgpu::Backend,
+    adapter_name: String,
     pub egui_wgpu_renderer: Renderer,
     /// Kept alive for as long as the surface it created. Declared last so it is
     /// dropped after the surface.
@@ -524,6 +612,14 @@ impl AppState<'_> {
         };
 
         surface.configure(&device, &surface_config);
+        let info = adapter.get_info();
+        let gpu = format!(
+            "# gpu {} ({:?}, {:?}) format {:?} present {:?} offered {:?} latency {}",
+            info.name, info.backend, info.device_type, surface_config.format, surface_config.present_mode,
+            swapchain_capabilities.present_modes, surface_config.desired_maximum_frame_latency,
+        );
+        let present_modes = swapchain_capabilities.present_modes.clone();
+        let (backend, adapter_name) = (info.backend, info.name.clone());
 
         let egui_context = Context::default();
 
@@ -578,7 +674,32 @@ impl AppState<'_> {
             egui_wgpu_renderer,
             egui_winit_state,
             _instance: instance,
+            gpu,
+            present_modes,
+            backend,
+            adapter_name,
         }
+    }
+
+    /// What draws the window: the API, the present mode and the GPU.
+    fn summary(&self) -> String {
+        format!("{:?} · {:?} · {}", self.backend, self.surface_config.present_mode, self.adapter_name)
+    }
+
+    /// Configures the surface for `presentation` when it is not already
+    /// (v2.0.1: a change in Settings applies on the next frame, no restart).
+    /// `true` when it was configured again.
+    fn present_as(&mut self, presentation: Presentation) -> bool {
+        let mode = present_mode_for(presentation, &self.present_modes);
+        if self.surface_config.present_mode == mode {
+            return false;
+        }
+        self.surface_config.present_mode = mode;
+        // Under vsync one frame in flight: the least delay the display's beat
+        // allows. Two otherwise, so a frame can be built while one is shown.
+        self.surface_config.desired_maximum_frame_latency = if mode == wgpu::PresentMode::Fifo { 1 } else { 2 };
+        self.surface.configure(&self.device, &self.surface_config);
+        true
     }
 
     fn resize_surface(&mut self, width: u32, height: u32) {
@@ -606,11 +727,66 @@ pub struct App<'a> {
     /// When the next frame is due under a frame cap, if one is set and the
     /// loop is waiting for it. See `schedule_next_frame`.
     redraw_at: Option<Instant>,
+    /// The beat: when the last frame was due (`next_frame_due`).
+    last_due: Option<Instant>,
+    /// The window is hidden (`WindowEvent::Occluded`): no frames until shown.
+    occluded: bool,
+    /// The refresh rate of the window's display, 0 when it does not say.
+    display_hz: u32,
     /// The auto cap for the display the window is on, read again when the
     /// window moves or its scale changes (it may be on another display).
     auto_frame_cap: u32,
     window_size_startup: [f32; 2],
     selected_monitor_name: String,
+    /// `TASKDECK_FRAME_LOG`: one line per presented frame, for measuring the
+    /// pacing on a real machine (v2.0.1). `None` when the variable is unset.
+    frame_log: Option<FrameLog>,
+    /// Why the next `RedrawRequested` comes, for the frame log.
+    redraw_cause: &'static str,
+}
+
+/// The present mode for `presentation` among the surface's `offered` modes:
+/// vsync is Fifo, which every surface offers; low latency is Mailbox where
+/// offered (at each refresh the newest finished frame, without tearing), else
+/// Immediate, else Fifo.
+#[cfg(feature = "desk")]
+fn present_mode_for(presentation: Presentation, offered: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    match presentation {
+        Presentation::Vsync => wgpu::PresentMode::Fifo,
+        Presentation::LowLatency => [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
+            .into_iter()
+            .find(|mode| offered.contains(mode))
+            .unwrap_or(wgpu::PresentMode::Fifo),
+    }
+}
+
+/// The frame log (`TASKDECK_FRAME_LOG=<file>`, v2.0.1): the GPU and the
+/// swapchain once, then per presented frame the milliseconds since the start,
+/// what asked for it, whether the window had the focus and the pointer, and
+/// how long the frame took to build and present, in microseconds.
+#[cfg(feature = "desk")]
+struct FrameLog {
+    out: std::io::BufWriter<fs::File>,
+    start: Instant,
+}
+
+#[cfg(feature = "desk")]
+impl FrameLog {
+    fn from_env() -> Option<Self> {
+        let path = std::env::var_os("TASKDECK_FRAME_LOG").filter(|p| !p.is_empty())?;
+        let out = fs::File::create(path).ok()?;
+        Some(Self { out: std::io::BufWriter::new(out), start: Instant::now() })
+    }
+
+    fn line(&mut self, text: std::fmt::Arguments) {
+        use std::io::Write;
+        let _ = writeln!(self.out, "{text}");
+    }
+
+    fn frame(&mut self, cause: &str, focused: bool, cursor_inside: bool, took: time::Duration) {
+        let at = self.start.elapsed().as_secs_f64() * 1000.0;
+        self.line(format_args!("{at:.3} {cause} focused={} cursor={} us={}", focused as u8, cursor_inside as u8, took.as_micros()));
+    }
 }
 
 #[cfg(feature = "desk")]
@@ -630,44 +806,65 @@ impl<'a> App<'a> {
             auto_frame_cap: FRAME_CAP_UNKNOWN_DISPLAY,
             window_size_startup,
             selected_monitor_name,
+            frame_log: FrameLog::from_env(),
+            redraw_cause: "start",
+            last_due: None,
+            occluded: false,
+            display_hz: 0,
         }
     }
 
-    /// Ask for the frame after the one that began at `frame_start`.
-    ///
-    /// Uncapped — the default, and §14.1's deliberate choice — that is at
-    /// once, and the loop renders as fast as the GPU allows while awake. With a
-    /// cap set, the request is deferred until the frame's share of a second has
-    /// passed: the event loop is told to wake at that instant
-    /// (`ControlFlow::WaitUntil`) and `new_events` asks for the redraw when it
-    /// does. Frames still arrive continuously, only slower, so the hand-rolled
-    /// animations — which advance by measured `dt`, not by frame count — are
-    /// untouched; what changes is that a laptop on battery is not asked to draw
-    /// a calendar two hundred times a second.
-    ///
-    /// Input still draws immediately: the `CursorMoved` and friends arms call
-    /// `handle_redraw` themselves, which the cap does not gate. It only paces
-    /// the loop that would otherwise chase its own tail.
-    fn schedule_next_frame(&mut self, event_loop: &ActiveEventLoop, frame_start: Instant) {
+    /// Ask for the frame after the one just presented: the one pacing path of
+    /// every state (v2.0.1). The rate is `paced_fps`: the cap (auto: twice the
+    /// display's rate), half of it for a window with neither the focus nor the
+    /// pointer, and under vsync no more than the display's, which then keeps
+    /// the beat itself. The time is `next_frame_due`: on a fixed beat. Frames
+    /// still come continuously while awake (the hand-rolled animations advance
+    /// by measured `dt`), and nothing else asks for one: input, the focus and
+    /// the background threads only wake a loop that sleeps (`wake`).
+    fn schedule_next_frame(&mut self, event_loop: &ActiveEventLoop) {
         let Some(window) = self.window.as_ref() else { return };
         let cap = effective_frame_cap(self.task_app.frame_cap_fps(), self.auto_frame_cap);
-        if cap == FRAME_CAP_UNCAPPED {
-            window.request_redraw();
-            return;
+        let vsync = self.task_app.presentation() == Presentation::Vsync;
+        let attended = self.window_is_focused || self.cursor_inside_window;
+        let fps = paced_fps(cap, self.display_hz, vsync, attended);
+        let now = Instant::now();
+        match next_frame_due(self.last_due, now, fps) {
+            None => {
+                self.last_due = Some(now);
+                self.redraw_cause = "paced";
+                window.request_redraw();
+            }
+            Some(due) => {
+                self.last_due = Some(due);
+                self.redraw_at = Some(due);
+                event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+            }
         }
-        let due = frame_start + time::Duration::from_secs_f64(1.0 / cap as f64);
-        if Instant::now() >= due {
-            window.request_redraw();
-        } else {
-            self.redraw_at = Some(due);
-            event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+    }
+
+    /// Input, the focus, or a window shown again (v2.0.1). It draws no frame
+    /// of its own: that ran frames past the cap (a pointer moving over the
+    /// window doubled the rate) and bunched them off the beat. The next paced
+    /// frame, at most a period away, takes the input in; only a loop that
+    /// sleeps (the idle lock) is started again.
+    fn wake(&mut self, cause: &'static str) {
+        self.last_active = None;
+        if self.in_sleep && !self.occluded {
+            self.in_sleep = false;
+            self.redraw_cause = cause;
+            if let Some(window) = self.window.as_ref() {
+                window.request_redraw();
+            }
         }
     }
 
     /// Reads the auto cap again from the display the window is on now.
     fn read_display_rate(&mut self) {
         if let Some(window) = self.window.as_ref() {
-            self.auto_frame_cap = auto_frame_cap(window.current_monitor().and_then(|m| m.refresh_rate_millihertz()));
+            let refresh = window.current_monitor().and_then(|m| m.refresh_rate_millihertz());
+            self.auto_frame_cap = auto_frame_cap(refresh);
+            self.display_hz = refresh.map_or(0, |mhz| (mhz + 500) / 1000);
         }
     }
 
@@ -707,6 +904,10 @@ impl<'a> App<'a> {
         )
         .await;
 
+        if let Some(log) = self.frame_log.as_mut() {
+            log.line(format_args!("{}", state.gpu));
+        }
+        self.task_app.set_gpu_summary(state.summary());
         self.window.get_or_insert(window);
         self.read_display_rate();
 
@@ -723,6 +924,7 @@ impl<'a> App<'a> {
     }
 
     fn handle_redraw(&mut self, event_loop: &ActiveEventLoop) {
+        let began = Instant::now();
         let window = match &self.window {
             Some(w) => w,
             None => return,
@@ -749,6 +951,13 @@ impl<'a> App<'a> {
         // image wider than that panicked. macOS reports `Outdated` on the first
         // acquire almost every launch, which is why this bit here and not on
         // Windows.
+        if state.present_as(self.task_app.presentation()) {
+            self.task_app.set_gpu_summary(state.summary());
+            if let Some(log) = self.frame_log.as_mut() {
+                log.line(format_args!("# present {}", state.summary()));
+            }
+        }
+
         let surface_texture = match state.surface.get_current_texture() {
             // wgpu 29 returns a `CurrentSurfaceTexture` enum instead of `Result`. A suboptimal
             // texture is still rendered, matching the old code which used `Ok(tex)` without
@@ -895,11 +1104,17 @@ impl<'a> App<'a> {
         // --- Submit encoder and present ---
         state.queue.submit(Some(encoder.finish()));
         surface_texture.present();
+        self.task_app.frame_presented(Instant::now());
 
         // Free old textures after submission
         for tex_id in full_output.textures_delta.free {
             state.egui_wgpu_renderer.free_texture(&tex_id);
         }
+
+        if let Some(log) = self.frame_log.as_mut() {
+            log.frame(self.redraw_cause, self.window_is_focused, self.cursor_inside_window, began.elapsed());
+        }
+        self.redraw_cause = "other";
 
         #[cfg(debug_assertions)] {
             self.repaint_debugger_count += 1;
@@ -1020,6 +1235,7 @@ impl ApplicationHandler for App<'_> {
             }
             WindowEvent::Resized(new_size) => {
                 self.handle_resized(new_size.width, new_size.height);
+                self.wake("resized");
             }
             WindowEvent::Moved(_) => self.read_display_rate(),
             // Moving the window to a monitor with a different DPI (or changing the
@@ -1042,46 +1258,42 @@ impl ApplicationHandler for App<'_> {
                 // Optionally, request the inner size (to affirm this size)
                 let _ = inner_size_writer.request_inner_size(physical_size);
             }
-            WindowEvent::Focused(bool) => {
-                if bool && !self.window_is_focused {
+            WindowEvent::Focused(focused) => {
+                if focused && !self.window_is_focused {
                     self.task_app.on_focus_gained();
                 }
-                self.window_is_focused = bool;
-                self.cursor_inside_window = bool;
-
-                self.last_active = None;
-                self.in_sleep = false;
-                self.handle_redraw(event_loop);
-                self.window.as_ref().unwrap().request_redraw();
+                self.window_is_focused = focused;
+                self.cursor_inside_window = focused;
+                self.wake("focus");
             }
             WindowEvent::RedrawRequested => {
-                let frame_start = Instant::now();
                 self.handle_redraw(event_loop);
 
-                if !self.in_sleep {
-                    self.schedule_next_frame(event_loop, frame_start);
+                if !self.in_sleep && !self.occluded {
+                    self.schedule_next_frame(event_loop);
                 }
             }
-            WindowEvent::CursorEntered { .. } => {
+            WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } => {
                 self.cursor_inside_window = true;
-                self.last_active = None;
-                self.in_sleep = false;
-                self.handle_redraw(event_loop);
-                self.window.as_ref().unwrap().request_redraw();
-            }
-            WindowEvent::CursorMoved { .. } => {
-                self.cursor_inside_window = true;
-                self.last_active = None;
-                self.in_sleep = false;
-                self.handle_redraw(event_loop);
-                self.window.as_ref().unwrap().request_redraw();
+                self.wake("input");
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor_inside_window = false;
-                self.last_active = None;
-                self.in_sleep = false;
-                self.handle_redraw(event_loop);
-                self.window.as_ref().unwrap().request_redraw();
+                self.wake("input");
+            }
+            // Hidden (macOS says so; a hidden window there is given no
+            // drawable, and asking for one waits up to a second): no frames
+            // until it is shown again.
+            WindowEvent::Occluded(hidden) => {
+                self.occluded = hidden;
+                if !hidden {
+                    self.in_sleep = false;
+                    self.last_active = None;
+                    self.redraw_cause = "shown";
+                    if let Some(window) = self.window.as_ref() {
+                        window.request_redraw();
+                    }
+                }
             }
             _ => (),
         }
@@ -1098,6 +1310,7 @@ impl ApplicationHandler for App<'_> {
             event_loop.set_control_flow(ControlFlow::Wait);
             if !self.in_sleep {
                 if let Some(window) = self.window.as_ref() {
+                    self.redraw_cause = "timer";
                     window.request_redraw();
                 }
             }
@@ -1111,8 +1324,14 @@ impl ApplicationHandler for App<'_> {
     // states. Nothing it does needs egui.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
         self.task_app.take_background_changes();
-        if let Some(window) = self.window.as_ref() {
-            window.request_redraw();
+        // A paced loop shows it on its next frame. One asleep draws one frame
+        // for it and sleeps on (v2.0.1: this asked for frames whatever the
+        // loop was doing, past the cap).
+        if self.in_sleep
+            && !self.occluded
+            && let Some(window) = self.window.as_ref()
+        {
+            self.redraw_cause = "wake";
             window.request_redraw();
         }
     }
@@ -1145,6 +1364,7 @@ mod tests {
             background_light_percent: BACKGROUND_LIGHT_DEFAULT,
             ui_scale_percent: UI_SCALE_AUTO,
             frame_cap_fps: FRAME_CAP_AUTO,
+            presentation: PRESENTATION_DEFAULT,
         }
     }
 
@@ -1167,6 +1387,71 @@ mod tests {
 
     /// r-7's cutover: every file today's and the older builds wrote reads on,
     /// an old `0` (the old default, written into every file) as auto.
+    /// v2.0.1: one pacing path. The rate asked for: the cap, half of it (at
+    /// least 30) for a window not in use, the display's own under vsync and,
+    /// at that rate, nothing asked (the display keeps the beat).
+    #[test]
+    fn the_loop_paces_slower_unattended_and_leaves_vsync_to_the_display() {
+        // Low latency, the owner's 144 Hz screen: the auto cap of 288.
+        assert_eq!(paced_fps(288, 144, false, true), 288);
+        assert_eq!(paced_fps(288, 144, false, false), 144, "half, unattended");
+        assert_eq!(paced_fps(FRAME_CAP_UNCAPPED, 144, false, true), FRAME_CAP_UNCAPPED);
+        assert_eq!(paced_fps(FRAME_CAP_UNCAPPED, 144, false, false), 72, "uncapped unattended: half the display's");
+        assert_eq!(paced_fps(FRAME_CAP_UNCAPPED, 0, false, false), FRAME_CAP_UNKNOWN_DISPLAY / 2);
+        assert_eq!(paced_fps(40, 60, false, false), 30, "at least 30");
+        assert_eq!(paced_fps(20, 60, false, false), 20, "never more than in use");
+        // Vsync, the Mac's 120 Hz: the display paces, unattended half of it by the timer.
+        assert_eq!(paced_fps(240, 120, true, true), FRAME_CAP_UNCAPPED);
+        assert_eq!(paced_fps(FRAME_CAP_UNCAPPED, 120, true, true), FRAME_CAP_UNCAPPED);
+        assert_eq!(paced_fps(240, 120, true, false), 60);
+        assert_eq!(paced_fps(60, 120, true, true), 60, "a cap under the display's rate is kept");
+        assert_eq!(paced_fps(240, 0, true, true), 240, "a display that does not say: the cap, and Fifo blocks at its rate");
+    }
+
+    /// v2.0.1: a frame is due on a fixed beat from the last due time, at once
+    /// when uncapped, and the beat starts again after a late frame instead of
+    /// a burst.
+    #[test]
+    fn frames_come_on_a_fixed_beat() {
+        let t0 = std::time::Instant::now();
+        let ms = |n: u64| std::time::Duration::from_micros(n * 1000);
+        let period = std::time::Duration::from_secs_f64(1.0 / 125.0);
+        assert_eq!(next_frame_due(None, t0, 125), Some(t0 + period));
+        // Finished 2 ms into an 8 ms slot: the next is due on the beat, not 8 ms from now.
+        assert_eq!(next_frame_due(Some(t0), t0 + ms(2), 125), Some(t0 + period));
+        // Finished past its slot: at once, and the beat starts again from there.
+        assert_eq!(next_frame_due(Some(t0), t0 + ms(20), 125), None);
+        assert_eq!(next_frame_due(Some(t0 + ms(5)), t0 + ms(20), 125), None);
+        assert_eq!(next_frame_due(Some(t0), t0, FRAME_CAP_UNCAPPED), None, "uncapped: at once");
+    }
+
+    /// v2.0.1: low latency takes Mailbox where offered, then Immediate, then
+    /// Fifo; vsync is always Fifo.
+    #[cfg(feature = "desk")]
+    #[test]
+    fn the_present_mode_follows_the_presentation_and_what_is_offered() {
+        use wgpu::PresentMode::{Fifo, FifoRelaxed, Immediate, Mailbox};
+        let all = [Immediate, Mailbox, Fifo, FifoRelaxed];
+        assert_eq!(present_mode_for(Presentation::LowLatency, &all), Mailbox);
+        assert_eq!(present_mode_for(Presentation::LowLatency, &[Immediate, Fifo]), Immediate, "Metal: no Mailbox");
+        assert_eq!(present_mode_for(Presentation::LowLatency, &[Fifo]), Fifo);
+        assert_eq!(present_mode_for(Presentation::Vsync, &all), Fifo);
+    }
+
+    /// v2.0.1: the file's `present_mode`, and the platform's default.
+    #[test]
+    fn the_presentation_reads_and_writes() {
+        let read = |text: &str| config_from(&parse_config_text(text)).presentation;
+        assert_eq!(read("present_mode = \"vsync\"\n"), Presentation::Vsync);
+        assert_eq!(read("present_mode = \"low_latency\"\n"), Presentation::LowLatency);
+        assert_eq!(read(""), PRESENTATION_DEFAULT);
+        assert_eq!(read("present_mode = \"sideways\"\n"), PRESENTATION_DEFAULT);
+        for p in [Presentation::Vsync, Presentation::LowLatency] {
+            assert_eq!(presentation_from(Some(presentation_to_file(p))), p);
+        }
+        assert_eq!(PRESENTATION_DEFAULT == Presentation::Vsync, cfg!(target_os = "macos"));
+    }
+
     #[test]
     fn the_frame_cap_reads_old_and_new_files() {
         let read = |text: &str| config_from(&parse_config_text(text)).frame_cap_fps;
