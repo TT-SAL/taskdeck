@@ -170,6 +170,7 @@ Files inside `taskdeck_data/`:
 | `.client-of` | the server's URL, plain text | `sync::mark_replica_of` — marks the folder as that server's replica, so a later start refreshes rather than sets aside (§22.3) |
 | `subscriptions.json` | JSON array of `subscriptions::Subscription` | `subscriptions::save` (atomic) — the calendars this board subscribes to (§23). Board data: it changes only through `Board::apply` |
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
+| `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -3341,6 +3342,12 @@ because reflow already takes anchors and a subscribed hour is exactly one.
 - **The overlay** (`subscriptions::Overlay`) is *derived*. It is what the addresses last said.
   Losing it costs a refresh, not a calendar. It is cached to `subscribed_cache.json` only so a
   restart draws the calendars it drew before rather than an empty week for ten minutes.
+- **What a desktop hides** (`subscriptions::FeedFilters`, v2.0.1) is *its own*: per calendar,
+  series hidden by their exact title (Settings → Calendars offers the titles a calendar repeats
+  on two days or more, the most repeated first) and titles holding a piece of text, both
+  ignoring case. Kept in that desktop's `feed-filters.json`, never on the board, so the PC and
+  the Mac each hide what was chosen on them. Only the month view and the planner leave the
+  events out; the overlay keeps them, so a hidden meeting is still time the planner keeps free.
 
 The URL is usually the credential as well as the address, which is why it lives with the board
 rather than in each machine's `userconfig.toml`, and why the board's folder is the thing to keep

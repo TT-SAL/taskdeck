@@ -1340,6 +1340,35 @@ fn preview_color(palette: &[Color32; 6], item: &PreviewItem) -> Color32 {
     }
 }
 
+/// What the subscribed calendars put on each day of the month view: only the
+/// calendars switched on, without what this desktop hides of them (v2.0.1),
+/// and each carrying the colour it is drawn in.
+fn subscribed_previews(
+    overlay: &crate::subscriptions::Overlay,
+    subscriptions: &[crate::subscriptions::Subscription],
+    filters: &crate::subscriptions::FeedFilters,
+) -> HashMap<NaiveDate, Vec<PreviewItem>> {
+    let enabled: HashMap<u64, [u8; 4]> =
+        subscriptions.iter().filter(|subscription| subscription.enabled).map(|subscription| (subscription.id, subscription.color)).collect();
+    let mut by_day: HashMap<NaiveDate, Vec<PreviewItem>> = HashMap::new();
+    for event in overlay.events.iter().filter(|event| !filters.hides(event)) {
+        let Some(color) = enabled.get(&event.subscription).copied() else { continue };
+        by_day.entry(event.day).or_default().push(PreviewItem {
+            // The glyph is the cell's only room to say "this one is
+            // not yours to tick off"; the colour says which calendar.
+            name: format!("◇ {}", event.summary),
+            time: if event.all_day {
+                String::new()
+            } else {
+                format!("{:02}:{:02}", event.start / 60, event.start % 60)
+            },
+            color_id: 0,
+            subscribed: Some(color),
+        });
+    }
+    by_day
+}
+
 /// One item in a day cell's compact preview (at most 3 are shown in the cell).
 #[derive(Clone)]
 struct PreviewItem {
@@ -1580,6 +1609,11 @@ pub struct TaskApp {
     /// What the CALENDARS settings section is typing.
     calendar_url_input: String,
     calendar_name_input: String,
+    /// What this desktop hides of the subscribed calendars (v2.0.1), from its
+    /// own `feed-filters.json`.
+    feed_filters: crate::subscriptions::FeedFilters,
+    /// Settings → Calendars: the "titles holding" field of each calendar.
+    feed_filter_inputs: HashMap<u64, String>,
     calendar_add_error: Option<String>,
 
     /* ───────────────────────── Weather ───────────────────────── */
@@ -1779,6 +1813,7 @@ impl TaskApp {
         let board = config.board;
 
         let userconfig_path = config.dirs.config_file();
+        let feed_filters = crate::subscriptions::read_feed_filters(&config.dirs.data);
 
         let app = Self {
             /* Animation */
@@ -1815,6 +1850,8 @@ impl TaskApp {
             last_weather_version: 0,
             calendar_url_input: String::new(),
             calendar_name_input: String::new(),
+            feed_filters,
+            feed_filter_inputs: HashMap::new(),
             calendar_add_error: None,
             three_day_weather: config.three_day_weather,
             weather_is_broken_flag: false,
@@ -2973,34 +3010,7 @@ impl TaskApp {
 
         // What the subscribed calendars put on each day (§23), gathered once
         // rather than looked up per cell: the grid is up to ten years of them.
-        // Only the calendars that are switched on, and each already carrying
-        // the colour it is drawn in.
-        let subscribed_by_day: HashMap<NaiveDate, Vec<PreviewItem>> = {
-            let enabled: HashMap<u64, [u8; 4]> = self
-                .board
-                .subscriptions()
-                .iter()
-                .filter(|subscription| subscription.enabled)
-                .map(|subscription| (subscription.id, subscription.color))
-                .collect();
-            let mut by_day: HashMap<NaiveDate, Vec<PreviewItem>> = HashMap::new();
-            for event in &self.board.overlay().events {
-                let Some(color) = enabled.get(&event.subscription).copied() else { continue };
-                by_day.entry(event.day).or_default().push(PreviewItem {
-                    // The glyph is the cell's only room to say "this one is
-                    // not yours to tick off"; the colour says which calendar.
-                    name: format!("◇ {}", event.summary),
-                    time: if event.all_day {
-                        String::new()
-                    } else {
-                        format!("{:02}:{:02}", event.start / 60, event.start % 60)
-                    },
-                    color_id: 0,
-                    subscribed: Some(color),
-                });
-            }
-            by_day
-        };
+        let subscribed_by_day = subscribed_previews(self.board.overlay(), self.board.subscriptions(), &self.feed_filters);
 
         let mut calendar = Vec::new();
 
@@ -3408,6 +3418,7 @@ impl TaskApp {
                     }
                 });
                 settings_row(ui, "", |ui| settings_note(ui, self.calendar_status_line(subscription.id)));
+                self.settings_feed_filter(ui, subscription.id);
             }
 
             if subscribed.is_empty() {
@@ -3450,6 +3461,61 @@ impl TaskApp {
     }
 
     /// What one subscription's last fetch came to, in a line.
+    /// What this desktop hides of calendar `id` (v2.0.1): its series, the
+    /// titles it repeats, each with a box to hide it; and the titles holding a
+    /// piece of text. Saved in this desktop's `feed-filters.json` at once, and
+    /// the month view made again.
+    fn settings_feed_filter(&mut self, ui: &mut Ui, id: u64) {
+        let mut changed = false;
+        let mut series = crate::subscriptions::recurring_titles(self.board.overlay(), id, FEED_SERIES_OFFERED);
+        // A series hidden earlier stays in the list to be shown again, even
+        // when the feed no longer repeats it as often.
+        for title in self.feed_filters.feeds.get(&id).map(|f| f.titles.clone()).unwrap_or_default() {
+            if !series.iter().any(|(t, _)| t.to_lowercase() == title.to_lowercase()) {
+                series.push((title, 0));
+            }
+        }
+        if !series.is_empty() {
+            settings_row(ui, "", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    settings_note(ui, "Hide series:");
+                    for (title, days) in &series {
+                        let mut hidden = self.feed_filters.series_hidden(id, title);
+                        let text = if *days > 0 { format!("{title} ({days})") } else { title.clone() };
+                        if ui.checkbox(&mut hidden, RichText::new(text).size(SETTINGS_FINE_SIZE)).changed() {
+                            self.feed_filters.set_series(id, title, hidden);
+                            changed = true;
+                        }
+                    }
+                });
+            });
+        }
+        settings_row(ui, "", |ui| {
+            let input = self.feed_filter_inputs.entry(id).or_default();
+            let field = ui.add(
+                egui::TextEdit::singleline(input).hint_text("hide titles holding…").desired_width(SETTINGS_CONTROL_WIDTH * 0.7),
+            );
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if settings_button(ui, "Hide").clicked() || enter {
+                let text = std::mem::take(input);
+                changed |= self.feed_filters.add_containing(id, &text);
+            }
+            for text in self.feed_filters.feeds.get(&id).map(|f| f.containing.clone()).unwrap_or_default() {
+                if ui.button(RichText::new(format!("{text}  ✕")).size(SETTINGS_FINE_SIZE)).on_hover_text("Show these again").clicked() {
+                    self.feed_filters.remove_containing(id, &text);
+                    changed = true;
+                }
+            }
+        });
+        if changed {
+            self.feed_filters.keep_only(self.board.subscriptions());
+            if let Err(e) = crate::subscriptions::save_feed_filters(&self.feed_filters, &self.dirs.data) {
+                self.show_error(format!("Could not save what this desktop hides of the calendars:\n{e}"));
+            }
+            self.summarize_calendar();
+        }
+    }
+
     fn calendar_status_line(&self, id: u64) -> String {
         match self.board.overlay().status_for(id) {
             None => "not read yet".to_string(),
@@ -6276,7 +6342,7 @@ impl TaskApp {
             .board
             .overlay()
             .events_on(day)
-            .filter(|event| !event.all_day)
+            .filter(|event| !event.all_day && !self.feed_filters.hides(event))
             .filter_map(|event| {
                 let subscription =
                     self.board.subscriptions().iter().find(|s| s.id == event.subscription && s.enabled)?;
@@ -6330,7 +6396,7 @@ impl TaskApp {
             .board
             .overlay()
             .events_on(self.planner_day)
-            .filter(|event| event.all_day)
+            .filter(|event| event.all_day && !self.feed_filters.hides(event))
             .filter(|event| {
                 self.board.subscriptions().iter().any(|s| s.id == event.subscription && s.enabled)
             })
@@ -9133,6 +9199,10 @@ fn attempt_background(path: PathBuf) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, B
 pub const DEFAULT_BACKGROUND_NAME: &str = "pexels-francesco-ungaro-1525041.jpg";
 pub const DEFAULT_BACKGROUND_JPEG: &[u8] = include_bytes!("../images/pexels-francesco-ungaro-1525041.jpg");
 
+/// How many of a calendar's repeated titles Settings → Calendars offers to
+/// hide: the most repeated first.
+const FEED_SERIES_OFFERED: usize = 8;
+
 /// The blur slider's end (Settings, Appearance): the file's dial runs to 100,
 /// but past about 30 the picture is a wash of colour.
 const BACKGROUND_BLUR_SLIDER_MAX: u32 = 30;
@@ -9451,6 +9521,35 @@ mod tests {
         }
         let sheet = sheet.expect("the sheet was drawn");
         assert!(sheet.width() <= super::SETTINGS_WIDTH + 40.0, "the sheet is {} wide", sheet.width());
+    }
+
+    /// v2.0.1, the owner's feeds: the month view leaves out what this desktop
+    /// hides of a calendar, and a calendar that is switched off.
+    #[test]
+    fn the_month_view_leaves_out_hidden_feed_events() {
+        use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let event = |subscription: u64, summary: &str| OverlayEvent {
+            subscription,
+            day,
+            start: 540,
+            end: 555,
+            all_day: false,
+            free: false,
+            summary: summary.to_string(),
+            location: String::new(),
+            description: String::new(),
+        };
+        let overlay = Overlay::sealed(vec![event(1, "Daily stand-up"), event(1, "Review"), event(2, "Off feed")], Vec::new());
+        let feed = |id: u64, enabled: bool| Subscription { id, name: format!("f{id}"), url: format!("https://example.invalid/{id}"), color: [1, 2, 3, 255], enabled };
+        let subscriptions = [feed(1, true), feed(2, false)];
+        let names = |filters: &FeedFilters| -> Vec<String> {
+            super::subscribed_previews(&overlay, &subscriptions, filters)[&day].iter().map(|p| p.name.clone()).collect()
+        };
+        assert_eq!(names(&FeedFilters::default()), vec!["◇ Daily stand-up".to_string(), "◇ Review".to_string()]);
+        let mut filters = FeedFilters::default();
+        filters.set_series(1, "Daily stand-up", true);
+        assert_eq!(names(&filters), vec!["◇ Review".to_string()]);
     }
 
     /// v2.0.1: the backdrop keeps its shape: the middle of the picture, cut

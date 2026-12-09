@@ -498,6 +498,122 @@ pub fn save_overlay(overlay: &Overlay, data_dir: &Path) -> Result<(), Box<dyn Er
     write_atomically(data_dir, OVERLAY_FILE, &serde_json::to_string(overlay)?)
 }
 
+/* ──────────────────────────── What a desktop hides ──────────────────────── */
+
+/// The file this desktop keeps what it hides of the calendars in, beside its
+/// settings: its own, never on the board, so each desktop hides what its owner
+/// chose there (v2.0.1, the owner's choice).
+pub const FEED_FILTERS_FILE: &str = "feed-filters.json";
+
+/// What this desktop hides of the subscribed calendars, calendar by calendar
+/// (the owner, v2.0.1: a feed floods the month with a daily stand-up and
+/// weekly meetings). A series is hidden by its title, exactly: a calendar's
+/// recurring event carries its title on every occurrence. Anything whose title
+/// holds a piece of text is hidden by that text. Both ignore case and the
+/// spaces around. Only the month view and the planner stop drawing them: the
+/// overlay keeps them, so a hidden meeting is still time the planner keeps free.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedFilters {
+    /// By subscription id.
+    #[serde(default)]
+    pub feeds: std::collections::BTreeMap<u64, FeedFilter>,
+}
+
+/// What is hidden of one calendar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedFilter {
+    /// Titles hidden exactly: series.
+    #[serde(default)]
+    pub titles: Vec<String>,
+    /// Titles hidden when they hold one of these.
+    #[serde(default)]
+    pub containing: Vec<String>,
+}
+
+fn folded(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+impl FeedFilters {
+    /// Whether this desktop draws `event` or not.
+    pub fn hides(&self, event: &OverlayEvent) -> bool {
+        let Some(filter) = self.feeds.get(&event.subscription) else { return false };
+        let title = folded(&event.summary);
+        filter.titles.iter().any(|t| folded(t) == title)
+            || filter.containing.iter().map(|c| folded(c)).any(|c| !c.is_empty() && title.contains(&c))
+    }
+
+    /// Whether the series of `title` is hidden in calendar `subscription`.
+    pub fn series_hidden(&self, subscription: u64, title: &str) -> bool {
+        self.feeds.get(&subscription).is_some_and(|f| f.titles.iter().any(|t| folded(t) == folded(title)))
+    }
+
+    /// Hides or shows the series of `title` in calendar `subscription`.
+    pub fn set_series(&mut self, subscription: u64, title: &str, hidden: bool) {
+        let filter = self.feeds.entry(subscription).or_default();
+        filter.titles.retain(|t| folded(t) != folded(title));
+        if hidden && !folded(title).is_empty() {
+            filter.titles.push(title.trim().to_string());
+        }
+        self.tidy();
+    }
+
+    /// Hides calendar `subscription`'s titles that hold `text`; `false` when
+    /// there is nothing to add (blank, or already there).
+    pub fn add_containing(&mut self, subscription: u64, text: &str) -> bool {
+        let filter = self.feeds.entry(subscription).or_default();
+        let added = !folded(text).is_empty() && !filter.containing.iter().any(|c| folded(c) == folded(text));
+        if added {
+            filter.containing.push(text.trim().to_string());
+        }
+        self.tidy();
+        added
+    }
+
+    /// Stops hiding calendar `subscription`'s titles that hold `text`.
+    pub fn remove_containing(&mut self, subscription: u64, text: &str) {
+        if let Some(filter) = self.feeds.get_mut(&subscription) {
+            filter.containing.retain(|c| folded(c) != folded(text));
+        }
+        self.tidy();
+    }
+
+    /// Forgets the calendars no longer subscribed to.
+    pub fn keep_only(&mut self, subscriptions: &[Subscription]) {
+        self.feeds.retain(|id, _| subscriptions.iter().any(|s| s.id == *id));
+    }
+
+    fn tidy(&mut self) {
+        self.feeds.retain(|_, f| !f.titles.is_empty() || !f.containing.is_empty());
+    }
+}
+
+/// The titles calendar `subscription` repeats on two days or more, the most
+/// repeated first, at most `limit`: its recurring series, as the settings
+/// sheet offers them to hide. Each with the number of days it is on.
+pub fn recurring_titles(overlay: &Overlay, subscription: u64, limit: usize) -> Vec<(String, usize)> {
+    let mut days: std::collections::BTreeMap<String, (String, std::collections::BTreeSet<NaiveDate>)> = Default::default();
+    for event in overlay.events.iter().filter(|e| e.subscription == subscription && !folded(&e.summary).is_empty()) {
+        days.entry(folded(&event.summary)).or_insert_with(|| (event.summary.trim().to_string(), Default::default())).1.insert(event.day);
+    }
+    let mut titles: Vec<(String, usize)> =
+        days.into_values().map(|(title, on)| (title, on.len())).filter(|(_, n)| *n >= 2).collect();
+    titles.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    titles.truncate(limit);
+    titles
+}
+
+/// This desktop's hidden feed events. Missing or unreadable is nothing hidden:
+/// it is a preference, and the calendars are all there to hide again.
+pub fn read_feed_filters(data_dir: &Path) -> FeedFilters {
+    fs::read_to_string(data_dir.join(FEED_FILTERS_FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+/// Writes this desktop's hidden feed events, like the other files.
+pub fn save_feed_filters(filters: &FeedFilters, data_dir: &Path) -> Result<(), Box<dyn Error>> {
+    write_atomically(data_dir, FEED_FILTERS_FILE, &serde_json::to_string_pretty(filters)?)
+}
+
 fn write_atomically(dir: &Path, name: &str, text: &str) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
@@ -528,6 +644,64 @@ mod tests {
             location: String::new(),
             description: String::new(),
         }
+    }
+
+    /// v2.0.1: a series is hidden by its exact title, any case, in its own
+    /// calendar only; a piece of text hides every title holding it; the rules
+    /// read back from the file and leave with their calendar.
+    #[test]
+    fn a_desktop_hides_a_series_or_the_titles_holding_a_text_per_calendar() {
+        let d = day(2026, 12, 7);
+        let standup = event(1, d, 540, 555, "Daily Stand-up");
+        let other_feed = event(2, d, 540, 555, "Daily Stand-up");
+        let review = event(1, d, 600, 660, "Sprint review");
+        let one_to_one = event(1, d, 700, 730, "1:1 with Sam");
+        let mut filters = FeedFilters::default();
+        assert!(!filters.hides(&standup));
+        filters.set_series(1, "  daily stand-up ", true);
+        assert!(filters.hides(&standup) && !filters.hides(&other_feed) && !filters.hides(&review));
+        assert!(filters.series_hidden(1, "DAILY STAND-UP"));
+        assert!(filters.add_containing(1, "1:1"));
+        assert!(!filters.add_containing(1, " 1:1 ") && !filters.add_containing(1, "   "), "a repeat or a blank adds nothing");
+        assert!(filters.hides(&one_to_one) && !filters.hides(&review));
+
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_feed_filters(dir.path()), FeedFilters::default(), "no file: nothing hidden");
+        save_feed_filters(&filters, dir.path()).unwrap();
+        assert_eq!(read_feed_filters(dir.path()), filters);
+        fs::write(dir.path().join(FEED_FILTERS_FILE), "{not json").unwrap();
+        assert_eq!(read_feed_filters(dir.path()), FeedFilters::default(), "unreadable: nothing hidden");
+
+        filters.set_series(1, "Daily stand-up", false);
+        filters.remove_containing(1, "1:1");
+        assert_eq!(filters, FeedFilters::default(), "emptied rules leave no calendar behind");
+        filters.set_series(2, "Daily stand-up", true);
+        filters.keep_only(&[]);
+        assert_eq!(filters, FeedFilters::default(), "a calendar no longer subscribed to is forgotten");
+    }
+
+    /// v2.0.1: a calendar's series to offer: titles on two days or more, the
+    /// most repeated first, counted by days, any case.
+    #[test]
+    fn the_recurring_titles_are_counted_by_days() {
+        let mut events = Vec::new();
+        for n in 1..=5 {
+            events.push(event(1, day(2026, 12, n), 540, 555, if n % 2 == 0 { "daily stand-up" } else { "Daily stand-up" }));
+        }
+        for n in [1, 8] {
+            events.push(event(1, day(2026, 12, n), 600, 660, "Weekly sync"));
+        }
+        events.push(event(1, day(2026, 12, 3), 600, 660, "Weekly sync"));
+        events.push(event(1, day(2026, 12, 3), 700, 760, "Weekly sync"));
+        events.push(event(1, day(2026, 12, 9), 600, 660, "Dentist"));
+        events.push(event(2, day(2026, 12, 9), 600, 660, "Other feed"));
+        events.push(event(2, day(2026, 12, 10), 600, 660, "Other feed"));
+        let overlay = Overlay::sealed(events, Vec::new());
+        assert_eq!(
+            recurring_titles(&overlay, 1, 8),
+            vec![("Daily stand-up".to_string(), 5), ("Weekly sync".to_string(), 3)]
+        );
+        assert_eq!(recurring_titles(&overlay, 1, 1).len(), 1);
     }
 
     #[test]
