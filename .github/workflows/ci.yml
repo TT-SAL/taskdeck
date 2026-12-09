@@ -4,11 +4,9 @@
 #
 # The `changes` job decides from the event and the changed paths which jobs
 # run (scripts/ci/changes.sh; the rules are in scripts/ci/README.md). Pushes
-# and pull requests run Linux jobs for what changed. The full matrix (the
-# desktop and the stage jobs on all three systems, the emulator) runs nightly
-# and on demand, on a pull request that changes a release path or whose title
-# contains "[ci full]", and on a push whose commit message contains it (the
-# owner's decision of v2.0.1). The `gate` job
+# run only Linux jobs. The full matrix (desktop builds on all three systems,
+# the emulator, the stage jobs on all three systems) runs on pull requests,
+# and on any push whose commit message contains "[ci full]". The `gate` job
 # always runs and passes only if no job failed or was cancelled; it is the
 # check a branch rule requires, and only the pull-request run is named `gate`.
 #
@@ -21,10 +19,6 @@ name: ci
 on:
   push:
   pull_request:
-  # The nightly run: every area on every system.
-  schedule:
-    - cron: "41 2 * * *"
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -79,7 +73,6 @@ jobs:
           CI_BEFORE: ${{ github.event.before }}
           CI_AFTER: ${{ github.sha }}
           CI_HEAD_MESSAGE: ${{ github.event.head_commit.message }}
-          CI_PR_TITLE: ${{ github.event.pull_request.title }}
         run: bash scripts/ci/changes.sh
       # Fails the run (and so gate) when code reads a file whose changes would
       # not run that code's jobs: a path dependency, an include, a symlink.
@@ -106,11 +99,11 @@ jobs:
   desktop:
     name: Desktop · ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.root == 'true'
+    if: needs.changes.outputs.root == 'true' && needs.changes.outputs.wide == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.oses) }}
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

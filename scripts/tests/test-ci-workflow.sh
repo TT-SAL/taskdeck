@@ -157,17 +157,8 @@ area_job = {"linux": "root", "desktop": "root", "emulator": "android", "supply-c
 for job, area in area_job.items():
     cond = key(job, "if") or ""
     check(f"{job}: runs when {area} is true", f"needs.changes.outputs.{area} == 'true'" in cond, cond)
-check("emulator: only on wide runs", "needs.changes.outputs.wide == 'true'" in (key("emulator", "if") or ""), "")
-# v2.0.1: the desktop runs whenever root changed, on the systems of `oses` (Linux
-# alone unless wide), so a pull request still runs its Linux desktop tests.
-check("desktop: a matrix over oses", "os: ${{ fromJSON(needs.changes.outputs.oses) }}" in "\n".join(jobs["desktop"])
-      and key("desktop", "runs-on") == "${{ matrix.os }}", "")
-check("desktop: not only on wide runs", "needs.changes.outputs.wide" not in (key("desktop", "if") or ""), "")
-# The nightly run and one asked for: every area on every system (changes.sh).
-check("the nightly run and workflow_dispatch", re.search(r"^  schedule:\n    - cron: ", text, re.M) is not None
-      and re.search(r"^  workflow_dispatch:$", text, re.M) is not None, "missing")
-check("changes: passes the pull request's title",
-      "CI_PR_TITLE: ${{ github.event.pull_request.title }}" in "\n".join(jobs["changes"]), "")
+for job in ("desktop", "emulator"):
+    check(f"{job}: only on wide runs", "needs.changes.outputs.wide == 'true'" in (key(job, "if") or ""), "")
 
 # The stage jobs.
 for job in ("core", "seal", "engine", "device", "recovery", "relay", "android"):

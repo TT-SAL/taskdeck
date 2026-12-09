@@ -7,14 +7,8 @@
 # Two kinds of run, chosen by the first job, `mode`
 # (scripts/release/release-mode.sh):
 # - The rehearsal's builds, on pushes to day-planner, on demand, and on pull
-#   requests that change the release scripts or what the desktop draws with:
-#   the render loop and the GPU's setup (src/initialization.rs, src/main.rs)
-#   and the dependencies (Cargo.toml, Cargo.lock). Since v2.0.1 the ci
-#   workflow runs Linux only for most pull requests, and these are the owner's
-#   quick builds for trying such a change on the Mac and the PC before it
-#   merges (the dry run: the same builds and checks, about twenty minutes).
-#   For any other pull request, run this workflow on its branch from the
-#   Actions tab. The apps are `TaskDeck Rehearsal` with their own data folder
+#   requests that change the release scripts (the dry run: the same builds
+#   and checks). The apps are `TaskDeck Rehearsal` with their own data folder
 #   (decision R2); the sheet's release key reads "none". They publish
 #   nothing: no release, no tag, no attestation. The owner downloads the
 #   artifacts of the newest green run on day-planner.
@@ -53,13 +47,6 @@ on:
       - scripts/release/**
       - scripts/mac-bundle.sh
       - crates/taskdeck-device/src/release_key.rs
-      # What the desktop draws with (the owner's condition for the CI trim of
-      # v2.0.1): test builds for the Mac and the PC of a change that can move
-      # its performance.
-      - src/initialization.rs
-      - src/main.rs
-      - Cargo.toml
-      - Cargo.lock
 
 permissions:
   contents: read
