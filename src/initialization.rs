@@ -166,11 +166,15 @@ pub const BACKGROUND_BLUR_DEFAULT: u32 = 3;
 /// Default lightness ceiling, where text sits on the picture.
 pub const BACKGROUND_LIGHT_DEFAULT: u32 = 39;
 /// Bounds for an explicit `ui_scale_percent`, and for the automatic fit. The
-/// lower bound keeps text legible in a small window; the upper bound is 100%
-/// because the layout is tuned at that size and nothing is gained by magnifying
-/// it past the design width.
+/// lower bound keeps text legible in a small window. An explicit scale goes on
+/// to twice the design: at 100% a 2560-pixel screen at 100% display scaling
+/// left the weather well short of the window's edge (the owner, v2.0.1).
 pub const UI_SCALE_MIN: u32 = 40;
-pub const UI_SCALE_MAX: u32 = 100;
+pub const UI_SCALE_MAX: u32 = 200;
+/// The automatic fit stops at the design size, as before v2.0.1: the layout is
+/// tuned there, and a window that fits automatically looks as it did (the
+/// owner: nothing that could change how the PC draws).
+pub const UI_SCALE_FIT_MAX: u32 = 100;
 
 /// Clamp a configured UI scale, preserving the `0` = automatic sentinel.
 pub fn clamp_ui_scale_percent(percent: u32) -> u32 {
@@ -279,6 +283,16 @@ pub fn paced_fps(cap: u32, display_hz: u32, vsync: bool, attended: bool) -> u32 
         fps = FRAME_CAP_UNCAPPED;
     }
     fps
+}
+
+/// Whether a redraw that comes at `now` is left to the frame the pacing has
+/// set for `redraw_at` (v2.0.1), at most a period away. Only on macOS
+/// (`macos`), which asks for redraws of its own while the window is used: on
+/// the owner's Mac a cap of 63 ran 380 to 440 frames a second while
+/// interacting. Elsewhere every redraw is drawn, as before: the owner wants
+/// nothing changed that could touch the animations on the PC.
+pub fn leave_redraw_to_pacing(macos: bool, redraw_at: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    macos && redraw_at.is_some_and(|due| now < due)
 }
 
 /// When the frame after one presented at `now` is due, `None` for at once: a
@@ -997,6 +1011,9 @@ impl<'a> App<'a> {
         } else {
             self.last_active = Some(Instant::now());
         }
+        // This frame is the last before the sleep: the counter says so, rather
+        // than hold the rate it had (the owner saw "60" at 0 fps).
+        self.task_app.set_idle(self.in_sleep);
 
         let surface_view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = state.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -1273,6 +1290,13 @@ impl ApplicationHandler for App<'_> {
                 self.wake("focus");
             }
             WindowEvent::RedrawRequested => {
+                if leave_redraw_to_pacing(cfg!(target_os = "macos"), self.redraw_at, Instant::now()) {
+                    if let Some(log) = self.frame_log.as_mut() {
+                        let at = log.start.elapsed().as_secs_f64() * 1000.0;
+                        log.line(format_args!("{at:.3} early-redraw-left-to-the-pacing"));
+                    }
+                    return;
+                }
                 self.handle_redraw(event_loop);
 
                 if !self.in_sleep && !self.occluded {
@@ -1429,6 +1453,32 @@ mod tests {
         assert_eq!(next_frame_due(Some(t0), t0 + ms(20), 125), None);
         assert_eq!(next_frame_due(Some(t0 + ms(5)), t0 + ms(20), 125), None);
         assert_eq!(next_frame_due(Some(t0), t0, FRAME_CAP_UNCAPPED), None, "uncapped: at once");
+    }
+
+    /// v2.0.1: on macOS a redraw that comes before the paced frame is left to
+    /// that frame (the owner's Mac ran 380 to 440 frames a second at a cap of
+    /// 63); on the other systems every redraw is drawn, as before.
+    #[test]
+    fn an_early_redraw_is_left_to_the_pacing_on_the_mac_only() {
+        let t0 = std::time::Instant::now();
+        let due = Some(t0 + std::time::Duration::from_millis(10));
+        assert!(leave_redraw_to_pacing(true, due, t0), "macOS, before the paced frame");
+        assert!(!leave_redraw_to_pacing(true, due, t0 + std::time::Duration::from_millis(10)), "macOS, at the paced frame");
+        assert!(!leave_redraw_to_pacing(true, None, t0), "macOS, nothing paced");
+        assert!(!leave_redraw_to_pacing(false, due, t0), "the PC and Linux draw it, as before");
+    }
+
+    /// v2.0.1: a scale set on the slider goes on to 200% (at most 100%, a
+    /// 2560-pixel screen at 100% display scaling was not filled); the
+    /// automatic fit still stops at 100%, so a window that fits itself looks
+    /// as it did.
+    #[test]
+    fn a_set_scale_goes_to_twice_the_design_and_the_fit_to_the_design() {
+        assert_eq!(clamp_ui_scale_percent(150), 150);
+        assert_eq!(clamp_ui_scale_percent(250), 200);
+        assert_eq!(clamp_ui_scale_percent(10), UI_SCALE_MIN);
+        assert_eq!(clamp_ui_scale_percent(UI_SCALE_AUTO), UI_SCALE_AUTO);
+        assert_eq!(UI_SCALE_FIT_MAX, 100);
     }
 
     /// v2.0.1: low latency takes Mailbox where offered, then Immediate, then

@@ -867,7 +867,7 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `selected_monitor_name` | string | `""` | matched against `available_monitors()`; Settings shows "No monitors detected" (no crash) if the list is empty |
 | `selected_colorscheme_id` | u32 | `0` | clamped `0..=200000` |
 | `three_day_weather` | bool | `false` | |
-| `ui_scale_percent` | u32 | `0` (automatic) | `0` = fit to window, else clamped `UI_SCALE_MIN..=MAX` (`40..=100`) |
+| `ui_scale_percent` | u32 | `0` (automatic) | `0` = fit to window (at most `UI_SCALE_FIT_MAX`, 100), else clamped `UI_SCALE_MIN..=MAX` (`40..=200`) |
 | `phone_server_enabled` | bool | `false` | serve the phone view (§21) while the app runs |
 | `phone_server_port` | u16 | `7373` | `phone::PORT_MIN` (1024) or above; anything else falls back to the default |
 | `phone_bind_address` | string | `"127.0.0.1"` | an IP address (trimmed) to listen on alone; anything that is not one falls back to this machine alone (§21.7). The default is what `tailscale serve` proxies to, which is the recommended setup and the only one that gets HTTPS (and so the installed app); `100.x.y.z` serves the tailnet over plain HTTP on the raw port, `0.0.0.0` every interface. **Do not set the tailnet address while `tailscale serve` is configured** — the proxy's upstream is loopback, and it answers 502. File only — not on the settings sheet — and read at start: a change takes effect at the next start |
@@ -1104,7 +1104,11 @@ only *wake* a loop that sleeps (`App::wake`); they draw no frame of their own. B
 at 120, a pointer moving over the window ran 214 frames a second (two thirds of them from input);
 now 120. A window with neither the focus nor the pointer runs at half the rate (at least 30), and
 one that macOS reports hidden (`WindowEvent::Occluded`) draws nothing until shown. The 10 s idle
-lock is as before.
+lock is as before. On macOS a `RedrawRequested` that comes before the frame the pacing has set is
+left to that frame, at most a period away (`leave_redraw_to_pacing`): macOS asks for redraws of its
+own while the window is used, and the owner's Mac ran 380 to 440 frames a second at a cap of 63.
+The other systems draw every redraw, as before: the owner wants nothing changed that could touch
+the animations on the PC.
 
 **Presentation (v2.0.1).** `present_mode` (§11), Settings → Window → Presentation, applied on the
 next frame by configuring the surface again (no restart): **low latency** is Mailbox where the
@@ -1119,6 +1123,8 @@ low latency elsewhere, which the owner prefers. Settings shows what draws the wi
 **The frame counter** (Settings → Window → Diagnostics) counts frames *presented*, over the last
 second; a gap of half a second (the idle lock's sleep) starts it again, and it holds its last value
 until a quarter second of frames has come, instead of averaging the sleep in (it read 5 or 0.1).
+The frame before the idle lock's sleep says "FPS: idle", and so does every frame after it until a
+quarter second of them has come (it held "60" while nothing was drawn).
 **The frame log:** started with `TASKDECK_FRAME_LOG=<file>`, the app writes the GPU and the
 swapchain, then one line per presented frame (its time, what asked for it, focus and pointer, how
 long it took), for measuring on a real machine.
@@ -1144,6 +1150,17 @@ many literal offsets, against an assumed ~160×215 cell. These numbers are the p
 hand-tuning that produced an animation the maintainer is happy with, and the literals are the
 accepted price of that result. **Do not "clean up" or parameterize the animation/widget magic
 numbers** — they are hard to re-derive and easy to break.
+
+**The card animation is pinned (v2.0.1).** The owner: "I spent a literal week on just the
+animation of the cards on the deck. Don't change any magic values, nor do anything that could
+negatively affect the animations on windows." Its code sits between `// card animation: begin`
+and `// card animation: end` marks in `ui.rs` (the animation fields' starting values in
+`TaskApp::new`, `sync_calendar_caches`, and `show_calendar` from its easing helpers to each cell's
+inner margin), word for word as v2.0.0 has it. `the_card_animation_keeps_the_owners_numbers` holds
+every number there (101 of them), `the_card_animation_keeps_the_owners_code` the code itself,
+comments and spacing aside, and `the_card_animation_pins_see_a_change` checks that the two see a
+change. Clippy's warnings inside the marks (casts it calls needless) are left as they are. A change
+there, and a new pinned list, needs the owner's word.
 
 (The separate, lower-stakes note about *static side-panel/dialog* spacers not adapting to non-100%
 DPI or arbitrary window sizes is tracked in `CODE_REVIEW.md`. It is largely moot while the app runs
@@ -1207,7 +1224,10 @@ points the window is worth, rather than by making the layout responsive. This is
 follows §14.3: the widget geometry stays exactly as hand-tuned, and one scalar makes it fit any
 window. The automatic value is the largest scale ≤ 100% at which the design width still fits, so on
 a 1920×1080/100% setup the zoom is exactly 1.0 and **nothing changes**. `ui_scale_percent` in the
-config pins it manually; `0` means automatic.
+config pins it manually; `0` means automatic. A scale set by hand goes on to 200% (v2.0.1: at most
+100%, a 2560-pixel screen at 100% display scaling left the weather well short of the window's
+edge); the automatic fit still stops at 100% (`UI_SCALE_FIT_MAX`, `fitted_ui_scale`), so a window
+that fits itself looks as it did.
 
 The computation is a fixed point, not a feedback loop: the window's physical width and its native
 scale factor are both independent of the zoom, so `points × zoom` is constant and re-running it on

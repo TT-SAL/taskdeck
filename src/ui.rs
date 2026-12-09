@@ -5,7 +5,7 @@ use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRa
 use image::{ImageBuffer, Rgba};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
+use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_FIT_MAX, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
 
 /// The calendar's column headings. The same Monday-first list a `Recurrence`
 /// bit indexes into, so there is one place a weekday is named.
@@ -464,9 +464,35 @@ fn settings_note(ui: &mut Ui, text: impl Into<String>) {
     );
 }
 
+/// The part of a calendar cell that takes the pointer: what the scroll area
+/// shows of it (`clip`), `None` when it shows nothing. A row scrolled half out
+/// of view reaches up under the top bar, and a click on Settings there opened
+/// the planner on the day beneath it (the owner, v2.0.1).
+fn shown_part(cell: Rect, clip: Rect) -> Option<Rect> {
+    let shown = cell.intersect(clip);
+    shown.is_positive().then_some(shown)
+}
+
+/// The automatic UI scale for a window the design fits `fits_at` times over,
+/// on a display of `native` pixels per point: rounded down to a quarter step
+/// of pixels per point (`TaskApp::apply_ui_scale` says why), from
+/// `UI_SCALE_MIN` to the design size, `UI_SCALE_FIT_MAX`, as before v2.0.1.
+/// Only a scale set on the slider goes past it.
+fn fitted_ui_scale(fits_at: f32, native: f32) -> f32 {
+    let step = PPP_QUANTUM / native;
+    let quantized = (fits_at / step).floor() * step;
+    quantized.clamp(UI_SCALE_MIN as f32 / 100.0, UI_SCALE_FIT_MAX as f32 / 100.0)
+}
+
 /// A button sized and set like everything else on the sheet.
 fn settings_button(ui: &mut Ui, text: &str) -> egui::Response {
-    ui.add(Button::new(RichText::new(text).size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0)))
+    // On one line: the sheet wraps its text (`dialog_window`), and a button's
+    // label wrapped too was squeezed in a full row (the owner, v2.0.1).
+    ui.add(
+        Button::new(RichText::new(text).size(SETTINGS_LABEL_SIZE))
+            .wrap_mode(egui::TextWrapMode::Extend)
+            .min_size(vec2(0.0, 28.0)),
+    )
 }
 
 /// The timeline gesture and the maths that interprets it live in `planner`;
@@ -1367,6 +1393,13 @@ impl FrameCounter {
     fn text(&self) -> &str {
         if self.text.is_empty() { "FPS: ..." } else { &self.text }
     }
+
+    /// The loop goes to sleep after this frame: no frames at all, said as such
+    /// until a quarter second of frames has come again.
+    fn idle(&mut self) {
+        self.presented.clear();
+        self.text = "FPS: idle".to_string();
+    }
 }
 
 struct PressState {
@@ -1864,6 +1897,7 @@ impl TaskApp {
 
         let app = Self {
             /* Animation */
+            // card animation: begin (the owner's numbers: see `show_calendar`)
             row_anim: Vec::new(),
             last_anim_time: 0.0,
             smoothed_scroll_velocity: 0.0,
@@ -1871,6 +1905,7 @@ impl TaskApp {
             animation_intensity: 1.0,
             smoothed_animation_intensity: 0.0,
             last_raw_scroll: 0.0,
+            // card animation: end
 
             /* UI */
             background_image_texture: None,
@@ -1952,9 +1987,9 @@ impl TaskApp {
             background_blur_percent: config.background_blur_percent,
             ui_scale_percent: config.ui_scale_percent,
             // Fitting automatically leaves no percentage to show, so the slider
-            // starts from the top of the range rather than from zero.
+            // starts from the design size, the fit's top, rather than from zero.
             ui_scale_input: if config.ui_scale_percent == UI_SCALE_AUTO {
-                UI_SCALE_MAX
+                UI_SCALE_FIT_MAX
             } else {
                 config.ui_scale_percent
             },
@@ -2017,9 +2052,11 @@ impl TaskApp {
     }
 
     fn sync_calendar_caches(&mut self) {
+        // card animation: begin (a row starts hidden and grows in)
         if self.row_anim.len() != self.calendar_weeks_to_show {
             self.row_anim.resize(self.calendar_weeks_to_show, 0.0);
         }
+        // card animation: end
     }
 
     pub fn init_with_context(&mut self, ctx: &Context) {
@@ -2353,6 +2390,13 @@ impl TaskApp {
     }
 
     fn show_calendar(&mut self, ui: &mut egui::Ui) {
+        // card animation: begin. The owner tuned the numbers from here to the
+        // end mark by hand on the PC: "I spent a literal week on just the
+        // animation of the cards on the deck. Don't change any magic values,
+        // nor do anything that could negatively affect the animations on
+        // windows" (v2.0.1). They are v2.0.0's, and the test
+        // `the_card_animation_keeps_the_owners_numbers` holds them: change
+        // one, or what they do, only on the owner's word.
         #[inline]
         fn ease_out_quintic(x: f32) -> f32 {
             let t = x.clamp(0.0, 1.0);
@@ -2604,10 +2648,16 @@ impl TaskApp {
                                 };
 
                                 let inner_rect = rect.shrink(inner_margin_f);
+                                // card animation: end
 
-                                visible_cells.push((idx, rect));
+                                // Only the part of the cell the scroll area shows
+                                // takes the pointer (`shown_part`).
+                                let shown = shown_part(rect, row_ui.clip_rect());
+                                if let Some(shown) = shown {
+                                    visible_cells.push((idx, shown));
+                                }
 
-                                let hovered = pointer_pos.map_or(false, |p| rect.contains(p));
+                                let hovered = pointer_pos.is_some_and(|p| shown.is_some_and(|s| s.contains(p)));
                                 if hovered {
                                     self.hovered_calendar_cell = Some(idx);
                                 }
@@ -7311,10 +7361,7 @@ impl TaskApp {
                 .input(|i| i.viewport().native_pixels_per_point)
                 .unwrap_or(1.0)
                 .max(0.1);
-            let step = PPP_QUANTUM / native;
-            let quantized = (fits_at / step).floor() * step;
-
-            quantized.clamp(UI_SCALE_MIN as f32 / 100.0, UI_SCALE_MAX as f32 / 100.0)
+            fitted_ui_scale(fits_at, native)
         } else {
             self.ui_scale_percent as f32 / 100.0
         };
@@ -7337,6 +7384,9 @@ impl TaskApp {
     }
 
     /// Apply a UI scale: the slider's percentage, or the automatic fit.
+    ///
+    /// The slider goes on to `UI_SCALE_MAX`, twice the design; the fit stops
+    /// at the design size (`fitted_ui_scale`).
     ///
     /// Like the week count, this is called when the control settles rather than
     /// per step — the scale is what every point in the window is measured in,
@@ -7393,17 +7443,6 @@ impl TaskApp {
     fn settings_appearance(&mut self, ui: &mut Ui, ctx: &Context) {
         settings_section(ui, "APPEARANCE", "settings_appearance", |ui| {
             settings_row(ui, "Background", |ui| {
-                // The folder the pictures come from, opened in Finder or
-                // Explorer (made if missing), so one can be dropped in without
-                // knowing where the data folder lives; the list is read again
-                // when the window has the focus back.
-                let open = settings_button(ui, "Open folder")
-                    .on_hover_text("Show the images folder, to add or remove pictures");
-                if open.clicked()
-                    && let Err(e) = open_folder(&self.dirs.images)
-                {
-                    self.show_error(format!("Could not open the images folder {}:\n{e}", self.dirs.images.display()));
-                }
                 if self.background_options.is_empty() {
                     settings_note(ui, "nothing in the images folder");
                 } else {
@@ -7430,7 +7469,9 @@ impl TaskApp {
                             }
                         });
 
-                    let reload = settings_button(ui, "Reload")
+                    // The recycling sign it had before the settings sheet was
+                    // rebuilt (the owner, v2.0.1); a word squeezed into the row.
+                    let reload = settings_button(ui, "♻")
                         .on_hover_text("Read the picture off disk again");
 
                     if previous_index != self.selected_background_index || reload.clicked() {
@@ -7440,6 +7481,21 @@ impl TaskApp {
                         self.persist_config_value("background", name);
                     }
                 }
+            });
+
+            // The folder the pictures come from, opened in Finder or Explorer
+            // (made if missing), so one can be dropped in without knowing where
+            // the data folder lives; the list is read again when the window has
+            // the focus back.
+            settings_row(ui, "", |ui| {
+                let open = settings_button(ui, "Open folder")
+                    .on_hover_text("Show the images folder, to add or remove pictures");
+                if open.clicked()
+                    && let Err(e) = open_folder(&self.dirs.images)
+                {
+                    self.show_error(format!("Could not open the images folder {}:\n{e}", self.dirs.images.display()));
+                }
+                settings_note(ui, "drop a picture in, then choose it above");
             });
 
             settings_row(ui, "Picture brightness", |ui| {
@@ -7612,6 +7668,31 @@ impl TaskApp {
                 }
             });
 
+            settings_row(ui, "", |ui| {
+                let capped = FrameCapChoice::of(self.frame_cap_fps) == FrameCapChoice::Fixed;
+                let slider = ui.add_enabled(
+                    capped,
+                    egui::Slider::new(&mut self.frame_cap_input, FRAME_CAP_MIN..=FRAME_CAP_MAX)
+                        .suffix(" fps")
+                        .trailing_fill(true),
+                );
+                if slider.drag_stopped() || slider.lost_focus() {
+                    self.set_frame_cap(FrameCapChoice::Fixed);
+                }
+            });
+            // On a row of its own: beside the slider it was cut short (the
+            // owner, v2.0.1).
+            settings_row(ui, "", |ui| {
+                settings_note(
+                    ui,
+                    match FrameCapChoice::of(self.frame_cap_fps) {
+                        FrameCapChoice::Auto => "twice the display's refresh rate (with vsync, the display's own)",
+                        FrameCapChoice::Fixed => "easier on a laptop battery",
+                        FrameCapChoice::Uncapped => "as fast as the GPU allows: a laptop runs hot",
+                    },
+                );
+            });
+
             // How frames reach the screen (v2.0.1). Applied on the next frame:
             // `App` configures the surface again.
             settings_row(ui, "Presentation", |ui| {
@@ -7628,34 +7709,13 @@ impl TaskApp {
                     ui,
                     match self.presentation {
                         crate::initialization::Presentation::LowLatency => "the newest frame at each refresh, as fast as the cap allows",
-                        crate::initialization::Presentation::Vsync => "every frame on the display's beat: smoothest, a frame of delay",
+                        crate::initialization::Presentation::Vsync => "every frame on the display's beat: even, but a frame of delay",
                     },
                 );
             });
             if !self.gpu_summary.is_empty() {
                 settings_row(ui, "", |ui| settings_note(ui, format!("now: {}", self.gpu_summary)));
             }
-
-            settings_row(ui, "", |ui| {
-                let capped = FrameCapChoice::of(self.frame_cap_fps) == FrameCapChoice::Fixed;
-                let slider = ui.add_enabled(
-                    capped,
-                    egui::Slider::new(&mut self.frame_cap_input, FRAME_CAP_MIN..=FRAME_CAP_MAX)
-                        .suffix(" fps")
-                        .trailing_fill(true),
-                );
-                if slider.drag_stopped() || slider.lost_focus() {
-                    self.set_frame_cap(FrameCapChoice::Fixed);
-                }
-                settings_note(
-                    ui,
-                    match FrameCapChoice::of(self.frame_cap_fps) {
-                        FrameCapChoice::Auto => "twice the display's refresh rate; under vsync, the display's own",
-                        FrameCapChoice::Fixed => "easier on a laptop battery",
-                        FrameCapChoice::Uncapped => "as fast as the GPU allows",
-                    },
-                );
-            });
         });
     }
 
@@ -7713,6 +7773,13 @@ impl TaskApp {
     /// `App` presented a frame at `at`: the frame counter counts it.
     pub fn frame_presented(&mut self, at: Instant) {
         self.fps_counter.presented(at);
+    }
+
+    /// `App` is about to sleep after the frame it is drawing (the idle lock).
+    pub fn set_idle(&mut self, idle: bool) {
+        if idle {
+            self.fps_counter.idle();
+        }
     }
 
     /// `App` configured the surface: what draws the window now.
@@ -9711,6 +9778,17 @@ mod tests {
             counter.presented(at(11_200 + n * 10)); // 100 a second
         }
         assert_eq!(counter.text(), "FPS: 100");
+        // The idle lock: the last frame before the sleep says so, and the first
+        // frames after it do too, until a quarter second of them has come.
+        counter.idle();
+        assert_eq!(counter.text(), "FPS: idle");
+        counter.presented(at(30_000));
+        counter.presented(at(30_010));
+        assert_eq!(counter.text(), "FPS: idle");
+        for n in 2..=40 {
+            counter.presented(at(30_000 + n * 10));
+        }
+        assert_eq!(counter.text(), "FPS: 100");
     }
 
     /// v2.0.1: the default blur is a little, on a desktop screen: the default
@@ -9926,5 +10004,286 @@ mod tests {
     fn degenerate_inputs_are_returned_unchanged() {
         assert_eq!(snap_font_points(12.0, 0.0), 12.0);
         assert_eq!(snap_font_points(0.0, 2.0), 0.0);
+    }
+
+    /// The numbers of the card animation (the deck's rows growing and filling
+    /// in as they scroll into view) as the owner tuned them by hand on the PC,
+    /// v2.0.0's: "I spent a literal week on just the animation of the cards on
+    /// the deck. Don't change any magic values, nor do anything that could
+    /// negatively affect the animations on windows" (v2.0.1). Every number of
+    /// the code between each `card animation: begin` mark of this file and the
+    /// `end` mark after it, in order, each beside its line. Change one here
+    /// only on the owner's word.
+    const CARD_ANIMATION_NUMBERS: &[&str] = &[
+        "0.0", // last_anim_time: 0.0,
+        "0.0", // smoothed_scroll_velocity: 0.0,
+        "0.12", // scroll_velocity_smoothing_tau: 0.12,
+        "1.0", // animation_intensity: 1.0,
+        "0.0", // smoothed_animation_intensity: 0.0,
+        "0.0", // last_raw_scroll: 0.0,
+        "0.0", // self.row_anim.resize(self.calendar_weeks_to_show, 0.0);
+        "0.0", "1.0", // let t = x.clamp(0.0, 1.0);
+        "1.0", "1.0", "5", // 1.0 - (1.0 - t).powi(5)
+        "0.0", "1.0", // let t = x.clamp(0.0, 1.0);
+        "1.0", "1.0", "2", // 1.0 - (1.0 - t).powi(2)
+        "0.0", // if dt <= 0.0 { return prev; }
+        "1.0", // let alpha = 1.0 - (-dt / tau).exp();
+        "100.0", // let v_scale = 100.0; // px/s where intensity is near midpoint
+        "0.0", "4.0", // let t = (v / v_scale).clamp(0.0, 4.0); // normalized (0..4)
+        "0.1_f32", // let min_i = 0.1_f32;
+        "2.5_f32", // let max_i = 2.5_f32;
+        "1.5", "1.0", // let t1 = (t / 1.5).min(1.0); // compress into 0..1 for smoothstep
+        "3.0", "2.0", // let s = t1 * t1 * (3.0 - 2.0 * t1);
+        "0.0", // if dt <= 0.0 { return prev; }
+        "0.0", // if rate_per_s <= 0.0 { return target; }
+        "160.0", "215.0", // let cell_size = Vec2::new(160.0, 215.0);
+        "14.0_f32", // let spacing_x = 14.0_f32;
+        "10.0_f32", // let spacing_y = 10.0_f32;
+        "14", // let frame_corner = CornerRadius::same(14);
+        "12.0_f32", // let base_inner_margin = 12.0_f32;
+        "22.0_f32", // let max_inner_margin = 22.0_f32;
+        "4.0_f32", // let main_animation_decay_speed = 4.0_f32; //3.0
+        "7", // let cols_per_row: usize = 7;
+        "1e-8", "0.1", // let dt = (now - self.last_anim_time).clamp(1e-8, 0.1) as f32;
+        "1", // let total_width = (cols_per_row as f32 * cell_size.x) + ((cols_per_row - 1) as f32 * spacing_x as f32);
+        "7.5", // let daybox_width = ((total_width) / 7.5).round();
+        "5.0", // ui.add_space(5.0);
+        "1.0", "2.0", // .wheel_scroll_multiplier(Vec2::new(1.0, 2.0))
+        "20.0", // ui.set_min_width(total_width + 20.0);
+        "0.0", // let raw_velocity = if dt > 0.0 {
+        "0.0", // 0.0
+        "8.0", // let intensity_rate = 8.0;
+        "1", // let end_row_f = ((clip.max.y - top_y) / row_height).ceil() as isize - 1;
+        "0", "1", // let start_row = start_row_f.clamp(0, (rows_total as isize) - 1) as usize;
+        "0", "1", // let end_row = end_row_f.clamp(0, (rows_total as isize) - 1) as usize;
+        "1", // let visible_lo = start_row.saturating_sub(1);
+        "1", "1", // let visible_hi = (end_row + 1).min(rows_total - 1);
+        "1e-10", // let eps = 1e-10;
+        "0", // for row in 0..rows_total {
+        "1.0", // if (self.row_anim[row] - 1.0).abs() < eps {
+        "1.0", // self.row_anim[row] = 1.0;
+        "0.05", "1.0", // let delay = (row as f32 * 0.05).min(1.0);
+        "0.85", "0.3", "1.0", "-1.0", "1.0", // let speed_mult = 0.85 + 0.3 * (smoothed_intensity - 1.0).clamp(-1.0, 1.0);
+        "1.0", "0.25", // let show_rate = base_rate * (1.0 - 0.25 * delay) * speed_mult;
+        "1.0", "0.0", "1.0", // self.row_anim[row] = exp_decay(self.row_anim[row], 1.0, show_rate, dt).clamp(0.0, 1.0);
+        "0.0", // self.row_anim[row] = 0.0;
+        "0.6", // let decay_rate = base_rate * 0.6;
+        "0.0", "0.0", "1.0", // self.row_anim[row] = exp_decay(self.row_anim[row], 0.0, decay_rate, dt).clamp(0.0, 1.0);
+        "0", // if start_row > 0 {
+        "0.0", "1.0", // let t_avg: f32 = ease_out_quintic(self.row_anim[row].clamp(0.0, 1.0));
+        "0.8", // let scale_min = 0.8;
+        "1e-10", // let eps = 1e-10;
+        "1.0", // } else if (1.0 - t_avg) < eps {
+        "1.0", // 1.0
+        "1.0", // scale_min + (1.0 - scale_min) * t_avg
+        "0.5", // (row_rect.size() - scaled_size).max(Vec2::ZERO) * 0.5
+        "0", // for col in 0..cols_per_row {
+        "0.0", "1.0", // let animation_level = self.row_anim[row].clamp(0.0, 1.0);
+        "5f32", // let minimum_fill = 5f32;
+        "60f32", // let normal_fill = 60f32;
+        "5", // let stroke_color = Color32::from_white_alpha(fill - 5);
+        "5", // let hovered_fill_color = Color32::from_white_alpha(fill - 5);
+        "40", // let hovered_stroke_color = Color32::from_white_alpha(fill + 40);
+        "1.5", // row_ui.painter().rect_stroke(rect, frame_corner, Stroke::new(1.5, hovered_stroke_color), StrokeKind::Outside);
+        "1.5", // row_ui.painter().rect_stroke(rect, frame_corner, Stroke::new(1.5, stroke_color), StrokeKind::Outside);
+        "1e-11", // let eps = 1e-11;
+        "1.0", // let inner_margin_f = if (t - 1.0).abs() < eps {
+        "1.0", // base_inner_margin + (1.0 - t) * (max_inner_margin - base_inner_margin)
+    ];
+
+    /// The card animation's code, comments and spacing aside: FNV-1a over the
+    /// marked regions (`card_animation_code`). Worked out from v2.0.0's
+    /// source, where the same code has no marks.
+    const CARD_ANIMATION_CODE_FNV: u64 = 0xe70d_4f4d_c7fb_7a7c;
+
+    /// The text of each region between the card animation's marks, in order,
+    /// one line at a time: this file without its tests, line ends as on Linux.
+    fn card_animation_lines(source: &str) -> Vec<String> {
+        let source = source.replace("\r\n", "\n");
+        let source = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&source).to_string();
+        let (begin, end) = ("// card animation: begin", "// card animation: end");
+        let mut lines = Vec::new();
+        let mut rest = source.as_str();
+        while let Some(at) = rest.find(begin) {
+            let region = &rest[at..];
+            let stop = region.find(end).expect("each card animation begin mark has an end mark after it");
+            lines.extend(region[..stop].lines().map(str::to_string));
+            rest = &region[stop..];
+        }
+        lines
+    }
+
+    /// The number literals of a line of code, comments and strings left out;
+    /// a minus is kept when it is the number's own (`clamp(-1.0, 1.0)`).
+    fn numbers_in(line: &str) -> Vec<String> {
+        let code = line.split("//").next().unwrap_or("");
+        let b = code.as_bytes();
+        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        let (mut i, mut out) = (0, Vec::new());
+        while i < b.len() {
+            if b[i] == b'"' {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+                continue;
+            }
+            if !b[i].is_ascii_digit() || (i > 0 && word(b[i - 1])) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+                i += 1;
+            }
+            if i + 1 < b.len() && b[i] == b'.' && b[i + 1].is_ascii_digit() {
+                i += 1;
+                while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+                    i += 1;
+                }
+            }
+            if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+                let mut j = i + 1;
+                if j < b.len() && (b[j] == b'-' || b[j] == b'+') {
+                    j += 1;
+                }
+                if j < b.len() && b[j].is_ascii_digit() {
+                    i = j;
+                    while i < b.len() && b[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            while i < b.len() && word(b[i]) {
+                i += 1;
+            }
+            let before = code[..start].trim_end();
+            let negative = before.ends_with('-') && {
+                let ahead = before[..before.len() - 1].trim_end();
+                ahead.is_empty() || ahead.ends_with(['(', '[', ',', '=', '*', '/', '+', '<', '>', '{'])
+            };
+            out.push(format!("{}{}", if negative { "-" } else { "" }, &code[start..i]));
+        }
+        out
+    }
+
+    /// Each number of the card animation with the line it is on.
+    fn card_animation_numbers(source: &str) -> Vec<(String, String)> {
+        card_animation_lines(source)
+            .iter()
+            .flat_map(|line| numbers_in(line).into_iter().map(move |n| (n, line.trim().to_string())))
+            .collect()
+    }
+
+    /// The card animation's code with comments left out and runs of spacing
+    /// made one space, so only a change to the code itself shows.
+    fn card_animation_code(source: &str) -> String {
+        card_animation_lines(source)
+            .iter()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn fnv1a(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// v2.0.1, the owner: "make a unit test that checks if the values have
+    /// been changed". Every number of the card animation is v2.0.0's.
+    #[test]
+    fn the_card_animation_keeps_the_owners_numbers() {
+        let found = card_animation_numbers(include_str!("ui.rs"));
+        let numbers: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+        if numbers != CARD_ANIMATION_NUMBERS {
+            let at = numbers
+                .iter()
+                .zip(CARD_ANIMATION_NUMBERS)
+                .position(|(now, was)| now != was)
+                .unwrap_or(numbers.len().min(CARD_ANIMATION_NUMBERS.len()));
+            panic!(
+                "the card animation's number {at} is {:?} on `{}`, where the owner's is {:?} \
+                 ({} numbers now, {} pinned). The owner tuned these by hand on the PC and \
+                 said not to change them: put the code back, or change CARD_ANIMATION_NUMBERS \
+                 only on the owner's word.",
+                numbers.get(at),
+                found.get(at).map_or("(past the last one)", |(_, line)| line.as_str()),
+                CARD_ANIMATION_NUMBERS.get(at),
+                numbers.len(),
+                CARD_ANIMATION_NUMBERS.len(),
+            );
+        }
+    }
+
+    /// The owner also said: "nor do anything that could negatively affect the
+    /// animations on windows". The code around the numbers is v2.0.0's too.
+    #[test]
+    fn the_card_animation_keeps_the_owners_code() {
+        let code = card_animation_code(include_str!("ui.rs"));
+        assert_eq!(
+            fnv1a(&code),
+            CARD_ANIMATION_CODE_FNV,
+            "the card animation's code changed (its comments and spacing aside). The owner \
+             tuned it by hand on the PC: put it back as v2.0.0 has it, or change \
+             CARD_ANIMATION_CODE_FNV only on the owner's word. The code now:\n{code}"
+        );
+    }
+
+    /// The pins themselves: a number changed, a sign dropped, a line taken out
+    /// or a formula changed in the animation, each is seen.
+    #[test]
+    fn the_card_animation_pins_see_a_change() {
+        let source = include_str!("ui.rs").replace("\r\n", "\n");
+        let numbers = |s: &str| card_animation_numbers(s).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        let code = |s: &str| fnv1a(&card_animation_code(s));
+        for (was, now) in [
+            ("let main_animation_decay_speed = 4.0_f32;", "let main_animation_decay_speed = 3.0_f32;"),
+            ("(smoothed_intensity - 1.0).clamp(-1.0, 1.0)", "(smoothed_intensity - 1.0).clamp(1.0, 1.0)"),
+            ("let visible_lo = start_row.saturating_sub(1);", "let visible_lo = start_row;"),
+            ("scroll_velocity_smoothing_tau: 0.12,", "scroll_velocity_smoothing_tau: 0.2,"),
+        ] {
+            let changed = source.replacen(was, now, 1);
+            assert_ne!(changed, source, "{was} is in the animation");
+            assert_ne!(numbers(&changed), numbers(&source), "{was} → {now}");
+            assert_ne!(code(&changed), code(&source), "{was} → {now}");
+        }
+        let formula = source.replacen("target + (prev - target) * factor", "prev + (target - prev) * factor", 1);
+        assert_ne!(formula, source);
+        assert_eq!(numbers(&formula), numbers(&source), "no number changed");
+        assert_ne!(code(&formula), code(&source), "but the code did");
+        let comment = source.replacen("let main_animation_decay_speed = 4.0_f32; //3.0", "let main_animation_decay_speed = 4.0_f32; // was 3.0", 1);
+        assert_ne!(comment, source);
+        assert_eq!(code(&comment), code(&source), "a comment is not the code");
+        assert_eq!(numbers(&comment), numbers(&source));
+    }
+
+    /// v2.0.1: a cell scrolled half under the top bar takes the pointer only
+    /// where it shows. The owner: "when I am scrolled down pressing the
+    /// settings button many times can cause the planner to open".
+    #[test]
+    fn a_calendar_cell_takes_the_pointer_only_where_it_shows() {
+        use egui::{pos2, vec2, Rect};
+        let clip = Rect::from_min_max(pos2(0.0, 100.0), pos2(1200.0, 900.0));
+        let cell = Rect::from_min_size(pos2(10.0, 40.0), vec2(160.0, 215.0));
+        let settings = pos2(60.0, 70.0);
+        assert!(cell.contains(settings), "the whole cell, the hit area before, reached the button");
+        let shown = super::shown_part(cell, clip).expect("its lower part shows");
+        assert!(!shown.contains(settings));
+        assert!(shown.contains(pos2(60.0, 200.0)));
+        let gone = Rect::from_min_size(pos2(10.0, -300.0), vec2(160.0, 215.0));
+        assert_eq!(super::shown_part(gone, clip), None, "scrolled out of view");
+    }
+
+    /// v2.0.1: the automatic fit stops at the design size however wide the
+    /// window, as before; only a scale set on the slider goes past it.
+    #[test]
+    fn the_automatic_scale_stops_at_the_design_size() {
+        assert_eq!(super::fitted_ui_scale(1.4, 1.0), 1.0, "a 2560-pixel window at 100%");
+        assert_eq!(super::fitted_ui_scale(0.9, 1.0), 0.75, "rounded down to a quarter step");
+        assert_eq!(super::fitted_ui_scale(0.1, 1.0), crate::initialization::UI_SCALE_MIN as f32 / 100.0);
     }
 }

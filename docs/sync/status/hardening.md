@@ -20,17 +20,30 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   Presentation setting, the counter of presented frames and the frame log (findings 8, 10, 11, 14:
   measured under Xvfb, a moving pointer ran 214 fps under a cap of 120, now 120; the egui pass is
   0.4 ms, 1.2 ms with 960 feed events); `scripts/release/update-mac.sh` (one command for a
-  release update on the Mac; tested with throwaway keys); the CI trim (pull requests Linux and
-  what changed, every system nightly and on release paths; needs the owner's word, H19).
+  release update on the Mac; tested with throwaway keys). After the owner tried the test builds:
+  cells take the pointer only where they show (a click on Settings over a scrolled calendar opened
+  the planner); the counter says "FPS: idle" while asleep (it held 60); ♻ for Reload again and
+  buttons that do not wrap; a hand-set UI scale to 200% (the fit still to 100%); on macOS only, a
+  redraw before the paced frame is left to it (a cap of 63 ran 380 to 440 fps there; unverified on
+  the Mac yet). The CI trim (pull requests Linux and what changed, every system nightly and on
+  release paths, quick Mac and PC builds for a pull request that changes how the desktop draws):
+  the owner said yes on that condition (H19); it waits for the supply pull request, because a
+  change under `.github/` runs the supply job, red until serde_json 1.0.157.
 - **The owner's decisions:** serde_json waits for the 7-day rule (1.0.157 from 2026-12-14 03:08
   UTC; RUSTSEC-2026-0659 came on top of -0649 and -0650, none reachable here); feed filters per
   desktop; vsync on the Mac and low latency elsewhere by default (the owner prefers a high frame
-  rate; Mailbox where offered).
+  rate; Mailbox where offered; the owner's "vsync feels bad" was on the PC, asked for the Mac).
+  **The card animation stays as v2.0.0 has it** ("Don't change any magic values, nor do anything
+  that could negatively affect the animations on windows"): a speed-dependent look-ahead for the
+  rows was taken out again, and `ui.rs` pins the animation's 101 numbers and its code between
+  `card animation` marks (DOCUMENTATION.md §14.3). Changing them needs the owner's word.
 - **Left:** the supply pull request on or after 2026-12-14 (serde_json, pin-project-lite 0.2.19,
   H29 undone, version 2.0.1; its base-commit gate fails by design on H29's unused entry, so it
   merges on the owner's word); seed 13982742149086140467 (F) not diagnosed; on the owner's
   devices: the Presentation setting by feel on 60 and 144 Hz screens, and the frame log on the
-  Mac if the slowness stays.
+  Mac if the slowness stays. Asked of the owner: the Mac's cap at 63 again with the gate; the
+  cards' slower slide-in on the Mac (likely macOS's wheel acceleration feeding the scroll speed the
+  animation reads; nothing changed without the owner's word); "Uncapped" at 1500 fps on the Mac.
 - **Seen once, not reproduced:** while mapping the old drill by start hour, five runs failed early
   elsewhere in the backups test (started at 03, 04, 11, 14 and 17 UTC) and passed when run again.
 
