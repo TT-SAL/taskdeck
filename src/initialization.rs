@@ -762,8 +762,9 @@ fn present_mode_for(presentation: Presentation, offered: &[wgpu::PresentMode]) -
 
 /// The frame log (`TASKDECK_FRAME_LOG=<file>`, v2.0.1): the GPU and the
 /// swapchain once, then per presented frame the milliseconds since the start,
-/// what asked for it, whether the window had the focus and the pointer, and
-/// how long the frame took to build and present, in microseconds.
+/// what asked for it, whether the window had the focus and the pointer, how
+/// long the frame took to build and present, and how much of that was the egui
+/// pass (the app's own work), in microseconds.
 #[cfg(feature = "desk")]
 struct FrameLog {
     out: std::io::BufWriter<fs::File>,
@@ -783,9 +784,12 @@ impl FrameLog {
         let _ = writeln!(self.out, "{text}");
     }
 
-    fn frame(&mut self, cause: &str, focused: bool, cursor_inside: bool, took: time::Duration) {
+    fn frame(&mut self, cause: &str, focused: bool, cursor_inside: bool, took: time::Duration, pass: time::Duration) {
         let at = self.start.elapsed().as_secs_f64() * 1000.0;
-        self.line(format_args!("{at:.3} {cause} focused={} cursor={} us={}", focused as u8, cursor_inside as u8, took.as_micros()));
+        self.line(format_args!(
+            "{at:.3} {cause} focused={} cursor={} us={} pass_us={}",
+            focused as u8, cursor_inside as u8, took.as_micros(), pass.as_micros()
+        ));
     }
 }
 
@@ -1017,9 +1021,11 @@ impl<'a> App<'a> {
         // the closure can take `&mut self.task_app`.
         let egui_ctx = state.context().clone();
         let task_app = &mut self.task_app;
+        let pass_began = Instant::now();
         let full_output = egui_ctx.run_ui(raw_input, |ui| {
             task_app.ui(ui);
         });
+        let pass = pass_began.elapsed();
         // Capture exclusion follows Settings → SYNC's sheets (DEV-PAIR-001): a
         // flag compared once a frame, applied before this frame is presented.
         if let Some(window) = self.window.as_ref() {
@@ -1112,7 +1118,7 @@ impl<'a> App<'a> {
         }
 
         if let Some(log) = self.frame_log.as_mut() {
-            log.frame(self.redraw_cause, self.window_is_focused, self.cursor_inside_window, began.elapsed());
+            log.frame(self.redraw_cause, self.window_is_focused, self.cursor_inside_window, began.elapsed(), pass);
         }
         self.redraw_cause = "other";
 
