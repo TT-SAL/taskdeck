@@ -389,12 +389,43 @@ fn settings_row(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui)) {
     ui.end_row();
 }
 
-/// A note beside a control: units, a range, what the setting costs.
+/// The settings sheet's window: centred, of a fixed width. Answers where it
+/// was drawn.
+fn settings_window(ctx: &Context, contents: impl FnOnce(&mut Ui)) -> Option<Rect> {
+    egui::Window::new("Settings")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .default_width(SETTINGS_WIDTH)
+        .show(ctx, |ui| {
+            ui.set_width(SETTINGS_WIDTH);
+            // Sliders are the widest control on the sheet and egui's
+            // default is a stub; set it once for all of them.
+            ui.spacing_mut().slider_width = SETTINGS_CONTROL_WIDTH;
+            contents(ui);
+        })
+        .map(|shown| shown.response.rect)
+}
+
+/// The sheet's sections, scrolling past a height.
+fn settings_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .max_height(SETTINGS_MAX_BODY_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, contents);
+}
+
+/// A note beside a control: units, a range, what the setting costs. It wraps
+/// within the sheet: a calendar's status line, with every problem its feed had
+/// or its error, made the sheet as wide as the text (cutover finding 13).
 fn settings_note(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(
-        RichText::new(text.into())
-            .size(SETTINGS_FINE_SIZE)
-            .color(Color32::from_white_alpha(120)),
+    ui.add(
+        Label::new(
+            RichText::new(text.into())
+                .size(SETTINGS_FINE_SIZE)
+                .color(Color32::from_white_alpha(120)),
+        )
+        .wrap(),
     );
 }
 
@@ -8248,24 +8279,11 @@ impl TaskApp {
         self.show_halt_line(ctx);
 
         if self.settings_flag && !self.color_picker_flag {
-            egui::Window::new("Settings")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .default_width(SETTINGS_WIDTH)
-                .show(ctx, |ui| {
-                    ui.set_width(SETTINGS_WIDTH);
-                    // Sliders are the widest control on the sheet and egui's
-                    // default is a stub; set it once for all of them.
-                    ui.spacing_mut().slider_width = SETTINGS_CONTROL_WIDTH;
-
+            let _ = settings_window(ctx, |ui| {
                     // The sheet scrolls rather than being cut off. It used to be
                     // pinned to a fixed 400×300 with far more than that inside
                     // it, so the bottom rows simply fell out of the window.
-                    egui::ScrollArea::vertical()
-                        .max_height(SETTINGS_MAX_BODY_HEIGHT)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
+                    settings_body(ui, |ui| {
                             self.settings_appearance(ui, ctx);
                             self.settings_window_section(ui, ctx);
                             self.settings_calendar(ui);
@@ -9401,6 +9419,38 @@ mod tests {
                 _ => false,
             }
         })
+    }
+
+    /// Cutover finding 13: a long note (a calendar's status line with every
+    /// problem its feed had, or its error) wraps inside the settings sheet
+    /// instead of widening it; the sheet keeps its width at the PC's scale.
+    #[test]
+    fn a_long_note_keeps_the_settings_sheet_its_width() {
+        let ctx = egui::Context::default();
+        super::load_fonts(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let long = format!("40 events, read at 12:00 — {}", "an RRULE with BYSETPOS is not read; ".repeat(12));
+        let mut sheet = None;
+        for _ in 0..3 {
+            let _ = ctx.run_ui(input.clone(), |ui| {
+                super::set_styles(ui.ctx());
+                sheet = super::settings_window(ui.ctx(), |ui| {
+                    super::settings_body(ui, |ui| {
+                        super::settings_section(ui, "CALENDARS", "test_calendars", |ui| {
+                            super::settings_row(ui, "", |ui| super::settings_note(ui, long.clone()));
+                            super::settings_row(ui, "Add", |ui| {
+                                let _ = super::settings_button(ui, "Subscribe");
+                            });
+                        });
+                    });
+                });
+            });
+        }
+        let sheet = sheet.expect("the sheet was drawn");
+        assert!(sheet.width() <= super::SETTINGS_WIDTH + 40.0, "the sheet is {} wide", sheet.width());
     }
 
     /// v2.0.1: the backdrop keeps its shape: the middle of the picture, cut
