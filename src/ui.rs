@@ -9412,7 +9412,10 @@ mod tests {
     /// comments and without its test module (the part from
     /// `#[cfg(test)] mod tests` on): what the program itself can draw.
     fn literal_text(source: &str) -> String {
-        let source = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(source);
+        // A Windows checkout has CRLF line ends (git's autocrlf), and the cut
+        // below looks for LF ones.
+        let source = source.replace("\r\n", "\n");
+        let source = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&source);
         let b: Vec<char> = source.chars().collect();
         let (mut i, mut out) = (0, String::new());
         let at = |i: usize, s: &str| s.chars().enumerate().all(|(k, c)| b.get(i + k) == Some(&c));
