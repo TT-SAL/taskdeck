@@ -389,14 +389,49 @@ fn settings_row(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui)) {
     ui.end_row();
 }
 
+/// A dialog's window: centred, of a fixed `width`, as tall as its contents,
+/// its text wrapping at that width. Left to size itself, a window grew to its
+/// longest line (a long item name, a message with a folder path, a calendar's
+/// status) and, egui keeping a window's size, stayed that wide after the text
+/// was gone (the owner, v2.0.1).
+fn dialog_window(title: &str, width: f32) -> Dialog {
+    Dialog(
+        egui::Window::new(title.to_owned())
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .min_width(width)
+            .max_width(width),
+    )
+}
+
+/// A window from [`dialog_window`]. Its `show` makes every label in it wrap,
+/// a label in a row too: egui lets one in a row run on (and the window grow
+/// with it, past its maximum width) unless the style says to wrap.
+struct Dialog(egui::Window<'static>);
+
+impl Dialog {
+    fn min_height(self, height: f32) -> Self {
+        Dialog(self.0.min_height(height))
+    }
+
+    fn show<R>(self, ctx: &Context, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<Option<R>>> {
+        self.0.show(ctx, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            contents(ui)
+        })
+    }
+}
+
+/// The width of a dialog that asks or says one thing (`dialog_window`).
+const DIALOG_WIDTH: f32 = 460.0;
+/// The error window's width: its messages carry paths and causes.
+const ERROR_WINDOW_WIDTH: f32 = 520.0;
+
 /// The settings sheet's window: centred, of a fixed width. Answers where it
 /// was drawn.
 fn settings_window(ctx: &Context, contents: impl FnOnce(&mut Ui)) -> Option<Rect> {
-    egui::Window::new("Settings")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(SETTINGS_WIDTH)
+    dialog_window("Settings", SETTINGS_WIDTH)
         .show(ctx, |ui| {
             ui.set_width(SETTINGS_WIDTH);
             // Sliders are the widest control on the sheet and egui's
@@ -1227,10 +1262,7 @@ fn archive_forget_confirmation(
         return;
     };
 
-    egui::Window::new("Forget this?")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+    dialog_window("Forget this?", DIALOG_WIDTH)
         .show(ctx, |ui| {
             ui.label(format!("Forget \"{}\"?", row.name));
             ui.label(
@@ -8134,10 +8166,7 @@ impl TaskApp {
                 // Resolve the cosmetic name for display; if the item is gone
                 // (e.g. removed underneath the dialog), dismiss instead of acting.
                 if let Some(name) = self.board.items.iter().find(|x| x.id == id).map(|x| x.name.clone()) {
-                    egui::Window::new("Confirm Complete")
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    dialog_window("Confirm Complete", DIALOG_WIDTH)
                         .show(ctx, |ui| {
                             ui.label(format!("Are you sure you want to mark \"{}\" as complete?", name));
                             let (accepted, dismissed) = confirmation_keys(ui.ctx());
@@ -8163,10 +8192,7 @@ impl TaskApp {
         if self.user_wants_to_delete_task_flag {
             if let Some(id) = self.confirm_delete_task {
                 if let Some(name) = self.board.items.iter().find(|x| x.id == id).map(|x| x.name.clone()) {
-                    egui::Window::new("Confirm Delete")
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    dialog_window("Confirm Delete", DIALOG_WIDTH)
                         .show(ctx, |ui| {
                             ui.label(format!("Are you sure you want to delete \"{}\"?", name));
                             // Deleting is no longer the end of the item: it is
@@ -8639,11 +8665,7 @@ impl TaskApp {
         }
 
         if self.color_picker_flag && !self.edit_colorscheme_flag {
-            egui::Window::new("Colour schemes")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .default_width(SETTINGS_WIDTH)
+            dialog_window("Colour schemes", SETTINGS_WIDTH)
                 .show(ctx, |ui| {
                     ui.set_width(SETTINGS_WIDTH);
 
@@ -8956,11 +8978,8 @@ impl TaskApp {
         }
 
         if self.rename_colorscheme_flag && !self.user_wants_to_delete_colorscheme_flag && self.currently_selected_colorscheme_is_user_configurable() {
-            egui::Window::new("Rename selected colorscheme")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .min_size(Vec2::new(400.0, 400.0))
+            dialog_window("Rename selected colorscheme", DIALOG_WIDTH)
+                .min_height(400.0)
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
 
@@ -8989,10 +9008,7 @@ impl TaskApp {
         }
 
         if self.user_wants_to_delete_colorscheme_flag && self.currently_selected_colorscheme_is_user_configurable() && !self.rename_colorscheme_flag {
-            egui::Window::new("Confirm Delete Scheme")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            dialog_window("Confirm Delete Scheme", DIALOG_WIDTH)
                 .show(ctx, |ui| {
                     ui.label(format!("Are you sure you want to delete \"{}\"?", self.colorschemes.get(&self.selected_colorscheme_id).unwrap_or(&ColorScheme::default_scheme()).name));
                     ui.horizontal(|ui| {
@@ -9008,11 +9024,8 @@ impl TaskApp {
 
         //this should be displayed last such that the error window is always on top
         if self.error_flag {
-            egui::Window::new("error window")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .min_size(Vec2::new(400.0, 400.0))
+            dialog_window("error window", ERROR_WINDOW_WIDTH)
+                .min_height(400.0)
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.add_space(5.0);
@@ -9521,6 +9534,53 @@ mod tests {
         }
         let sheet = sheet.expect("the sheet was drawn");
         assert!(sheet.width() <= super::SETTINGS_WIDTH + 40.0, "the sheet is {} wide", sheet.width());
+    }
+
+    /// The owner, v2.0.1: a dialog keeps its width whatever its text, and the
+    /// text wraps; once the long text is gone it is the same width again. Left
+    /// to size itself, the same window grew to the long line and stayed so.
+    #[test]
+    fn a_dialog_keeps_its_width_and_wraps_its_text() {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let long = "Could not open the images folder C:\\Users\\someone\\OneDrive\\Pictures\\TaskDeck\\images: ".repeat(6);
+        type Shown<'a> = &'a dyn Fn(&egui::Context, &mut dyn FnMut(&mut egui::Ui)) -> Option<egui::Rect>;
+        let width_of = |window: Shown<'_>, texts: &[&str]| -> Vec<f32> {
+            let ctx = egui::Context::default();
+            super::load_fonts(&ctx);
+            texts
+                .iter()
+                .map(|text| {
+                    let mut rect = None;
+                    for _ in 0..3 {
+                        let _ = ctx.run_ui(input.clone(), |ui| {
+                            // A row, as the sheets lay a label beside its
+                            // control: a label there does not wrap by itself.
+                            rect = window(ui.ctx(), &mut |ui: &mut egui::Ui| {
+                                ui.horizontal(|ui| ui.label(*text));
+                            });
+                        });
+                    }
+                    rect.expect("drawn").width()
+                })
+                .collect()
+        };
+        let fixed = width_of(&|ctx, f| super::dialog_window("Probe", super::DIALOG_WIDTH).show(ctx, f).map(|r| r.response.rect), &[&long, "OK."]);
+        assert!(fixed.iter().all(|w| (*w - fixed[0]).abs() < 1.0 && *w <= super::DIALOG_WIDTH + 40.0), "{fixed:?}");
+        let free = width_of(
+            &|ctx, f| {
+                egui::Window::new("Probe")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, f)
+                    .map(|r| r.response.rect)
+            },
+            &[&long, "OK."],
+        );
+        assert!(free[0] > super::DIALOG_WIDTH * 2.0 && free[1] > super::DIALOG_WIDTH * 2.0, "a window left to size itself grows, and stays so: {free:?}");
     }
 
     /// v2.0.1, the owner's feeds: the month view leaves out what this desktop
