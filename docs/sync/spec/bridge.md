@@ -570,12 +570,12 @@ There is no service worker, no manifest, no icon link and no Open-Meteo request 
 
 ### 8.1 Rules for the fork
 
-`android-shell` creates `android/page/index.html` as a byte-for-byte copy of the fork base (§2) and then makes the changes S-01 to S-20 of §8.2; `android` then makes A-01 to A-09 of §8.3. A reviewer checks `diff -u src/phone.html android/page/index.html`: every hunk belongs to exactly one item, and every item's result holds. Comments inside a changed hunk may be rewritten so that they stay true; comments elsewhere are not touched. A function or constant that an item leaves without any caller may be removed in that item's hunk or kept; either is a pass. `src/phone.html` itself is not edited (SYNC_PLAN.md §2); it stays frozen with today's server until `desktop` deletes both.
+`android-shell` creates `android/page/index.html` as a byte-for-byte copy of the fork base (§2) and then makes the changes S-01 to S-20 of §8.2; `android` then makes A-01 to A-09 of §8.3, and the updates after it A-10 on. A reviewer checks `diff -u src/phone.html android/page/index.html`: every hunk belongs to exactly one item, and every item's result holds. Comments inside a changed hunk may be rewritten so that they stay true; comments elsewhere are not touched. A function or constant that an item leaves without any caller may be removed in that item's hunk or kept; either is a pass. `src/phone.html` itself is not edited (SYNC_PLAN.md §2); it stays frozen with today's server until `desktop` deletes both.
 
 Line numbers are the fork base's (§2). The page stays one file with one inline `<script>` and one `<style>`.
 
 - **BRIDGE-FORK-001** (android-shell) Every difference between the fork base and `android/page/index.html` after `android-shell` MUST belong to one of the items S-01 to S-20 of §8.2, and every item's stated result MUST hold.
-- **BRIDGE-FORK-002** (android) Every difference between the fork base and `android/page/index.html` after `android` MUST belong to one of the items S-01 to S-20 or A-01 to A-09, and every item's stated result MUST hold.
+- **BRIDGE-FORK-002** (android) Every difference between the fork base and `android/page/index.html` after `android` MUST belong to one of the items S-01 to S-20 or A-01 to A-10, and every item's stated result MUST hold.
 - **BRIDGE-FORK-003** (android-shell) The page MUST contain exactly one inline `<script>` element without a `type` attribute, and no `<script>` element with a `src` attribute.
 
 ### 8.2 Changes in `android-shell`
@@ -716,7 +716,10 @@ followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doom
 **A-08. The bridge's sync data.** `bridge.on('sync', …)` keeps the latest sync data in `state.sync` (first taken from `hello.sync`); `bridge.on('notices', …)` keeps the latest notices data and calls `settleBanner()`.
 - Result: A-03, A-04 and A-07 read only data the bridge pushed.
 
-**A-09. Nothing else.** Every part of the page not named by A-01 to A-08 stays as S-01 to S-20 left it.
+**A-09. Nothing else.** Every part of the page not named by A-01 to A-08 or A-10 stays as S-01 to S-20 left it.
+
+**A-10. The panel's heading (v2.0.1).** The panel's `h2` ("TaskDeck", over the one line the panel shows while the board cannot be) has a rule of its own, `.gate h2`: 13px, bold, upper case, letter-spaced, in `var(--muted)`. It was the browser's default `h2`, the largest thing on the phone's screen.
+- Result: the page's `<style>` holds `.gate h2 { … font-size: 13px; … }`; the script, and so its hash (§9.4), is unchanged.
 
 ### 8.4 Page preferences
 
