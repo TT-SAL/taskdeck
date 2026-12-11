@@ -37,6 +37,21 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   that could negatively affect the animations on windows"): a speed-dependent look-ahead for the
   rows was taken out again, and `ui.rs` pins the animation's 101 numbers and its code between
   `card animation` marks (DOCUMENTATION.md §14.3). Changing them needs the owner's word.
+- **After the owner's second tries (2026-12-11):** the cap holds on the Mac; scrolling there still
+  reads too strong to the animation, less through a local mouse than through Jump Desktop, so the
+  frame log now records each wheel event and the animation's speed and intensity per frame, and
+  sums the scrolls up at quit (to compare the Mac and the PC; no animation change). Fixed, each with
+  a test that failed before: on the phone, a new event reached the agenda only after a while (a
+  load overtaken by the next one absorbed the day without drawing it; bridge.md A-11), three dots
+  stood over the sync line after leaving the Day view (A-12), and a short Day-view block cut its
+  name (A-13); on the desktop, a short planner block's name ran into its times or was cut by the
+  block (one row, the name first). **For the owner to decide:** lengthening an event late in the
+  day pulls its start back (core.md §5.5's `clamp_block`, the desktop's too); the fix the owner
+  asked for is events that run past midnight, with an end time in both editors: no board format
+  change up to 24 hours (a stored event has no midnight rule), but the core's compile rule, its
+  spec and vectors, the day placements and both apps' views change; longer events need a rules
+  change. The phone test build to try is CI's rehearsal APK (`app.taskdeck.phone.rehearsal`, its own
+  data), never the release APK signed with the owner's key.
 - **Left:** the supply pull request on or after 2026-12-14 (serde_json, pin-project-lite 0.2.19,
   H29 undone, version 2.0.1; its base-commit gate fails by design on H29's unused entry, so it
   merges on the owner's word); seed 13982742149086140467 (F) not diagnosed; on the owner's
