@@ -6637,21 +6637,26 @@ impl TaskApp {
                 );
 
                 let text_rect = rect.shrink2(vec2(8.0, 5.0));
-                clipped.text(
-                    text_rect.left_top(),
-                    egui::Align2::LEFT_TOP,
-                    format!(
-                        "{}{}–{}  ·  {}",
-                        // Says the block is a rule, not a one-off, right where
-                        // the gesture that would move it every week happens.
-                        if recessive { "↻ " } else { "" },
-                        planner::format_minutes(start),
-                        planner::format_minutes(start + minutes as i32),
-                        planner::format_duration(minutes)
-                    ),
-                    FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace),
-                    Color32::from_white_alpha(if recessive { 155 } else { 200 }),
+                // Says the block is a rule, not a one-off, right where the
+                // gesture that would move it every week happens.
+                let rule_mark = if recessive { "↻ " } else { "" };
+                let times = format!(
+                    "{}–{}  ·  {}",
+                    planner::format_minutes(start),
+                    planner::format_minutes(start + minutes as i32),
+                    planner::format_duration(minutes)
                 );
+                let times_color = Color32::from_white_alpha(if recessive { 155 } else { 200 });
+                let one_row = !naming && rect.height() <= PLANNER_TWO_LINE_BLOCK;
+                if !one_row {
+                    clipped.text(
+                        text_rect.left_top(),
+                        egui::Align2::LEFT_TOP,
+                        format!("{rule_mark}{times}"),
+                        FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace),
+                        times_color,
+                    );
+                }
 
                 if naming {
                     // Type the title straight into the block.
@@ -6665,14 +6670,34 @@ impl TaskApp {
                         Color32::WHITE,
                     );
                 } else {
-                    // Too short for two lines: title only, on the same row.
-                    clipped.text(
-                        pos2(text_rect.right(), text_rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        &entry.name,
-                        FontId::new(PLANNER_META_SIZE, FontFamily::Monospace),
-                        Color32::WHITE,
-                    );
+                    // Too short for two lines: one row, centred on the block,
+                    // the name first and the times after it where both fit
+                    // (`one_row_label`).
+                    let row = rect.shrink2(vec2(8.0, 0.0));
+                    let name = format!("{rule_mark}{}", entry.name);
+                    let name_font = FontId::new(one_row_name_size(rect.height()), FontFamily::Monospace);
+                    let name_galley = painter.layout_no_wrap(name.clone(), name_font.clone(), Color32::WHITE);
+                    let times_galley = painter.layout_no_wrap(times, FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace), times_color);
+                    let label = one_row_label(row.width(), name_galley.size().x, times_galley.size().x);
+                    let name_galley = if label.name_width < name_galley.size().x {
+                        let mut job = egui::text::LayoutJob::single_section(name, egui::TextFormat::simple(name_font, Color32::WHITE));
+                        job.wrap = egui::text::TextWrapping {
+                            max_width: label.name_width,
+                            max_rows: 1,
+                            break_anywhere: true,
+                            overflow_character: Some('…'),
+                        };
+                        painter.layout_job(job)
+                    } else {
+                        name_galley
+                    };
+                    let name_width = name_galley.size().x;
+                    let name_top = row.center().y - name_galley.size().y / 2.0;
+                    clipped.galley(pos2(row.left(), name_top), name_galley, Color32::WHITE);
+                    if label.times {
+                        let times_top = row.center().y - times_galley.size().y / 2.0;
+                        clipped.galley(pos2(row.left() + name_width + ONE_ROW_GAP, times_top), times_galley, times_color);
+                    }
                 }
 
                 // The resize grip. A single faint hairline read as decoration
@@ -7773,6 +7798,13 @@ impl TaskApp {
     /// `App` presented a frame at `at`: the frame counter counts it.
     pub fn frame_presented(&mut self, at: Instant) {
         self.fps_counter.presented(at);
+    }
+
+    /// The card animation's smoothed scroll speed (points a second) and its
+    /// intensity after the last frame, for the frame log (v2.0.1). Read only:
+    /// the animation's code is pinned (`the_card_animation_keeps_the_owners_code`).
+    pub fn scroll_readings(&self) -> (f32, f32) {
+        (self.smoothed_scroll_velocity, self.smoothed_animation_intensity)
     }
 
     /// `App` is about to sleep after the frame it is drawing (the idle lock).
@@ -9462,6 +9494,40 @@ fn set_world_map(ctx: &Context) -> TextureHandle {
     ctx.load_texture("world_map", texture, Default::default())
 }
 
+/// The space between a one-row block's name and its times.
+const ONE_ROW_GAP: f32 = 8.0;
+
+/// What a planner block too short for two lines shows on its one row
+/// (v2.0.1): its name first, and its times after it only where both fit in
+/// `available`; a name wider than the row ends in "…" at its edge. Before, the
+/// name was right-aligned over the times, so a long one ran into them, and on
+/// a 15-minute block both were cut by the block's edges (the owner: "really
+/// short events or tasks have their name cut off").
+#[derive(Debug, PartialEq)]
+struct OneRowLabel {
+    /// The width the name is laid out in; it is cut with "…" past it.
+    name_width: f32,
+    /// Whether the times follow the name.
+    times: bool,
+}
+
+fn one_row_label(available: f32, name: f32, times: f32) -> OneRowLabel {
+    if name + ONE_ROW_GAP + times <= available {
+        OneRowLabel { name_width: name, times: true }
+    } else {
+        OneRowLabel { name_width: name.min(available).max(0.0), times: false }
+    }
+}
+
+/// The size of a one-row block's name: the meta size where the block is tall
+/// enough for its row, else the fine size. The planner's font is one em tall
+/// (FSEX300: ascent 130 and descent 30 of 160 units), so a 15-minute block, 11
+/// points high, takes a 13-point row whole but for a point above and below,
+/// none of it a capital.
+fn one_row_name_size(block_height: f32) -> f32 {
+    if block_height >= PLANNER_META_SIZE + 4.0 { PLANNER_META_SIZE } else { PLANNER_FINE_SIZE }
+}
+
 /// Where a block's name editor sits (rehearsal r-8). A block tall enough for
 /// two lines takes it on its second line, under the times. A shorter one
 /// (`PLANNER_TWO_LINE_BLOCK` or less) gets a fixed 26-point field over its own
@@ -10276,6 +10342,45 @@ mod tests {
         assert!(shown.contains(pos2(60.0, 200.0)));
         let gone = Rect::from_min_size(pos2(10.0, -300.0), vec2(160.0, 215.0));
         assert_eq!(super::shown_part(gone, clip), None, "scrolled out of view");
+    }
+
+    /// v2.0.1: a planner block too short for two lines shows its name first
+    /// and its times only where both fit; a 15-minute block's name is set in
+    /// a row that fits it, and a long name is cut with "…" inside its row.
+    #[test]
+    fn a_short_planner_block_shows_its_name_first() {
+        use super::{one_row_label, one_row_name_size, OneRowLabel, PLANNER_FINE_SIZE, PLANNER_HOUR_HEIGHT, PLANNER_META_SIZE};
+        assert_eq!(one_row_label(300.0, 90.0, 120.0), OneRowLabel { name_width: 90.0, times: true }, "room for both");
+        assert_eq!(one_row_label(150.0, 90.0, 120.0), OneRowLabel { name_width: 90.0, times: false }, "room for the name alone");
+        assert_eq!(one_row_label(60.0, 90.0, 120.0), OneRowLabel { name_width: 60.0, times: false }, "not even for the name");
+        // A 15-minute block is 11 points between its margins
+        // (`planner_entry_rect`); a 30-minute one, 22.
+        let quarter = PLANNER_HOUR_HEIGHT / 4.0 - 1.0;
+        assert_eq!(one_row_name_size(quarter), PLANNER_FINE_SIZE);
+        assert_eq!(one_row_name_size(PLANNER_HOUR_HEIGHT / 2.0 - 2.0), PLANNER_META_SIZE);
+        // Measured with the app's own fonts.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::font_definitions());
+        let mut measured = None;
+        for _ in 0..2 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let painter = ui.painter();
+                let row = painter.layout_no_wrap("Dentist".into(), egui::FontId::monospace(PLANNER_FINE_SIZE), egui::Color32::WHITE);
+                let mut job = egui::text::LayoutJob::single_section(
+                    "Quarterly financial review with the board".into(),
+                    egui::TextFormat::simple(egui::FontId::monospace(PLANNER_META_SIZE), egui::Color32::WHITE),
+                );
+                job.wrap = egui::text::TextWrapping { max_width: 120.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                let cut = painter.layout_job(job);
+                let last = cut.rows.first().and_then(|r| r.glyphs.last()).map(|g| g.chr);
+                measured = Some((row.size().y, cut.rows.len(), cut.size().x, last));
+            });
+        }
+        let (row_height, rows, cut_width, last) = measured.expect("measured");
+        assert!(row_height <= quarter + 2.0, "a fine row is {row_height} points, the block {quarter}");
+        assert_eq!(rows, 1);
+        assert!(cut_width <= 120.0, "the cut name is {cut_width} points wide");
+        assert_eq!(last, Some('…'));
     }
 
     /// v2.0.1: the automatic fit stops at the design size however wide the

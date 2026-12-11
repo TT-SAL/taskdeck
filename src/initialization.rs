@@ -12,7 +12,7 @@ use crate::ui::TaskApp;
 #[cfg(feature = "desk")]
 use wgpu::{Color, ExperimentalFeatures, LoadOp};
 #[cfg(feature = "desk")]
-use winit::event::{StartCause, WindowEvent};
+use winit::event::{MouseScrollDelta, StartCause, TouchPhase, WindowEvent};
 #[cfg(feature = "desk")]
 use winit::event_loop::ControlFlow;
 // The taskbar-icon extension trait only exists on Windows; see `window_attributes`.
@@ -774,15 +774,137 @@ fn present_mode_for(presentation: Presentation, offered: &[wgpu::PresentMode]) -
     }
 }
 
+/// The intensity from which the card animation's rows slide in at their full
+/// speed again (its speed factor is at its top from 2.0 on). The frame log's
+/// summary counts a scroll as settled when the intensity is back there. Read
+/// from the animation, not a part of it.
+pub const SCROLL_SETTLED_INTENSITY: f32 = 2.0;
+/// Wheel events closer together than this are one scroll gesture, for the
+/// frame log's gaps.
+const SCROLL_GESTURE_GAP_MS: f64 = 500.0;
+
+/// One wheel event's line in the frame log (v2.0.1): when it came, its unit as
+/// the system reports it (`line` for a notched wheel; `pixel` for a trackpad, a
+/// Magic Mouse or a remote desktop's made-up scroll), the amount on each axis,
+/// and its phase.
+pub fn wheel_log_line(at_ms: f64, unit: &str, x: f64, y: f64, phase: &str) -> String {
+    format!("{at_ms:.3} wheel {unit} x={x:.2} y={y:.2} phase={phase}")
+}
+
+/// One presented frame's line in the frame log: when, what asked for it,
+/// whether the window had the focus and the pointer, how long the frame took
+/// and how much of that was the egui pass (microseconds), and from v2.0.1 the
+/// card animation's smoothed scroll speed `v` (points a second) and its
+/// intensity `i` after the frame.
+pub fn frame_log_line(at_ms: f64, cause: &str, (focused, cursor): (bool, bool), (took_us, pass_us): (u128, u128), (velocity, intensity): (f32, f32)) -> String {
+    format!(
+        "{at_ms:.3} {cause} focused={} cursor={} us={took_us} pass_us={pass_us} v={velocity:.0} i={intensity:.2}",
+        focused as u8, cursor as u8
+    )
+}
+
+/// What the frame log sums up when the app quits (v2.0.1), so that a run on
+/// the Mac and one on the PC compare in a few lines: how the wheel's events
+/// came, and for each scroll how fast the card animation read it and how long
+/// after its last wheel event the rows slid in at full speed again.
+#[derive(Debug, Default)]
+pub struct ScrollSummary {
+    frames: usize,
+    in_lines: usize,
+    in_pixels: usize,
+    amounts: Vec<f64>,
+    gaps_ms: Vec<f64>,
+    last_wheel: Option<f64>,
+    dipped: bool,
+    peak: f32,
+    peaks: Vec<f64>,
+    settles_ms: Vec<f64>,
+}
+
+impl ScrollSummary {
+    /// A wheel event at `at_ms`, in lines or in pixels, `amount` its vertical
+    /// size in that unit.
+    pub fn wheel(&mut self, at_ms: f64, in_lines: bool, amount: f64) {
+        if in_lines {
+            self.in_lines += 1;
+        } else {
+            self.in_pixels += 1;
+        }
+        self.amounts.push(amount.abs());
+        if let Some(previous) = self.last_wheel
+            && at_ms - previous < SCROLL_GESTURE_GAP_MS
+        {
+            self.gaps_ms.push(at_ms - previous);
+        }
+        self.last_wheel = Some(at_ms);
+    }
+
+    /// A frame at `at_ms`, with the animation's scroll speed and intensity
+    /// after it. A scroll ends when the intensity, once under
+    /// `SCROLL_SETTLED_INTENSITY`, is back there.
+    pub fn frame(&mut self, at_ms: f64, velocity: f32, intensity: f32) {
+        self.frames += 1;
+        let Some(last) = self.last_wheel else { return };
+        self.peak = self.peak.max(velocity);
+        if intensity < SCROLL_SETTLED_INTENSITY {
+            self.dipped = true;
+        } else if self.dipped {
+            self.settles_ms.push(at_ms - last);
+            self.peaks.push(self.peak as f64);
+            self.last_wheel = None;
+            self.dipped = false;
+            self.peak = 0.0;
+        }
+    }
+
+    /// The summary, a line each, every one starting with `#`.
+    pub fn lines(&self) -> Vec<String> {
+        vec![
+            format!(
+                "# summary: {} frames; {} wheel events ({} in lines, {} in pixels)",
+                self.frames,
+                self.in_lines + self.in_pixels,
+                self.in_lines,
+                self.in_pixels
+            ),
+            format!("# wheel amount per event, in its unit: {}", spread(&self.amounts, 2)),
+            format!("# gap between a scroll's wheel events (ms): {}", spread(&self.gaps_ms, 1)),
+            format!("# scrolls: {}; top scroll speed (points a second): {}", self.peaks.len(), spread(&self.peaks, 0)),
+            format!("# from a scroll's last wheel event to rows at full speed again (ms): {}", spread(&self.settles_ms, 0)),
+        ]
+    }
+}
+
+/// "median M, p90 P, max X" of `values`, with `decimals` places; "none" for
+/// no values.
+fn spread(values: &[f64], decimals: usize) -> String {
+    if values.is_empty() {
+        return "none".to_string();
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let at = |q: f64| sorted[((sorted.len() - 1) as f64 * q).round() as usize];
+    format!(
+        "median {:.*}, p90 {:.*}, max {:.*}",
+        decimals,
+        at(0.5),
+        decimals,
+        at(0.9),
+        decimals,
+        sorted[sorted.len() - 1]
+    )
+}
+
 /// The frame log (`TASKDECK_FRAME_LOG=<file>`, v2.0.1): the GPU and the
-/// swapchain once, then per presented frame the milliseconds since the start,
-/// what asked for it, whether the window had the focus and the pointer, how
-/// long the frame took to build and present, and how much of that was the egui
-/// pass (the app's own work), in microseconds.
+/// swapchain once, then per presented frame its line (`frame_log_line`), each
+/// wheel event as it comes (`wheel_log_line`), and when the app quits a
+/// summary of the scrolls (`ScrollSummary`).
 #[cfg(feature = "desk")]
 struct FrameLog {
     out: std::io::BufWriter<fs::File>,
     start: Instant,
+    /// Written at the end (`finish`), once.
+    summary: Option<ScrollSummary>,
 }
 
 #[cfg(feature = "desk")]
@@ -790,7 +912,7 @@ impl FrameLog {
     fn from_env() -> Option<Self> {
         let path = std::env::var_os("TASKDECK_FRAME_LOG").filter(|p| !p.is_empty())?;
         let out = fs::File::create(path).ok()?;
-        Some(Self { out: std::io::BufWriter::new(out), start: Instant::now() })
+        Some(Self { out: std::io::BufWriter::new(out), start: Instant::now(), summary: Some(ScrollSummary::default()) })
     }
 
     fn line(&mut self, text: std::fmt::Arguments) {
@@ -798,12 +920,51 @@ impl FrameLog {
         let _ = writeln!(self.out, "{text}");
     }
 
-    fn frame(&mut self, cause: &str, focused: bool, cursor_inside: bool, took: time::Duration, pass: time::Duration) {
+    fn frame(&mut self, cause: &str, focused: bool, cursor_inside: bool, took: time::Duration, pass: time::Duration, scroll: (f32, f32)) {
         let at = self.start.elapsed().as_secs_f64() * 1000.0;
-        self.line(format_args!(
-            "{at:.3} {cause} focused={} cursor={} us={} pass_us={}",
-            focused as u8, cursor_inside as u8, took.as_micros(), pass.as_micros()
-        ));
+        if let Some(summary) = self.summary.as_mut() {
+            summary.frame(at, scroll.0, scroll.1);
+        }
+        let line = frame_log_line(at, cause, (focused, cursor_inside), (took.as_micros(), pass.as_micros()), scroll);
+        self.line(format_args!("{line}"));
+    }
+
+    /// A wheel event as the system reported it, before egui took it.
+    fn wheel(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        let at = self.start.elapsed().as_secs_f64() * 1000.0;
+        let (unit, x, y) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => ("line", x as f64, y as f64),
+            MouseScrollDelta::PixelDelta(p) => ("pixel", p.x, p.y),
+        };
+        let phase = match phase {
+            TouchPhase::Started => "started",
+            TouchPhase::Moved => "moved",
+            TouchPhase::Ended => "ended",
+            TouchPhase::Cancelled => "cancelled",
+        };
+        if let Some(summary) = self.summary.as_mut() {
+            summary.wheel(at, unit == "line", y);
+        }
+        let line = wheel_log_line(at, unit, x, y, phase);
+        self.line(format_args!("{line}"));
+    }
+
+    /// The summary at the end of the log, once, and the file flushed.
+    fn finish(&mut self) {
+        use std::io::Write;
+        if let Some(summary) = self.summary.take() {
+            for line in summary.lines() {
+                self.line(format_args!("{line}"));
+            }
+        }
+        let _ = self.out.flush();
+    }
+}
+
+#[cfg(feature = "desk")]
+impl Drop for FrameLog {
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 
@@ -1135,7 +1296,7 @@ impl<'a> App<'a> {
         }
 
         if let Some(log) = self.frame_log.as_mut() {
-            log.frame(self.redraw_cause, self.window_is_focused, self.cursor_inside_window, began.elapsed(), pass);
+            log.frame(self.redraw_cause, self.window_is_focused, self.cursor_inside_window, began.elapsed(), pass, self.task_app.scroll_readings());
         }
         self.redraw_cause = "other";
 
@@ -1238,6 +1399,14 @@ impl ApplicationHandler for App<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        // The frame log's wheel lines (v2.0.1), taken before egui: it keeps a
+        // wheel event over the window to itself, and the match below never
+        // sees one.
+        if let WindowEvent::MouseWheel { delta, phase, .. } = &event
+            && let Some(log) = self.frame_log.as_mut()
+        {
+            log.wheel(*delta, *phase);
+        }
         if let Some(state) = self.state.as_mut() {
             // let egui render to process the event first
             let resp = state
@@ -1371,6 +1540,9 @@ impl ApplicationHandler for App<'_> {
     // not lost. Note: this does not run on a hard kill or on panic (panic = abort).
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.task_app.shutdown();
+        if let Some(log) = self.frame_log.as_mut() {
+            log.finish();
+        }
     }
 }
 
@@ -1453,6 +1625,47 @@ mod tests {
         assert_eq!(next_frame_due(Some(t0), t0 + ms(20), 125), None);
         assert_eq!(next_frame_due(Some(t0 + ms(5)), t0 + ms(20), 125), None);
         assert_eq!(next_frame_due(Some(t0), t0, FRAME_CAP_UNCAPPED), None, "uncapped: at once");
+    }
+
+    /// v2.0.1: the frame log's line for a wheel event, and the card
+    /// animation's scroll speed and intensity on each frame's line.
+    #[test]
+    fn the_frame_log_has_the_wheel_and_the_animation_s_readings() {
+        assert_eq!(wheel_log_line(12.5, "line", 0.0, -1.0, "moved"), "12.500 wheel line x=0.00 y=-1.00 phase=moved");
+        assert_eq!(wheel_log_line(3.25, "pixel", 0.0, 37.5, "started"), "3.250 wheel pixel x=0.00 y=37.50 phase=started");
+        assert_eq!(
+            frame_log_line(8.0, "timer", (true, false), (900, 400), (1234.4, 0.1)),
+            "8.000 timer focused=1 cursor=0 us=900 pass_us=400 v=1234 i=0.10"
+        );
+    }
+
+    /// v2.0.1: the frame log's summary. Three notches 16 ms apart; the
+    /// animation reads a speed of up to 3,200 points a second and drops its
+    /// intensity, which is back at full speed 568 ms after the last notch.
+    #[test]
+    fn the_frame_log_sums_up_a_scroll() {
+        assert_eq!(ScrollSummary::default().lines()[4], "# from a scroll's last wheel event to rows at full speed again (ms): none");
+        let mut summary = ScrollSummary::default();
+        let mut at = 0.0_f64;
+        while at <= 800.0 {
+            if [0.0, 16.0, 32.0].contains(&at) {
+                summary.wheel(at, true, -1.0);
+            }
+            let velocity = if at <= 32.0 { 100.0 * at as f32 } else { 0.0 };
+            let intensity = if at < 600.0 { 0.1 } else { 2.5 };
+            summary.frame(at, velocity, intensity);
+            at += 8.0;
+        }
+        assert_eq!(
+            summary.lines(),
+            [
+                "# summary: 101 frames; 3 wheel events (3 in lines, 0 in pixels)",
+                "# wheel amount per event, in its unit: median 1.00, p90 1.00, max 1.00",
+                "# gap between a scroll's wheel events (ms): median 16.0, p90 16.0, max 16.0",
+                "# scrolls: 1; top scroll speed (points a second): median 3200, p90 3200, max 3200",
+                "# from a scroll's last wheel event to rows at full speed again (ms): median 568, p90 568, max 568",
+            ]
+        );
     }
 
     /// v2.0.1: on macOS a redraw that comes before the paced frame is left to

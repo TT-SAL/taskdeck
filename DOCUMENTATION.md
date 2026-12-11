@@ -1127,7 +1127,15 @@ The frame before the idle lock's sleep says "FPS: idle", and so does every frame
 quarter second of them has come (it held "60" while nothing was drawn).
 **The frame log:** started with `TASKDECK_FRAME_LOG=<file>`, the app writes the GPU and the
 swapchain, then one line per presented frame (its time, what asked for it, focus and pointer, how
-long it took), for measuring on a real machine.
+long it took), for measuring on a real machine. Since v2.0.1 each frame's line also carries the
+card animation's smoothed scroll speed `v` (points a second) and intensity `i`, read after the
+frame without touching the pinned code (`TaskApp::scroll_readings`, §14.3); every wheel event
+gets a line of its own as the system reported it, before egui takes it (`wheel line|pixel x= y=
+phase=`); and when the app quits, five `#` lines sum the scrolls up (`ScrollSummary`): how many
+wheel events in which unit, their size and the gaps between them, and per scroll the top speed and
+how long after its last wheel event the rows slid in at full speed again (the intensity back at
+2.0). It is how a scroll on the Mac, by hand or through a remote desktop, is compared with one on
+the PC (the owner: on the Mac it "over activates the animation").
 
 ### 14.2 Single-file `ui.rs` / large `TaskApp`
 
@@ -1514,6 +1522,13 @@ combo box. The three sit under the body size — a timeline is denser than a tas
 puts it on a second line: the time line plus a `PLANNER_NAME_SIZE` name plus the block's margins.
 It is a constant rather than a literal because it is derived from the type scale and has to move
 when that does.
+
+A block at or under it has one row, centred on the block (v2.0.1, `one_row_label`): the name
+first, and the times after it only where both fit; a name wider than the row ends in "…" at its
+edge. Before, the name was right-aligned over the times and ran into them, and a 15-minute block
+(11 points between its margins) cut both. The name is `PLANNER_META_SIZE` on a block tall enough
+for that row, else `PLANNER_FINE_SIZE` (`one_row_name_size`): the planner's font is one em tall, so
+a 13-point row loses a point above and below in a 15-minute block and none of its capitals.
 
 ### 16.3.5 Naming, and undoing an accident
 
