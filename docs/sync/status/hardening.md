@@ -45,13 +45,22 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   load overtaken by the next one absorbed the day without drawing it; bridge.md A-11), three dots
   stood over the sync line after leaving the Day view (A-12), and a short Day-view block cut its
   name (A-13); on the desktop, a short planner block's name ran into its times or was cut by the
-  block (one row, the name first). **For the owner to decide:** lengthening an event late in the
-  day pulls its start back (core.md §5.5's `clamp_block`, the desktop's too); the fix the owner
-  asked for is events that run past midnight, with an end time in both editors: no board format
-  change up to 24 hours (a stored event has no midnight rule), but the core's compile rule, its
-  spec and vectors, the day placements and both apps' views change; longer events need a rules
-  change. The phone test build to try is CI's rehearsal APK (`app.taskdeck.phone.rehearsal`, its own
-  data), never the release APK signed with the owner's key.
+  block (one row, the name first). The phone test build to try is CI's rehearsal APK
+  (`app.taskdeck.phone.rehearsal`, its own data), never the release APK signed with the owner's
+  key.
+- **The owner's rule (2026-12-11): lengthening never moves the start.** core.md §5.5 gains
+  `fit_length` (the start kept, the length ending at midnight at the latest), taken by `create`,
+  `set_estimate` and a `move_block` asked for at its own start; a move keeps `clamp_block`. The
+  desktop's resize and drag-out ranges keep their start and its length chips offer only what fits;
+  the phone's page does the same (A-14). Events spanning days: the owner is not sure a digital
+  calendar wants them ("in a paper calendar I would just draw something like 'Christmas cabin'"); for
+  now a several-day all-day event in a subscribed calendar shows on each day (core `ics::spread`),
+  and the board's own all-day or multi-day items, and events past midnight, are for a later round.
+- **Asked by the owner: testing the phone fully offline.** Possible without a relay of the owner's:
+  `relay/standby.js` on the PC or the Mac, the phone over USB (`adb reverse`), and builds with
+  `test-trust` (plain HTTP to loopback only) under their own ids and data folders; today's debug
+  APK has the real app's id. Needs CI changes (H19: the owner's word) and the Mac signing script;
+  proposed, not started.
 - **Left:** the supply pull request on or after 2026-12-14 (serde_json, pin-project-lite 0.2.19,
   H29 undone, version 2.0.1; its base-commit gate fails by design on H29's unused entry, so it
   merges on the owner's word); seed 13982742149086140467 (F) not diagnosed; on the owner's
