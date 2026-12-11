@@ -5607,6 +5607,12 @@ impl TaskApp {
                 ui,
                 recurrence.map_or(duration, |rule| Some(rule.minutes)),
                 is_event || is_routine,
+                recurrence.map(|rule| rule.start_minutes).or_else(|| {
+                    is_event
+                        .then_some(deadline)
+                        .flatten()
+                        .map(|at| at.hour() as i32 * 60 + at.minute() as i32)
+                }),
             );
 
             // The due editor's door. A planned slot is when you will *work on*
@@ -5810,7 +5816,7 @@ impl TaskApp {
     /// **estimate** ("takes"), which is a fact about the work, not about any
     /// slot — each block's own length is set by dragging its bottom edge, and
     /// the tray card is worth the un-booked remainder of this number.
-    fn planner_duration_picker(&self, ui: &mut Ui, current: Option<u32>, is_event: bool) -> Option<u32> {
+    fn planner_duration_picker(&self, ui: &mut Ui, current: Option<u32>, is_event: bool, block_start: Option<i32>) -> Option<u32> {
         let mut chosen = None;
 
         ui.label(
@@ -5826,7 +5832,13 @@ impl TaskApp {
         ComboBox::from_id_salt("planner_duration")
             .selected_text(RichText::new(label).size(PLANNER_META_SIZE))
             .show_ui(ui, |ui| {
-                for minutes in planner::duration_options(current) {
+                // A block's length is capped at midnight from its start, so
+                // offer only what fits; a task's estimate keeps every length.
+                let options = match block_start {
+                    Some(start) => planner::block_duration_options(current, start),
+                    None => planner::duration_options(current),
+                };
+                for minutes in options {
                     if ui
                         .selectable_label(
                             current == Some(minutes),
@@ -5851,11 +5863,10 @@ impl TaskApp {
     /// Set how long an item takes, from the footer's picker: an event's block
     /// length, or a task's total estimate.
     ///
-    /// For an event, legal-block clamping is the timeline's job everywhere
-    /// else, so it is done here too: a length that would run the block past
-    /// midnight pulls the start back rather than being silently shortened,
-    /// exactly as dragging its edge would. A task's estimate is not a block, so
-    /// there is nothing to clamp against the day.
+    /// For an event, the board keeps its start and caps a length that would run
+    /// past midnight there, exactly as dragging its edge does (the owner,
+    /// v2.0.1); the picker already offers only lengths that fit. A task's
+    /// estimate is not a block, so there is nothing to clamp against the day.
     fn set_item_duration(&mut self, id: u64, minutes: u32) {
         self.apply_or_report(board::Command::SetEstimate { id, minutes });
     }

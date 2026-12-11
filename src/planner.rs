@@ -268,13 +268,30 @@ pub fn snap(minutes: f32) -> i32 {
 }
 
 /// Snap and clamp a `(start, length)` pair so the block is at least
-/// `MIN_BLOCK_MINUTES` long and lies wholly inside the day. Used by create,
-/// move, and resize alike, so all three agree on what a legal block is.
+/// `MIN_BLOCK_MINUTES` long and lies wholly inside the day. Used by tray drops
+/// and move alike, so both agree on what a legal block is. Resizing a block's
+/// length in place uses `clamp_length` instead, because lengthening never moves
+/// a start (the owner, v2.0.1).
 pub fn clamp_block(start: f32, minutes: f32) -> (i32, u32) {
     let length = snap(minutes.max(MIN_BLOCK_MINUTES as f32)).max(MIN_BLOCK_MINUTES as i32);
     // Never let a block run past midnight: pull the start back instead of
     // silently shortening what the user dragged.
     let start = snap(start).clamp(0, DAY_MINUTES - length);
+    (start, length as u32)
+}
+
+/// Snap and clamp a `(start, length)` pair for a block that is being made
+/// longer in place: the start stays where it is and the length is capped so the
+/// block ends at midnight at the latest. Lengthening never moves a start, and
+/// events may not cross midnight in this release, so the length gives way
+/// (the owner, v2.0.1). The start is only kept inside the last legal slot,
+/// `DAY_MINUTES - MIN_BLOCK_MINUTES`, so even a start past it leaves room for
+/// a minimum block. Moves keep `clamp_block`, which stops a dragged block at
+/// the day's end where the user can see it happen.
+pub fn clamp_length(start: f32, minutes: f32) -> (i32, u32) {
+    let start = snap(start).clamp(0, DAY_MINUTES - MIN_BLOCK_MINUTES as i32);
+    let length = snap(minutes.max(MIN_BLOCK_MINUTES as f32))
+        .clamp(MIN_BLOCK_MINUTES as i32, DAY_MINUTES - start);
     (start, length as u32)
 }
 
@@ -285,7 +302,9 @@ pub fn block_from_drag(anchor_minutes: f32, cursor_minutes: f32) -> (i32, u32) {
     } else {
         (anchor_minutes, cursor_minutes)
     };
-    clamp_block(from, to - from)
+    // A range dragged past midnight keeps the start the user pressed on and is
+    // cut at midnight, rather than sliding back (the owner, v2.0.1).
+    clamp_length(from, to - from)
 }
 
 /// Turn minutes-past-midnight on `day` back into a local timestamp.
@@ -376,7 +395,7 @@ pub fn preview(drag: &Drag, minutes_at_pointer: f32, default_minutes: u32) -> (i
             clamp_block(minutes_at_pointer - grab_offset as f32, minutes as f32)
         }
         Drag::Resize { start, .. } => {
-            clamp_block(start as f32, minutes_at_pointer - start as f32)
+            clamp_length(start as f32, minutes_at_pointer - start as f32)
         }
         Drag::FromBacklog { .. } => clamp_block(minutes_at_pointer, default_minutes as f32),
     }
@@ -572,6 +591,25 @@ const DURATION_CHOICES: [u32; 14] = [
 /// round it.
 pub fn duration_options(current: Option<u32>) -> Vec<u32> {
     let mut options: Vec<u32> = DURATION_CHOICES.to_vec();
+    if let Some(current) = current {
+        let current = current.max(MIN_BLOCK_MINUTES);
+        if !options.contains(&current) {
+            options.push(current);
+            options.sort_unstable();
+        }
+    }
+    options
+}
+
+/// Durations to offer for a block that begins at `start`: an event, or a
+/// routine, whose length sets a block at a time of day. Only the lengths that
+/// end by midnight are offered, because lengthening never moves the start and a
+/// block may not cross midnight (the owner, v2.0.1). `current` is folded in as
+/// in `duration_options`, so a length already past what fits still shows as the
+/// selection. A task's estimate is not a block and keeps `duration_options`.
+pub fn block_duration_options(current: Option<u32>, start: i32) -> Vec<u32> {
+    let room = (DAY_MINUTES - start.clamp(0, DAY_MINUTES)).max(0) as u32;
+    let mut options: Vec<u32> = DURATION_CHOICES.iter().copied().filter(|m| *m <= room).collect();
     if let Some(current) = current {
         let current = current.max(MIN_BLOCK_MINUTES);
         if !options.contains(&current) {
@@ -979,6 +1017,41 @@ mod tests {
         assert_eq!(minutes, 120);
         assert_eq!(start, DAY_MINUTES - 120);
         assert!(start + minutes as i32 <= DAY_MINUTES);
+    }
+
+    #[test]
+    fn clamp_length_keeps_the_start_and_caps_the_end_at_midnight() {
+        // Lengthening never moves the start; the end stops at midnight.
+        assert_eq!(clamp_length(1380.0, 120.0), (1380, 60));
+        assert_eq!(clamp_length(1425.0, 15.0), (1425, 15));
+        assert_eq!(clamp_length(600.0, 90.0), (600, 90));
+        // A start past the last legal one is kept at 23:45, not pulled further.
+        assert_eq!(clamp_length(1435.0, 15.0), (1425, 15));
+        assert_eq!(clamp_length(5000.0, 120.0), (1425, 15));
+        // The minimum length still holds.
+        assert_eq!(clamp_length(600.0, 1.0), (600, MIN_BLOCK_MINUTES));
+    }
+
+    #[test]
+    fn resize_drag_stops_at_midnight_without_moving_the_start() {
+        let drag = Drag::Resize { id: 3, session: None, start: 1380 };
+        assert_eq!(preview(&drag, (DAY_MINUTES + 300) as f32, 30), (1380, 60));
+    }
+
+    #[test]
+    fn create_drag_past_midnight_keeps_the_start() {
+        let drag = Drag::Create { anchor: 1380 };
+        assert_eq!(preview(&drag, (DAY_MINUTES + 300) as f32, 30), (1380, 60));
+    }
+
+    #[test]
+    fn block_duration_options_end_by_midnight() {
+        // From 23:00 only lengths up to an hour fit.
+        assert_eq!(block_duration_options(Some(30), 1380), vec![15, 30, 45, 60]);
+        // From 10:00 nothing is dropped.
+        assert_eq!(block_duration_options(Some(60), 600), duration_options(Some(60)));
+        // A current length that no longer fits is still shown, as today.
+        assert_eq!(block_duration_options(Some(120), 1380), vec![15, 30, 45, 60, 120]);
     }
 
     #[test]

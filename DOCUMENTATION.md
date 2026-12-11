@@ -1414,7 +1414,12 @@ There used to be a third kind, `Deadline`, which existed only because a due time
 away.
 
 Everything snaps to `SNAP_MINUTES` (15) and is clamped inside the day by `clamp_block`, which is
-shared by create, move, and resize so all three agree on what a legal block is. The board
+shared by create and move so both agree on what a legal block is: a block dragged to a new time
+stops at the day's end. Lengthening a block never moves its start (the owner, v2.0.1), so the
+resize drag, a drag-out range, and the length picker's `SetEstimate` go through `clamp_length`
+instead: the start is kept and the length is capped so the block ends at midnight at the latest.
+The picker offers an event or a routine only the lengths that end by midnight from its start
+(`block_duration_options`); a task's estimate is not a block and keeps every length. The board
 runs a client's `create` and `move_block` through the same clamp, and `snap` clamps while the value
 is still a float, so a start or length a body carries as `i32::MIN` or `u32::MAX` becomes a
 whole-day block at midnight rather than an integer overflow.
@@ -2049,7 +2054,7 @@ Recurrence is the feature most likely to metastasize, so the first cut is crude 
 are the known edges:
 
 - **No blocks across midnight.** A rule is one span inside one day, so sleep 23:00–07:00 cannot be
-  drawn as a single eight-hour block; `clamp_block` truncates it at midnight. A marker at 23:00 —
+  drawn as a single eight-hour block; `clamp_length` truncates it at midnight. A marker at 23:00 —
   which is what the day view mostly wants from it — works, and so do two routines meeting at
   midnight. Supporting a wrap means emitting a head and a tail placement on consecutive days and
   teaching the gestures to map the tail back to the rule.

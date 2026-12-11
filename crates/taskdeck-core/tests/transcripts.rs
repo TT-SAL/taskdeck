@@ -33,7 +33,7 @@ use taskdeck_core::legacy::{FailureKind, IdList, LegacyFolder, import};
 use taskdeck_core::overlay::Overlay;
 use taskdeck_core::planner::drop_length_for;
 use taskdeck_core::read::reflow_inputs;
-use taskdeck_core::time::{Instant, LocalTime, TableZone, Zone, clamp_block, resolve_on_day};
+use taskdeck_core::time::{Instant, LocalTime, TableZone, Zone, clamp_block, fit_length, local_day, local_minutes, resolve_on_day, snap};
 
 /// Today's server prefixes every parse failure with this (fixtures/README.md,
 /// "Transcript files"); what follows is serde's wording and is not compared.
@@ -547,18 +547,62 @@ fn names_a_removed_record(b: &Before) -> bool {
 /// the pinned zone (today 400, now created).
 fn routine_created_in_a_gap(b: &Before) -> bool {
     let Some(Intent::Create { kind: Kind::Routine, day, start, minutes, .. }) = b.intent else { return false };
-    let (start, _) = clamp_block(i64::from(*start), i64::from(*minutes));
+    let (start, _) = fit_length(i64::from(*start), i64::from(*minutes));
     resolve_on_day(*day, start, b.zone).is_none()
+}
+
+/// Whether a `move_block` asks for the block at its own start (core.md §13,
+/// v2.0.1): a length change, which keeps the start.
+fn keeps_start(item: &taskdeck_core::board::Item, session: Option<u64>, day: chrono::NaiveDate, start: i32, zone: &ReplayZone) -> bool {
+    let asked = snap(i64::from(start));
+    let at = |t: Instant| local_day(t, zone) == day && local_minutes(t, zone) == asked;
+    match item.kind {
+        Kind::Task => session.is_some_and(|sid| item.blocks.iter().any(|b| b.sid == sid && at(b.start))),
+        Kind::Event => item.deadline.is_some_and(at),
+        Kind::Routine => item.recurrence.is_some_and(|rule| rule.start_minutes == asked),
+    }
+}
+
+/// Where `move_block` puts a block's start, as the compiler does: kept
+/// (`fit_length`) when it is asked for at its own start, else `clamp_block`'s.
+fn moved_start(item: &taskdeck_core::board::Item, session: Option<u64>, day: chrono::NaiveDate, start: i32, minutes: u32, zone: &ReplayZone) -> i32 {
+    if keeps_start(item, session, day, start, zone) {
+        fit_length(i64::from(start), i64::from(minutes)).0
+    } else {
+        clamp_block(i64::from(start), i64::from(minutes)).0
+    }
+}
+
+/// §13.5, `create`, `move_block` and `set_estimate` (v2.0.1): a block that
+/// keeps its start and would run past midnight. Today pulled the start back
+/// (`clamp_block`); the core keeps it and the length ends at midnight
+/// (`fit_length`), the owner's rule.
+fn kept_start_past_midnight(b: &Before) -> bool {
+    let differs = |start: i64, minutes: i64| fit_length(start, minutes) != clamp_block(start, minutes);
+    match b.intent {
+        Some(Intent::Create { start, minutes, .. }) => differs(i64::from(*start), i64::from(*minutes)),
+        Some(Intent::MoveBlock { id, session, day, start, minutes }) => b.board.item(*id).is_some_and(|i| {
+            keeps_start(i, *session, *day, *start, b.zone) && differs(i64::from(*start), i64::from(*minutes))
+        }),
+        Some(Intent::SetEstimate { id, minutes }) if (15..=1440).contains(minutes) => {
+            b.board.item(*id).is_some_and(|i| match (i.kind, i.recurrence, i.deadline) {
+                (Kind::Routine, Some(rule), _) => differs(i64::from(rule.start_minutes), i64::from(*minutes)),
+                (Kind::Event, _, Some(d)) => differs(i64::from(local_minutes(d, b.zone)), i64::from(*minutes)),
+                _ => false,
+            })
+        }
+        _ => false,
+    }
 }
 
 /// §13.5, `move_block`: a routine whose `resolve_on_day(day, start)` is none
 /// (today 400).
 fn routine_moved_into_a_gap(b: &Before) -> bool {
-    let Some(Intent::MoveBlock { id, day, start, minutes, .. }) = b.intent else { return false };
-    if b.board.item(*id).is_none_or(|i| i.kind != Kind::Routine) {
+    let Some(Intent::MoveBlock { id, session, day, start, minutes }) = b.intent else { return false };
+    let Some(item) = b.board.item(*id).filter(|i| i.kind == Kind::Routine) else {
         return false;
-    }
-    let (start, _) = clamp_block(i64::from(*start), i64::from(*minutes));
+    };
+    let start = moved_start(item, *session, *day, *start, *minutes, b.zone);
     resolve_on_day(*day, start, b.zone).is_none()
 }
 
@@ -687,11 +731,11 @@ fn year_sides_differ(b: &Before) -> bool {
             exact_crosses(z, archived_at)
         }
         Intent::Create { kind, day, start, minutes, .. } if *kind != Kind::Routine => {
-            let (start, _) = clamp_block(i64::from(*start), i64::from(*minutes));
+            let (start, _) = fit_length(i64::from(*start), i64::from(*minutes));
             local_crosses(z, *day, start)
         }
-        Intent::MoveBlock { id, day, start, minutes, .. } => item(id).is_some_and(|i| {
-            let (start, _) = clamp_block(i64::from(*start), i64::from(*minutes));
+        Intent::MoveBlock { id, session, day, start, minutes } => item(id).is_some_and(|i| {
+            let start = moved_start(i, *session, *day, *start, *minutes, z);
             i.kind != Kind::Routine && local_crosses(z, *day, start)
         }),
         Intent::AddBlock { id, day, start, minutes } => item(id).is_some_and(|i| {
@@ -707,7 +751,7 @@ fn year_sides_differ(b: &Before) -> bool {
 type Rule = fn(&Before) -> bool;
 
 /// The rules, each with the name the counts table reports.
-const RULES: [(&str, Rule); 7] = [
+const RULES: [(&str, Rule); 8] = [
     ("§18.7 removed record", names_a_removed_record),
     ("§13.5 create: routine in a gap", routine_created_in_a_gap),
     ("§13.5 move_block: routine in a gap", routine_moved_into_a_gap),
@@ -715,6 +759,7 @@ const RULES: [(&str, Rule); 7] = [
     ("§13.5 set_notes: cap after detab", notes_over_the_cap_after_detab),
     ("§13.5 restore: key ties", archive_key_ties),
     ("§13.5 year sides", year_sides_differ),
+    ("§13.5 kept start past midnight", kept_start_past_midnight),
 ];
 
 // ---------------------------------------------------------------- the replay
@@ -835,7 +880,7 @@ const EXPECTED: [Expected; 20] = [
     ("america-new-york", "id-limits", 0, 6, Some((0, "§18.7 refused folder"))),
     ("america-new-york", "refusals", 19, 55, Some((20, "§13.5 year sides"))),
     ("america-new-york", "seeded-01", 30, 0, None),
-    ("america-new-york", "seeded-02", 30, 0, None),
+    ("america-new-york", "seeded-02", 16, 14, Some((17, "§13.5 kept start past midnight"))),
     ("america-new-york", "seeded-03", 30, 0, None),
     ("america-new-york", "seeded-04", 30, 0, None),
     ("america-new-york", "seeded-05", 20, 0, None),
@@ -845,7 +890,7 @@ const EXPECTED: [Expected; 20] = [
     ("europe-berlin", "id-limits", 0, 6, Some((0, "§18.7 refused folder"))),
     ("europe-berlin", "refusals", 73, 1, Some((74, "§13.5 set_notes: cap after detab"))),
     ("europe-berlin", "seeded-01", 30, 0, None),
-    ("europe-berlin", "seeded-02", 30, 0, None),
+    ("europe-berlin", "seeded-02", 16, 14, Some((17, "§13.5 kept start past midnight"))),
     ("europe-berlin", "seeded-03", 30, 0, None),
     ("europe-berlin", "seeded-04", 30, 0, None),
     ("europe-berlin", "seeded-05", 20, 0, None),
@@ -899,6 +944,12 @@ fn the_rules_fire_on_their_cases() {
     assert!(!fires(routine_created_in_a_gap, routine, &new_york));
     let task = r#"{"op":"create","kind":"task","name":"t","day":"1970-01-01","start":0,"minutes":30}"#;
     assert!(!fires(routine_created_in_a_gap, task, &berlin));
+    // A block that keeps its start past midnight (v2.0.1): noon for 2,000
+    // minutes was pulled back to midnight, and is now cut at midnight.
+    let long = r#"{"op":"create","kind":"event","name":"e","day":"2026-10-19","start":720,"minutes":2000}"#;
+    assert!(fires(kept_start_past_midnight, long, &berlin));
+    let fits = r#"{"op":"create","kind":"event","name":"e","day":"2026-10-19","start":720,"minutes":600}"#;
+    assert!(!fires(kept_start_past_midnight, fits, &berlin));
     // The year rule: 00:30 on 1970-01-01 in Berlin is 1969 in UTC.
     assert!(fires(year_sides_differ, task, &berlin));
     assert!(!fires(year_sides_differ, task, &new_york));

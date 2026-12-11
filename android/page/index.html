@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-H1TxeOwunVoN9Qll/RXBZN6cQkjVum1OUFtBUVlDM64='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rDFi3HVrhsw/De/QI2ndI59sc3PBzPjy83SXD8crHpY='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1219,11 +1219,34 @@
     const h = hex.trim().replace('#', '');
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }
-  function durationOptions(current) {
-    const list = DURATIONS.slice();
+  /* td:lengths:begin */
+  // Lengthening a block never moves its start (the owner, v2.0.1), and a block
+  // may not cross midnight in this release, so the most a length can be is
+  // what ends at midnight from the start. The page never asks for more than
+  // that, so the core has nothing to cut behind the user's back.
+  function fitLength(start, minutes) { return Math.min(minutes, 24 * 60 - start); }
+  // The lengths on offer for a block that starts at `start`.
+  function lengthsFrom(start) { return DURATIONS.filter((m) => start + m <= 24 * 60); }
+  // The longest offered length that is at most `minutes` and fits (a length
+  // the chips cannot show would otherwise be chosen without a chip).
+  function fitOffered(start, minutes) {
+    const fits = lengthsFrom(start).filter((m) => m <= minutes);
+    return fits.length ? fits[fits.length - 1] : SNAP;
+  }
+  // Where a typed start and the block's length go: the time as typed (snapped,
+  // at most 23:45, the last quarter hour), the length capped to end by midnight.
+  function blockMove(start, minutes) {
+    const at = Math.max(0, Math.min(24 * 60 - SNAP, snap(start)));
+    return { start: at, minutes: fitLength(at, minutes) };
+  }
+  // `max` limits the list to lengths up to it; a current length above it (it
+  // should not be) is still shown, selected, as for a length not in the list.
+  function durationOptions(current, max) {
+    const list = DURATIONS.filter((m) => max == null || m <= max);
     if (current && !list.includes(current)) { list.push(current); list.sort((a, b) => a - b); }
     return list;
   }
+  /* td:lengths:end */
   function localToText(text) {
     // "2026-09-04T17:00" → "Fri 4 Sep 17:00"
     if (!text) return '';
@@ -4438,9 +4461,11 @@
     if (lit) setTimeout(() => { if (lit.isConnected) row.scrollLeft = lit.offsetLeft - row.clientWidth / 2 + lit.offsetWidth / 2; }, 0);
     return row;
   }
-  function durationPick(current, onpick) {
-    return pick(durationOptions(current).map((m) => ({ value: m, label: dur(m) })), current, (v) => onpick(Number(v)));
+  /* td:durationPick:begin */
+  function durationPick(current, onpick, max) {
+    return pick(durationOptions(current, max).map((m) => ({ value: m, label: dur(m) })), current, (v) => onpick(Number(v)));
   }
+  /* td:durationPick:end */
   // ±15m, ±1h and — on today — Now, beside the exact input. A nudge is one
   // tap where a time picker is three, and most moves are small ones.
   function nudges(onmove, { now = false } = {}) {
@@ -4707,8 +4732,9 @@
       // since, and a stale half would move it back.
       const live = () => ((state.snap && sheetDay(sel).entries) || []).find((e) => e.id === block.id && e.session === block.session) || block;
       const moveTo = (start) => {
-        const minutes = live().minutes;
-        send({ op: 'move_block', id: item.id, session: block.session, day: day.date, start: Math.max(0, Math.min(24 * 60 - minutes, snap(start))), minutes });
+        // The start stays where the user put it; only the length is capped.
+        const move = blockMove(start, live().minutes);
+        send({ op: 'move_block', id: item.id, session: block.session, day: day.date, start: move.start, minutes: move.minutes });
       };
       const start = el('input', { type: 'time', step: String(SNAP * 60), value: timeValue(block.start), 'aria-label': 'Starts' });
       start.addEventListener('change', () => {
@@ -4719,7 +4745,8 @@
       section.append(nudges((delta, toNow) => moveTo(toNow ? nextQuarter() : live().start + delta), { now: isToday }));
       section.append(el('div', { class: 'picklabel', text: 'Length' }));
       section.append(durationPick(block.minutes, (minutes) =>
-        send({ op: 'move_block', id: item.id, session: block.session, day: day.date, start: live().start, minutes })));
+        send({ op: 'move_block', id: item.id, session: block.session, day: day.date, start: live().start, minutes }),
+        24 * 60 - block.start));
       if (isTask && block.session != null) {
         section.append(el('div', { class: 'actions' }, [
           el('button', { text: '↩ Remove this block', onclick: () => send({ op: 'remove_block', id: item.id, session: block.session }) }),
@@ -4987,10 +5014,18 @@
     sheet.append(el('div', { class: 'quickadd' }, [name]));
 
     const start = el('input', { type: 'time', step: String(SNAP * 60), value: timeValue(draft.start) });
-    start.addEventListener('change', () => { const m = minutesOf(start.value); if (m != null) draft.start = snap(m); });
+    start.addEventListener('change', () => {
+      const m = minutesOf(start.value);
+      if (m == null) return;
+      // The start is kept; a length that no longer fits becomes the longest
+      // offered one that does (the owner, v2.0.1).
+      draft.start = Math.max(0, Math.min(24 * 60 - SNAP, snap(m)));
+      draft.minutes = fitOffered(draft.start, draft.minutes);
+      renderSheet();
+    });
     sheet.append(field('Starts', start));
     sheet.append(el('div', { class: 'picklabel', text: 'Length' }));
-    sheet.append(durationPick(draft.minutes, (m) => { draft.minutes = m; }));
+    sheet.append(durationPick(draft.minutes, (m) => { draft.minutes = m; }, 24 * 60 - draft.start));
 
     sheet.append(el('div', { class: 'section actions' }, [
       el('button', { text: 'Cancel', onclick: closeSheet }),

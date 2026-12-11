@@ -1,4 +1,4 @@
-// Tests of the v2.0.1 fixes A-11 to A-13 (bridge.md §8.3), run with
+// Tests of the v2.0.1 fixes A-11 to A-14 (bridge.md §8.3), run with
 //   TZ=UTC LANG=en_GB.UTF-8 node --test android/page/test/
 // The page's functions are cut out between their td markers and evaluated in a
 // vm context whose global object holds the stubs of the page's own names.
@@ -132,4 +132,54 @@ test('A-13: the short block lets its time give way before its name', () => {
   assert.ok(/\.entry\.short \.name \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;/.test(html));
   assert.ok(/\.entry\.short \.time \{[^}]*flex: 0 1000 auto;[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*white-space: nowrap;/.test(html));
   assert.ok(html.includes("node.setAttribute('aria-label', `${hhmm(entry.start)}–${hhmm(entry.start + entry.minutes)} ${entry.name}`)"));
+});
+
+// ---- A-14 --------------------------------------------------------------------
+
+function lengthKit() {
+  return withStubs(['lengths'], { SNAP: 15, snap: (m) => Math.round(m / 15) * 15, DURATIONS: [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 420, 480, 600] },
+    ['fitLength', 'lengthsFrom', 'fitOffered', 'blockMove', 'durationOptions']);
+}
+const at = (h, m = 0) => h * 60 + m;
+
+test('A-14: a length is capped to end at midnight and the start is never moved', () => {
+  const { fitLength, lengthsFrom, fitOffered } = lengthKit();
+  assert.equal(fitLength(at(22, 30), 120), 90);
+  assert.equal(fitLength(at(10), 600), 600);
+  assert.equal(fitLength(at(23), 120), 60);
+  assert.equal(Math.max(...lengthsFrom(at(23))), 60);
+  assert.equal(JSON.stringify(lengthsFrom(at(23, 45))), '[15]');
+  assert.equal(lengthsFrom(at(10)).at(-1), 600);
+  assert.equal(fitOffered(at(22, 15), 150), 90, 'the longest offered that fits, not the exact room');
+  assert.equal(fitOffered(at(9), 30), 30);
+});
+
+test('A-14: the start field keeps the time typed (at most 23:45) and caps the length', () => {
+  const { blockMove } = lengthKit();
+  assert.equal(JSON.stringify(blockMove(at(23), 120)), JSON.stringify({ start: at(23), minutes: 60 }));
+  assert.equal(JSON.stringify(blockMove(at(23, 50), 60)), JSON.stringify({ start: at(23, 45), minutes: 15 }));
+  assert.equal(JSON.stringify(blockMove(at(10, 7), 60)), JSON.stringify({ start: at(10, 0), minutes: 60 }));
+});
+
+test('A-14: a length chip list can be limited, and still shows a longer current length selected', () => {
+  const { durationOptions } = lengthKit();
+  assert.equal(JSON.stringify(durationOptions(60, 90)), '[15,30,45,60,90]');
+  assert.equal(JSON.stringify(durationOptions(120, 90)), '[15,30,45,60,90,120]');
+  assert.equal(durationOptions(null).length, 14, 'no maximum: every length');
+});
+
+test('A-14: durationPick passes the maximum on, and both sheets use the arithmetic', () => {
+  const seen = [];
+  const { durationPick } = withStubs(['lengths', 'durationPick'], {
+    SNAP: 15, DURATIONS: [15, 30, 60, 120], dur: String, pick: (opts) => { seen.push(opts.map((o) => o.value)); return {}; },
+  }, ['durationPick']);
+  durationPick(30, () => {}, 60);
+  assert.equal(JSON.stringify(seen[0]), '[15,30,60]');
+  // The sheets build DOM through many helpers; they are checked by their text.
+  assert.ok(html.includes('durationPick(block.minutes, (minutes) =>'));
+  assert.ok(/durationPick\(block\.minutes,[\s\S]{0,200}24 \* 60 - block\.start\)/.test(html), 'block sheet limits its chips');
+  assert.ok(html.includes('const move = blockMove(start, live().minutes);'));
+  assert.ok(html.includes('durationPick(draft.minutes, (m) => { draft.minutes = m; }, 24 * 60 - draft.start)'), 'new sheet limits its chips');
+  assert.ok(html.includes('draft.minutes = fitOffered(draft.start, draft.minutes);'));
+  assert.ok(!html.includes('Math.min(24 * 60 - minutes, snap(start))'), 'the block sheet no longer pulls the start back');
 });

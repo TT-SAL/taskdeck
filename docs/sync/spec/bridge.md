@@ -575,7 +575,7 @@ There is no service worker, no manifest, no icon link and no Open-Meteo request 
 Line numbers are the fork base's (§2). The page stays one file with one inline `<script>` and one `<style>`.
 
 - **BRIDGE-FORK-001** (android-shell) Every difference between the fork base and `android/page/index.html` after `android-shell` MUST belong to one of the items S-01 to S-20 of §8.2, and every item's stated result MUST hold.
-- **BRIDGE-FORK-002** (android) Every difference between the fork base and `android/page/index.html` after `android` MUST belong to one of the items S-01 to S-20 or A-01 to A-13, and every item's stated result MUST hold.
+- **BRIDGE-FORK-002** (android) Every difference between the fork base and `android/page/index.html` after `android` MUST belong to one of the items S-01 to S-20 or A-01 to A-14, and every item's stated result MUST hold.
 - **BRIDGE-FORK-003** (android-shell) The page MUST contain exactly one inline `<script>` element without a `type` attribute, and no `<script>` element with a `src` attribute.
 
 ### 8.2 Changes in `android-shell`
@@ -716,7 +716,7 @@ followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doom
 **A-08. The bridge's sync data.** `bridge.on('sync', …)` keeps the latest sync data in `state.sync` (first taken from `hello.sync`); `bridge.on('notices', …)` keeps the latest notices data and calls `settleBanner()`.
 - Result: A-03, A-04 and A-07 read only data the bridge pushed.
 
-**A-09. Nothing else.** Every part of the page not named by A-01 to A-08 or A-10 to A-13 stays as S-01 to S-20 left it.
+**A-09. Nothing else.** Every part of the page not named by A-01 to A-08 or A-10 to A-14 stays as S-01 to S-20 left it.
 
 **A-10. The panel's heading (v2.0.1).** The panel's `h2` ("TaskDeck", over the one line the panel shows while the board cannot be) has a rule of its own, `.gate h2`: 13px, bold, upper case, letter-spaced, in `var(--muted)`. It was the browser's default `h2`, the largest thing on the phone's screen.
 - Result: the page's `<style>` holds `.gate h2 { … font-size: 13px; … }`; the script, and so its hash (§9.4), is unchanged.
@@ -729,6 +729,9 @@ followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doom
 
 **A-13. A short block keeps its name (v2.0.1).** A day-view block under 46px shows its name first and then only its start time, and the time shrinks to nothing before the name does (`.entry.short .name` and `.entry.short .time` in the `<style>`); a block of 46px or more keeps its two rows, the range and then the name. Every block carries an `aria-label` with its full range and name. Markers and subscribed events are unchanged. Before, in a narrow column the range took about 75px and the name was cut to a few letters.
 - Result: for a short entry the name precedes the start `HH:MM` in the block; for a tall one the range precedes the name; the rules above are in the page's `<style>`.
+
+**A-14. Lengthening never moves the start (v2.0.1).** The owner's rule is that lengthening an event, or any block, never moves its start; a block may not cross midnight in this release, so a length is at most what ends at midnight from the start. The page asks for no more, and never pulls a start back for a length. The block sheet's length chips (`durationPick`, `durationOptions` with an optional maximum) offer only the lengths that end by midnight from the block's start, and a current length above them is still shown selected. The new sheet's length chips offer only lengths that end by midnight from its start; when the start changes so that the chosen length no longer fits, the length becomes the longest offered one that fits and the start is kept. The block sheet's start field keeps the time typed (snapped, at most 23:45) and sends the length capped to end at midnight (`fitLength`, `lengthsFrom`, `fitOffered`, `blockMove`). The drag of a block to a new time (it stops at the day's end, which the user sees), `nextFreeSlot` and `nextQuarter` are unchanged.
+- Result: a 23:00 start offers no length above 60 minutes; 22:30 with 120 gives 90; 10:00 with 600 gives 600; a start field set to 23:00 on a 2-hour block sends start 23:00 with 60 minutes.
 
 ### 8.4 Page preferences
 

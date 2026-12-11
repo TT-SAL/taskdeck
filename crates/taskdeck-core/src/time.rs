@@ -418,6 +418,17 @@ pub fn clamp_block(start: i64, minutes: i64) -> (i32, u32) {
     (start, length.unsigned_abs())
 }
 
+/// Fits a block that keeps its start into the day (core.md §5.5, v2.0.1):
+/// the start is snapped and kept, at the latest 23:45, and the length is
+/// snapped, at least 15 and at most what ends at midnight. The owner:
+/// lengthening "should never move the start". A move, which keeps the length,
+/// is `clamp_block`'s.
+pub fn fit_length(start: i64, minutes: i64) -> (i32, u32) {
+    let start = snap(start).clamp(0, 1440 - 15);
+    let length = snap(minutes.max(15)).max(15).min(1440 - start);
+    (start, length.unsigned_abs())
+}
+
 /// Snaps minutes up to the grid (core.md §5.5).
 pub fn snap_up(m: i32) -> i32 {
     let up = (i64::from(m) + 14).div_euclid(15) * 15;
