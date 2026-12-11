@@ -575,7 +575,7 @@ There is no service worker, no manifest, no icon link and no Open-Meteo request 
 Line numbers are the fork base's (§2). The page stays one file with one inline `<script>` and one `<style>`.
 
 - **BRIDGE-FORK-001** (android-shell) Every difference between the fork base and `android/page/index.html` after `android-shell` MUST belong to one of the items S-01 to S-20 of §8.2, and every item's stated result MUST hold.
-- **BRIDGE-FORK-002** (android) Every difference between the fork base and `android/page/index.html` after `android` MUST belong to one of the items S-01 to S-20 or A-01 to A-10, and every item's stated result MUST hold.
+- **BRIDGE-FORK-002** (android) Every difference between the fork base and `android/page/index.html` after `android` MUST belong to one of the items S-01 to S-20 or A-01 to A-13, and every item's stated result MUST hold.
 - **BRIDGE-FORK-003** (android-shell) The page MUST contain exactly one inline `<script>` element without a `type` attribute, and no `<script>` element with a `src` attribute.
 
 ### 8.2 Changes in `android-shell`
@@ -716,10 +716,19 @@ followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doom
 **A-08. The bridge's sync data.** `bridge.on('sync', …)` keeps the latest sync data in `state.sync` (first taken from `hello.sync`); `bridge.on('notices', …)` keeps the latest notices data and calls `settleBanner()`.
 - Result: A-03, A-04 and A-07 read only data the bridge pushed.
 
-**A-09. Nothing else.** Every part of the page not named by A-01 to A-08 or A-10 stays as S-01 to S-20 left it.
+**A-09. Nothing else.** Every part of the page not named by A-01 to A-08 or A-10 to A-13 stays as S-01 to S-20 left it.
 
 **A-10. The panel's heading (v2.0.1).** The panel's `h2` ("TaskDeck", over the one line the panel shows while the board cannot be) has a rule of its own, `.gate h2`: 13px, bold, upper case, letter-spaced, in `var(--muted)`. It was the browser's default `h2`, the largest thing on the phone's screen.
 - Result: the page's `<style>` holds `.gate h2 { … font-size: 13px; … }`; the script, and so its hash (§9.4), is unchanged.
+
+**A-11. A new event reaches the agenda at once (v2.0.1).** `load()` keeps the dates it absorbed into the agenda's cache but did not draw in a set, `state.agenda.unpainted`, and a load that is not overtaken draws every date in the set and clears it; `renderAgenda()` draws every day afresh and clears it too. Before, a load that the next load overtook (a verb's own refresh, then the one the bridge's `changed` event starts) had absorbed the changed day and returned without drawing it, and the later load found the cache equal and drew nothing, so the day stayed stale until something else touched that date.
+- Result: after two overlapping loads, the first answered first, the day that changed is drawn.
+
+**A-12. No dots over the sync line in the agenda (v2.0.1).** `renderGlance()` draws the glance from today's day in the agenda's cache when the snapshot is for another day, and keeps the placeholder (a hollow dot and "…") only when neither has today; `setMode` starts `load({ quiet: true })` when it enters the agenda or the weather view while the snapshot is for a day other than the shown one, so the snapshot and the bottom buttons follow at once. Before, the dots stayed from startup, or from a day view left open on another day, until the next poll.
+- Result: with a snapshot of another day and today in the cache, the glance's lead is not "…"; entering the agenda from a day view on another day starts a load.
+
+**A-13. A short block keeps its name (v2.0.1).** A day-view block under 46px shows its name first and then only its start time, and the time shrinks to nothing before the name does (`.entry.short .name` and `.entry.short .time` in the `<style>`); a block of 46px or more keeps its two rows, the range and then the name. Every block carries an `aria-label` with its full range and name. Markers and subscribed events are unchanged. Before, in a narrow column the range took about 75px and the name was cut to a few letters.
+- Result: for a short entry the name precedes the start `HH:MM` in the block; for a tall one the range precedes the name; the rules above are in the page's `<style>`.
 
 ### 8.4 Page preferences
 

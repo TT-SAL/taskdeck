@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6KN4KShnAkAydi7FGLK2z5v5EPb5nelYsQ6//T5wRSY='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-H1TxeOwunVoN9Qll/RXBZN6cQkjVum1OUFtBUVlDM64='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -223,7 +223,9 @@
   .entry .time { font-size: 11px; color: var(--muted); }
   .entry .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .entry.short { display: flex; gap: 8px; align-items: baseline; padding-top: 2px; }
-  .entry.short .name { flex: 1; }
+  /* The time gives way first: a narrow column keeps the name (the owner, v2.0.1). */
+  .entry.short .name { flex: 0 1 auto; min-width: 0; }
+  .entry.short .time { flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
   .entry.routine {
     background: transparent; border: 1px dashed var(--accent); border-left-width: 3px;
     color: var(--muted);
@@ -991,6 +993,7 @@
       pending: null,        // 'after' | 'before' when the sentinel fired mid-flight
       stalled: false,       // the network failed; the sentinel waits for a tap
       touched: new Set(),   // days a verb just changed; the next quiet load covers them
+      unpainted: new Set(), // days a load absorbed and has not yet drawn; `renderAgenda` draws all
     },
     mode: 'agenda',         // 'day' | 'agenda' | 'weather'
     armed: null,            // the Delete that has been tapped once, e.g. 'delete:17'
@@ -1363,6 +1366,7 @@
   // makes, so every day in every refresh answer carries a new one, and a
   // version-keyed diff would replace all thirty-one sections because somebody
   // renamed one task.
+  /* td:absorb:begin */
   function absorb(snap) {
     if (snap.known !== undefined) state.agenda.known = snap.known || null;
     const moved = [];
@@ -1375,6 +1379,7 @@
     }
     return moved;
   }
+  /* td:absorb:end */
   function takeSnapshot(snap) {
     state.snap = snap;
     state.items = new Map(snap.items.map((item) => [item.id, item]));
@@ -1524,6 +1529,7 @@
   // The server's own ceiling (`phone::MAX_SNAPSHOT_DAYS`): a longer month.
   const MAX_SNAPSHOT_DAYS = 31;
 
+  /* td:load:begin */
   async function load({ quiet = false, span = 1 } = {}) {
     // Two loads can be in flight — › tapped twice, a poll under a swipe. Only
     // the latest one's answer is shown, and a day's cache is keyed by the day
@@ -1541,6 +1547,11 @@
       // The days go into the page's memory whatever else happens: they are
       // true, and a load that has been overtaken still fetched real days.
       const moved = absorb(snap);
+      // A load that is overtaken returns below without drawing, and the load
+      // after it finds those days equal to the cache and moves nothing, so the
+      // dates are kept until a load that gets past the check draws them (the
+      // owner, v2.0.1: a new event showed only after a while).
+      for (const iso of moved) state.agenda.unpainted.add(iso);
       if (mine !== loadSeq || asked !== state.day) return;
       // Whether this is the board already on screen. The weather view is drawn
       // from the forecast and takes only the plan band and the deck from here,
@@ -1562,12 +1573,18 @@
       // runs from the long poll, from a sixty-second timer, from the tab
       // becoming visible and from the network returning — a pager on this line
       // would fetch a page a minute with nobody scrolling.
-      if (state.mode === 'agenda') { patchAgenda(moved); railAndMasthead(); }
+      if (state.mode === 'agenda') {
+        const drawn = Array.from(state.agenda.unpainted);
+        state.agenda.unpainted.clear();
+        patchAgenda(drawn);
+        railAndMasthead();
+      }
     } catch (error) {
       if (mine !== loadSeq || asked !== state.day) return;
       showBanner(error.message, { retry: true });
     }
   }
+  /* td:load:end */
 
   // Every verb travels under a key that is the same on each retry of it
   // (`requestKey`); a caller that needs to know it ahead of time passes it.
@@ -1834,6 +1851,7 @@
    * inserts or removes days above where someone is reading goes through it.
    */
 
+  /* td:setMode:begin */
   function setMode(mode) {
     state.mode = mode;
     try { store.setItem('taskdeck-mode', mode); } catch (_) {}
@@ -1844,6 +1862,9 @@
     // today there, whichever day's forecast is being read.
     if (mode !== 'day') state.day = todayIso();
     render();
+    // The snapshot, and the bottom buttons drawn from it, follow the day that
+    // is now shown, rather than waiting for the next poll (the owner, v2.0.1).
+    if (mode !== 'day' && !(state.snap && state.snap.days[0] && state.snap.days[0].date === state.day)) load({ quiet: true });
     if (mode === 'weather') {
       // Asked for whenever the view is opened, and answered from store in the
       // meantime. `loadWeather` refuses to ask again for a report that is only
@@ -1864,6 +1885,7 @@
       scrollToUsefulHour();
     }
   }
+  /* td:setMode:end */
 
   // One day, as a section. Lifted whole out of the week grid it was written
   // for; the only things it learns here are its date, that today is decided at
@@ -1992,6 +2014,7 @@
     for (const node of state.agenda.nodes.values()) unwatchDay(node);
     state.agenda.nodes.clear();
     state.agenda.onScreen.clear();
+    state.agenda.unpainted.clear(); // every day is drawn afresh below
     body.replaceChildren();
     const { first, last } = state.agenda;
     if (!first || !last) { $('weekgrid').hidden = false; return; }
@@ -2195,11 +2218,17 @@
     meta.setAttribute('content', value);
   }
 
+  /* td:renderGlance:begin */
   function renderGlance() {
     const box = $('summary');
-    const day = state.snap && state.snap.days[0];
+    // The snapshot can be for another day while the agenda shows today — at
+    // startup, and after leaving a day view that was open elsewhere — and the
+    // loads keep today's day in the agenda's cache, so it is drawn from there
+    // rather than as three dots (the owner, v2.0.1).
+    const first = state.snap && state.snap.days[0];
+    const day = first && first.date === todayIso() ? first : state.agenda.days.get(todayIso());
     box.classList.add('glance');
-    if (!day || day.date !== todayIso()) {
+    if (!day) {
       // Between midnight and the first answer of the new day. Say nothing
       // rather than something about yesterday.
       const waiting = el('span', { class: 'gdetail' });
@@ -2221,6 +2250,7 @@
       detail,
     );
   }
+  /* td:renderGlance:end */
 
   // The masthead in the agenda: where you are reading on the left, and what
   // the verbs below will act on — which is today, always — on the right.
@@ -3788,6 +3818,18 @@
     }
   }
 
+  /* td:entryParts:begin */
+  // What a block shows, in order. A short block has one row and, in a narrow
+  // column, little width: the name comes first and the start time after it, and
+  // the time gives way first (the owner, v2.0.1: the name was cut to a few
+  // letters). The full range is in the block's aria-label.
+  function entryParts(entry, short) {
+    const start = hhmm(entry.start);
+    if (short) return [{ class: 'name', text: entry.name }, { class: 'time mono', text: start }];
+    return [{ class: 'time mono', text: `${start}–${hhmm(entry.start + entry.minutes)}` }, { class: 'name', text: entry.name }];
+  }
+  /* td:entryParts:end */
+
   function renderLanes(day) {
     // Never pull a block out from under a finger that is dragging it; the
     // drag's own finish redraws.
@@ -3845,10 +3887,8 @@
         style: `${laneStyle(entry)}; --accent:${accent}; --ground:${groundOf(entry.color)}`,
         onclick: () => { if (!suppressClick) openItem(entry.id, entry.session); },
       });
-      node.append(
-        el('div', { class: 'time mono', text: `${hhmm(entry.start)}–${hhmm(entry.start + entry.minutes)}` }),
-        el('div', { class: 'name', text: entry.name }),
-      );
+      node.setAttribute('aria-label', `${hhmm(entry.start)}–${hhmm(entry.start + entry.minutes)} ${entry.name}`);
+      node.append(...entryParts(entry, short).map((part) => el('div', { class: part.class, text: part.text })));
       attachDrag(node, entry);
       lanes.append(node);
     }
