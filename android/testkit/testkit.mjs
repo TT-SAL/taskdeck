@@ -332,9 +332,15 @@ async function run(opts) {
 
   const rl = createInterface({ input: process.stdin });
   let reverseNow = () => {};
+  // `p`: pair the phone again, for a test app installed anew (a new build is
+  // signed with a new key, so the old one has to go first, and its pairing
+  // with it). Not while a pairing is on: then Enter belongs to it.
+  let pairAgain = () => {};
+  let pairingActive = false;
   rl.on('line', (line) => {
     const t = line.trim().toLowerCase();
     if (t === 'r') reverseNow();
+    else if (t === 'p' && !pairingActive) pairAgain();
     else if (confirmWaiter) {
       const w = confirmWaiter;
       confirmWaiter = null;
@@ -383,17 +389,30 @@ async function run(opts) {
       if (!opts.noAdb) reverse(port);
     };
 
+    const nextLine = () => new Promise((ok) => (confirmWaiter = ok));
     st = await desk.status();
     if (isPaired(st)) say(`The phone is already paired. ${statusLine(st)}`);
     else {
-      await pairing(desk, port, opts, () => new Promise((ok) => (confirmWaiter = ok)));
+      pairingActive = true;
+      await pairing(desk, port, opts, nextLine);
+      pairingActive = false;
       if (opts.exitAfterPairStart) {
         await stopAll();
         process.exit(0);
       }
     }
+    pairAgain = () => {
+      pairingActive = true;
+      say('\nPairing the phone again (for a test app installed anew).');
+      pairing(desk, port, opts, nextLine)
+        .catch((e) => say(`The pairing did not finish: ${e.message}`))
+        .finally(() => {
+          pairingActive = false;
+        });
+    };
 
-    say('\nRunning. Press r then Enter to run adb reverse again (after replugging the cable); Ctrl+C stops.');
+    say('\nRunning. Press r then Enter to run adb reverse again (after replugging the cable), or p then Enter to pair');
+    say('the phone again (after installing a new test build); Ctrl+C stops.');
     let lastReverse = Date.now();
     for (;;) {
       await sleep(30_000);

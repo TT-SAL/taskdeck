@@ -16,9 +16,15 @@ your real relay, your real keys or your real data. The test app, "TaskDeck test"
 1. From the CI run, download two artifacts: `taskdeck-testkit-apk`, and `taskdeck-testkit-macos-latest`
    (Mac) or `taskdeck-testkit-windows-latest` (PC). Unzip both. The second holds the folder
    `taskdeck-testkit/`.
-2. Install the app: `adb install <the .apk in the first zip>`.
-   If a later build is signed with a new key, first run `adb uninstall app.taskdeck.phone.testkit`
-   (this deletes the test app's data, so pair again afterwards).
+2. Install the app, either way:
+   - **On the phone itself:** open the run's page in the phone's browser, logged in to GitHub, and
+     download `taskdeck-testkit-apk`. Open the downloaded zip in the Files app, tap the `.apk` inside,
+     and allow installing from that app when Android asks.
+   - **From the computer:** `adb install <the .apk in the first zip>`.
+
+   Each build is signed with a new throwaway key, so before installing a later build remove the old
+   test app (Settings → Apps → TaskDeck test → Uninstall, or `adb uninstall app.taskdeck.phone.testkit`).
+   That deletes the test app's data; pair it again with `p` (below).
 3. Mac only: allow the downloaded program to run:
    `xattr -dr com.apple.quarantine taskdeck-testkit`
 4. In a terminal, in the `taskdeck-testkit` folder: `node testkit.mjs`
@@ -30,9 +36,16 @@ your real relay, your real keys or your real data. The test app, "TaskDeck test"
    compare them, you type them). When the phone says "The digits match. Confirm on the other
    device.", press Enter in the terminal. The kit says that pairing is done, and the phone says "Paired."
 
-Keep the terminal open while you use the phone. Every 30 seconds it prints a status line (synced or
+Keep the terminal open while the phone syncs. Every 30 seconds it prints a status line (synced or
 not, the devices). If you replug the cable, press `r` then Enter, or wait a minute: the kit runs
 `adb reverse` again.
+
+**Away from the computer.** The computer is needed for pairing, and for syncing. Once the phone is
+paired you can unplug it and keep using "TaskDeck test" on its own: it keeps everything you do and
+shows that it is not synced; the next time it is on the cable with the kit running, it syncs.
+
+**A new test build.** Remove the old test app, install the new one, and press `p` then Enter in the
+kit's window: it starts a new pairing on the same test board, and you pair as the first time.
 
 ## Stop and start again
 
