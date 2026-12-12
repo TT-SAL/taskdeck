@@ -61,6 +61,10 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   `test-trust` (plain HTTP to loopback only) under their own ids and data folders; today's debug
   APK has the real app's id. Needs CI changes (H19: the owner's word) and the Mac signing script;
   proposed, not started.
+- **The supply update moves to 2026-12-18 (found 2026-12-12).** CI's audit on this pull request also
+  reports owned_ttf_parser 0.25.1 (egui's font stack) yanked; 0.25.2 and 0.25.3 came out on
+  2026-12-11, so the 7-day rule allows them from 2026-12-18. One update then takes serde_json,
+  pin-project-lite and owned_ttf_parser (PR comment 7639640712).
 - **Left:** the supply pull request on or after 2026-12-14 (serde_json, pin-project-lite 0.2.19,
   H29 undone, version 2.0.1; its base-commit gate fails by design on H29's unused entry, so it
   merges on the owner's word); seed 13982742149086140467 (F) not diagnosed; on the owner's
