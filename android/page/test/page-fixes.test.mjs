@@ -265,11 +265,11 @@ test('A-15: the page wires these in (checked by its text: the DOM helpers cannot
   assert.ok(html.includes("const times = agendaTimes(entry, state.items.get(entry.id));"));
   assert.ok(html.includes("aria-label': row.act ? `${row.name}, ${row.say || "));
   // Both sheets have an Ends field next to Starts, which sets the length by lengthToEnd.
-  assert.equal(html.split("field('Ends'").length, 3, 'one Ends field in the block sheet and one in the new sheet');
+  assert.equal(html.split("field(endsLabel(").length, 3, 'one Ends field in the block sheet and one in the new sheet');
   assert.equal(html.split('lengthToEnd(').length, 4, 'the definition and one call in each sheet');
-  assert.ok(/field\('Starts', start\)\);\s*if \(isEvent\) \{[^]*?section\.append\(field\('Ends'/.test(html), 'block sheet: Ends follows Starts, for an event');
-  assert.ok(/field\('Starts', start\)\);\s*if \(draft\.kind === 'event'\) \{[^]*?sheet\.append\(field\('Ends'/.test(html), 'new sheet: Ends follows Starts, for an event');
-  assert.ok(html.includes("text: 'next day'"));
+  assert.ok(/field\('Starts', start\)\);\s*if \(isEvent\) \{[^]*?section\.append\(field\(endsLabel\(/.test(html), 'block sheet: Ends follows Starts, for an event');
+  assert.ok(/field\('Starts', start\)\);\s*if \(draft\.kind === 'event'\) \{[^]*?sheet\.append\(field\(endsLabel\(/.test(html), 'new sheet: Ends follows Starts, for an event');
+  assert.ok(html.includes("'Ends · next day'"));
   assert.ok(html.includes('lengthLimit(item.kind, shown.start)'), 'block sheet chips');
   assert.ok(html.includes('lengthLimit(draft.kind, draft.start)'), 'new sheet chips');
 });
@@ -287,4 +287,57 @@ test('A-15: Tomorrow and a drag send the event\'s whole length', () => {
   assert.ok(html.includes('const base = eventBase(item, block);'));
   assert.ok(html.includes("start: base.start, minutes: base.minutes });"));
   assert.ok(html.includes('start: d.start, minutes: span.minutes });'));
+});
+
+// ---- A-16 to A-18 --------------------------------------------------------------
+
+test('A-16: the Ends label carries the "next day" note, and the control is the bare time input', () => {
+  const { endsLabel } = withStubs(['endsLabel'], {}, ['endsLabel']);
+  assert.equal(endsLabel(at(22), 240), 'Ends · next day');
+  assert.equal(endsLabel(at(9), 60), 'Ends');
+  assert.equal(endsLabel(at(23), 60), 'Ends', 'ending at exactly 24:00 is not the next day');
+  assert.equal(endsLabel(at(0), 1440), 'Ends');
+  // Both sheets pass the bare input, as Starts does, so the 60% cap of
+  // `.field input` is taken from the field and not from a shrink-wrapped span.
+  assert.equal(html.split("field(endsLabel(").length, 3, 'one in each sheet');
+  assert.ok(!html.includes("class: 'endsat'"), 'no wrapper span round the Ends input');
+  assert.ok(!html.includes("text: 'next day'"), 'no separate note element beside the input');
+});
+
+test('A-17: the agenda heading names the month', () => {
+  const { agendaHeading } = withStubs(['agendaHeading'], {}, ['agendaHeading']);
+  assert.equal(agendaHeading(new Date(2026, 11, 12)), 'Saturday 12 Dec');
+  assert.equal(agendaHeading(new Date(2027, 0, 1)), 'Friday 1 Jan');
+  assert.ok(html.includes('text: agendaHeading(when)'));
+});
+
+test('A-18: the agenda is denser: smaller sizes in its own rules, the line and stations unchanged', () => {
+  const rule = (selector) => {
+    const found = html.split('\n').filter((l) => l.trim().startsWith(selector + ' {'));
+    assert.ok(found.length >= 1, selector);
+    return found.join('\n');
+  };
+  assert.ok(/font: 600 9px\/1 var\(--mono-stack\)[^}]*text-transform: uppercase/.test(html.slice(html.indexOf('.aday > .ahead .adate {'), html.indexOf('.aday > .ahead .adate {') + 200)), 'day heading 9px');
+  assert.ok(rule('.aday > .ahead .aword').includes('font-size: 9px'));
+  assert.ok(rule('.aday > .ahead .acount').includes('font: 600 9px/1'));
+  assert.ok(html.includes('padding: 13px 0 6px; text-align: left; font: inherit;'), 'heading padding');
+  assert.ok(html.includes('.arow { display: flex; gap: 12px; padding: 0 0 11px; }'));
+  assert.ok(rule('.arow .at').includes('font: 600 13px/1 var(--mono-stack)'));
+  assert.ok(rule('.arow .at .ae').includes('font: 400 9px/1.6'));
+  assert.ok(rule('.arow .an').includes('font-size: 11px'));
+  assert.ok(html.includes("display: block; margin-top: 3px; font-size: 9px; letter-spacing: 0.07em;"));
+  assert.ok(/\.arow \.route::before \{[^}]*bottom: -11px/.test(html), 'the line still reaches the next row');
+  assert.ok(html.includes('contain: layout style; padding: 0 4px 8px; }'));
+  // Unchanged: the stations and the line's width and colour.
+  assert.ok(rule('.arow .dot').includes('width: 9px; height: 9px'));
+  assert.ok(/\.arow \.route::before \{[^}]*width: 1px/.test(html));
+  assert.ok(html.includes('.daynum { flex: 0 0 var(--spine); font-size: 30px'), 'the day view is untouched');
+});
+
+test('A-19: the Tasks sheet tabs keep each label on one line', () => {
+  assert.ok(html.includes("const seg = el('div', { class: 'seg tabs' });"), 'the tray tabs have their own class');
+  assert.ok(/\.seg\.tabs button \{[^}]*white-space: nowrap[^}]*\}/.test(html), 'nowrap');
+  assert.ok(/\.seg\.tabs button \{[^}]*font-size: 13px[^}]*\}/.test(html), 'a smaller font');
+  assert.ok(/\.seg\.tabs button \{[^}]*min-width: 0[^}]*padding: 0 4px/.test(html), 'tight padding');
+  assert.ok(html.includes('.seg button { flex: 1; height: 38px;'), 'the New sheet\'s kind tabs keep their rule');
 });

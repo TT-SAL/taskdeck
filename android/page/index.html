@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pOAlemsVwiDP/Jq+DSejpyWEMEcMZPAw6PuFlfRD3L4='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-d3jpGNPOAsyCnKapr2hRNLCO5rRqoapPXN09ZLtcDnI='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -354,7 +354,11 @@
      route line threading it, and the words. Nothing is drawn behind text — the
      picture is meant to be seen, and text is made legible by a halo on the
      glyphs themselves rather than by a card under them. */
-  .aday { margin: 0 0 2px; contain: layout style; padding: 0 4px 10px; }
+  /* The agenda is a fifth denser than it was, so that more of the timeline is
+     on the screen at once (the owner, v2.0.1): every size and every vertical
+     space of these rules is scaled by about four fifths. The line and its
+     stations keep their width and size. */
+  .aday { margin: 0 0 2px; contain: layout style; padding: 0 4px 8px; }
   /* Sticky on the heading and never on the section. Gecko refuses a sticky
      frame as a scroll anchor, so a sticky section would compensate none of a
      prepend while a sticky heading leaves the section itself eligible. */
@@ -366,20 +370,20 @@
     /* Static, not sticky. A sticky heading with nothing behind it would show
        its own rows sliding through, and a board does not pin its headings. */
     position: static; background: none; border: 0;
-    color: var(--muted); padding: 16px 0 8px; text-align: left; font: inherit;
+    color: var(--muted); padding: 13px 0 6px; text-align: left; font: inherit;
   }
   /* A day the calendars were never read for. Not the same as a free one. */
   .aday.unknown > .ahead { border-bottom-style: dashed; }
   .aday > .ahead .adate {
-    font: 600 11px/1 var(--mono-stack); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
+    font: 600 9px/1 var(--mono-stack); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
   }
-  .aday > .ahead .aword { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
-  .aday > .ahead .acount { margin-left: auto; font: 600 11px/1 var(--mono-stack); letter-spacing: 0.16em; color: var(--muted); }
+  .aday > .ahead .aword { font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+  .aday > .ahead .acount { margin-left: auto; font: 600 9px/1 var(--mono-stack); letter-spacing: 0.16em; color: var(--muted); }
   .aday.today > .ahead .adate { color: var(--today); }
 
   /* The row. The time is the headline, a route line threads the day, and the
      room is set like a platform number. */
-  .arow { display: flex; gap: 12px; padding: 0 0 14px; }
+  .arow { display: flex; gap: 12px; padding: 0 0 11px; }
   /* A row of your own is a button: tap it and its sheet opens on that day,
      without leaving the list. A subscribed row and a ghost are not — there is
      nothing on them to edit, so nothing on them invites a tap. */
@@ -390,8 +394,8 @@
   button.arow { width: 100%; text-align: left; touch-action: manipulation; }
   button.arow:active .an, button.arow:active .at { opacity: 0.55; }
   .arow .at { flex: 0 0 var(--spine); text-align: right; }
-  .arow .at { font: 600 16px/1 var(--mono-stack); color: var(--text); font-variant-numeric: tabular-nums; }
-  .arow .at .ae { display: block; font: 400 11px/1.6 var(--mono-stack); color: var(--muted); }
+  .arow .at { font: 600 13px/1 var(--mono-stack); color: var(--text); font-variant-numeric: tabular-nums; }
+  .arow .at .ae { display: block; font: 400 9px/1.6 var(--mono-stack); color: var(--muted); }
   /* The line is one hairline per row rather than one long element, so a day can
      be replaced on its own without the thread being rebuilt. */
   .arow .route { flex: 0 0 9px; position: relative; }
@@ -399,15 +403,15 @@
      1px line at the hairline alpha does not — so it carries its own dark rim
      rather than borrowing `--line`. */
   .arow .route::before {
-    content: ""; position: absolute; left: 4px; top: 7px; bottom: -14px; width: 1px;
+    content: ""; position: absolute; left: 4px; top: 6px; bottom: -11px; width: 1px;
     background: rgba(232,230,225,0.30); box-shadow: 0 0 0 1px rgba(4,6,8,0.45);
   }
   .arow:last-child .route::before { display: none; }
-  .arow .dot { position: absolute; left: 0; top: 3px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
-  .arow .abody { min-width: 0; flex: 1; padding-bottom: 2px; }
-  .arow .an { font-size: 14px; font-weight: 500; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; }
+  .arow .dot { position: absolute; left: 0; top: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  .arow .abody { min-width: 0; flex: 1; padding-bottom: 1px; }
+  .arow .an { font-size: 11px; font-weight: 500; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; }
   .arow .aw {
-    display: block; margin-top: 4px; font-size: 11px; letter-spacing: 0.07em;
+    display: block; margin-top: 3px; font-size: 9px; letter-spacing: 0.07em;
     text-transform: uppercase; color: var(--ink); overflow-wrap: anywhere;
   }
   .arow.sub .dot { background: none; box-shadow: inset 0 0 0 2px var(--accent); }
@@ -746,6 +750,11 @@
   .seg { display: flex; background: var(--plate-2); border-radius: 12px; padding: 3px; margin-bottom: 12px; }
   .seg button { flex: 1; height: 38px; border-radius: 9px; font-weight: 700; color: var(--muted); }
   .seg button.on { background: var(--text); color: #0f1113; }
+  /* The Tasks sheet's three tabs have to fit one line each on a 360 px phone:
+     "Unplanned · 0" wrapped onto two lines at the full size (the owner,
+     v2.0.1), so their labels never wrap and their font and padding are a
+     little smaller. The New sheet's kind tabs keep the rule above. */
+  .seg.tabs button { white-space: nowrap; font-size: 13px; min-width: 0; padding: 0 4px; }
 
   /* ── Verbs and pickers ── */
   /* The verbs a sheet is opened for come first and large: a glyph over a
@@ -1929,6 +1938,15 @@
   // for; the only things it learns here are its date, that today is decided at
   // paint time rather than baked into a cached day, and that a day the
   // calendars never reached is not the same as a day with nothing on it.
+  /* td:agendaHeading:begin */
+  // The day's heading in the agenda: the weekday, the day and the month, in the
+  // device's locale, so a long ribbon says which month a day is in (the owner,
+  // v2.0.1).
+  function agendaHeading(when) {
+    return when.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+  }
+  /* td:agendaHeading:end */
+
   function dayNode(iso, day) {
     const [dy, dm, dd] = iso.split('-').map(Number);
     const when = new Date(dy, dm - 1, dd);
@@ -1995,7 +2013,7 @@
       'aria-label': `Open ${when.toDateString()}`,
       onclick: () => openDay(iso),
     }, [
-      el('span', { class: 'adate', text: when.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric' }) }),
+      el('span', { class: 'adate', text: agendaHeading(when) }),
       // The most-repeated string on the ribbon stops being a line of its own
       // and becomes half of a heading that was already there, on the spine.
       rows.length ? null : el('span', { class: 'aword', text: unread ? '· not read' : '· free' }),
@@ -4502,6 +4520,17 @@
     return state.agenda.days.get(sel.day) || { date: sel.day, entries: [], ghosts: [], subscribed: [] };
   }
 
+  /* td:endsLabel:begin */
+  // The label of the "Ends" field. The note that the end is on the next day is
+  // part of the label and not a second element beside the input: a wrapper
+  // round the input made the input as wide as its own contents and then
+  // capped it at 60 % of that, so it was squeezed onto itself (the owner,
+  // v2.0.1). With the bare input "Ends" lays out exactly as "Starts" does.
+  function endsLabel(start, minutes) {
+    return start + minutes > 24 * 60 ? 'Ends · next day' : 'Ends';
+  }
+  /* td:endsLabel:end */
+
   function field(labelText, control) {
     return el('div', { class: 'field' }, [el('label', { text: labelText }), control]);
   }
@@ -4843,10 +4872,7 @@
           const at = where();
           send({ op: 'move_block', id: item.id, session: block.session, day: at.day, start: at.start, minutes: lengthToEnd(at.start, m) });
         });
-        section.append(field('Ends', el('span', { class: 'endsat', style: 'display:flex; gap:8px; align-items:center' }, [
-          end,
-          shown.start + shown.minutes > 24 * 60 ? el('span', { class: 'nothing', text: 'next day' }) : null,
-        ])));
+        section.append(field(endsLabel(shown.start, shown.minutes), end));
       }
       section.append(nudges((delta, toNow) => moveTo(toNow ? nextQuarter() : where().start + delta), { now: isToday }));
       section.append(el('div', { class: 'picklabel', text: 'Length' }));
@@ -5007,7 +5033,7 @@
     // Two views of the same tasks: what still wants a slot on this day (the
     // desktop tray), and everything, in the order the desktop's left column
     // ranks it.
-    const seg = el('div', { class: 'seg' });
+    const seg = el('div', { class: 'seg tabs' });
     for (const [tab, label] of [['unplanned', `Unplanned · ${tray.due.length + tray.later.length}`], ['all', `All · ${state.snap.ranked.length}`], ['done', 'Done']]) {
       seg.append(el('button', { class: state.trayTab === tab ? 'on' : '', text: label, onclick: () => { state.trayTab = tab; renderSheet(); } }));
     }
@@ -5144,10 +5170,7 @@
         draft.minutes = lengthToEnd(draft.start, m);
         renderSheet();
       });
-      sheet.append(field('Ends', el('span', { class: 'endsat', style: 'display:flex; gap:8px; align-items:center' }, [
-        end,
-        draft.start + draft.minutes > 24 * 60 ? el('span', { class: 'nothing', text: 'next day' }) : null,
-      ])));
+      sheet.append(field(endsLabel(draft.start, draft.minutes), end));
     }
     sheet.append(el('div', { class: 'picklabel', text: 'Length' }));
     sheet.append(durationPick(draft.minutes, (m) => { draft.minutes = m; renderSheet(); }, lengthLimit(draft.kind, draft.start)));
