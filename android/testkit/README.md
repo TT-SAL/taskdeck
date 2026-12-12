@@ -8,7 +8,9 @@ your real relay, your real keys or your real data. The test app, "TaskDeck test"
 ## What you need
 
 - Node 22 or later, from nodejs.org (`node --version` shows it).
-- `adb` (on the Mac you have it; on the PC, the Android "platform-tools").
+- `adb`. The kit looks on the PATH, then in `~/Downloads/platform-tools` (where the Android guide
+  had you unzip Google's platform-tools on the Mac) and Android Studio's folder; anywhere else,
+  name it: `ADB=/path/to/adb node testkit.mjs`.
 - The phone on a USB cable, with USB debugging on, and "Allow USB debugging" accepted on its screen.
 
 ## Steps
@@ -31,9 +33,11 @@ your real relay, your real keys or your real data. The test app, "TaskDeck test"
    (Windows: PowerShell or cmd, same command).
 5. The first run makes the test board, then prints what to type on the phone. On the phone, open
    "TaskDeck test", choose "Join a board" (Devices), and fill in the Address and the Code exactly
-   as printed, then press Join.
-6. The kit then prints six digits. Type them on the phone ("Check the digits"; the phone does not
-   compare them, you type them). When the phone says "The digits match. Confirm on the other
+   as printed, then press Join. They are as long as the real app's, because the test pairs the
+   real way; the kit can type them for you: tap the Address field on the phone and press `a` then
+   Enter in the kit, tap the Code field and press `c` then Enter.
+6. The kit then prints six digits. Type them on the phone, or tap the digits field and press `d` then
+   Enter in the kit, and press "Check the digits" (the phone does not compare them, you type them). When the phone says "The digits match. Confirm on the other
    device.", press Enter in the terminal. The kit says that pairing is done, and the phone says "Paired."
 
 Keep the terminal open while the phone syncs. Every 30 seconds it prints a status line (synced or

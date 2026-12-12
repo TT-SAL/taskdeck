@@ -75,3 +75,22 @@ test('status reading', () => {
   assert.equal(statusLine(two), 'synced; devices: desk, phone');
   assert.match(statusLine({ mode: 'local_only' }), /not synced yet; devices: none yet/);
 });
+
+test('adb is looked for on the PATH, then where the guide and Android Studio put it', async () => {
+  const { adbCandidates } = await import('./testkit-lib.mjs');
+  const mac = adbCandidates({ env: { PATH: '/usr/bin:/opt/homebrew/bin' }, platform: 'darwin', home: '/Users/t' });
+  assert.deepEqual(mac, [
+    '/usr/bin/adb',
+    '/opt/homebrew/bin/adb',
+    '/Users/t/Downloads/platform-tools/adb',
+    '/Users/t/Library/Android/sdk/platform-tools/adb',
+  ]);
+  const named = adbCandidates({ env: { ADB: '/x/adb', PATH: '' }, platform: 'darwin', home: '/Users/t' });
+  assert.equal(named[0], '/x/adb', 'ADB comes first');
+  const win = adbCandidates({ env: { Path: 'C:\\Windows', LOCALAPPDATA: 'C:\\Users\\t\\AppData\\Local' }, platform: 'win32', home: 'C:\\Users\\t' });
+  assert.deepEqual(win, [
+    'C:\\Windows\\adb.exe',
+    'C:\\Users\\t\\Downloads\\platform-tools\\adb.exe',
+    'C:\\Users\\t\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe',
+  ]);
+});

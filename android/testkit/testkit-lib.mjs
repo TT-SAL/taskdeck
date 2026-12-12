@@ -83,6 +83,26 @@ export function devicePlatform(p) {
 }
 
 /** Parses `adb devices` output into { serial, state } rows. */
+/** Where adb may be, in order: `ADB`, the PATH, then where the owner's guides
+ *  and Android Studio put it. install-android.md has the owner unzip Google's
+ *  platform-tools into ~/Downloads, which is not on the PATH (the owner's first
+ *  run on the Mac: "no `adb` found" with adb right there). */
+export function adbCandidates({ env, platform, home }) {
+  const win = platform === 'win32';
+  const exe = win ? 'adb.exe' : 'adb';
+  const join = (...parts) => parts.join(win ? '\\' : '/');
+  const out = [];
+  if (env.ADB) out.push(env.ADB);
+  for (const dir of (env.PATH || env.Path || '').split(win ? ';' : ':')) if (dir) out.push(join(dir, exe));
+  if (home) {
+    out.push(join(home, 'Downloads', 'platform-tools', exe));
+    if (platform === 'darwin') out.push(join(home, 'Library', 'Android', 'sdk', 'platform-tools', exe));
+    if (platform === 'linux') out.push(join(home, 'Android', 'Sdk', 'platform-tools', exe));
+  }
+  if (win && env.LOCALAPPDATA) out.push(join(env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', exe));
+  return out;
+}
+
 export function parseAdbDevices(text) {
   return text
     .split(/\r?\n/)

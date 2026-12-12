@@ -13,9 +13,11 @@ import { accessSync, chmodSync, closeSync, constants as fsConstants, existsSync,
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { homedir } from 'node:os';
 import {
   APP_ID,
   DEFAULT_PORT,
+  adbCandidates,
   MARKER,
   USAGE,
   describeAdb,
@@ -250,11 +252,19 @@ async function until(read, done, everyMs = 1000) {
 
 // ------------------------------------------------------------------------------------ adb
 
-const ADB = process.env.ADB || 'adb';
+/** The first adb of `adbCandidates` that is there, else plain `adb`. */
+const ADB = adbCandidates({ env: process.env, platform: process.platform, home: homedir() }).find((p) => existsSync(p)) || 'adb';
 
 function adb(argv) {
   const r = spawnSync(ADB, argv, { encoding: 'utf8' });
-  if (r.error) return { ok: false, out: r.error.code === 'ENOENT' ? `no \`${ADB}\` found: install the Android platform tools, or set ADB` : r.error.message };
+  if (r.error) {
+    return {
+      ok: false,
+      out: r.error.code === 'ENOENT'
+        ? 'no adb found on the PATH or in ~/Downloads/platform-tools: install the Android platform tools, or name it, e.g. `ADB=~/Downloads/platform-tools/adb node testkit.mjs`'
+        : r.error.message,
+    };
+  }
   return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
 }
 
@@ -341,7 +351,8 @@ async function run(opts) {
     const t = line.trim().toLowerCase();
     if (t === 'r') reverseNow();
     else if (t === 'p' && !pairingActive) pairAgain();
-    else if (confirmWaiter) {
+    else if (t === 'a' || t === 'c' || t === 'd') typeOnPhone(t);
+    else if (t === '' && confirmWaiter) {
       const w = confirmWaiter;
       confirmWaiter = null;
       w();
@@ -433,16 +444,42 @@ async function run(opts) {
   }
 }
 
+/** The texts of the pairing on now, for `a`, `c` and `d`. */
+const current = { address: null, code: null, digits: null };
+
+/** Types one of the pairing's texts into the field the phone has focused,
+ *  through `adb shell input text`: they are the real pairing's address and
+ *  code, long by design, and typing them by hand on the phone was a chore (the
+ *  owner, v2.0.1). They hold only letters, digits, `:`, `.`, `/` and `-`, so the
+ *  device's shell takes them as they are. */
+function typeOnPhone(key) {
+  const text = key === 'a' ? current.address : key === 'c' ? current.code : current.digits;
+  const what = key === 'a' ? 'address' : key === 'c' ? 'code' : 'digits';
+  if (!text) {
+    say(`  There is no ${what} to type yet.`);
+    return;
+  }
+  if (!/^[A-Za-z0-9:./-]+$/.test(text)) {
+    say(`  The ${what} has characters adb cannot type as they are; type it on the phone.`);
+    return;
+  }
+  const r = adb(['shell', 'input', 'text', text]);
+  say(r.ok ? `  Typed the ${what} on the phone.` : `  adb could not type it: ${r.out}`);
+}
+
 /** Pairs the phone: starts the pairing, shows the address and code, then the six digits. */
 async function pairing(desk, port, opts, nextLine) {
   for (;;) {
     const sheet = await desk.ok('pair_start', {}, 25_000);
+    Object.assign(current, { address: sheet.address, code: sheet.code, digits: null });
     say('\n=== Pair the phone ===');
     say('On the phone, open "TaskDeck test" and choose "Join a board" (Devices), then fill in:');
     say(`  Address: ${sheet.address}`);
     say(`  Code:    ${sheet.code}`);
     say('  Name:    anything, for example "phone"');
     say('Type the whole address, with the part after the slash. The phone reaches this computer through the USB cable.');
+    say('Or let the kit type them: tap the Address field on the phone, then press a and Enter here; the same with c');
+    say('for the Code (and later d for the six digits).');
     if (opts.exitAfterPairStart) return;
     say('Waiting for the phone...');
     let shown = false;
@@ -457,8 +494,10 @@ async function pairing(desk, port, opts, nextLine) {
         shown = true;
         say('\nThe phone now asks for six digits. Type these on the phone, then press "Check the digits":');
         say(`  Digits: ${s.pairing.sas}`);
+        current.digits = String(s.pairing.sas).replace(/\D/g, '');
         say('(The phone does not compare digits: you type them there.)');
-        say('When the phone says "The digits match. Confirm on the other device.", press Enter here.');
+        say('(Or tap the digits field and press d then Enter.) When the phone says "The digits match. Confirm on the');
+        say('other device.", press Enter here.');
         await nextLine();
         await desk.ok('pair_confirm');
         say('Confirmed. Waiting for the phone to finish...');
