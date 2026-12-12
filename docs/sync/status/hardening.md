@@ -69,10 +69,16 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   touches, as two pieces (§14.2; the owner: "just draw it as two events"); the desktop's "Ends"
   picker and the phone's "Ends" field (A-15).
 - **The owner's tries of the test kit (2026-12-12):** the phone's title bar ("TaskDeck test") is
-  gone and the page has the whole screen (MainActivity's NoActionBar theme and the system bars'
-  insets as padding; bridge.md §5); the "Ends" field is no longer squeezed (A-16); each agenda day
-  names its month (A-17); a denser agenda, to see more of the timeline (A-18); the Tasks tabs on
-  one line (A-19). The two Android emulator jobs passed on them.
+  gone (MainActivity's NoActionBar theme); the "Ends" field is no longer squeezed (A-16); each
+  agenda day names its month (A-17); a denser agenda, to see more of the timeline (A-18); the
+  Tasks tabs on one line (A-19). The two Android emulator jobs passed on them. The second try
+  showed the screen "very clearly not using the whole screen": the shell padded the page clear of
+  the bars (two dark bands) and the page padded itself by the same heights again, from the
+  WebView's `env()`. Now the window is drawn under the bars from API 30, the shell pads only the
+  sides and an open keyboard, and hands the page the bars' heights as `--shell-top` and
+  `--shell-bottom`, which win over `env()` (bridge.md §5, A-20); tests: the inset arithmetic (JVM,
+  the first case fails on the old padding), A-20's page test (fails on the old page), and
+  `WholeScreenTest` on the API 36 emulator (the WebView at the window's top, each edge padded once).
 - **The supply update moves to 2026-12-18 (found 2026-12-12).** CI's audit on this pull request also
   reports owned_ttf_parser 0.25.1 (egui's font stack) yanked; 0.25.2 and 0.25.3 came out on
   2026-12-11, so the 7-day rule allows them from 2026-12-18. One update then takes serde_json,

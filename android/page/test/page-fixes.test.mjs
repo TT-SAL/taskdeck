@@ -1,4 +1,4 @@
-// Tests of the v2.0.1 fixes A-11 to A-15 (bridge.md §8.3), run with
+// Tests of the v2.0.1 fixes A-11 to A-20 (bridge.md §8.3), run with
 //   TZ=UTC LANG=en_GB.UTF-8 node --test android/page/test/
 // The page's functions are cut out between their td markers and evaluated in a
 // vm context whose global object holds the stubs of the page's own names.
@@ -340,4 +340,25 @@ test('A-19: the Tasks sheet tabs keep each label on one line', () => {
   assert.ok(/\.seg\.tabs button \{[^}]*font-size: 13px[^}]*\}/.test(html), 'a smaller font');
   assert.ok(/\.seg\.tabs button \{[^}]*min-width: 0[^}]*padding: 0 4px/.test(html), 'tight padding');
   assert.ok(html.includes('.seg button { flex: 1; height: 38px;'), 'the New sheet\'s kind tabs keep their rule');
+});
+
+test('A-20: the page takes the system bars\' heights the app hands it, over the WebView\'s env()', () => {
+  // The app draws the page under the status and navigation bars and hands their heights over
+  // (bridge.md §5). Before, the page read env() alone, which the WebView filled with the bars'
+  // heights while the app also padded the page clear of them: every edge was padded twice.
+  assert.ok(html.includes('--safe-bottom: var(--shell-bottom, env(safe-area-inset-bottom, 0px));'), 'the bottom');
+  assert.ok(html.includes('--safe-top: var(--shell-top, env(safe-area-inset-top, 0px));'), 'the top');
+  // What the two pad: the masthead below the status bar, the bottom bar above the navigation bar.
+  assert.ok(html.includes('padding: calc(8px + var(--safe-top)) 14px 8px 23px;'), 'the masthead');
+  assert.ok(html.includes('padding: 6px 14px calc(14px + var(--safe-bottom));'), 'the bottom bar');
+  // The picture is shaded under the status bar's light icons, and not at all with no bar above.
+  assert.ok(html.includes('linear-gradient(180deg, rgba(15,17,19,0.6) 0, rgba(15,17,19,0.35) var(--safe-top), rgba(15,17,19,0) calc(var(--safe-top) * 1.4)),'), 'the shade under the status bar');
+  // The app's side of the contract: the same two names, set on the root element, then a resize,
+  // on which the page measures its masthead again.
+  const kt = readFileSync(join(here, '..', '..', 'app', 'src', 'main', 'kotlin', 'app', 'taskdeck', 'phone', 'EdgeInsets.kt'), 'utf8');
+  assert.ok(kt.includes('const val TOP = "--shell-top"'), 'the app names --shell-top');
+  assert.ok(kt.includes('const val BOTTOM = "--shell-bottom"'), 'the app names --shell-bottom');
+  assert.ok(kt.includes('var s=document.documentElement.style;'), 'on the root element');
+  assert.ok(kt.includes("window.dispatchEvent(new Event('resize'));"), 'then a resize');
+  assert.ok(/window\.addEventListener\('resize', \(\) => \{\s*measureSticky\(\);/.test(html), 'which measures the masthead again');
 });

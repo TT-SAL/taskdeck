@@ -60,8 +60,13 @@
     --r-s: 4px;
     --r-m: 12px;
     --r-l: 18px;
-    --safe-bottom: env(safe-area-inset-bottom, 0px);
-    --safe-top: env(safe-area-inset-top, 0px);
+    /* The system bars' heights. The app draws the page under the status bar
+       and the navigation bar and hands their heights over as `--shell-top`
+       and `--shell-bottom` (bridge.md §5, A-20), which win over the WebView's
+       own `env()`: that one either repeats the shell's or is missing. A
+       browser has only `env()`. */
+    --safe-bottom: var(--shell-bottom, env(safe-area-inset-bottom, 0px));
+    --safe-top: var(--shell-top, env(safe-area-inset-top, 0px));
     /* 1 hairline + 6 top + 44 scrubber + 6 gap + 52 deck + 14 of keep-out
        below the buttons, so a thumb resting at the bottom edge of the screen
        is not already on one. The page's own bottom padding and the toast both
@@ -119,10 +124,14 @@
      alpha and the size covers the box, so it stays fully opaque and nothing of
      the list can ever show through. The veil's dark lower edge is the
      separation; there is no border. */
+  /* The first layer shades the picture under the status bar, whose icons are
+     light, fading out just below it (A-20); with no status bar above the page
+     its stops are all at 0 and it shades nothing. */
   .mast {
     position: sticky; top: 0; z-index: 5;
     padding: calc(8px + var(--safe-top)) 14px 8px 23px;
     background:
+      linear-gradient(180deg, rgba(15,17,19,0.6) 0, rgba(15,17,19,0.35) var(--safe-top), rgba(15,17,19,0) calc(var(--safe-top) * 1.4)),
       var(--veil, none),
       var(--photo, none) 50% 0 / var(--photo-size) no-repeat,
       linear-gradient(180deg, var(--wash-a, var(--bg)), var(--wash-b, var(--bg)));

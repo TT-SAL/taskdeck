@@ -286,7 +286,7 @@ The page posts the picture it cropped (phone.html:4695-4716) as `body_b64`: stan
 
 ### 5.8 Before the core is open
 
-`MainActivity` has the whole screen (v2.0.1, the owner: the default action bar with the app's name took "a stupid amount of space"): its theme is `@android:style/Theme.Material.NoActionBar`, and its root pads the page clear of the status bar, the navigation bar, a display cutout and an open keyboard by the window insets it is handed (`EdgeInsets`; zero where the system lays the page out clear of them, the real bars from Android 15, where an app is drawn under them), on the page's own ground `#0f1113`. The other activities keep their bars.
+`MainActivity` has the whole screen (v2.0.1, the owner: the default action bar with the app's name took "a stupid amount of space"; of the first try, "very clearly not using the whole screen"). Its theme is `@android:style/Theme.Material.NoActionBar`. From API 30 its window is laid out under the status bar and the navigation bar (`setDecorFitsSystemWindows(false)`, as Android 15 and later lay out every app), the bars transparent and the navigation bar without a scrim, so the page's ground and photograph run to the screen's edges. The page keeps its text and buttons clear of the bars itself: the shell hands it what to keep clear of, the larger of the system bars' and the display cutout's insets at the top and at the bottom (`EdgeInsets`), as the custom properties `--shell-top` and `--shell-bottom` on its root element, in CSS pixels (the insets over the display's density, two decimals, the root locale), then a `resize` event, by `evaluateJavascript` whenever they change and whenever a page is shown (`onPageCommitVisible`, §9.3); the page's `--safe-top` and `--safe-bottom` take them over the WebView's own `env(safe-area-inset-*)` (A-20). The root pads the page only at the sides (a navigation bar or a cutout there, in landscape) and above an open keyboard, whose top is then the page's bottom: `--shell-bottom` is what of the bottom inset the keyboard leaves, normally 0. Below API 30 the system lays the page out clear of the bars and both are 0. The shell's dark ground `#0f1113` is behind the page while it loads. The other activities keep their bars.
 
 `MainActivity.onCreate` creates the WebView and loads the page at once, and in parallel runs `CoreHost.ensureOpen` on `lifecycle`, so the page's own start and the core's open (key unwrap, reading the store, `device.md` §5.4) overlap. The page sends `ready` at the start of its script and waits for `hello` (S-12). Until `hello` arrives it shows nothing of the board. If 500 ms pass without `hello`, it shows the panel (the element that was the token gate, S-06) with the text "Opening the board…". The shell sends `hello`, its `mode` read from `DeviceStatus.mode` when it is sent:
 
@@ -577,7 +577,7 @@ There is no service worker, no manifest, no icon link and no Open-Meteo request 
 Line numbers are the fork base's (§2). The page stays one file with one inline `<script>` and one `<style>`.
 
 - **BRIDGE-FORK-001** (android-shell) Every difference between the fork base and `android/page/index.html` after `android-shell` MUST belong to one of the items S-01 to S-20 of §8.2, and every item's stated result MUST hold.
-- **BRIDGE-FORK-002** (android) Every difference between the fork base and `android/page/index.html` after `android` MUST belong to one of the items S-01 to S-20 or A-01 to A-19, and every item's stated result MUST hold.
+- **BRIDGE-FORK-002** (android) Every difference between the fork base and `android/page/index.html` after `android` MUST belong to one of the items S-01 to S-20 or A-01 to A-20, and every item's stated result MUST hold.
 - **BRIDGE-FORK-003** (android-shell) The page MUST contain exactly one inline `<script>` element without a `type` attribute, and no `<script>` element with a `src` attribute.
 
 ### 8.2 Changes in `android-shell`
@@ -718,7 +718,7 @@ followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doom
 **A-08. The bridge's sync data.** `bridge.on('sync', …)` keeps the latest sync data in `state.sync` (first taken from `hello.sync`); `bridge.on('notices', …)` keeps the latest notices data and calls `settleBanner()`.
 - Result: A-03, A-04 and A-07 read only data the bridge pushed.
 
-**A-09. Nothing else.** Every part of the page not named by A-01 to A-08 or A-10 to A-19 stays as S-01 to S-20 left it.
+**A-09. Nothing else.** Every part of the page not named by A-01 to A-08 or A-10 to A-20 stays as S-01 to S-20 left it.
 
 **A-10. The panel's heading (v2.0.1).** The panel's `h2` ("TaskDeck", over the one line the panel shows while the board cannot be) has a rule of its own, `.gate h2`: 13px, bold, upper case, letter-spaced, in `var(--muted)`. It was the browser's default `h2`, the largest thing on the phone's screen.
 - Result: the page's `<style>` holds `.gate h2 { … font-size: 13px; … }`; the script, and so its hash (§9.4), is unchanged.
@@ -748,6 +748,8 @@ followed, in this order, by ` · <queued> waiting` when `queued > 0`, ` · <doom
 - Result: the sizes above are those of the agenda's rules, the day view's and the sheets' rules are unchanged, and about a fifth to a quarter more rows fit on a screen (not measured here, since the page cannot be drawn without a phone).
 
 **A-19. The Tasks sheet's tabs stay on one line (v2.0.1).** On a phone about 412 px wide the first tab of the Tasks sheet ("Unplanned · 0") wrapped onto two lines. The three tabs (`renderTrayBody`) now have the class `seg tabs`, whose buttons do not wrap (`white-space: nowrap`), have a 13 px font and 4 px side padding; the kind tabs of the new sheet keep the `.seg` rules as they were.
+
+**A-20. The page keeps clear of the system bars by the heights the shell hands it (v2.0.1).** The app draws the page under the status bar and the navigation bar and hands their heights over as `--shell-top` and `--shell-bottom` (§5). The page's `--safe-top` and `--safe-bottom` are `var(--shell-top, env(safe-area-inset-top, 0px))` and `var(--shell-bottom, env(safe-area-inset-bottom, 0px))`: the shell's heights once it has handed them, the WebView's `env()` before that and in a browser. The masthead, the bottom bar, the page's bottom padding and the toasts are padded by them as before, and the masthead's first background layer shades the picture under the status bar, whose icons are light: `rgba(15,17,19,0.6)` at the top, `0.35` at `--safe-top`, nothing from 1.4 times `--safe-top` (with `--safe-top` 0 it shades nothing). Before, the page took `env()` alone, which the WebView filled with the bars' heights while the shell also padded the page clear of the bars, so each edge was padded twice and the page sat between two dark bands (the owner's screenshot of the first try).
 - Result: the rule `.seg.tabs button` has `white-space: nowrap`, `font-size: 13px`, `min-width: 0` and `padding: 0 4px`, and the tray's tab row has the class `seg tabs`.
 
 ### 8.4 Page preferences
@@ -832,6 +834,7 @@ Applied to every WebView before its first `loadUrl`:
 | `WebViewClient.shouldInterceptRequest` | the asset handler (§7.1), never `null` |
 | `WebViewClient.shouldOverrideUrlLoading` (both forms) | `true`: the WebView never navigates; the initial `loadUrl` of the page is made by the shell and is not asked about |
 | `WebViewClient.onPageStarted` | ends the current page load (§5.6) |
+| `WebViewClient.onPageCommitVisible` | hands the page what it keeps clear of, `--shell-top` and `--shell-bottom` (§5) |
 | `WebViewClient.onReceivedSslError` | not overridden: the platform's own answer is `handler.cancel()`, and overriding it would name `android.net.http.SslError` (BRIDGE-GEN-008); no TLS load can happen anyway (`blockNetworkLoads`, every request answered by the asset handler) |
 | `WebViewClient.onReceivedHttpAuthRequest` | `handler.cancel()` |
 | `WebViewClient.onReceivedClientCertRequest` | `request.cancel()` |
