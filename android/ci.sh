@@ -211,8 +211,8 @@ step_rehearsal() {
 step_testkit() {
     ensure_tools
     export_page_flags
-    gradle assembleFullTestkit || return 1
-    local apk="$root/android/app/build/outputs/apk/full/testkit/app-full-testkit.apk"
+    gradle assembleFullKit || return 1
+    local apk="$root/android/app/build/outputs/apk/full/kit/app-full-kit.apk"
     if [[ ! -f "$apk" ]]; then
         echo "testkit: $apk is missing"
         return 1

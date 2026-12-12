@@ -79,7 +79,9 @@ android {
         // debug build, with test-trust, under app.taskdeck.phone.testkit so it never meets the owner's real
         // app. It is signed with the debug key (CI's per-runner throwaway; the owner installs it with
         // `adb install` and nothing else). Never for a real board: test-trust keeps keys in a file.
-        create("testkit") {
+        // Named `kit`: the Android Gradle plugin refuses a build type whose name begins with
+        // "test" (the first CI run: "BuildType names cannot start with 'test'").
+        create("kit") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".testkit"
             manifestPlaceholders["appLabel"] = "TaskDeck test"
@@ -295,7 +297,7 @@ androidComponents {
         // The testkit APK has test-trust like fullDebug, but in the release profile so that it runs at a
         // normal speed, and for arm64-v8a only: it is for a real phone, and a build for three ABIs would
         // take three times as long for nothing. An explicit -Ptaskdeck.abis still narrows it further.
-        val isTestkit = variant.buildType == "testkit"
+        val isTestkit = variant.buildType == "kit"
         val rust = tasks.register<CargoNdkTask>("buildRust$cap") {
             group = "build"
             description = "cargo ndk build of libtaskdeck.so for ${variant.name}"
