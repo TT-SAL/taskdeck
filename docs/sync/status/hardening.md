@@ -5,6 +5,102 @@
 is in "Deferred, known". Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
+## The v2.0.1 round (2026-12-09, the session on branch `claude/sweet-cori-j1pgz8`)
+
+The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
+`hardening/v2.0.1-release-notes.md`.
+
+- **Done, each with a test that failed before:** the import reads an importance above 4 as 4
+  (finding 1; core.md §15.3 step 12); the backups e2e flake (a day's beat after the nightly file;
+  the test starts at 22:00 UTC and the drill writes its file at a settled head); every UI glyph in
+  the fonts (finding 4, a DejaVu fallback; a cmap test); the default photograph embedded, seeded
+  and drawn uncut, a blur slider with default 3, "Open folder" (findings 2, 9, 12); dialogs of a
+  fixed width that wrap (finding 13 and the owner's note; the PC is at 100 %); the phone panel's
+  title (finding 6, bridge.md A-10); per-desktop feed filters (finding 5); one pacing path, the
+  Presentation setting, the counter of presented frames and the frame log (findings 8, 10, 11, 14:
+  measured under Xvfb, a moving pointer ran 214 fps under a cap of 120, now 120; the egui pass is
+  0.4 ms, 1.2 ms with 960 feed events); `scripts/release/update-mac.sh` (one command for a
+  release update on the Mac; tested with throwaway keys). After the owner tried the test builds:
+  cells take the pointer only where they show (a click on Settings over a scrolled calendar opened
+  the planner); the counter says "FPS: idle" while asleep (it held 60); ♻ for Reload again and
+  buttons that do not wrap; a hand-set UI scale to 200% (the fit still to 100%); on macOS only, a
+  redraw before the paced frame is left to it (a cap of 63 ran 380 to 440 fps there; unverified on
+  the Mac yet). The CI trim (pull requests Linux and what changed, every system nightly and on
+  release paths, quick Mac and PC builds for a pull request that changes how the desktop draws):
+  the owner said yes on that condition (H19); it waits for the supply pull request, because a
+  change under `.github/` runs the supply job, red until serde_json 1.0.157.
+- **The owner's decisions:** serde_json waits for the 7-day rule (1.0.157 from 2026-12-14 03:08
+  UTC; RUSTSEC-2026-0659 came on top of -0649 and -0650, none reachable here); feed filters per
+  desktop; vsync on the Mac and low latency elsewhere by default (the owner prefers a high frame
+  rate; Mailbox where offered; the owner's "vsync feels bad" was on the PC, asked for the Mac).
+  **The card animation stays as v2.0.0 has it** ("Don't change any magic values, nor do anything
+  that could negatively affect the animations on windows"): a speed-dependent look-ahead for the
+  rows was taken out again, and `ui.rs` pins the animation's 101 numbers and its code between
+  `card animation` marks (DOCUMENTATION.md §14.3). Changing them needs the owner's word.
+- **After the owner's second tries (2026-12-11):** the cap holds on the Mac; scrolling there still
+  reads too strong to the animation, less through a local mouse than through Jump Desktop, so the
+  frame log now records each wheel event and the animation's speed and intensity per frame, and
+  sums the scrolls up at quit (to compare the Mac and the PC; no animation change). Fixed, each with
+  a test that failed before: on the phone, a new event reached the agenda only after a while (a
+  load overtaken by the next one absorbed the day without drawing it; bridge.md A-11), three dots
+  stood over the sync line after leaving the Day view (A-12), and a short Day-view block cut its
+  name (A-13); on the desktop, a short planner block's name ran into its times or was cut by the
+  block (one row, the name first). The phone test build to try is CI's rehearsal APK
+  (`app.taskdeck.phone.rehearsal`, its own data), never the release APK signed with the owner's
+  key.
+- **The owner's rule (2026-12-11): lengthening never moves the start.** core.md §5.5 gains
+  `fit_length` (the start kept, the length ending at midnight at the latest), taken by `create`,
+  `set_estimate` and a `move_block` asked for at its own start; a move keeps `clamp_block`. The
+  desktop's resize and drag-out ranges keep their start and its length chips offer only what fits;
+  the phone's page does the same (A-14). Events spanning days: the owner is not sure a digital
+  calendar wants them ("in a paper calendar I would just draw something like 'Christmas cabin'"); for
+  now a several-day all-day event in a subscribed calendar shows on each day (core `ics::spread`),
+  and the board's own all-day or multi-day items are for a later round. Events past midnight: below.
+- **Asked by the owner: testing the phone fully offline.** Possible without a relay of the owner's:
+  `relay/standby.js` on the PC or the Mac, the phone over USB (`adb reverse`), and builds with
+  `test-trust` (plain HTTP to loopback only) under their own ids and data folders; today's debug
+  APK has the real app's id. Done on the owner's word (2026-12-11, "a phone test build ASAP"): the
+  `kit` build type (`app.taskdeck.phone.testkit`, label "TaskDeck test", CI's throwaway debug key,
+  arm64 only) and `android/testkit/` (the standby, `taskdeck-devicectl` as the desk, `adb reverse`;
+  bridge.md §12.1); CI artifacts `taskdeck-testkit-apk` and `taskdeck-testkit-<os>`. Each new
+  build has a new key, so the old test app is uninstalled first and the phone pairs again (`p`).
+- **Events past midnight (the owner, 2026-12-11):** an event keeps its start and its length (15
+  minutes to 24 hours, core.md §5.5 `event_span`, no midnight cap) and shows on each day it
+  touches, as two pieces (§14.2; the owner: "just draw it as two events"); the desktop's "Ends"
+  picker and the phone's "Ends" field (A-15).
+- **The owner's tries of the test kit (2026-12-12):** the phone's title bar ("TaskDeck test") is
+  gone (MainActivity's NoActionBar theme); the "Ends" field is no longer squeezed (A-16); each
+  agenda day names its month (A-17); a denser agenda, to see more of the timeline (A-18); the
+  Tasks tabs on one line (A-19). The two Android emulator jobs passed on them. The second try
+  showed the screen "very clearly not using the whole screen": the shell padded the page clear of
+  the bars (two dark bands) and the page padded itself by the same heights again, from the
+  WebView's `env()`. Now the window is drawn under the bars from API 30, the shell pads only the
+  sides and an open keyboard, and hands the page the bars' heights as `--shell-top` and
+  `--shell-bottom`, which win over `env()` (bridge.md §5, A-20); tests: the inset arithmetic (JVM,
+  the first case fails on the old padding), A-20's page test (fails on the old page), and
+  `WholeScreenTest` on the API 36 emulator (the WebView at the window's top, each edge padded once).
+- **The supply update moves to 2026-12-18 (found 2026-12-12).** CI's audit on this pull request also
+  reports owned_ttf_parser 0.25.1 (egui's font stack) yanked; 0.25.2 and 0.25.3 came out on
+  2026-12-11, so the 7-day rule allows them from 2026-12-18. One update then takes serde_json,
+  pin-project-lite and owned_ttf_parser (PR comment 7639640712).
+- **CI on 2026-12-12, two jobs red in code this round does not change:** the desktop's headless
+  flow `a_reset_trust_that_failed_halfway_then_a_restart_then_finish` got `relay/unauthorized`
+  where no relay should answer. Its relay was stopped, and the OS gave the freed port to another
+  test's relay starting meanwhile (a bind to port 0; here about 1 in 600 within the next 8 binds),
+  whose create secret differs. The test relays, the Worker and the feed servers now hold their
+  ports until dropped (`tests/e2e/harness/ports.rs`, in the desktop's and the device's harnesses),
+  with a test that fails without it. The phone job failed on Maven Central answering 429 (too
+  many requests) to Gradle and its retries; the push run of the same commit built the app.
+- **Left:** the supply pull request on or after 2026-12-14 (serde_json, pin-project-lite 0.2.19,
+  H29 undone, version 2.0.1; its base-commit gate fails by design on H29's unused entry, so it
+  merges on the owner's word); seed 13982742149086140467 (F) not diagnosed; on the owner's
+  devices: the Presentation setting by feel on 60 and 144 Hz screens, and the frame log on the
+  Mac if the slowness stays. Asked of the owner: the Mac's cap at 63 again with the gate; the
+  cards' slower slide-in on the Mac (likely macOS's wheel acceleration feeding the scroll speed the
+  animation reads; nothing changed without the owner's word); "Uncapped" at 1500 fps on the Mac.
+- **Seen once, not reproduced:** while mapping the old drill by start hour, five runs failed early
+  elsewhere in the backups test (started at 03, 04, 11, 14 and 17 UTC) and passed when run again.
+
 ## The report (2026-11-30)
 
 **Can the cutover go ahead? Yes, once H16 is merged.** Everything the stage was asked to build is
@@ -410,6 +506,106 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   the same at b21778e (before #100) and dc85003, so older than H24. Not diagnosed: the oracle losing
   a move (invariant 1) or a real lost acknowledged entry (invariant 2). Diagnose first in the next
   engine round.
+- **Found during the cutover (2026-12-08), for v2.0.1:** (1) the legacy import refused the owner's
+  real folder with `device/legacy_unreadable (field_range: 0)`: about 250 archived rows from the old
+  app's earlier 1 to 10 importance scale, all with id 0; the old app clamps importance to 4 where it
+  uses it (`src/tasks.rs` `weight_for`, `calendar_item_color`), the importer (core.md §15.3 step 12)
+  refuses above 4. The owner's `archived.jsonl` was clamped to 4 at cutover step 19 (the original kept
+  beside the backup zip); the importer should clamp as the old app does, with a test from such rows.
+  (2) The desktop's background looks blurred on the PC at step 20 (scaling or DPI; to look at).
+  (4) Subscribed events in the desktop's month view are named `◇ <summary>` (`src/ui.rs`, the
+  month preview), and the desktop's font has no `◇`: every feed event shows as `? <summary>`. Use
+  a glyph the font has, with a test that every marker glyph the UI draws is in the bundled fonts.
+  (5) The owner's feeds flood the calendar with recurring events (a daily stand-up, weekly
+  meetings): today a feed can only be shown, hidden (its checkbox) or removed; wanted: hiding one
+  recurring series, or events whose title matches, per feed. (6) Usability and look in general
+  (the owner, after the first day): the phone's unpaired screen has a large "TaskDeck" title; a
+  polish round once the owner has used it daily.
+  (7) **What the desktop's main cards show (the owner's idea, 2026-12-08).** The cards are always in
+  view, so they should hold only what matters now; the desktop's planner and the phone keep showing
+  everything. Wanted: a ranking that chooses the cards' items, as advanced as is worth it, all on the
+  device. A staged plan: (a) rules on what is already known (importance, deadline pressure as
+  `src/tasks.rs` scores it, own items before feed events, a recurring series' later occurrences
+  ranked low, time of day); (b) explicit controls (pin to the cards, hide from the cards, never show
+  this series there), which are also the training signal, synced with the board so every desktop
+  ranks alike; (c) once there is enough of that feedback, a small model trained on the device from
+  it (logistic regression or boosted trees over those features, plus a small local sentence
+  embedding of titles so "Daily" and "Exam" are told apart), never a cloud service. A local large
+  language model is possible but heavy for the gain.
+  (8) **Performance on the Mac (the owner, 2026-12-08):** with the subscribed calendars' events on
+  screen (dozens of cards in the month view), the desktop runs badly on the Mac. To measure before
+  changing anything: frame time with that many cards (egui redraws every frame: the month grid's
+  per-card layout and text shaping, the blurred background, the feeds' overlay gathered per frame,
+  `subscribed_by_day` in `src/ui.rs`), then cache per-day layouts and repaint only on change.
+  (9) **No background photo on a fresh Mac (the owner, 2026-12-08):** the desktop reads its backdrop
+  from the data root's `images/` (`set_background` in `src/ui.rs`); `scripts/mac-bundle.sh` ships only
+  the binary and the icon, so a new Mac has no `images/` and shows the embedded `noback.png`,
+  stretched and blurred (the "smeared" look). The PC had the old app's `images/` with
+  `pexels-francesco-ungaro-1525041.jpg`. Ship the default photo with the Mac bundle (and the Windows
+  release, for a new PC) and seed `images/` from it on first start; make the embedded fallback look
+  right at window size. Worked around on the owner's Mac by copying the photo from the repository.
+  (10) **A possible leak (the owner, 2026-12-08, Mac):** with the frame rate set to uncapped (the
+  default cap follows the display's refresh rate, found automatically), the desktop had fallen to
+  about 80 frames a second after running a while; after a restart, over 300. Either something grows
+  with time (textures from `set_background` or pictures not freed, the feeds' overlay or per-day
+  caches growing, egui's text-layout cache filled with unique strings) or the restart changed the
+  scene (the background photo was added just before). To find out: memory and frame time logged
+  over hours, uncapped, with the same scene. Seen again the same evening: after a while the
+  counter sits at about 80 whether scrolling or not (auto cap, about 210 when fresh). Suspects to
+  rule out first: the feeds' overlay growing at each periodic refresh (events added rather than
+  replaced), memory growth (Activity Monitor over time), the overlay rebuilt every frame. Then:
+  switching to another app and back gives 360 for a few seconds before the slump returns. That
+  points at macOS rather than a leak: on activation the system boosts the app, then App Nap, timer
+  coalescing or a low thread QoS stretch the sleeps the frame pacing relies on. Test: App Nap off
+  for the app (`defaults write app.taskdeck.desktop NSAppSleepDisabled -bool YES`). Fixes to weigh:
+  pace by the display (vsync, a display link) instead of sleeping; mark the render thread
+  user-interactive; hold an activity assertion while the window is visible and awake. The 360 bursts
+  also show the pacing not applied at those moments. And: with Activity Monitor on top of TaskDeck (TaskDeck
+  visible, not focused) the counter stays at 360. So the pacing depends on focus: unfocused, the
+  cap is not applied at all (the ceiling); focused, it drifts down to about 80 over time. Both point
+  at the app's own loop (how focus, occlusion and the idle lock pick the pacing path), not at macOS:
+  one pacing path for every state, slower (never faster) when not focused, and the counter measuring
+  presented frames.
+  (11) **The frame cap and the counter (the owner, 2026-12-08, Mac):** the automatic cap is twice the
+  display's refresh rate by design (`auto_frame_cap` in `src/initialization.rs`), so 240 on the
+  MacBook Pro's 120 Hz screen; the counter still reads 240 to 380 when capped. Find out whether the
+  pacing overshoots the cap or the counter counts something other than presented frames (egui can
+  run more than one pass a frame), and whether twice the refresh rate is still wanted (it doubles
+  the work over the display's own rate). When the 10-second idle lock puts the app to sleep, the
+  counter reads 5 or 0.1: it should say idle, or hold its last value, instead of averaging the sleep
+  in.
+  (12) **A button that opens the images folder (the owner, 2026-12-08):** beside the background
+  setting, open the data root's `images/` in Finder or Explorer (made if missing), so a picture can be
+  dropped in without knowing where the folder lives.
+  (13) **The settings screen turns fat on Windows (the owner, 2026-12-08):** oversized and too wide
+  there, unlike on the Mac. Likely the same cause as the blurred background (2): Windows display
+  scaling (125 or 150 %) against fixed sizes (`SETTINGS_CONTROL_WIDTH` and the rows' widths in
+  `src/ui.rs`). Check egui's pixels-per-point on the PC and lay the settings out in points that
+  follow it.
+  (14) **Jerky scrolling on the Mac (the owner, 2026-12-08):** scrolling, at least in the settings,
+  stutters in a way that looks like tearing. Possibly the frame pacing of (11) against the 120 Hz
+  ProMotion display (a cap of twice the refresh rate, or frames presented off the display's beat),
+  or the trackpad's many small scroll events each moving the view without smoothing. Check with the
+  cap at the display's own rate and vsync on before changing the scroll handling. A clue (the owner, the
+  same evening): while the card feed is scrolled the counter reads 360, exactly `FRAME_CAP_MAX`;
+  still, about 100. So input events seem to run frames outside the cap's pacing, up to that ceiling,
+  and the auto cap may follow the ProMotion screen's variable refresh (lower when still). Frames in
+  bursts rather than on the display's beat would look like this tearing; look first at how input
+  wakes the loop relative to the pacing. More (the owner): with the cap fixed at 120 the
+  counter reads about 110 when still, with auto about 210; scrolling about doubles it under either
+  cap (auto runs into 360). So something adds about one frame per paced frame while scrolling: most
+  likely egui's second pass in a frame (a discard and re-run when the scrolled layout changes),
+  counted by the counter as a frame, or each scroll event waking a frame between paced ones. First
+  make the counter count presented frames, then measure what the extra passes cost.
+  (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
+  nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
+  `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
+  0.2.19 (H29) in the same update.
+- **Down the road (the owner's ideas, 2026-12-08; not for the polish round):** (a) optional sets of
+  public days (Finland's to start: New Year's Day, Mother's Day, Independence Day on 6 December and
+  so on), shown on their days as a colour or a short label rather than as events, each set switched
+  on or off in Settings; (b) the desktop's cards thought through again: the owner likes them, and
+  they could be refined, together with what they show (polish item 7).
 - **The backups e2e** (`backups.rs:328`, "a nightly file at the desk's head") failed on #96 and #101
   and passed on a re-run each time: a timing flake to fix.
 - **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a

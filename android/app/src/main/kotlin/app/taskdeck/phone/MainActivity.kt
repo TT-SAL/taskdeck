@@ -3,6 +3,7 @@ package app.taskdeck.phone
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -14,6 +15,7 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.ValueCallback
 import android.webkit.WebView
 import android.widget.Button
@@ -49,15 +51,83 @@ class MainActivity : Activity(), BridgeHost, PageHost {
     /** The WebView shown now, for the instrumented tests. */
     fun webViewForTest(): WebView? = webView
 
+    /** What the page keeps clear of, as last handed to it (EdgeInsets, bridge.md §5). */
+    private var pageEdges = EdgeInsets.Page(0, 0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        drawUnderTheBars()
         root = FrameLayout(this)
+        // The whole screen for the page (v2.0.1, the owner): no title bar (the manifest's theme), the
+        // page drawn under the status bar and the navigation bar, and its text and buttons kept clear
+        // of them by the page itself, from the heights handed to it (EdgeInsets); the screen pads only
+        // the sides and an open keyboard. The page's own dark ground is behind it while it loads.
+        root.setBackgroundColor(PAGE_GROUND)
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            val (pad, page) = edges(insets)
+            view.setPadding(pad.left, pad.top, pad.right, pad.bottom)
+            if (page != pageEdges) {
+                pageEdges = page
+                webView?.let { handEdges(it) }
+            }
+            insets
+        }
         setContentView(root)
         finder = PlaceFinder(this)
         // §5.8: the page starts loading at once, and the core opens in parallel (BRIDGE-MSG-013).
         if (WebViewCheck.passes(this)) createWebView() else showUpdate()
         openCore()
     }
+
+    /**
+     * From API 30 the window is laid out under the status bar and the navigation bar, as Android 15
+     * and later lay out every app; the bars are transparent and the navigation bar has no scrim, so
+     * the page runs to the screen's edges (bridge.md §5). Below API 30 the system keeps the page
+     * clear of the bars, and the insets handed over are zero.
+     */
+    @Suppress("DEPRECATION")
+    private fun drawUnderTheBars() {
+        if (Build.VERSION.SDK_INT < 30) return
+        window.setDecorFitsSystemWindows(false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        window.isNavigationBarContrastEnforced = false
+    }
+
+    /** The screen's padding and what the page keeps clear of, from the window's insets. */
+    private fun edges(insets: WindowInsets): Pair<EdgeInsets.Padding, EdgeInsets.Page> {
+        val bars: IntArray
+        val cutout: IntArray
+        val ime: Int
+        if (Build.VERSION.SDK_INT >= 30) {
+            val b = insets.getInsets(WindowInsets.Type.systemBars())
+            val c = insets.getInsets(WindowInsets.Type.displayCutout())
+            bars = intArrayOf(b.left, b.top, b.right, b.bottom)
+            cutout = intArrayOf(c.left, c.top, c.right, c.bottom)
+            ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+        } else {
+            bars = legacyBars(insets)
+            cutout = IntArray(4)
+            ime = 0
+        }
+        return EdgeInsets.padding(bars, cutout, ime) to EdgeInsets.page(bars, cutout, ime)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyBars(insets: WindowInsets): IntArray =
+        intArrayOf(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+
+    /** Hands the page what it keeps clear of (EdgeInsets.script); again at every page shown. */
+    private fun handEdges(wv: WebView) {
+        wv.evaluateJavascript(EdgeInsets.script(pageEdges, resources.displayMetrics.density), null)
+    }
+
+    override fun pageShown(view: WebView) {
+        if (view === webView) handEdges(view)
+    }
+
+    /** What the page was last handed, for the instrumented tests. */
+    fun pageEdgesForTest(): EdgeInsets.Page = pageEdges
 
     private fun openCore() {
         CoreHost.ensureOpenAsync(this) { state ->
@@ -305,6 +375,8 @@ class MainActivity : Activity(), BridgeHost, PageHost {
     }
 
     companion object {
+        /** The page's own ground (its theme-color, #0f1113), behind the status and navigation bars. */
+        private const val PAGE_GROUND = 0xFF0F1113.toInt()
         private const val PICK_REQUEST = 0x7d02
         private const val NOTIFICATIONS_REQUEST = 0x7d03
         private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"

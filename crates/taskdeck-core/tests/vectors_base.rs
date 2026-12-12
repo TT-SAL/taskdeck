@@ -181,6 +181,12 @@ fn planner_vectors() {
         } else if let Some(a) = case.get("clamp_block") {
             let (s, len) = time::clamp_block(i64_of(&a[0]), i64_of(&a[1]));
             assert_eq!((i64::from(s), i64::from(len)), (i64_of(&r[0]), i64_of(&r[1])), "{n}");
+        } else if let Some(a) = case.get("fit_length") {
+            let (s, len) = time::fit_length(i64_of(&a[0]), i64_of(&a[1]));
+            assert_eq!((i64::from(s), i64::from(len)), (i64_of(&r[0]), i64_of(&r[1])), "{n}");
+        } else if let Some(a) = case.get("event_span") {
+            let (s, len) = time::event_span(i64_of(&a[0]), i64_of(&a[1]));
+            assert_eq!((i64::from(s), i64::from(len)), (i64_of(&r[0]), i64_of(&r[1])), "{n}");
         } else if let Some(m) = case.get("snap_up") {
             let m = i32::try_from(i64_of(m)).expect("i32");
             assert_eq!(i64::from(time::snap_up(m)), i64_of(r), "{n}");

@@ -195,17 +195,19 @@ A local time **outside the range** is not a gap. A naive date-time is outside th
 Today's `snap` and `clamp_block` use `f32` on integer inputs (planner.rs:260-279). The core computes the same results in integers; all arithmetic below is on `i64`.
 
 - `snap(m)`: if `m ≤ 0` then 0; else `min((m + 7) div 15, 96) × 15`. (For an integer `m`, `m / 15` never has a fractional part of exactly one half, so this equals today's round-half-away-from-zero, clamped to 0 to 96 steps.)
-- `clamp_block(start, minutes) → (start', length)`: `length = max(snap(max(minutes, 15)), 15)`; `start' = clamp(snap(start), 0, 1440 − length)`.
+- `clamp_block(start, minutes) → (start', length)`: `length = max(snap(max(minutes, 15)), 15)`; `start' = clamp(snap(start), 0, 1440 − length)`. A block moved keeps its length and stops at the day's end.
+- `fit_length(start, minutes) → (start', length)` (v2.0.1): `start' = clamp(snap(start), 0, 1425)`; `length = min(max(snap(max(minutes, 15)), 15), 1440 − start')`. A task's block or a routine that keeps its start, created or lengthened (§13): its length ends at midnight at the latest. The owner's rule: lengthening "should never move the start"; before v2.0.1 these paths took `clamp_block`, which pulled the start back.
+- `event_span(start, minutes) → (start', length)` (v2.0.1): `start' = clamp(snap(start), 0, 1425)`; `length = clamp(snap(max(minutes, 15)), 15, 1440)`. An event's, created, moved or lengthened (§13): it keeps its start and its length and may run past midnight into the next day (the owner), where §14.2 places the rest of it.
 - `snap_up(m) = clamp(ceil(m / 15) × 15, 0, 1440)`, with the ceiling taken by Euclidean division as planner.rs:653-656 does.
 
-Examples (they are vectors, §18): `clamp_block(547, 100) = (540, 105)`; `clamp_block(i32::MIN, u32::MAX) = (0, 1440)`; `clamp_block(1440, 30) = (1410, 30)`; `clamp_block(1425, 60) = (1380, 60)`; `clamp_block(1430, 5) = (1425, 15)`; `snap(7) = 0`; `snap(8) = 15`; `snap_up(1) = 15`; `snap_up(1441) = 1440`.
+Examples (they are vectors, §18): `clamp_block(547, 100) = (540, 105)`; `clamp_block(i32::MIN, u32::MAX) = (0, 1440)`; `clamp_block(1440, 30) = (1410, 30)`; `clamp_block(1425, 60) = (1380, 60)`; `clamp_block(1430, 5) = (1425, 15)`; `fit_length(1380, 120) = (1380, 60)`; `fit_length(1410, 120) = (1410, 30)`; `fit_length(1425, 60) = (1425, 15)`; `fit_length(1440, 30) = (1425, 15)`; `fit_length(1430, 5) = (1425, 15)`; `fit_length(547, 100) = (540, 105)`; `fit_length(600, 600) = (600, 600)`; `event_span(1380, 180) = (1380, 180)`; `event_span(1410, 120) = (1410, 120)`; `event_span(1440, 30) = (1425, 30)`; `event_span(600, 2000) = (600, 1440)`; `event_span(547, 100) = (540, 105)`; `snap(7) = 0`; `snap(8) = 15`; `snap_up(1) = 15`; `snap_up(1441) = 1440`.
 
 `now_marker(d, now, z)` is the minutes of `now` when `now` falls on `d`, else none.
 
 - **CORE-TIME-001** (core) An `Instant` MUST lie within the range of §5.1, and every function that produces one from outside data (the canonical parser, `at_ms`, the intent parser, the zone conversions) MUST return an error, never an out-of-range instant.
 - **CORE-TIME-002** (core) Every read query and compile function that needs a local day or local minutes MUST compute them from an instant and the caller's `Zone` as §5.3 states, and MUST NOT take a local date-time from anywhere else.
 - **CORE-TIME-003** (core) `resolve_on_day` MUST follow the three steps of §5.4, taking the earlier instant of an ambiguous local time and stepping once by 60 minutes over a gap, and MUST return none, without that step, for a local time outside the range.
-- **CORE-TIME-004** (core) `snap`, `clamp_block` and `snap_up` MUST be computed in integer arithmetic exactly as §5.5 states, and MUST return the values listed there for the listed inputs.
+- **CORE-TIME-004** (core) `snap`, `clamp_block`, `fit_length`, `event_span` and `snap_up` MUST be computed in integer arithmetic exactly as §5.5 states, and MUST return the values listed there for the listed inputs.
 - **CORE-TIME-005** (core) `TableZone` MUST compute offsets and local candidates exactly as the table of §5.2 states.
 
 ## 6. Board data
@@ -922,22 +924,22 @@ Policy lives here and nowhere else (thin apply, SYNC.md §4.5, V2-1): default na
 
 ### 13.4 Per intent
 
-Each row's steps run in order; the first failure is the result. "Missing" means no live item in `view` has `id` (`core/item_gone`, 410 "That item is no longer on the board."). `item` is that live item. `L(t)` is the local minutes of instant `t` and `D(t)` its local day, in the origin's zone. `clamp_block`, `resolve_on_day`, `snap` are §5.4 and §5.5, all in the origin's zone. "Cap" is the live-item cap of §9.5 (`core/cap_items`), checked on `view`; for a `create` of a task it includes the block caps of §9.4 (`core/cap_blocks`).
+Each row's steps run in order; the first failure is the result. "Missing" means no live item in `view` has `id` (`core/item_gone`, 410 "That item is no longer on the board."). `item` is that live item. `L(t)` is the local minutes of instant `t` and `D(t)` its local day, in the origin's zone. `clamp_block`, `fit_length`, `event_span`, `resolve_on_day`, `snap` are §5.4 and §5.5, all in the origin's zone. "Cap" is the live-item cap of §9.5 (`core/cap_items`), checked on `view`; for a `create` of a task it includes the block caps of §9.4 (`core/cap_blocks`).
 
 | Intent | Steps | Command | Reply |
 |---|---|---|---|
 | `add` | name (G2); empty: `core/name_empty` "It needs a name."; `is_event` and no `deadline`: `core/event_time`; `deadline` (G3, G5); if not `is_event` and no `deadline`, `importance` or `time_importance`: `time_importance = 1`; `importance ≥ 5`: `core/severity`; `time_importance ≥ 4`: `core/horizon`; cap of 10,000 live items: `core/cap_items`; mint `id` | `is_event`: `create_event{id, name, start: deadline, importance, time_importance}`; else `create_task{id, name, deadline, importance, time_importance}` | `id` |
 | `quick_add` | name; empty: `core/name_empty` "A task needs a name."; `deadline` (G3, G5); cap; mint `id` | `create_task{id, name, deadline}` with `importance = 2` when dated, else `time_importance = 1` | `id` |
-| `create` | `day` (G4); `(start, minutes) = clamp_block(start, minutes)`; task or event: `when = resolve_on_day(day, start)`, none: `core/bad_time`; `when` (G5); name (G2); empty: `"New task"`, `"New event"` or `"New routine"`; cap; mint `id` (and for a task one `sid`) | task: `create_task{id, name, time_importance: 1, duration_minutes: minutes, blocks: [{sid, start: when, minutes}]}`; event: `create_event{id, name, start: when, minutes}`; routine: `create_routine{id, name, days: 0, anchor: day, start_minutes: start, minutes}` | `id` |
+| `create` | `day` (G4); `(start, minutes) = event_span(start, minutes)` for an event, else `fit_length(start, minutes)`; task or event: `when = resolve_on_day(day, start)`, none: `core/bad_time`; `when` (G5); name (G2); empty: `"New task"`, `"New event"` or `"New routine"`; cap; mint `id` (and for a task one `sid`) | task: `create_task{id, name, time_importance: 1, duration_minutes: minutes, blocks: [{sid, start: when, minutes}]}`; event: `create_event{id, name, start: when, minutes}`; routine: `create_routine{id, name, days: 0, anchor: day, start_minutes: start, minutes}` | `id` |
 | `rename` | name (G2); empty: `core/name_empty` "A name cannot be empty."; missing | `rename{id, name}` | — |
 | `complete` | missing; event or routine: `core/finish_kind`; `at` (G3, G5); 200,000 archive rows in `view`: `core/cap_archive`; `at' = min(at, now + 1 day)`, or `now` when none | `complete{id, at: at'}` | — |
 | `delete` | missing; `at` (G3, G5); 200,000 archive rows in `view`: `core/cap_archive`; `at'` as for `complete` | `delete{id, at: at'}` | — |
 | `forget` | missing | `forget{id}` | — |
-| `move_block` | `day` (G4); missing; task: `session` none or not a block of `item`: `core/block_gone`; `(start, minutes) = clamp_block(start, minutes)`; task or event: `when = resolve_on_day(day, start)`, none: `core/bad_time`, then G5 | task: `move_block{id, sid: session, start: when, minutes}`; event: `set_event_span{id, start: when, minutes}`; routine: `move_routine{id, start_minutes: clamp(start, 0, 1439), minutes}` | — |
+| `move_block` | `day` (G4); missing; task: `session` none or not a block of `item`: `core/block_gone`; `(start, minutes) = event_span(start, minutes)` for an event; for a task's block or a routine `fit_length(start, minutes)` when it is asked for at its own start (a task's block `session` starting at `t` with `D(t) = day` and `L(t) = snap(start)`; a routine whose `start_minutes = snap(start)`), else `clamp_block(start, minutes)`; task or event: `when = resolve_on_day(day, start)`, none: `core/bad_time`, then G5 | task: `move_block{id, sid: session, start: when, minutes}`; event: `set_event_span{id, start: when, minutes}`; routine: `move_routine{id, start_minutes: clamp(start, 0, 1439), minutes}` | — |
 | `add_block` | `day` (G4); missing; event or routine: `core/block_kind`; `length = minutes`, or when none `drop_length_for(item)` (planner.rs:553-558); `(start, length) = clamp_block(start, length)`; `when = resolve_on_day(day, start)`, none: `core/bad_time`; G5; caps of §9.12: `core/cap_blocks`; mint `sid` | `add_block{id, sid, start: when, minutes: max(length, 15)}` | `session = sid` |
 | `remove_block` | missing; event or routine, or `session` not a block of `item`: `core/block_gone` | `remove_blocks{blocks: [{id, sid: session}]}` | — |
 | `unplan` | missing; event or routine: `core/unplan_kind`; no blocks: no command | `remove_blocks{blocks}`: every block of `item` in `view`, ascending by sid | — |
-| `set_estimate` | `minutes` outside 15 to 1440: `core/length_range`; missing; then by kind: routine: `(s, l) = clamp_block(item.start_minutes, minutes)`; event with a `deadline` `d`: `(s, l) = clamp_block(L(d), minutes)`, `when = resolve_on_day(D(d), s)`, and when none `when = d`; G5 | task, or event without a deadline: `set_estimate{id, minutes}`; routine: `move_routine{id, start_minutes: s, minutes: l}`; event with a deadline: `set_event_span{id, start: when, minutes: l}` | — |
+| `set_estimate` | `minutes` outside 15 to 1440: `core/length_range`; missing; then by kind: routine: `(s, l) = fit_length(item.start_minutes, minutes)`; event with a `deadline` `d`: `(s, l) = event_span(L(d), minutes)`, `when = resolve_on_day(D(d), s)`, and when none `when = d`; G5 | task, or event without a deadline: `set_estimate{id, minutes}`; routine: `move_routine{id, start_minutes: s, minutes: l}`; event with a deadline: `set_event_span{id, start: when, minutes: l}` | — |
 | `set_deadline` | `deadline` (G3, G5); missing; event or routine: `core/deadline_kind` | `set_deadline{id, deadline, seed}`, `seed = 2` when `deadline` is present and `item.importance` is none in `view`, else absent | — |
 | `set_severity` | `level ≥ 5`: `core/severity`; missing; event or routine: `core/severity_kind` | `set_severity{id, level}` | — |
 | `set_horizon` | `level ≥ 4`: `core/horizon`; missing; event or routine: `core/horizon_kind` | `set_horizon{id, level}` | — |
@@ -984,15 +986,15 @@ The replay's zone holds the rules of the transcript's `TZ` and, for a local time
 | Today's `op` | New | Classification |
 |---|---|---|
 | `add`, `quick_add` | `create_task`, `create_event` | same |
-| `create` | `create_task`, `create_event`, `create_routine` | same, except a routine whose `resolve_on_day(day, start)` is none in the pinned zone: changed (today 400, now created, V2-4) |
+| `create` | `create_task`, `create_event`, `create_routine` | same, except a routine whose `resolve_on_day(day, start)` is none in the pinned zone: changed (today 400, now created, V2-4); and a block that would run past midnight: changed (today the start was pulled back; now it is kept, an event keeps its length past midnight, `event_span`, and a task's block or a routine ends at midnight, `fit_length`, v2.0.1) |
 | `rename` | `rename` | same |
 | `complete`, `delete` | `complete`, `delete` | same, except an instant whose local year and UTC year fall on different sides of 1970 or 9999: changed (V2-4) |
 | `forget` | `forget` | same |
-| `move_block` | `move_block`, `set_event_span`, `move_routine` | same, except a routine whose `resolve_on_day(day, start)` is none: changed (today 400) |
+| `move_block` | `move_block`, `set_event_span`, `move_routine` | same, except a routine whose `resolve_on_day(day, start)` is none: changed (today 400); and an event that would run past midnight, or a task's block or routine asked for at its own start that would: changed (`event_span`, `fit_length`, v2.0.1) |
 | `add_block` | `add_block` | same (the reply's `session` is a sid, not an index; replies are not compared) |
 | `remove_block` | `remove_blocks` | same; the recorded `session` index `i` is translated to the sid of the `i`-th block of the item in ascending sid (§18.4) |
 | `unplan` | `remove_blocks` | same |
-| `set_estimate` | `set_estimate`, `move_routine`, `set_event_span` | same |
+| `set_estimate` | `set_estimate`, `move_routine`, `set_event_span` | same, except a routine's or an event's length that would run past midnight: changed (today the start was pulled back; now it is kept, the event's length past midnight, `event_span`, and the routine's ending at midnight, `fit_length`, v2.0.1) |
 | `set_deadline` | `set_deadline` | same |
 | `set_severity`, `set_horizon`, `set_repeat` | same names | same |
 | `reflow` | `move_blocks` | same, except when two flowable blocks on the day have equal starts and today's `Vec` order differs from ascending `(id, sid)`: changed (ties) |
@@ -1046,6 +1048,8 @@ Each is today's function (file:line in today's `src/`) moved into the core with 
 
 Display order belongs to the caller (SYNC.md §4.5). No read query sorts, drains or reorders `BoardData.items` or any other list of `BoardData`: each orders what it returns in a list of its own, in the order this table states, and the board keeps its own order (items in ascending id, §6). The desktop's calendar summary, today's `summarize_calendar`, stays in the desktop and orders a copy: its entries ascend by (start, id, sid), where start is the instant the entry is drawn at (a block's start, or an event's own span start), id is the item's id, and sid is the block's sid, an event's own span (no block) sorting before every sid of the same item.
 
+**An event across midnight (v2.0.1).** An event may run past midnight into the next day (§5.5 `event_span`). `event_days(start, minutes, zone)` is the first and last local day it touches: the local day of `start` and that of `start + minutes`, except that an end exactly at a midnight touches no day that midnight begins. When they differ, `placements_of` places the event on each day between them: on its first day a block from `L(start)` to 24:00 with `continues`; on a later day a block from 00:00 with `continued`, to the local minutes of its end on its last day (at least 15) and to 24:00 with `continues` too before it. An event within one day is placed as today, its length untouched. `DayPlacement` gains the flags `continued` and `continues`, false for every other placement; `appears_on` agrees with `placements_of`. Every query that reads placements (the free start, `reflow_inputs`, the snapshot's days) sees each part on its own day.
+
 - **CORE-READ-005** (core) A read query MUST NOT sort, drain or reorder `BoardData.items` or any other list held by `BoardData`, and MUST order what it returns in a list of its own, as §14.2 states for it.
 - **CORE-READ-006** (desktop) The desktop's calendar summary (today's `summarize_calendar`) MUST order a copy of the items, never `BoardData.items`, and MUST order its entries by ascending (start, id, sid) as §14.2 states.
 
@@ -1076,6 +1080,7 @@ pub struct SnapshotInput<'a, Z: Zone + ?Sized> {
 12. Every local date, weekday, `today`, `now_minutes`, `start`, `TrayCard.deadline`, `ItemDetail.deadline`, `ItemDetail.created`, `SessionDetail.day`, `DoneRow.when` and verdict time is computed in `SnapshotInput.zone`. With the zone equal to the process zone of a fixture, the values equal today's.
 13. Ghosts and `done` never come out empty because of an archive read failure: the archive is in memory.
 14. `kind` strings come from `Item.kind` (same values: `"task"`, `"event"`, `"routine"`).
+15. `EntrySnapshot` gains `continued` and `continues` from its placement (§14.2, v2.0.1), each written only when true, so an entry of an event within its day reads as today's; the page reads an event's real span from its `ItemDetail`.
 
 `answer_snapshot` returns `serde_json::to_value(snapshot(input))`. The query string handling of `/api/state` (`from` defaulting to today, `days` defaulting to 1, phone.rs:964-981) is the bridge's (`bridge.md`), with "today" taken in the device's zone.
 
@@ -1193,7 +1198,7 @@ The first board created from a legacy folder takes its palette from the scheme t
    Every renumbering is reported as `(list, old id, new id)`. Ids held both by a live item and by an archive row are reported as `live_and_archived` (a warning; both are kept, and a later `restore` of such a row uses its fallback; V2-11).
 10. **Kinds and sids.** Each item and row gets `kind`: `routine` when it has a `recurrence`, else `event` when `is_event`, else `task`. Sids are numbered from 1 by one counter: first the live items in ascending (new) id, each item's sessions in file order; then the rows in file line order, each row's sessions in order.
 11. **Instants.** Every `DateTime<Local>` value becomes the instant it denotes, keeping every fraction digit (a nine-digit fraction holds them all); an instant outside §5.1's range, or a leap second (`:60`), which is no instant of §5.1: fail `instant_range`, listing the item or row ids.
-12. **Fields.** Every value is checked against the schema of §6: names at most 4,096 bytes, levels, durations, recurrence fields, block minutes, URLs, at most 20 subscriptions with distinct URLs, notes at most 1,048,576 bytes, and the caps of §17; a violation: fail `field_range`, listing the ids, or `cap`. More than 20 subscriptions is `field_range` with the ids past the twentieth; a record over its block cap is `cap` with its id; a board-wide cap is `cap` with no ids.
+12. **Fields.** First, an item's or row's `importance` above 4 becomes 4, as today's app reads such a level (tasks.rs `weight_for`): the `main` build's archive can hold rows from its earlier 1 to 10 scale. No other value is changed. Then every value is checked against the schema of §6: names at most 4,096 bytes, levels, durations, recurrence fields, block minutes, URLs, at most 20 subscriptions with distinct URLs, notes at most 1,048,576 bytes, and the caps of §17; a violation: fail `field_range`, listing the ids, or `cap`. More than 20 subscriptions is `field_range` with the ids past the twentieth; a record over its block cap is `cap` with its id; a board-wide cap is `cap` with no ids.
 13. **Notes cap.** Notes over 20,000 scalars after detab: warning `notes_over_cap`; they are kept, and the next `set_notes` must fit the cap.
 14. **Assembly.** `rules = 1`; every stamp `(1, 0)`; the marks, ascending by `device_no`: for `device_no` 0, `{item: the largest low part among the item, row and subscription ids now present whose high part is 0, block: the last sid numbered}`; for each high part `h` from 1 to 8191 that some item, row or subscription id now present has, `{device_no: h, item: the largest low part among those ids with high part h, block: 0}`; no other marks, and a mark whose two numbers are 0 is not stored (§6.10); `notes_rev = 0`; no picture; the archive in archive order; the unreadable lines in their order (§6.1).
 15. **Check.** `BoardData::check` must hold; otherwise fail `invariant` (an error in the import itself). The board's canonical bytes must be at most 61,865,984 (§8.4 step 4); otherwise fail `cap`.
@@ -1375,7 +1380,7 @@ Conventions inside core vectors:
 |---|---|---|---|
 | `canonical.json` | §4 | JSON values; byte strings | `enc` bytes; for invalid input (whitespace, key order, escapes such as `A` and `\/`, `-0`, leading zeros, floats, `null`, duplicate keys, depth 33, invalid UTF-8) the error code |
 | `instants.json` | §4.4, §5.1 | instants as parts, `at_ms`, texts | the 30-byte text; parse results; rejections (second 60, `z`, `+00:00`, 8 and 10 fraction digits, year 1969 and 10000, 2026-02-29) |
-| `planner.json` | §5 | `snap`, `clamp_block`, `snap_up` arguments; `resolve_on_day` with table zones holding a spring-forward and a fall-back transition | values, including every example of §5.5 |
+| `planner.json` | §5 | `snap`, `clamp_block`, `fit_length`, `event_span`, `snap_up` arguments; `resolve_on_day` with table zones holding a spring-forward and a fall-back transition | values, including every example of §5.5 |
 | `commands.json` | §9 | command texts | parsed or the code of §9.1; per op one valid case at each boundary and one invalid case per field constraint and schema rule |
 | `board-bytes.json` | §6 | board texts | accepted with `board_sha256`, or `core/invariant` with the rule number of §6.12; one case per rule |
 | `golden/rules-1/*.json` | §8–§11 | a start board, entries | §18.3 |
@@ -1538,6 +1543,8 @@ pub mod time {
     pub fn now_marker(day: chrono::NaiveDate, now: Instant, z: &(impl Zone + ?Sized)) -> Option<i32>;
     pub fn snap(m: i64) -> i32;
     pub fn clamp_block(start: i64, minutes: i64) -> (i32, u32);
+    pub fn fit_length(start: i64, minutes: i64) -> (i32, u32);
+    pub fn event_span(start: i64, minutes: i64) -> (i32, u32);
     pub fn snap_up(m: i32) -> i32;
 }
 
@@ -1671,7 +1678,8 @@ pub mod planner {
     pub const DEFAULT_BLOCK_MINUTES: u32 = 30;
     pub enum Placement { /* today's variants */ }
     impl Placement { pub fn start(&self) -> i32; pub fn end(&self) -> i32; }
-    pub struct DayPlacement { /* today's fields; session: Option<u64>, a sid */ }
+    pub struct DayPlacement { /* today's fields; session: Option<u64>, a sid; continued, continues: bool (§14.2) */ }
+    pub fn event_days(start: Instant, minutes: u32, zone: &(impl Zone + ?Sized)) -> (chrono::NaiveDate, chrono::NaiveDate);
     pub struct Placeable<'a> { /* today's fields, borrowed from an &'a Item */ }
     impl<'a> Placeable<'a> { pub fn of(item: &'a Item) -> Self; }
     pub fn placements_for(item: &Item, day: chrono::NaiveDate, zone: &(impl Zone + ?Sized)) -> Vec<DayPlacement>;

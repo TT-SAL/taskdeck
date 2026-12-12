@@ -5,7 +5,7 @@ use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRa
 use image::{ImageBuffer, Rgba};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
+use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_FIT_MAX, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
 
 /// The calendar's column headings. The same Monday-first list a `Recurrence`
 /// bit indexes into, so there is one place a weekday is named.
@@ -389,18 +389,110 @@ fn settings_row(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui)) {
     ui.end_row();
 }
 
-/// A note beside a control: units, a range, what the setting costs.
+/// A dialog's window: centred, of a fixed `width`, as tall as its contents,
+/// its text wrapping at that width. Left to size itself, a window grew to its
+/// longest line (a long item name, a message with a folder path, a calendar's
+/// status) and, egui keeping a window's size, stayed that wide after the text
+/// was gone (the owner, v2.0.1).
+fn dialog_window(title: &str, width: f32) -> Dialog {
+    Dialog(
+        egui::Window::new(title.to_owned())
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .min_width(width)
+            .max_width(width),
+    )
+}
+
+/// A window from [`dialog_window`]. Its `show` makes every label in it wrap,
+/// a label in a row too: egui lets one in a row run on (and the window grow
+/// with it, past its maximum width) unless the style says to wrap.
+struct Dialog(egui::Window<'static>);
+
+impl Dialog {
+    fn min_height(self, height: f32) -> Self {
+        Dialog(self.0.min_height(height))
+    }
+
+    fn show<R>(self, ctx: &Context, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<Option<R>>> {
+        self.0.show(ctx, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            contents(ui)
+        })
+    }
+}
+
+/// The width of a dialog that asks or says one thing (`dialog_window`).
+const DIALOG_WIDTH: f32 = 460.0;
+/// The error window's width: its messages carry paths and causes.
+const ERROR_WINDOW_WIDTH: f32 = 520.0;
+
+/// The settings sheet's window: centred, of a fixed width. Answers where it
+/// was drawn.
+fn settings_window(ctx: &Context, contents: impl FnOnce(&mut Ui)) -> Option<Rect> {
+    dialog_window("Settings", SETTINGS_WIDTH)
+        .show(ctx, |ui| {
+            ui.set_width(SETTINGS_WIDTH);
+            // Sliders are the widest control on the sheet and egui's
+            // default is a stub; set it once for all of them.
+            ui.spacing_mut().slider_width = SETTINGS_CONTROL_WIDTH;
+            contents(ui);
+        })
+        .map(|shown| shown.response.rect)
+}
+
+/// The sheet's sections, scrolling past a height.
+fn settings_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .max_height(SETTINGS_MAX_BODY_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, contents);
+}
+
+/// A note beside a control: units, a range, what the setting costs. It wraps
+/// within the sheet: a calendar's status line, with every problem its feed had
+/// or its error, made the sheet as wide as the text (cutover finding 13).
 fn settings_note(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(
-        RichText::new(text.into())
-            .size(SETTINGS_FINE_SIZE)
-            .color(Color32::from_white_alpha(120)),
+    ui.add(
+        Label::new(
+            RichText::new(text.into())
+                .size(SETTINGS_FINE_SIZE)
+                .color(Color32::from_white_alpha(120)),
+        )
+        .wrap(),
     );
+}
+
+/// The part of a calendar cell that takes the pointer: what the scroll area
+/// shows of it (`clip`), `None` when it shows nothing. A row scrolled half out
+/// of view reaches up under the top bar, and a click on Settings there opened
+/// the planner on the day beneath it (the owner, v2.0.1).
+fn shown_part(cell: Rect, clip: Rect) -> Option<Rect> {
+    let shown = cell.intersect(clip);
+    shown.is_positive().then_some(shown)
+}
+
+/// The automatic UI scale for a window the design fits `fits_at` times over,
+/// on a display of `native` pixels per point: rounded down to a quarter step
+/// of pixels per point (`TaskApp::apply_ui_scale` says why), from
+/// `UI_SCALE_MIN` to the design size, `UI_SCALE_FIT_MAX`, as before v2.0.1.
+/// Only a scale set on the slider goes past it.
+fn fitted_ui_scale(fits_at: f32, native: f32) -> f32 {
+    let step = PPP_QUANTUM / native;
+    let quantized = (fits_at / step).floor() * step;
+    quantized.clamp(UI_SCALE_MIN as f32 / 100.0, UI_SCALE_FIT_MAX as f32 / 100.0)
 }
 
 /// A button sized and set like everything else on the sheet.
 fn settings_button(ui: &mut Ui, text: &str) -> egui::Response {
-    ui.add(Button::new(RichText::new(text).size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0)))
+    // On one line: the sheet wraps its text (`dialog_window`), and a button's
+    // label wrapped too was squeezed in a full row (the owner, v2.0.1).
+    ui.add(
+        Button::new(RichText::new(text).size(SETTINGS_LABEL_SIZE))
+            .wrap_mode(egui::TextWrapMode::Extend)
+            .min_size(vec2(0.0, 28.0)),
+    )
 }
 
 /// The timeline gesture and the maths that interprets it live in `planner`;
@@ -423,6 +515,15 @@ struct PlannerEntry {
     /// backdrop a day is planned around, not something planned in it.
     routine: bool,
     placement: planner::Placement,
+    /// An event's piece that begins the day before: drawn from 00:00, not
+    /// dragged or resized; pressing it selects the event.
+    continued: bool,
+    /// An event's piece cut at 24:00 because the event runs on into the next day.
+    continues: bool,
+    /// For an event with a length, its real `(start, length)` — start in
+    /// minutes into the day it begins on — whichever piece this is, so a piece
+    /// can say the whole span (`22:00–02:00`).
+    span: Option<(i32, u32)>,
 }
 
 /// One block of a day that has already been accounted for: time an archived
@@ -1196,10 +1297,7 @@ fn archive_forget_confirmation(
         return;
     };
 
-    egui::Window::new("Forget this?")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+    dialog_window("Forget this?", DIALOG_WIDTH)
         .show(ctx, |ui| {
             ui.label(format!("Forget \"{}\"?", row.name));
             ui.label(
@@ -1271,10 +1369,46 @@ fn confirmation_key_hint(ui: &mut Ui) {
     );
 }
 
-struct FpsCounter {
-    last_update: Instant,
-    frame_count: u32,
-    fps_text: String,
+/// The frame counter (Settings → Window → Diagnostics), v2.0.1: frames
+/// *presented* (`App` reports each one after `present`), over the last second.
+/// A gap of half a second or more (the idle lock's sleep, a stall) starts the
+/// count again, and until a quarter second of frames has come the last value
+/// is held: the old counter averaged a ten-second sleep in and read 5 or 0.1.
+#[derive(Default)]
+struct FrameCounter {
+    presented: std::collections::VecDeque<Instant>,
+    text: String,
+}
+
+impl FrameCounter {
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
+    const GAP: std::time::Duration = std::time::Duration::from_millis(500);
+    const SETTLED: std::time::Duration = std::time::Duration::from_millis(250);
+
+    fn presented(&mut self, at: Instant) {
+        if self.presented.back().is_some_and(|last| at.saturating_duration_since(*last) >= Self::GAP) {
+            self.presented.clear();
+        }
+        self.presented.push_back(at);
+        while self.presented.front().is_some_and(|first| at.saturating_duration_since(*first) > Self::WINDOW) {
+            self.presented.pop_front();
+        }
+        let span = self.presented.front().map_or(std::time::Duration::ZERO, |first| at.saturating_duration_since(*first));
+        if span >= Self::SETTLED {
+            self.text = format!("FPS: {:.0}", (self.presented.len() - 1) as f64 / span.as_secs_f64());
+        }
+    }
+
+    fn text(&self) -> &str {
+        if self.text.is_empty() { "FPS: ..." } else { &self.text }
+    }
+
+    /// The loop goes to sleep after this frame: no frames at all, said as such
+    /// until a quarter second of frames has come again.
+    fn idle(&mut self) {
+        self.presented.clear();
+        self.text = "FPS: idle".to_string();
+    }
 }
 
 struct PressState {
@@ -1309,6 +1443,35 @@ fn preview_color(palette: &[Color32; 6], item: &PreviewItem) -> Color32 {
     }
 }
 
+/// What the subscribed calendars put on each day of the month view: only the
+/// calendars switched on, without what this desktop hides of them (v2.0.1),
+/// and each carrying the colour it is drawn in.
+fn subscribed_previews(
+    overlay: &crate::subscriptions::Overlay,
+    subscriptions: &[crate::subscriptions::Subscription],
+    filters: &crate::subscriptions::FeedFilters,
+) -> HashMap<NaiveDate, Vec<PreviewItem>> {
+    let enabled: HashMap<u64, [u8; 4]> =
+        subscriptions.iter().filter(|subscription| subscription.enabled).map(|subscription| (subscription.id, subscription.color)).collect();
+    let mut by_day: HashMap<NaiveDate, Vec<PreviewItem>> = HashMap::new();
+    for event in overlay.events.iter().filter(|event| !filters.hides(event)) {
+        let Some(color) = enabled.get(&event.subscription).copied() else { continue };
+        by_day.entry(event.day).or_default().push(PreviewItem {
+            // The glyph is the cell's only room to say "this one is
+            // not yours to tick off"; the colour says which calendar.
+            name: format!("◇ {}", event.summary),
+            time: if event.all_day {
+                String::new()
+            } else {
+                format!("{:02}:{:02}", event.start / 60, event.start % 60)
+            },
+            color_id: 0,
+            subscribed: Some(color),
+        });
+    }
+    by_day
+}
+
 /// One item in a day cell's compact preview (at most 3 are shown in the cell).
 #[derive(Clone)]
 struct PreviewItem {
@@ -1339,28 +1502,6 @@ struct DayCell {
     label: String,
 }
 
-impl FpsCounter {
-    fn new() -> Self {
-        Self {
-            last_update: Instant::now(),
-            frame_count: 0,
-            fps_text: String::from("FPS: ..."),
-        }
-    }
-
-    fn update(&mut self) {
-        self.frame_count += 1;
-        let now = Instant::now();
-        let elapsed = now.duration_since(self.last_update);
-        if elapsed >= std::time::Duration::from_secs(1) {
-            let fps = self.frame_count as f32 / elapsed.as_secs_f32();
-            self.fps_text = format!("FPS: {:.1}", fps);
-            self.frame_count = 0;
-            self.last_update = now;
-        }
-    }
-}
-
 pub struct TaskAppConfig {
     pub colorschemes: HashMap<u32, ColorScheme>,
     pub selected_colorscheme_id: u32,
@@ -1386,6 +1527,8 @@ pub struct TaskAppConfig {
     pub event_proxy: EventLoopProxy<()>,
     /// Frame cap while awake, `FRAME_CAP_AUTO` or `FRAME_CAP_UNCAPPED`.
     pub frame_cap_fps: u32,
+    /// How frames reach the screen (v2.0.1).
+    pub presentation: crate::initialization::Presentation,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -1549,6 +1692,11 @@ pub struct TaskApp {
     /// What the CALENDARS settings section is typing.
     calendar_url_input: String,
     calendar_name_input: String,
+    /// What this desktop hides of the subscribed calendars (v2.0.1), from its
+    /// own `feed-filters.json`.
+    feed_filters: crate::subscriptions::FeedFilters,
+    /// Settings → Calendars: the "titles holding" field of each calendar.
+    feed_filter_inputs: HashMap<u64, String>,
     calendar_add_error: Option<String>,
 
     /* ───────────────────────── Weather ───────────────────────── */
@@ -1666,6 +1814,12 @@ pub struct TaskApp {
     /// The rate the settings slider edits, kept while the cap is off so
     /// switching it on has a number to switch on *to*.
     frame_cap_input: u32,
+    /// How frames reach the screen (v2.0.1). Read by `App` every frame, which
+    /// configures the surface again when it changed.
+    presentation: crate::initialization::Presentation,
+    /// What draws the window, as `App` last configured it: the API, the
+    /// present mode and the GPU, for Settings → Window.
+    gpu_summary: String,
     /// The window's focus rule for `notify_resume` (rehearsal r-6).
     focus_resume: crate::resume_watch::Debounce,
 
@@ -1677,7 +1831,7 @@ pub struct TaskApp {
     error_text: String,
 
     /* ───────────────────────── FPS / Monitor ───────────────────────── */
-    fps_counter: FpsCounter,
+    fps_counter: FrameCounter,
     selected_monitor_name: String,
     pub monitor_options: Vec<String>, //this needs to be set as public because it is edited by the owner of the taskapp struct at runtime
     selected_monitor_index: usize,
@@ -1748,9 +1902,11 @@ impl TaskApp {
         let board = config.board;
 
         let userconfig_path = config.dirs.config_file();
+        let feed_filters = crate::subscriptions::read_feed_filters(&config.dirs.data);
 
         let app = Self {
             /* Animation */
+            // card animation: begin (the owner's numbers: see `show_calendar`)
             row_anim: Vec::new(),
             last_anim_time: 0.0,
             smoothed_scroll_velocity: 0.0,
@@ -1758,6 +1914,7 @@ impl TaskApp {
             animation_intensity: 1.0,
             smoothed_animation_intensity: 0.0,
             last_raw_scroll: 0.0,
+            // card animation: end
 
             /* UI */
             background_image_texture: None,
@@ -1784,6 +1941,8 @@ impl TaskApp {
             last_weather_version: 0,
             calendar_url_input: String::new(),
             calendar_name_input: String::new(),
+            feed_filters,
+            feed_filter_inputs: HashMap::new(),
             calendar_add_error: None,
             three_day_weather: config.three_day_weather,
             weather_is_broken_flag: false,
@@ -1837,14 +1996,16 @@ impl TaskApp {
             background_blur_percent: config.background_blur_percent,
             ui_scale_percent: config.ui_scale_percent,
             // Fitting automatically leaves no percentage to show, so the slider
-            // starts from the top of the range rather than from zero.
+            // starts from the design size, the fit's top, rather than from zero.
             ui_scale_input: if config.ui_scale_percent == UI_SCALE_AUTO {
-                UI_SCALE_MAX
+                UI_SCALE_FIT_MAX
             } else {
                 config.ui_scale_percent
             },
             last_font_ppp: 0.0,
             frame_cap_fps: config.frame_cap_fps,
+            presentation: config.presentation,
+            gpu_summary: String::new(),
             focus_resume: crate::resume_watch::Debounce::new(crate::resume_watch::FOCUS_EVERY),
             frame_cap_input: if config.frame_cap_fps == FRAME_CAP_UNCAPPED || config.frame_cap_fps == FRAME_CAP_AUTO {
                 FRAME_CAP_DEFAULT
@@ -1858,7 +2019,7 @@ impl TaskApp {
             error_text: config.startup_error.unwrap_or_default(),
 
             /* FPS / Monitor */
-            fps_counter: FpsCounter::new(),
+            fps_counter: FrameCounter::default(),
             selected_monitor_name: config.selected_monitor_name,
             monitor_options: Vec::new(),
             selected_monitor_index: 0,
@@ -1900,9 +2061,11 @@ impl TaskApp {
     }
 
     fn sync_calendar_caches(&mut self) {
+        // card animation: begin (a row starts hidden and grows in)
         if self.row_anim.len() != self.calendar_weeks_to_show {
             self.row_anim.resize(self.calendar_weeks_to_show, 0.0);
         }
+        // card animation: end
     }
 
     pub fn init_with_context(&mut self, ctx: &Context) {
@@ -2236,6 +2399,13 @@ impl TaskApp {
     }
 
     fn show_calendar(&mut self, ui: &mut egui::Ui) {
+        // card animation: begin. The owner tuned the numbers from here to the
+        // end mark by hand on the PC: "I spent a literal week on just the
+        // animation of the cards on the deck. Don't change any magic values,
+        // nor do anything that could negatively affect the animations on
+        // windows" (v2.0.1). They are v2.0.0's, and the test
+        // `the_card_animation_keeps_the_owners_numbers` holds them: change
+        // one, or what they do, only on the owner's word.
         #[inline]
         fn ease_out_quintic(x: f32) -> f32 {
             let t = x.clamp(0.0, 1.0);
@@ -2487,10 +2657,16 @@ impl TaskApp {
                                 };
 
                                 let inner_rect = rect.shrink(inner_margin_f);
+                                // card animation: end
 
-                                visible_cells.push((idx, rect));
+                                // Only the part of the cell the scroll area shows
+                                // takes the pointer (`shown_part`).
+                                let shown = shown_part(rect, row_ui.clip_rect());
+                                if let Some(shown) = shown {
+                                    visible_cells.push((idx, shown));
+                                }
 
-                                let hovered = pointer_pos.map_or(false, |p| rect.contains(p));
+                                let hovered = pointer_pos.is_some_and(|p| shown.is_some_and(|s| s.contains(p)));
                                 if hovered {
                                     self.hovered_calendar_cell = Some(idx);
                                 }
@@ -2942,34 +3118,7 @@ impl TaskApp {
 
         // What the subscribed calendars put on each day (§23), gathered once
         // rather than looked up per cell: the grid is up to ten years of them.
-        // Only the calendars that are switched on, and each already carrying
-        // the colour it is drawn in.
-        let subscribed_by_day: HashMap<NaiveDate, Vec<PreviewItem>> = {
-            let enabled: HashMap<u64, [u8; 4]> = self
-                .board
-                .subscriptions()
-                .iter()
-                .filter(|subscription| subscription.enabled)
-                .map(|subscription| (subscription.id, subscription.color))
-                .collect();
-            let mut by_day: HashMap<NaiveDate, Vec<PreviewItem>> = HashMap::new();
-            for event in &self.board.overlay().events {
-                let Some(color) = enabled.get(&event.subscription).copied() else { continue };
-                by_day.entry(event.day).or_default().push(PreviewItem {
-                    // The glyph is the cell's only room to say "this one is
-                    // not yours to tick off"; the colour says which calendar.
-                    name: format!("◇ {}", event.summary),
-                    time: if event.all_day {
-                        String::new()
-                    } else {
-                        format!("{:02}:{:02}", event.start / 60, event.start % 60)
-                    },
-                    color_id: 0,
-                    subscribed: Some(color),
-                });
-            }
-            by_day
-        };
+        let subscribed_by_day = subscribed_previews(self.board.overlay(), self.board.subscriptions(), &self.feed_filters);
 
         let mut calendar = Vec::new();
 
@@ -3144,6 +3293,12 @@ impl TaskApp {
                     color_id: item.calendar_item_color(),
                     routine: item.is_routine(),
                     placement: placed.placement,
+                    continued: placed.continued,
+                    continues: placed.continues,
+                    span: item.is_event.then_some(()).and_then(|()| {
+                        let at = item.deadline?;
+                        Some((at.hour() as i32 * 60 + at.minute() as i32, item.duration_minutes?))
+                    }),
                 });
             }
         }
@@ -3377,6 +3532,7 @@ impl TaskApp {
                     }
                 });
                 settings_row(ui, "", |ui| settings_note(ui, self.calendar_status_line(subscription.id)));
+                self.settings_feed_filter(ui, subscription.id);
             }
 
             if subscribed.is_empty() {
@@ -3419,6 +3575,61 @@ impl TaskApp {
     }
 
     /// What one subscription's last fetch came to, in a line.
+    /// What this desktop hides of calendar `id` (v2.0.1): its series, the
+    /// titles it repeats, each with a box to hide it; and the titles holding a
+    /// piece of text. Saved in this desktop's `feed-filters.json` at once, and
+    /// the month view made again.
+    fn settings_feed_filter(&mut self, ui: &mut Ui, id: u64) {
+        let mut changed = false;
+        let mut series = crate::subscriptions::recurring_titles(self.board.overlay(), id, FEED_SERIES_OFFERED);
+        // A series hidden earlier stays in the list to be shown again, even
+        // when the feed no longer repeats it as often.
+        for title in self.feed_filters.feeds.get(&id).map(|f| f.titles.clone()).unwrap_or_default() {
+            if !series.iter().any(|(t, _)| t.to_lowercase() == title.to_lowercase()) {
+                series.push((title, 0));
+            }
+        }
+        if !series.is_empty() {
+            settings_row(ui, "", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    settings_note(ui, "Hide series:");
+                    for (title, days) in &series {
+                        let mut hidden = self.feed_filters.series_hidden(id, title);
+                        let text = if *days > 0 { format!("{title} ({days})") } else { title.clone() };
+                        if ui.checkbox(&mut hidden, RichText::new(text).size(SETTINGS_FINE_SIZE)).changed() {
+                            self.feed_filters.set_series(id, title, hidden);
+                            changed = true;
+                        }
+                    }
+                });
+            });
+        }
+        settings_row(ui, "", |ui| {
+            let input = self.feed_filter_inputs.entry(id).or_default();
+            let field = ui.add(
+                egui::TextEdit::singleline(input).hint_text("hide titles holding…").desired_width(SETTINGS_CONTROL_WIDTH * 0.7),
+            );
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if settings_button(ui, "Hide").clicked() || enter {
+                let text = std::mem::take(input);
+                changed |= self.feed_filters.add_containing(id, &text);
+            }
+            for text in self.feed_filters.feeds.get(&id).map(|f| f.containing.clone()).unwrap_or_default() {
+                if ui.button(RichText::new(format!("{text}  ✕")).size(SETTINGS_FINE_SIZE)).on_hover_text("Show these again").clicked() {
+                    self.feed_filters.remove_containing(id, &text);
+                    changed = true;
+                }
+            }
+        });
+        if changed {
+            self.feed_filters.keep_only(self.board.subscriptions());
+            if let Err(e) = crate::subscriptions::save_feed_filters(&self.feed_filters, &self.dirs.data) {
+                self.show_error(format!("Could not save what this desktop hides of the calendars:\n{e}"));
+            }
+            self.summarize_calendar();
+        }
+    }
+
     fn calendar_status_line(&self, id: u64) -> String {
         match self.board.overlay().status_for(id) {
             None => "not read yet".to_string(),
@@ -5411,7 +5622,17 @@ impl TaskApp {
                 ui,
                 recurrence.map_or(duration, |rule| Some(rule.minutes)),
                 is_event || is_routine,
+                // Only a routine's length is capped at midnight; an event may
+                // run past it and is offered every length (the owner, v2.0.1).
+                recurrence.map(|rule| rule.start_minutes),
             );
+            // An event's end, next to its length: set it and the length follows.
+            if let (true, Some(at), Some(length)) = (is_event, deadline, duration) {
+                let start = at.hour() as i32 * 60 + at.minute() as i32;
+                if let Some(minutes) = self.planner_ends_picker(ui, start, length) {
+                    new_duration = Some(minutes);
+                }
+            }
 
             // The due editor's door. A planned slot is when you will *work on*
             // this; the deadline is when it is *owed* — and it is finally an
@@ -5555,7 +5776,7 @@ impl TaskApp {
                 if !is_event
                     && !is_routine
                     && ui
-                        .button(RichText::new("＋ Block").size(PLANNER_META_SIZE))
+                        .button(RichText::new("+ Block").size(PLANNER_META_SIZE))
                         .on_hover_text("Another block on this day")
                         .clicked()
                 {
@@ -5614,7 +5835,7 @@ impl TaskApp {
     /// **estimate** ("takes"), which is a fact about the work, not about any
     /// slot — each block's own length is set by dragging its bottom edge, and
     /// the tray card is worth the un-booked remainder of this number.
-    fn planner_duration_picker(&self, ui: &mut Ui, current: Option<u32>, is_event: bool) -> Option<u32> {
+    fn planner_duration_picker(&self, ui: &mut Ui, current: Option<u32>, is_event: bool, block_start: Option<i32>) -> Option<u32> {
         let mut chosen = None;
 
         ui.label(
@@ -5630,7 +5851,13 @@ impl TaskApp {
         ComboBox::from_id_salt("planner_duration")
             .selected_text(RichText::new(label).size(PLANNER_META_SIZE))
             .show_ui(ui, |ui| {
-                for minutes in planner::duration_options(current) {
+                // A routine's length is capped at midnight from its start, so
+                // offer only what fits; an event or a task keeps every length.
+                let options = match block_start {
+                    Some(start) => planner::block_duration_options(current, start),
+                    None => planner::duration_options(current),
+                };
+                for minutes in options {
                     if ui
                         .selectable_label(
                             current == Some(minutes),
@@ -5652,14 +5879,53 @@ impl TaskApp {
         chosen
     }
 
+    /// The "Ends" field for an event: its end time, with "next day" after it
+    /// when it falls after midnight. Choosing an end sets the length to
+    /// `end − start` (`planner::length_to_end`): an end at or before the start
+    /// means the next day, and the same time again is a whole day.
+    fn planner_ends_picker(&self, ui: &mut Ui, start: i32, length: u32) -> Option<u32> {
+        let mut chosen = None;
+
+        ui.label(
+            RichText::new("ends")
+                .size(PLANNER_FINE_SIZE)
+                .color(Color32::from_white_alpha(140)),
+        );
+        ComboBox::from_id_salt("planner_ends")
+            .selected_text(RichText::new(planner::end_label(start, length)).size(PLANNER_META_SIZE))
+            .show_ui(ui, |ui| {
+                let step = planner::SNAP_MINUTES as u32;
+                let mut minutes = planner::MIN_BLOCK_MINUTES;
+                while minutes <= planner::DAY_MINUTES as u32 {
+                    let end = (start + minutes as i32) % planner::DAY_MINUTES;
+                    // The length this end gives, through the same arithmetic a
+                    // typed end would use.
+                    let length_here = planner::length_to_end(start, end);
+                    if ui
+                        .selectable_label(
+                            length == length_here,
+                            RichText::new(planner::end_label(start, length_here)).size(PLANNER_META_SIZE),
+                        )
+                        .clicked()
+                    {
+                        chosen = Some(length_here);
+                    }
+                    minutes += step;
+                }
+            })
+            .response
+            .on_hover_text("When it ends. Past midnight it runs into the next day.");
+
+        chosen
+    }
+
     /// Set how long an item takes, from the footer's picker: an event's block
     /// length, or a task's total estimate.
     ///
-    /// For an event, legal-block clamping is the timeline's job everywhere
-    /// else, so it is done here too: a length that would run the block past
-    /// midnight pulls the start back rather than being silently shortened,
-    /// exactly as dragging its edge would. A task's estimate is not a block, so
-    /// there is nothing to clamp against the day.
+    /// For an event, the board keeps its start and its length up to a day, and
+    /// the event may run past midnight (the owner, v2.0.1); a routine's length
+    /// is capped at midnight, and the picker offers only lengths that fit. A
+    /// task's estimate is not a block, so there is nothing to clamp.
     fn set_item_duration(&mut self, id: u64, minutes: u32) {
         self.apply_or_report(board::Command::SetEstimate { id, minutes });
     }
@@ -6049,8 +6315,11 @@ impl TaskApp {
                         Some((id, session)) => {
                             if let Some(entry) = entries
                                 .iter_mut()
-                                .find(|e| e.id == id && e.session == session && matches!(e.placement, planner::Placement::Block { .. }))
+                                .find(|e| e.id == id && e.session == session && !e.continued && matches!(e.placement, planner::Placement::Block { .. }))
                             {
+                                // An event dragged by its start-day piece may
+                                // run past midnight; the day shows it to 24:00.
+                                let minutes = minutes.min((planner::DAY_MINUTES - start).max(0) as u32);
                                 entry.placement = planner::Placement::Block { start, minutes };
                             }
                         }
@@ -6076,6 +6345,9 @@ impl TaskApp {
                                 routine: self.planner_create_kind == planner::CreateKind::Routine
                                     && matches!(drag, PlannerDrag::Create { .. }),
                                 placement: planner::Placement::Block { start, minutes },
+                                continued: false,
+                                continues: false,
+                                span: None,
                             });
                         }
                     }
@@ -6245,7 +6517,7 @@ impl TaskApp {
             .board
             .overlay()
             .events_on(day)
-            .filter(|event| !event.all_day)
+            .filter(|event| !event.all_day && !self.feed_filters.hides(event))
             .filter_map(|event| {
                 let subscription =
                     self.board.subscriptions().iter().find(|s| s.id == event.subscription && s.enabled)?;
@@ -6299,7 +6571,7 @@ impl TaskApp {
             .board
             .overlay()
             .events_on(self.planner_day)
-            .filter(|event| event.all_day)
+            .filter(|event| event.all_day && !self.feed_filters.hides(event))
             .filter(|event| {
                 self.board.subscriptions().iter().any(|s| s.id == event.subscription && s.enabled)
             })
@@ -6441,21 +6713,39 @@ impl TaskApp {
                 );
 
                 let text_rect = rect.shrink2(vec2(8.0, 5.0));
-                clipped.text(
-                    text_rect.left_top(),
-                    egui::Align2::LEFT_TOP,
-                    format!(
-                        "{}{}–{}  ·  {}",
-                        // Says the block is a rule, not a one-off, right where
-                        // the gesture that would move it every week happens.
-                        if recessive { "↻ " } else { "" },
+                // Says the block is a rule, not a one-off, right where the
+                // gesture that would move it every week happens.
+                let rule_mark = if recessive {
+                    "↻ "
+                } else if entry.continued {
+                    "↳ "
+                } else {
+                    ""
+                };
+                // An event that crosses midnight says its real span on both of
+                // its pieces, not the part of it drawn on this day.
+                let times = match entry.span.filter(|_| entry.continued || entry.continues) {
+                    Some((from, length)) => {
+                        format!("{}  ·  {}", planner::format_span(from, length), planner::format_duration(length))
+                    }
+                    None => format!(
+                        "{}–{}  ·  {}",
                         planner::format_minutes(start),
                         planner::format_minutes(start + minutes as i32),
                         planner::format_duration(minutes)
                     ),
-                    FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace),
-                    Color32::from_white_alpha(if recessive { 155 } else { 200 }),
-                );
+                };
+                let times_color = Color32::from_white_alpha(if recessive { 155 } else { 200 });
+                let one_row = !naming && rect.height() <= PLANNER_TWO_LINE_BLOCK;
+                if !one_row {
+                    clipped.text(
+                        text_rect.left_top(),
+                        egui::Align2::LEFT_TOP,
+                        format!("{rule_mark}{times}"),
+                        FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace),
+                        times_color,
+                    );
+                }
 
                 if naming {
                     // Type the title straight into the block.
@@ -6469,14 +6759,34 @@ impl TaskApp {
                         Color32::WHITE,
                     );
                 } else {
-                    // Too short for two lines: title only, on the same row.
-                    clipped.text(
-                        pos2(text_rect.right(), text_rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        &entry.name,
-                        FontId::new(PLANNER_META_SIZE, FontFamily::Monospace),
-                        Color32::WHITE,
-                    );
+                    // Too short for two lines: one row, centred on the block,
+                    // the name first and the times after it where both fit
+                    // (`one_row_label`).
+                    let row = rect.shrink2(vec2(8.0, 0.0));
+                    let name = format!("{rule_mark}{}", entry.name);
+                    let name_font = FontId::new(one_row_name_size(rect.height()), FontFamily::Monospace);
+                    let name_galley = painter.layout_no_wrap(name.clone(), name_font.clone(), Color32::WHITE);
+                    let times_galley = painter.layout_no_wrap(times, FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace), times_color);
+                    let label = one_row_label(row.width(), name_galley.size().x, times_galley.size().x);
+                    let name_galley = if label.name_width < name_galley.size().x {
+                        let mut job = egui::text::LayoutJob::single_section(name, egui::TextFormat::simple(name_font, Color32::WHITE));
+                        job.wrap = egui::text::TextWrapping {
+                            max_width: label.name_width,
+                            max_rows: 1,
+                            break_anywhere: true,
+                            overflow_character: Some('…'),
+                        };
+                        painter.layout_job(job)
+                    } else {
+                        name_galley
+                    };
+                    let name_width = name_galley.size().x;
+                    let name_top = row.center().y - name_galley.size().y / 2.0;
+                    clipped.galley(pos2(row.left(), name_top), name_galley, Color32::WHITE);
+                    if label.times {
+                        let times_top = row.center().y - times_galley.size().y / 2.0;
+                        clipped.galley(pos2(row.left() + name_width + ONE_ROW_GAP, times_top), times_galley, times_color);
+                    }
                 }
 
                 // The resize grip. A single faint hairline read as decoration
@@ -6613,6 +6923,18 @@ impl TaskApp {
                     continue;
                 };
 
+                // The piece of an event that began yesterday is not dragged or
+                // resized from here: pressing it selects the event, so the
+                // footer's controls act on the event as a whole.
+                if entry.continued {
+                    let response = ui.interact(*rect, egui::Id::new(("planner_continued", widget_key)), egui::Sense::click());
+                    if response.clicked() {
+                        self.planner_selection = Some(entry.id);
+                        self.planner_selected_session = None;
+                    }
+                    continue;
+                }
+
                 // Body first, resize handle second. The handle sits *inside* the
                 // body's rect, and egui gives a click to the most recently added
                 // widget under the pointer — so registering the handle first, as
@@ -6664,6 +6986,8 @@ impl TaskApp {
                         .map(|p| (geometry.minutes_at(p.y) - start as f32).round() as i32)
                         .unwrap_or(0)
                         .clamp(0, minutes as i32);
+                    // An event is moved whole, not as the piece drawn here.
+                    let minutes = entry.span.filter(|_| entry.continues).map_or(minutes, |(_, length)| length);
                     self.planner_drag = Some(PlannerDrag::Move {
                         id: entry.id,
                         session: entry.session,
@@ -6783,7 +7107,15 @@ impl TaskApp {
             _ => planner::DEFAULT_BLOCK_MINUTES,
         };
 
-        Some(planner::preview(drag, minutes_at_pointer, default_minutes))
+        let (start, minutes) = planner::preview(drag, minutes_at_pointer, default_minutes);
+        // Moving an event keeps its whole length, even past midnight, where a
+        // task's block is pulled back to end by it (the owner, v2.0.1).
+        if let PlannerDrag::Move { id, grab_offset, minutes: whole, .. } = *drag
+            && self.board.items.iter().any(|item| item.id == id && item.is_event)
+        {
+            return Some(planner::event_span(minutes_at_pointer - grab_offset as f32, whole as f32));
+        }
+        Some((start, minutes))
     }
 
     /// Show an error.
@@ -7165,10 +7497,7 @@ impl TaskApp {
                 .input(|i| i.viewport().native_pixels_per_point)
                 .unwrap_or(1.0)
                 .max(0.1);
-            let step = PPP_QUANTUM / native;
-            let quantized = (fits_at / step).floor() * step;
-
-            quantized.clamp(UI_SCALE_MIN as f32 / 100.0, UI_SCALE_MAX as f32 / 100.0)
+            fitted_ui_scale(fits_at, native)
         } else {
             self.ui_scale_percent as f32 / 100.0
         };
@@ -7192,6 +7521,9 @@ impl TaskApp {
 
     /// Apply a UI scale: the slider's percentage, or the automatic fit.
     ///
+    /// The slider goes on to `UI_SCALE_MAX`, twice the design; the fit stops
+    /// at the design size (`fitted_ui_scale`).
+    ///
     /// Like the week count, this is called when the control settles rather than
     /// per step — the scale is what every point in the window is measured in,
     /// so changing it mid-drag moves the slider out from under the pointer.
@@ -7213,6 +7545,27 @@ impl TaskApp {
     /// Persist the background brightness. The value itself is live — it is one
     /// multiply in the draw — so only the write to disk waits for the drag to
     /// stop.
+    /// Reads the images folder's pictures again (the window has the focus
+    /// back: one may have been added there), keeping the chosen one chosen.
+    fn refresh_background_options(&mut self) {
+        let options = self.dirs.background_options();
+        if options == self.background_options {
+            return;
+        }
+        self.selected_background_index = reselect(&self.background_options, self.selected_background_index, &options);
+        self.background_options = options;
+    }
+
+    /// Applies the blur dial: the picture made again with it, and the dial
+    /// written to the file.
+    fn set_background_blur(&mut self, ctx: &Context) {
+        self.background_blur_percent = self.background_blur_percent.min(100);
+        if let Some(name) = self.background_options.get(self.selected_background_index).cloned() {
+            self.background_image_texture = Some(set_background(ctx, &self.dirs, name, self.background_blur_percent));
+        }
+        self.persist_config_value("background_blur_percent", self.background_blur_percent as i64);
+    }
+
     fn set_background_tint(&mut self) {
         let clamped = self.background_image_tint_percent.clamp(0, 100);
         self.background_image_tint_percent = clamped;
@@ -7252,7 +7605,9 @@ impl TaskApp {
                             }
                         });
 
-                    let reload = settings_button(ui, "Reload")
+                    // The recycling sign it had before the settings sheet was
+                    // rebuilt (the owner, v2.0.1); a word squeezed into the row.
+                    let reload = settings_button(ui, "♻")
                         .on_hover_text("Read the picture off disk again");
 
                     if previous_index != self.selected_background_index || reload.clicked() {
@@ -7262,6 +7617,21 @@ impl TaskApp {
                         self.persist_config_value("background", name);
                     }
                 }
+            });
+
+            // The folder the pictures come from, opened in Finder or Explorer
+            // (made if missing), so one can be dropped in without knowing where
+            // the data folder lives; the list is read again when the window has
+            // the focus back.
+            settings_row(ui, "", |ui| {
+                let open = settings_button(ui, "Open folder")
+                    .on_hover_text("Show the images folder, to add or remove pictures");
+                if open.clicked()
+                    && let Err(e) = open_folder(&self.dirs.images)
+                {
+                    self.show_error(format!("Could not open the images folder {}:\n{e}", self.dirs.images.display()));
+                }
+                settings_note(ui, "drop a picture in, then choose it above");
             });
 
             settings_row(ui, "Picture brightness", |ui| {
@@ -7274,6 +7644,23 @@ impl TaskApp {
                 // waits for the drag to end.
                 if slider.drag_stopped() || slider.lost_focus() {
                     self.set_background_tint();
+                }
+            });
+
+            // How soft the picture is (the owner: "a little bit of blur"). The
+            // blur is baked into the texture on the CPU (about 26 ms a
+            // megapixel), so the picture is made again only when the drag
+            // ends, not at every step. The file's dial runs to 100; the slider
+            // to 30, which is already very soft, and a larger number from the
+            // file is shown, not cut, until the slider is moved.
+            settings_row(ui, "Picture blur", |ui| {
+                let slider = ui.add(
+                    egui::Slider::new(&mut self.background_blur_percent, 0..=BACKGROUND_BLUR_SLIDER_MAX)
+                        .clamping(egui::SliderClamping::Edits)
+                        .trailing_fill(true),
+                );
+                if slider.drag_stopped() || slider.lost_focus() {
+                    self.set_background_blur(ctx);
                 }
             });
 
@@ -7428,15 +7815,43 @@ impl TaskApp {
                 if slider.drag_stopped() || slider.lost_focus() {
                     self.set_frame_cap(FrameCapChoice::Fixed);
                 }
+            });
+            // On a row of its own: beside the slider it was cut short (the
+            // owner, v2.0.1).
+            settings_row(ui, "", |ui| {
                 settings_note(
                     ui,
                     match FrameCapChoice::of(self.frame_cap_fps) {
-                        FrameCapChoice::Auto => "twice the refresh rate of the display the window is on",
+                        FrameCapChoice::Auto => "twice the display's refresh rate (with vsync, the display's own)",
                         FrameCapChoice::Fixed => "easier on a laptop battery",
-                        FrameCapChoice::Uncapped => "as fast as the GPU allows",
+                        FrameCapChoice::Uncapped => "as fast as the GPU allows: a laptop runs hot",
                     },
                 );
             });
+
+            // How frames reach the screen (v2.0.1). Applied on the next frame:
+            // `App` configures the surface again.
+            settings_row(ui, "Presentation", |ui| {
+                use crate::initialization::Presentation;
+                let before = self.presentation;
+                ui.radio_value(&mut self.presentation, Presentation::LowLatency, RichText::new("Low latency").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut self.presentation, Presentation::Vsync, RichText::new("Vsync").size(SETTINGS_LABEL_SIZE));
+                if self.presentation != before {
+                    self.persist_config_value("present_mode", crate::initialization::presentation_to_file(self.presentation));
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(
+                    ui,
+                    match self.presentation {
+                        crate::initialization::Presentation::LowLatency => "the newest frame at each refresh, as fast as the cap allows",
+                        crate::initialization::Presentation::Vsync => "every frame on the display's beat: even, but a frame of delay",
+                    },
+                );
+            });
+            if !self.gpu_summary.is_empty() {
+                settings_row(ui, "", |ui| settings_note(ui, format!("now: {}", self.gpu_summary)));
+            }
         });
     }
 
@@ -7466,6 +7881,7 @@ impl TaskApp {
     /// told to reconnect now, at most once per 10 s (rehearsal r-6; the only
     /// hook on Linux, which has no network-change one here).
     pub fn on_focus_gained(&mut self) {
+        self.refresh_background_options();
         let Some(device) = self.board.device() else { return };
         if device.mode() != taskdeck_device::Mode::Synced {
             return;
@@ -7483,6 +7899,35 @@ impl TaskApp {
     /// `FRAME_CAP_UNCAPPED`. For `App`.
     pub fn frame_cap_fps(&self) -> u32 {
         self.frame_cap_fps
+    }
+
+    /// How frames reach the screen. For `App`, every frame.
+    pub fn presentation(&self) -> crate::initialization::Presentation {
+        self.presentation
+    }
+
+    /// `App` presented a frame at `at`: the frame counter counts it.
+    pub fn frame_presented(&mut self, at: Instant) {
+        self.fps_counter.presented(at);
+    }
+
+    /// The card animation's smoothed scroll speed (points a second) and its
+    /// intensity after the last frame, for the frame log (v2.0.1). Read only:
+    /// the animation's code is pinned (`the_card_animation_keeps_the_owners_code`).
+    pub fn scroll_readings(&self) -> (f32, f32) {
+        (self.smoothed_scroll_velocity, self.smoothed_animation_intensity)
+    }
+
+    /// `App` is about to sleep after the frame it is drawing (the idle lock).
+    pub fn set_idle(&mut self, idle: bool) {
+        if idle {
+            self.fps_counter.idle();
+        }
+    }
+
+    /// `App` configured the surface: what draws the window now.
+    pub fn set_gpu_summary(&mut self, summary: String) {
+        self.gpu_summary = summary;
     }
 
     /// One row of the colour-scheme list: the name, and the palette itself as
@@ -7841,9 +8286,6 @@ impl TaskApp {
             }
         }
 
-        if self.enable_fps_counter {
-            self.fps_counter.update();
-        }
         // F11 is the fullscreen key on Windows and Linux. macOS reserves it for
         // Mission Control's "show desktop" and never delivers it to the app, so
         // accept the platform's own Ctrl+Cmd+F there too.
@@ -7940,7 +8382,7 @@ impl TaskApp {
                     ui.add_space(45.0);
 
                     if self.enable_fps_counter {
-                        ui.label(self.fps_counter.fps_text.clone());
+                        ui.label(self.fps_counter.text().to_owned());
                     }
                 });
             });
@@ -7963,7 +8405,7 @@ impl TaskApp {
                 ctx.layer_painter(egui::LayerId::background()).image(
                     background_texture.id(),
                     screen_rect,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                    cover_uv(background_texture.size_vec2(), screen_rect.size()),
                     egui::Color32::WHITE.gamma_multiply((self.background_image_tint_percent as f32 / 100.0).clamp(0.0, 1.0)),
                 );
             }
@@ -7987,10 +8429,7 @@ impl TaskApp {
                 // Resolve the cosmetic name for display; if the item is gone
                 // (e.g. removed underneath the dialog), dismiss instead of acting.
                 if let Some(name) = self.board.items.iter().find(|x| x.id == id).map(|x| x.name.clone()) {
-                    egui::Window::new("Confirm Complete")
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    dialog_window("Confirm Complete", DIALOG_WIDTH)
                         .show(ctx, |ui| {
                             ui.label(format!("Are you sure you want to mark \"{}\" as complete?", name));
                             let (accepted, dismissed) = confirmation_keys(ui.ctx());
@@ -8016,10 +8455,7 @@ impl TaskApp {
         if self.user_wants_to_delete_task_flag {
             if let Some(id) = self.confirm_delete_task {
                 if let Some(name) = self.board.items.iter().find(|x| x.id == id).map(|x| x.name.clone()) {
-                    egui::Window::new("Confirm Delete")
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    dialog_window("Confirm Delete", DIALOG_WIDTH)
                         .show(ctx, |ui| {
                             ui.label(format!("Are you sure you want to delete \"{}\"?", name));
                             // Deleting is no longer the end of the item: it is
@@ -8198,24 +8634,11 @@ impl TaskApp {
         self.show_halt_line(ctx);
 
         if self.settings_flag && !self.color_picker_flag {
-            egui::Window::new("Settings")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .default_width(SETTINGS_WIDTH)
-                .show(ctx, |ui| {
-                    ui.set_width(SETTINGS_WIDTH);
-                    // Sliders are the widest control on the sheet and egui's
-                    // default is a stub; set it once for all of them.
-                    ui.spacing_mut().slider_width = SETTINGS_CONTROL_WIDTH;
-
+            let _ = settings_window(ctx, |ui| {
                     // The sheet scrolls rather than being cut off. It used to be
                     // pinned to a fixed 400×300 with far more than that inside
                     // it, so the bottom rows simply fell out of the window.
-                    egui::ScrollArea::vertical()
-                        .max_height(SETTINGS_MAX_BODY_HEIGHT)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
+                    settings_body(ui, |ui| {
                             self.settings_appearance(ui, ctx);
                             self.settings_window_section(ui, ctx);
                             self.settings_calendar(ui);
@@ -8505,11 +8928,7 @@ impl TaskApp {
         }
 
         if self.color_picker_flag && !self.edit_colorscheme_flag {
-            egui::Window::new("Colour schemes")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .default_width(SETTINGS_WIDTH)
+            dialog_window("Colour schemes", SETTINGS_WIDTH)
                 .show(ctx, |ui| {
                     ui.set_width(SETTINGS_WIDTH);
 
@@ -8822,11 +9241,8 @@ impl TaskApp {
         }
 
         if self.rename_colorscheme_flag && !self.user_wants_to_delete_colorscheme_flag && self.currently_selected_colorscheme_is_user_configurable() {
-            egui::Window::new("Rename selected colorscheme")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .min_size(Vec2::new(400.0, 400.0))
+            dialog_window("Rename selected colorscheme", DIALOG_WIDTH)
+                .min_height(400.0)
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
 
@@ -8855,10 +9271,7 @@ impl TaskApp {
         }
 
         if self.user_wants_to_delete_colorscheme_flag && self.currently_selected_colorscheme_is_user_configurable() && !self.rename_colorscheme_flag {
-            egui::Window::new("Confirm Delete Scheme")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            dialog_window("Confirm Delete Scheme", DIALOG_WIDTH)
                 .show(ctx, |ui| {
                     ui.label(format!("Are you sure you want to delete \"{}\"?", self.colorschemes.get(&self.selected_colorscheme_id).unwrap_or(&ColorScheme::default_scheme()).name));
                     ui.horizontal(|ui| {
@@ -8874,11 +9287,8 @@ impl TaskApp {
 
         //this should be displayed last such that the error window is always on top
         if self.error_flag {
-            egui::Window::new("error window")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .min_size(Vec2::new(400.0, 400.0))
+            dialog_window("error window", ERROR_WINDOW_WIDTH)
+                .min_height(400.0)
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.add_space(5.0);
@@ -8975,6 +9385,12 @@ pub fn set_styles(ctx: &egui::Context) {
 }
 
 pub fn load_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+}
+
+/// The fonts and the families the UI draws with: egui's own, the bundled ones
+/// under `fonts/`, and each family's fallbacks.
+fn font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
     fonts.font_data.insert(
@@ -9025,17 +9441,21 @@ pub fn load_fonts(ctx: &egui::Context) {
         .unwrap()
         .push("spaceb".to_owned());
 
-    fonts.families.insert(FontFamily::Name("anton".into()), vec!["anton".to_owned()]);
-
+    // A glyph a family's own font lacks is drawn from DejaVu Sans, which has
+    // every glyph the UI draws (`every_ui_glyph_is_in_the_fonts`). Without the
+    // fallback egui drew its replacement mark: the feeds' ◇ in the month view
+    // read "?" (cutover finding 4), and the arrows and ticks were the same.
+    for name in ["anton", "space", "spaceb", "bungee"] {
+        fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_owned(), "dejavu".to_owned()]);
+    }
     fonts.families.insert(FontFamily::Name("dejavu".into()), vec!["dejavu".to_owned()]);
+    fonts
+        .families
+        .get_mut(&egui::FontFamily::Proportional)
+        .unwrap()
+        .push("dejavu".to_owned());
 
-    fonts.families.insert(FontFamily::Name("space".into()), vec!["space".to_owned()]);
-
-    fonts.families.insert(FontFamily::Name("spaceb".into()), vec!["spaceb".to_owned()]);
-
-    fonts.families.insert(FontFamily::Name("bungee".into()), vec!["bungee".to_owned()]);
-
-    ctx.set_fonts(fonts);
+    fonts
 }
 
 fn attempt_background(path: PathBuf) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, Box<dyn Error>> {
@@ -9046,19 +9466,36 @@ fn attempt_background(path: PathBuf) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, B
     Ok(image)
 }
 
+/// The default backdrop: Francesco Ungaro's photograph from Pexels (README,
+/// credits). Embedded, so every build carries it, the Mac bundle and the
+/// Windows release included: written into an images folder that holds no
+/// picture (`AppDirs::seed_images`, at start), and drawn whenever the chosen
+/// picture cannot be read (v2.0.1; a fresh Mac had no picture and drew a
+/// 210-by-125 placeholder stretched to the window).
+pub const DEFAULT_BACKGROUND_NAME: &str = "pexels-francesco-ungaro-1525041.jpg";
+pub const DEFAULT_BACKGROUND_JPEG: &[u8] = include_bytes!("../images/pexels-francesco-ungaro-1525041.jpg");
+
+/// How many of a calendar's repeated titles Settings → Calendars offers to
+/// hide: the most repeated first.
+const FEED_SERIES_OFFERED: usize = 8;
+
+/// The blur slider's end (Settings, Appearance): the file's dial runs to 100,
+/// but past about 30 the picture is a wash of colour.
+const BACKGROUND_BLUR_SLIDER_MAX: u32 = 30;
+
 /// Longest side a backdrop texture may have. Above 4K on purpose: this is a
 /// guard against a photograph nobody meant to use as wallpaper, not a quality
 /// setting, and a picture the window can actually show should never meet it.
 const BACKDROP_MAX_SIDE: u32 = 4608;
 
 fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32) -> TextureHandle {
-    // Fall back to the bundled placeholder if the name is unusable or the file
-    // can't be loaded. `image_path` keeps this confined to `images/`.
+    // Fall back to the embedded default photograph if the name is unusable or
+    // the file can't be loaded. `image_path` keeps this confined to `images/`.
     let image = dirs.image_path(&name)
         .and_then(|path| attempt_background(path).ok())
         .unwrap_or_else(|| {
-            image::load_from_memory(include_bytes!("../noback.png"))
-                .expect("Did not get access to fallback background")
+            image::load_from_memory(DEFAULT_BACKGROUND_JPEG)
+                .expect("the embedded default background decodes")
                 .to_rgba8()
         });
 
@@ -9094,9 +9531,9 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
     // The radius is a fraction of the picture's own width — a pixel radius
     // that reads on a 720-pixel crop is invisible across three thousand — and
     // it is baked into the texture rather than done per frame, because this is
-    // a backdrop that changes once in a session. The scale puts the default 11
-    // near two pixels on screen.
-    let sigma = image.width() as f32 * blur_percent.min(100) as f32 * 0.0002;
+    // a backdrop that changes once in a session. The scale puts the default 3
+    // near one to two pixels on a desktop screen.
+    let sigma = blur_sigma(image.width(), blur_percent);
     let image = if sigma >= 0.1 { image::imageops::blur(&image, sigma) } else { image };
 
     let size = [image.width() as usize, image.height() as usize];
@@ -9104,6 +9541,58 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
     let texture = ColorImage::from_rgba_unmultiplied(size, image.as_flat_samples().as_slice());
 
     ctx.load_texture("background", texture, Default::default())
+}
+
+/// The blur's radius (the Gaussian's sigma) in the picture's own pixels for a
+/// dial of `percent`: a fraction of the picture's width, so a number means the
+/// same softness whatever the picture's size (DOCUMENTATION.md §10).
+fn blur_sigma(picture_width: u32, percent: u32) -> f32 {
+    picture_width as f32 * percent.min(100) as f32 * 0.0002
+}
+
+/// The chosen picture's place in a list read again: the same picture where
+/// it still is, else the first.
+fn reselect(old: &[String], index: usize, new: &[String]) -> usize {
+    old.get(index).and_then(|name| new.iter().position(|n| n == name)).unwrap_or(0)
+}
+
+/// Opens `dir` in the platform's file manager (Finder, Explorer, or the
+/// desktop's own opener on Linux), made first if missing. The opener is
+/// waited for on a thread of its own, so it leaves no zombie behind.
+fn open_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut child = Command::new(opener).arg(dir).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The part of a picture of size `image` that covers a rect of size `screen`
+/// without stretching it, as texture coordinates: the picture's middle, cut to
+/// the screen's shape (v2.0.1). The whole picture used to be stretched to the
+/// window, so a 3:2 photograph was drawn wide on a 16:9 screen.
+fn cover_uv(image: Vec2, screen: Vec2) -> Rect {
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    if image.x <= 0.0 || image.y <= 0.0 || screen.x <= 0.0 || screen.y <= 0.0 {
+        return whole;
+    }
+    let (picture, window) = (image.x / image.y, screen.x / screen.y);
+    if window > picture {
+        // A wider window: the whole width, the top and bottom cut evenly.
+        let h = picture / window;
+        Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))
+    } else {
+        let w = window / picture;
+        Rect::from_min_max(pos2((1.0 - w) / 2.0, 0.0), pos2((1.0 + w) / 2.0, 1.0))
+    }
 }
 
 fn set_world_map(ctx: &Context) -> TextureHandle {
@@ -9114,6 +9603,40 @@ fn set_world_map(ctx: &Context) -> TextureHandle {
     let texture = ColorImage::from_rgba_unmultiplied(size, &bytes.as_flat_samples().as_slice());
 
     ctx.load_texture("world_map", texture, Default::default())
+}
+
+/// The space between a one-row block's name and its times.
+const ONE_ROW_GAP: f32 = 8.0;
+
+/// What a planner block too short for two lines shows on its one row
+/// (v2.0.1): its name first, and its times after it only where both fit in
+/// `available`; a name wider than the row ends in "…" at its edge. Before, the
+/// name was right-aligned over the times, so a long one ran into them, and on
+/// a 15-minute block both were cut by the block's edges (the owner: "really
+/// short events or tasks have their name cut off").
+#[derive(Debug, PartialEq)]
+struct OneRowLabel {
+    /// The width the name is laid out in; it is cut with "…" past it.
+    name_width: f32,
+    /// Whether the times follow the name.
+    times: bool,
+}
+
+fn one_row_label(available: f32, name: f32, times: f32) -> OneRowLabel {
+    if name + ONE_ROW_GAP + times <= available {
+        OneRowLabel { name_width: name, times: true }
+    } else {
+        OneRowLabel { name_width: name.min(available).max(0.0), times: false }
+    }
+}
+
+/// The size of a one-row block's name: the meta size where the block is tall
+/// enough for its row, else the fine size. The planner's font is one em tall
+/// (FSEX300: ascent 130 and descent 30 of 160 units), so a 15-minute block, 11
+/// points high, takes a 13-point row whole but for a point above and below,
+/// none of it a capital.
+fn one_row_name_size(block_height: f32) -> f32 {
+    if block_height >= PLANNER_META_SIZE + 4.0 { PLANNER_META_SIZE } else { PLANNER_FINE_SIZE }
 }
 
 /// Where a block's name editor sits (rehearsal r-8). A block tall enough for
@@ -9181,6 +9704,334 @@ fn pairing_codes(ui: &mut Ui, address: &str, code: &str, family: &FontFamily) {
 #[cfg(test)]
 mod tests {
     use super::{preview_color, snap_font_points, Color32, PreviewItem, FIXEDSYS_GRID_PX};
+
+    /// The text of the string and char literals of a Rust source, without its
+    /// comments and without its test module (the part from
+    /// `#[cfg(test)] mod tests` on): what the program itself can draw.
+    fn literal_text(source: &str) -> String {
+        // A Windows checkout has CRLF line ends (git's autocrlf), and the cut
+        // below looks for LF ones.
+        let source = source.replace("\r\n", "\n");
+        let source = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&source);
+        let b: Vec<char> = source.chars().collect();
+        let (mut i, mut out) = (0, String::new());
+        let at = |i: usize, s: &str| s.chars().enumerate().all(|(k, c)| b.get(i + k) == Some(&c));
+        while i < b.len() {
+            if at(i, "//") {
+                while i < b.len() && b[i] != '\n' {
+                    i += 1;
+                }
+            } else if at(i, "/*") {
+                while i < b.len() && !at(i, "*/") {
+                    i += 1;
+                }
+                i += 2;
+            } else if b[i] == 'r' && (at(i + 1, "\"") || at(i + 1, "#")) && !b.get(i.wrapping_sub(1)).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
+                let hashes = b[i + 1..].iter().take_while(|c| **c == '#').count();
+                if b.get(i + 1 + hashes) != Some(&'"') {
+                    i += 1;
+                    continue;
+                }
+                let close: String = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
+                i += 2 + hashes;
+                while i < b.len() && !at(i, &close) {
+                    out.push(b[i]);
+                    i += 1;
+                }
+                i += close.chars().count();
+            } else if b[i] == '"' {
+                i += 1;
+                while i < b.len() && b[i] != '"' {
+                    if b[i] == '\\' {
+                        i += 1;
+                    } else {
+                        out.push(b[i]);
+                    }
+                    i += 1;
+                }
+                i += 1;
+            } else if b[i] == '\'' && b.get(i + 2) == Some(&'\'') {
+                out.push(b[i + 1]);
+                i += 3;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// Whether a TrueType or OpenType font maps `c` to a glyph: its `cmap`
+    /// table's format 4 and format 12 subtables, read directly. (epaint's own
+    /// `has_glyph` says no for every glyph of the font that also holds the
+    /// replacement mark, so a family of one font looked empty to it.)
+    fn font_maps(font: &[u8], c: char) -> bool {
+        let u16_at = |o: usize| font.get(o..o + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as usize);
+        let u32_at = |o: usize| font.get(o..o + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        let c = c as usize;
+        let Some(cmap) = (0..u16_at(4)).map(|i| 12 + 16 * i).find(|&r| font.get(r..r + 4) == Some(b"cmap")).map(|r| u32_at(r + 8)) else {
+            return false;
+        };
+        (0..u16_at(cmap + 2)).any(|i| {
+            let sub = cmap + u32_at(cmap + 4 + 8 * i + 4);
+            match u16_at(sub) {
+                4 => {
+                    let segs = u16_at(sub + 6) / 2;
+                    let (ends, starts) = (sub + 14, sub + 16 + 2 * segs);
+                    let (deltas, ranges) = (starts + 2 * segs, starts + 4 * segs);
+                    (0..segs).any(|k| {
+                        let (start, end) = (u16_at(starts + 2 * k), u16_at(ends + 2 * k));
+                        if c < start || c > end || c == 0xFFFF {
+                            return false;
+                        }
+                        let (delta, range) = (u16_at(deltas + 2 * k), u16_at(ranges + 2 * k));
+                        let glyph = if range == 0 {
+                            c + delta
+                        } else {
+                            match u16_at(ranges + 2 * k + range + 2 * (c - start)) {
+                                0 => return false,
+                                g => g + delta,
+                            }
+                        };
+                        glyph & 0xFFFF != 0
+                    })
+                }
+                12 => (0..u32_at(sub + 12)).any(|g| {
+                    let group = sub + 16 + 12 * g;
+                    (u32_at(group)..=u32_at(group + 4)).contains(&c) && u32_at(group + 8) + (c - u32_at(group)) != 0
+                }),
+                _ => false,
+            }
+        })
+    }
+
+    /// Cutover finding 13: a long note (a calendar's status line with every
+    /// problem its feed had, or its error) wraps inside the settings sheet
+    /// instead of widening it; the sheet keeps its width at the PC's scale.
+    #[test]
+    fn a_long_note_keeps_the_settings_sheet_its_width() {
+        let ctx = egui::Context::default();
+        super::load_fonts(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let long = format!("40 events, read at 12:00 — {}", "an RRULE with BYSETPOS is not read; ".repeat(12));
+        let mut sheet = None;
+        for _ in 0..3 {
+            let _ = ctx.run_ui(input.clone(), |ui| {
+                super::set_styles(ui.ctx());
+                sheet = super::settings_window(ui.ctx(), |ui| {
+                    super::settings_body(ui, |ui| {
+                        super::settings_section(ui, "CALENDARS", "test_calendars", |ui| {
+                            super::settings_row(ui, "", |ui| super::settings_note(ui, long.clone()));
+                            super::settings_row(ui, "Add", |ui| {
+                                let _ = super::settings_button(ui, "Subscribe");
+                            });
+                        });
+                    });
+                });
+            });
+        }
+        let sheet = sheet.expect("the sheet was drawn");
+        assert!(sheet.width() <= super::SETTINGS_WIDTH + 40.0, "the sheet is {} wide", sheet.width());
+    }
+
+    /// The owner, v2.0.1: a dialog keeps its width whatever its text, and the
+    /// text wraps; once the long text is gone it is the same width again. Left
+    /// to size itself, the same window grew to the long line and stayed so.
+    #[test]
+    fn a_dialog_keeps_its_width_and_wraps_its_text() {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let long = "Could not open the images folder C:\\Users\\someone\\OneDrive\\Pictures\\TaskDeck\\images: ".repeat(6);
+        type Shown<'a> = &'a dyn Fn(&egui::Context, &mut dyn FnMut(&mut egui::Ui)) -> Option<egui::Rect>;
+        let width_of = |window: Shown<'_>, texts: &[&str]| -> Vec<f32> {
+            let ctx = egui::Context::default();
+            super::load_fonts(&ctx);
+            texts
+                .iter()
+                .map(|text| {
+                    let mut rect = None;
+                    for _ in 0..3 {
+                        let _ = ctx.run_ui(input.clone(), |ui| {
+                            // A row, as the sheets lay a label beside its
+                            // control: a label there does not wrap by itself.
+                            rect = window(ui.ctx(), &mut |ui: &mut egui::Ui| {
+                                ui.horizontal(|ui| ui.label(*text));
+                            });
+                        });
+                    }
+                    rect.expect("drawn").width()
+                })
+                .collect()
+        };
+        let fixed = width_of(&|ctx, f| super::dialog_window("Probe", super::DIALOG_WIDTH).show(ctx, f).map(|r| r.response.rect), &[&long, "OK."]);
+        assert!(fixed.iter().all(|w| (*w - fixed[0]).abs() < 1.0 && *w <= super::DIALOG_WIDTH + 40.0), "{fixed:?}");
+        let free = width_of(
+            &|ctx, f| {
+                egui::Window::new("Probe")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, f)
+                    .map(|r| r.response.rect)
+            },
+            &[&long, "OK."],
+        );
+        assert!(free[0] > super::DIALOG_WIDTH * 2.0 && free[1] > super::DIALOG_WIDTH * 2.0, "a window left to size itself grows, and stays so: {free:?}");
+    }
+
+    /// v2.0.1, the owner's feeds: the month view leaves out what this desktop
+    /// hides of a calendar, and a calendar that is switched off.
+    #[test]
+    fn the_month_view_leaves_out_hidden_feed_events() {
+        use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let event = |subscription: u64, summary: &str| OverlayEvent {
+            subscription,
+            day,
+            start: 540,
+            end: 555,
+            all_day: false,
+            free: false,
+            summary: summary.to_string(),
+            location: String::new(),
+            description: String::new(),
+        };
+        let overlay = Overlay::sealed(vec![event(1, "Daily stand-up"), event(1, "Review"), event(2, "Off feed")], Vec::new());
+        let feed = |id: u64, enabled: bool| Subscription { id, name: format!("f{id}"), url: format!("https://example.invalid/{id}"), color: [1, 2, 3, 255], enabled };
+        let subscriptions = [feed(1, true), feed(2, false)];
+        let names = |filters: &FeedFilters| -> Vec<String> {
+            super::subscribed_previews(&overlay, &subscriptions, filters)[&day].iter().map(|p| p.name.clone()).collect()
+        };
+        assert_eq!(names(&FeedFilters::default()), vec!["◇ Daily stand-up".to_string(), "◇ Review".to_string()]);
+        let mut filters = FeedFilters::default();
+        filters.set_series(1, "Daily stand-up", true);
+        assert_eq!(names(&filters), vec!["◇ Review".to_string()]);
+    }
+
+    /// v2.0.1: the backdrop keeps its shape: the middle of the picture, cut
+    /// to the window's, and the whole picture when the shapes agree.
+    #[test]
+    fn the_backdrop_covers_the_window_without_stretching() {
+        use egui::{pos2, vec2, Rect};
+        let near = |a: Rect, b: Rect| (a.min - b.min).length() < 1e-5 && (a.max - b.max).length() < 1e-5;
+        // A 3:2 photograph on a 16:9 window: the full width, a band cut from top and bottom.
+        let uv = super::cover_uv(vec2(3000.0, 2000.0), vec2(1920.0, 1080.0));
+        let h = 1.5 / (16.0 / 9.0);
+        assert!(near(uv, Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))), "{uv:?}");
+        // The same picture on a tall window: the full height, the sides cut.
+        let uv = super::cover_uv(vec2(3000.0, 2000.0), vec2(800.0, 1000.0));
+        let w = 0.8 / 1.5;
+        assert!(near(uv, Rect::from_min_max(pos2((1.0 - w) / 2.0, 0.0), pos2((1.0 + w) / 2.0, 1.0))), "{uv:?}");
+        // Equal shapes, and a degenerate size: the whole picture.
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        assert!(near(super::cover_uv(vec2(3000.0, 2000.0), vec2(1500.0, 1000.0)), whole));
+        assert!(near(super::cover_uv(vec2(0.0, 2000.0), vec2(1500.0, 1000.0)), whole));
+        // The drawn part always has the window's shape.
+        let uv = super::cover_uv(vec2(210.0, 125.0), vec2(2560.0, 1440.0));
+        assert!(((uv.width() * 210.0) / (uv.height() * 125.0) - 2560.0 / 1440.0).abs() < 1e-4);
+    }
+
+    /// v2.0.1: the counter counts presented frames over the last second,
+    /// holds its value over a sleep instead of averaging it in, and counts
+    /// again once a quarter second of frames has come.
+    #[test]
+    fn the_frame_counter_counts_presents_and_holds_over_a_sleep() {
+        let mut counter = super::FrameCounter::default();
+        let t0 = std::time::Instant::now();
+        let at = |ms: u64| t0 + std::time::Duration::from_millis(ms);
+        assert_eq!(counter.text(), "FPS: ...");
+        for n in 0..=240 {
+            counter.presented(at(n * 5)); // 200 a second for 1.2 s
+        }
+        assert_eq!(counter.text(), "FPS: 200");
+        // Ten seconds asleep, then a frame: the old counter read about 0.1 here.
+        counter.presented(at(1200 + 10_000));
+        assert_eq!(counter.text(), "FPS: 200", "the last value is held");
+        for n in 1..=60 {
+            counter.presented(at(11_200 + n * 10)); // 100 a second
+        }
+        assert_eq!(counter.text(), "FPS: 100");
+        // The idle lock: the last frame before the sleep says so, and the first
+        // frames after it do too, until a quarter second of them has come.
+        counter.idle();
+        assert_eq!(counter.text(), "FPS: idle");
+        counter.presented(at(30_000));
+        counter.presented(at(30_010));
+        assert_eq!(counter.text(), "FPS: idle");
+        for n in 2..=40 {
+            counter.presented(at(30_000 + n * 10));
+        }
+        assert_eq!(counter.text(), "FPS: 100");
+    }
+
+    /// v2.0.1: the default blur is a little, on a desktop screen: the default
+    /// photograph across a 1920-pixel and a 3024-pixel (Retina) window blurs
+    /// by under two and a half pixels there (the dial of 11 it had was four and
+    /// seven, which the owner found far too much).
+    #[test]
+    fn the_default_blur_is_gentle_on_a_desktop_screen() {
+        let default = crate::initialization::BACKGROUND_BLUR_DEFAULT;
+        for window in [1920.0_f32, 3024.0] {
+            let on_screen = super::blur_sigma(3000, default) * window / 3000.0;
+            assert!(on_screen > 0.5 && on_screen < 2.5, "{on_screen} pixels on a {window}-pixel window");
+        }
+        assert_eq!(super::blur_sigma(3000, 100), super::blur_sigma(3000, 250), "the dial ends at 100");
+    }
+
+    /// v2.0.1: the picture list read again keeps the chosen picture chosen
+    /// where it still is, and falls back to the first.
+    #[test]
+    fn a_new_picture_list_keeps_the_chosen_one() {
+        let v = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::reselect(&v(&["b.jpg", "c.jpg"]), 1, &v(&["a.png", "b.jpg", "c.jpg"])), 2);
+        assert_eq!(super::reselect(&v(&["b.jpg", "c.jpg"]), 1, &v(&["a.png", "b.jpg"])), 0);
+        assert_eq!(super::reselect(&v(&[]), 0, &v(&["a.png"])), 0);
+    }
+
+    /// v2.0.1: the embedded default picture is the photograph, whole: what a
+    /// fresh desktop seeds its images folder with and falls back to.
+    #[test]
+    fn the_embedded_default_background_is_the_photograph() {
+        let picture = image::load_from_memory(super::DEFAULT_BACKGROUND_JPEG).expect("decodes");
+        assert_eq!((picture.width(), picture.height()), (3000, 2000));
+        assert!(super::DEFAULT_BACKGROUND_NAME.ends_with(".jpg"));
+    }
+
+    /// Cutover finding 4: every character beyond ASCII that the desktop's own
+    /// text holds (its literals, outside the tests) is in every font family the
+    /// UI draws with, own font or fallback; the feeds' ◇ was in none of the
+    /// month view's and drew as "?".
+    #[test]
+    fn every_ui_glyph_is_in_the_fonts() {
+        let sources = [
+            include_str!("archive.rs"), include_str!("board.rs"), include_str!("calendarwidgets.rs"),
+            include_str!("color.rs"), include_str!("deck.rs"), include_str!("deck_sync.rs"),
+            include_str!("import_check.rs"), include_str!("initialization.rs"), include_str!("paths.rs"),
+            include_str!("planner.rs"), include_str!("resume_watch.rs"), include_str!("secret_field.rs"),
+            include_str!("sheet_print.rs"), include_str!("subscriptions.rs"), include_str!("tasks.rs"),
+            include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
+        ];
+        let mut glyphs: Vec<char> = sources.iter().flat_map(|s| literal_text(s).chars().collect::<Vec<_>>()).filter(|c| !c.is_ascii()).collect();
+        glyphs.sort_unstable();
+        glyphs.dedup();
+        assert!(glyphs.contains(&'◇') && glyphs.contains(&'…'), "the scan finds the UI's own glyphs: {glyphs:?}");
+        let fonts = super::font_definitions();
+        // The reader against a known font: DejaVu Sans has ◇ and ä, and no U+0378 (unassigned).
+        let dejavu = &fonts.font_data["dejavu"].font;
+        assert!(font_maps(dejavu, '◇') && font_maps(dejavu, 'ä') && font_maps(dejavu, 'A') && !font_maps(dejavu, '\u{378}'));
+        let mut missing = Vec::new();
+        for (family, names) in &fonts.families {
+            let lacking: String = glyphs.iter().filter(|c| !names.iter().any(|n| font_maps(&fonts.font_data[n].font, **c))).collect();
+            if !lacking.is_empty() {
+                missing.push(format!("{family:?}: {lacking}"));
+            }
+        }
+        assert!(missing.is_empty(), "glyphs no font of the family has: {missing:?}");
+    }
 
     /// r-5: the sheet's text items at the window's smallest size (200 by
     /// 200 points, `initialization.rs`): both captions, and the address on
@@ -9330,5 +10181,325 @@ mod tests {
     fn degenerate_inputs_are_returned_unchanged() {
         assert_eq!(snap_font_points(12.0, 0.0), 12.0);
         assert_eq!(snap_font_points(0.0, 2.0), 0.0);
+    }
+
+    /// The numbers of the card animation (the deck's rows growing and filling
+    /// in as they scroll into view) as the owner tuned them by hand on the PC,
+    /// v2.0.0's: "I spent a literal week on just the animation of the cards on
+    /// the deck. Don't change any magic values, nor do anything that could
+    /// negatively affect the animations on windows" (v2.0.1). Every number of
+    /// the code between each `card animation: begin` mark of this file and the
+    /// `end` mark after it, in order, each beside its line. Change one here
+    /// only on the owner's word.
+    const CARD_ANIMATION_NUMBERS: &[&str] = &[
+        "0.0", // last_anim_time: 0.0,
+        "0.0", // smoothed_scroll_velocity: 0.0,
+        "0.12", // scroll_velocity_smoothing_tau: 0.12,
+        "1.0", // animation_intensity: 1.0,
+        "0.0", // smoothed_animation_intensity: 0.0,
+        "0.0", // last_raw_scroll: 0.0,
+        "0.0", // self.row_anim.resize(self.calendar_weeks_to_show, 0.0);
+        "0.0", "1.0", // let t = x.clamp(0.0, 1.0);
+        "1.0", "1.0", "5", // 1.0 - (1.0 - t).powi(5)
+        "0.0", "1.0", // let t = x.clamp(0.0, 1.0);
+        "1.0", "1.0", "2", // 1.0 - (1.0 - t).powi(2)
+        "0.0", // if dt <= 0.0 { return prev; }
+        "1.0", // let alpha = 1.0 - (-dt / tau).exp();
+        "100.0", // let v_scale = 100.0; // px/s where intensity is near midpoint
+        "0.0", "4.0", // let t = (v / v_scale).clamp(0.0, 4.0); // normalized (0..4)
+        "0.1_f32", // let min_i = 0.1_f32;
+        "2.5_f32", // let max_i = 2.5_f32;
+        "1.5", "1.0", // let t1 = (t / 1.5).min(1.0); // compress into 0..1 for smoothstep
+        "3.0", "2.0", // let s = t1 * t1 * (3.0 - 2.0 * t1);
+        "0.0", // if dt <= 0.0 { return prev; }
+        "0.0", // if rate_per_s <= 0.0 { return target; }
+        "160.0", "215.0", // let cell_size = Vec2::new(160.0, 215.0);
+        "14.0_f32", // let spacing_x = 14.0_f32;
+        "10.0_f32", // let spacing_y = 10.0_f32;
+        "14", // let frame_corner = CornerRadius::same(14);
+        "12.0_f32", // let base_inner_margin = 12.0_f32;
+        "22.0_f32", // let max_inner_margin = 22.0_f32;
+        "4.0_f32", // let main_animation_decay_speed = 4.0_f32; //3.0
+        "7", // let cols_per_row: usize = 7;
+        "1e-8", "0.1", // let dt = (now - self.last_anim_time).clamp(1e-8, 0.1) as f32;
+        "1", // let total_width = (cols_per_row as f32 * cell_size.x) + ((cols_per_row - 1) as f32 * spacing_x as f32);
+        "7.5", // let daybox_width = ((total_width) / 7.5).round();
+        "5.0", // ui.add_space(5.0);
+        "1.0", "2.0", // .wheel_scroll_multiplier(Vec2::new(1.0, 2.0))
+        "20.0", // ui.set_min_width(total_width + 20.0);
+        "0.0", // let raw_velocity = if dt > 0.0 {
+        "0.0", // 0.0
+        "8.0", // let intensity_rate = 8.0;
+        "1", // let end_row_f = ((clip.max.y - top_y) / row_height).ceil() as isize - 1;
+        "0", "1", // let start_row = start_row_f.clamp(0, (rows_total as isize) - 1) as usize;
+        "0", "1", // let end_row = end_row_f.clamp(0, (rows_total as isize) - 1) as usize;
+        "1", // let visible_lo = start_row.saturating_sub(1);
+        "1", "1", // let visible_hi = (end_row + 1).min(rows_total - 1);
+        "1e-10", // let eps = 1e-10;
+        "0", // for row in 0..rows_total {
+        "1.0", // if (self.row_anim[row] - 1.0).abs() < eps {
+        "1.0", // self.row_anim[row] = 1.0;
+        "0.05", "1.0", // let delay = (row as f32 * 0.05).min(1.0);
+        "0.85", "0.3", "1.0", "-1.0", "1.0", // let speed_mult = 0.85 + 0.3 * (smoothed_intensity - 1.0).clamp(-1.0, 1.0);
+        "1.0", "0.25", // let show_rate = base_rate * (1.0 - 0.25 * delay) * speed_mult;
+        "1.0", "0.0", "1.0", // self.row_anim[row] = exp_decay(self.row_anim[row], 1.0, show_rate, dt).clamp(0.0, 1.0);
+        "0.0", // self.row_anim[row] = 0.0;
+        "0.6", // let decay_rate = base_rate * 0.6;
+        "0.0", "0.0", "1.0", // self.row_anim[row] = exp_decay(self.row_anim[row], 0.0, decay_rate, dt).clamp(0.0, 1.0);
+        "0", // if start_row > 0 {
+        "0.0", "1.0", // let t_avg: f32 = ease_out_quintic(self.row_anim[row].clamp(0.0, 1.0));
+        "0.8", // let scale_min = 0.8;
+        "1e-10", // let eps = 1e-10;
+        "1.0", // } else if (1.0 - t_avg) < eps {
+        "1.0", // 1.0
+        "1.0", // scale_min + (1.0 - scale_min) * t_avg
+        "0.5", // (row_rect.size() - scaled_size).max(Vec2::ZERO) * 0.5
+        "0", // for col in 0..cols_per_row {
+        "0.0", "1.0", // let animation_level = self.row_anim[row].clamp(0.0, 1.0);
+        "5f32", // let minimum_fill = 5f32;
+        "60f32", // let normal_fill = 60f32;
+        "5", // let stroke_color = Color32::from_white_alpha(fill - 5);
+        "5", // let hovered_fill_color = Color32::from_white_alpha(fill - 5);
+        "40", // let hovered_stroke_color = Color32::from_white_alpha(fill + 40);
+        "1.5", // row_ui.painter().rect_stroke(rect, frame_corner, Stroke::new(1.5, hovered_stroke_color), StrokeKind::Outside);
+        "1.5", // row_ui.painter().rect_stroke(rect, frame_corner, Stroke::new(1.5, stroke_color), StrokeKind::Outside);
+        "1e-11", // let eps = 1e-11;
+        "1.0", // let inner_margin_f = if (t - 1.0).abs() < eps {
+        "1.0", // base_inner_margin + (1.0 - t) * (max_inner_margin - base_inner_margin)
+    ];
+
+    /// The card animation's code, comments and spacing aside: FNV-1a over the
+    /// marked regions (`card_animation_code`). Worked out from v2.0.0's
+    /// source, where the same code has no marks.
+    const CARD_ANIMATION_CODE_FNV: u64 = 0xe70d_4f4d_c7fb_7a7c;
+
+    /// The text of each region between the card animation's marks, in order,
+    /// one line at a time: this file without its tests, line ends as on Linux.
+    fn card_animation_lines(source: &str) -> Vec<String> {
+        let source = source.replace("\r\n", "\n");
+        let source = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&source).to_string();
+        let (begin, end) = ("// card animation: begin", "// card animation: end");
+        let mut lines = Vec::new();
+        let mut rest = source.as_str();
+        while let Some(at) = rest.find(begin) {
+            let region = &rest[at..];
+            let stop = region.find(end).expect("each card animation begin mark has an end mark after it");
+            lines.extend(region[..stop].lines().map(str::to_string));
+            rest = &region[stop..];
+        }
+        lines
+    }
+
+    /// The number literals of a line of code, comments and strings left out;
+    /// a minus is kept when it is the number's own (`clamp(-1.0, 1.0)`).
+    fn numbers_in(line: &str) -> Vec<String> {
+        let code = line.split("//").next().unwrap_or("");
+        let b = code.as_bytes();
+        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        let (mut i, mut out) = (0, Vec::new());
+        while i < b.len() {
+            if b[i] == b'"' {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+                continue;
+            }
+            if !b[i].is_ascii_digit() || (i > 0 && word(b[i - 1])) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+                i += 1;
+            }
+            if i + 1 < b.len() && b[i] == b'.' && b[i + 1].is_ascii_digit() {
+                i += 1;
+                while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+                    i += 1;
+                }
+            }
+            if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+                let mut j = i + 1;
+                if j < b.len() && (b[j] == b'-' || b[j] == b'+') {
+                    j += 1;
+                }
+                if j < b.len() && b[j].is_ascii_digit() {
+                    i = j;
+                    while i < b.len() && b[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            while i < b.len() && word(b[i]) {
+                i += 1;
+            }
+            let before = code[..start].trim_end();
+            let negative = before.ends_with('-') && {
+                let ahead = before[..before.len() - 1].trim_end();
+                ahead.is_empty() || ahead.ends_with(['(', '[', ',', '=', '*', '/', '+', '<', '>', '{'])
+            };
+            out.push(format!("{}{}", if negative { "-" } else { "" }, &code[start..i]));
+        }
+        out
+    }
+
+    /// Each number of the card animation with the line it is on.
+    fn card_animation_numbers(source: &str) -> Vec<(String, String)> {
+        card_animation_lines(source)
+            .iter()
+            .flat_map(|line| numbers_in(line).into_iter().map(move |n| (n, line.trim().to_string())))
+            .collect()
+    }
+
+    /// The card animation's code with comments left out and runs of spacing
+    /// made one space, so only a change to the code itself shows.
+    fn card_animation_code(source: &str) -> String {
+        card_animation_lines(source)
+            .iter()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn fnv1a(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// v2.0.1, the owner: "make a unit test that checks if the values have
+    /// been changed". Every number of the card animation is v2.0.0's.
+    #[test]
+    fn the_card_animation_keeps_the_owners_numbers() {
+        let found = card_animation_numbers(include_str!("ui.rs"));
+        let numbers: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+        if numbers != CARD_ANIMATION_NUMBERS {
+            let at = numbers
+                .iter()
+                .zip(CARD_ANIMATION_NUMBERS)
+                .position(|(now, was)| now != was)
+                .unwrap_or(numbers.len().min(CARD_ANIMATION_NUMBERS.len()));
+            panic!(
+                "the card animation's number {at} is {:?} on `{}`, where the owner's is {:?} \
+                 ({} numbers now, {} pinned). The owner tuned these by hand on the PC and \
+                 said not to change them: put the code back, or change CARD_ANIMATION_NUMBERS \
+                 only on the owner's word.",
+                numbers.get(at),
+                found.get(at).map_or("(past the last one)", |(_, line)| line.as_str()),
+                CARD_ANIMATION_NUMBERS.get(at),
+                numbers.len(),
+                CARD_ANIMATION_NUMBERS.len(),
+            );
+        }
+    }
+
+    /// The owner also said: "nor do anything that could negatively affect the
+    /// animations on windows". The code around the numbers is v2.0.0's too.
+    #[test]
+    fn the_card_animation_keeps_the_owners_code() {
+        let code = card_animation_code(include_str!("ui.rs"));
+        assert_eq!(
+            fnv1a(&code),
+            CARD_ANIMATION_CODE_FNV,
+            "the card animation's code changed (its comments and spacing aside). The owner \
+             tuned it by hand on the PC: put it back as v2.0.0 has it, or change \
+             CARD_ANIMATION_CODE_FNV only on the owner's word. The code now:\n{code}"
+        );
+    }
+
+    /// The pins themselves: a number changed, a sign dropped, a line taken out
+    /// or a formula changed in the animation, each is seen.
+    #[test]
+    fn the_card_animation_pins_see_a_change() {
+        let source = include_str!("ui.rs").replace("\r\n", "\n");
+        let numbers = |s: &str| card_animation_numbers(s).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        let code = |s: &str| fnv1a(&card_animation_code(s));
+        for (was, now) in [
+            ("let main_animation_decay_speed = 4.0_f32;", "let main_animation_decay_speed = 3.0_f32;"),
+            ("(smoothed_intensity - 1.0).clamp(-1.0, 1.0)", "(smoothed_intensity - 1.0).clamp(1.0, 1.0)"),
+            ("let visible_lo = start_row.saturating_sub(1);", "let visible_lo = start_row;"),
+            ("scroll_velocity_smoothing_tau: 0.12,", "scroll_velocity_smoothing_tau: 0.2,"),
+        ] {
+            let changed = source.replacen(was, now, 1);
+            assert_ne!(changed, source, "{was} is in the animation");
+            assert_ne!(numbers(&changed), numbers(&source), "{was} → {now}");
+            assert_ne!(code(&changed), code(&source), "{was} → {now}");
+        }
+        let formula = source.replacen("target + (prev - target) * factor", "prev + (target - prev) * factor", 1);
+        assert_ne!(formula, source);
+        assert_eq!(numbers(&formula), numbers(&source), "no number changed");
+        assert_ne!(code(&formula), code(&source), "but the code did");
+        let comment = source.replacen("let main_animation_decay_speed = 4.0_f32; //3.0", "let main_animation_decay_speed = 4.0_f32; // was 3.0", 1);
+        assert_ne!(comment, source);
+        assert_eq!(code(&comment), code(&source), "a comment is not the code");
+        assert_eq!(numbers(&comment), numbers(&source));
+    }
+
+    /// v2.0.1: a cell scrolled half under the top bar takes the pointer only
+    /// where it shows. The owner: "when I am scrolled down pressing the
+    /// settings button many times can cause the planner to open".
+    #[test]
+    fn a_calendar_cell_takes_the_pointer_only_where_it_shows() {
+        use egui::{pos2, vec2, Rect};
+        let clip = Rect::from_min_max(pos2(0.0, 100.0), pos2(1200.0, 900.0));
+        let cell = Rect::from_min_size(pos2(10.0, 40.0), vec2(160.0, 215.0));
+        let settings = pos2(60.0, 70.0);
+        assert!(cell.contains(settings), "the whole cell, the hit area before, reached the button");
+        let shown = super::shown_part(cell, clip).expect("its lower part shows");
+        assert!(!shown.contains(settings));
+        assert!(shown.contains(pos2(60.0, 200.0)));
+        let gone = Rect::from_min_size(pos2(10.0, -300.0), vec2(160.0, 215.0));
+        assert_eq!(super::shown_part(gone, clip), None, "scrolled out of view");
+    }
+
+    /// v2.0.1: a planner block too short for two lines shows its name first
+    /// and its times only where both fit; a 15-minute block's name is set in
+    /// a row that fits it, and a long name is cut with "…" inside its row.
+    #[test]
+    fn a_short_planner_block_shows_its_name_first() {
+        use super::{one_row_label, one_row_name_size, OneRowLabel, PLANNER_FINE_SIZE, PLANNER_HOUR_HEIGHT, PLANNER_META_SIZE};
+        assert_eq!(one_row_label(300.0, 90.0, 120.0), OneRowLabel { name_width: 90.0, times: true }, "room for both");
+        assert_eq!(one_row_label(150.0, 90.0, 120.0), OneRowLabel { name_width: 90.0, times: false }, "room for the name alone");
+        assert_eq!(one_row_label(60.0, 90.0, 120.0), OneRowLabel { name_width: 60.0, times: false }, "not even for the name");
+        // A 15-minute block is 11 points between its margins
+        // (`planner_entry_rect`); a 30-minute one, 22.
+        let quarter = PLANNER_HOUR_HEIGHT / 4.0 - 1.0;
+        assert_eq!(one_row_name_size(quarter), PLANNER_FINE_SIZE);
+        assert_eq!(one_row_name_size(PLANNER_HOUR_HEIGHT / 2.0 - 2.0), PLANNER_META_SIZE);
+        // Measured with the app's own fonts.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::font_definitions());
+        let mut measured = None;
+        for _ in 0..2 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let painter = ui.painter();
+                let row = painter.layout_no_wrap("Dentist".into(), egui::FontId::monospace(PLANNER_FINE_SIZE), egui::Color32::WHITE);
+                let mut job = egui::text::LayoutJob::single_section(
+                    "Quarterly financial review with the board".into(),
+                    egui::TextFormat::simple(egui::FontId::monospace(PLANNER_META_SIZE), egui::Color32::WHITE),
+                );
+                job.wrap = egui::text::TextWrapping { max_width: 120.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                let cut = painter.layout_job(job);
+                let last = cut.rows.first().and_then(|r| r.glyphs.last()).map(|g| g.chr);
+                measured = Some((row.size().y, cut.rows.len(), cut.size().x, last));
+            });
+        }
+        let (row_height, rows, cut_width, last) = measured.expect("measured");
+        assert!(row_height <= quarter + 2.0, "a fine row is {row_height} points, the block {quarter}");
+        assert_eq!(rows, 1);
+        assert!(cut_width <= 120.0, "the cut name is {cut_width} points wide");
+        assert_eq!(last, Some('…'));
+    }
+
+    /// v2.0.1: the automatic fit stops at the design size however wide the
+    /// window, as before; only a scale set on the slider goes past it.
+    #[test]
+    fn the_automatic_scale_stops_at_the_design_size() {
+        assert_eq!(super::fitted_ui_scale(1.4, 1.0), 1.0, "a 2560-pixel window at 100%");
+        assert_eq!(super::fitted_ui_scale(0.9, 1.0), 0.75, "rounded down to a quarter step");
+        assert_eq!(super::fitted_ui_scale(0.1, 1.0), crate::initialization::UI_SCALE_MIN as f32 / 100.0);
     }
 }

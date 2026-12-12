@@ -11,8 +11,9 @@
 //! no account, no deploy, no metrics. Its log is printed when the test that
 //! owns it fails. A missing wrangler fails the test: it is never skipped.
 
+use super::ports::{self, Port};
 use super::random_hex;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -27,6 +28,9 @@ pub struct Worker {
     url: String,
     create_secret: String,
     log: PathBuf,
+    /// Held while this exists, so that no other server of the test process
+    /// starts on it (`ports.rs`).
+    _port: Port,
     _root: tempfile::TempDir,
 }
 
@@ -103,16 +107,13 @@ impl Worker {
         let create_secret = random_hex(32);
         let mut last = String::new();
         for _ in 0..START_ATTEMPTS {
-            let port = {
-                let probe = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-                probe.local_addr().unwrap().port()
-            };
-            let host = format!("127.0.0.1:{port}");
+            let port = ports::reserve();
+            let host = format!("127.0.0.1:{}", port.number());
             std::fs::write(work.join("wrangler.toml"), wrangler_toml(&token_key, &create_secret, &format!("https://{host}"))).unwrap();
             let out = std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap();
             let err = out.try_clone().unwrap();
             let mut child = Command::new(&wrangler)
-                .args(["dev", "--config", "wrangler.toml", "--ip", "127.0.0.1", "--port", &port.to_string()])
+                .args(["dev", "--config", "wrangler.toml", "--ip", "127.0.0.1", "--port", &port.number().to_string()])
                 .args(["--inspector-port", "0", "--show-interactive-dev-session=false"])
                 .arg("--persist-to")
                 .arg(root.path().join("state"))
@@ -144,7 +145,7 @@ impl Worker {
                 std::thread::sleep(Duration::from_millis(250));
             }
             if up {
-                return Worker { child: Some(child), url: format!("http://{host}"), host, create_secret, log, _root: root };
+                return Worker { child: Some(child), url: format!("http://{host}"), host, create_secret, log, _port: port, _root: root };
             }
             stop_child(&mut child);
             last = std::fs::read_to_string(&log).unwrap_or_default();

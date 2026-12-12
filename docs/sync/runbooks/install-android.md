@@ -213,7 +213,9 @@ OLD=~/Downloads/old-android-builds/$(date +%Y%m%d-%H%M%S) && mkdir -p "$OLD" && 
     the new tag, then "A release" R1 and R2 above, then step 11 with R2's path. In both cases use
     `adb install -r` (or open the file on the phone); **the same release key** signs every build.
     You should see `Success` (or the phone says "Updated"), and the app **keeps its board and its
-    pairing**. If you used `adb`, do step 13's last sentence again.
+    pairing**. If you used `adb`, do step 13's last sentence again. From v2.0.1 on, a release's
+    update of the phone is part of one command on the Mac: `install-macos.md`, "Update", "A
+    release update in one command".
 
 ## What never to do
 

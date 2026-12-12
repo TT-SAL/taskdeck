@@ -335,6 +335,32 @@ jobs:
         env:
           CI_WIDE: ${{ needs.changes.outputs.wide }}
         run: bash scripts/ci/stage.sh device
+      # v2.0.1, the owner: the desk of the phone test kit for the owner's computer. test-trust keeps keys
+      # in a file, so this binary is for the kit's offline rehearsal only, never for a real board. The
+      # folder holds the desk, the kit's own files and the standby relay with the one module it imports
+      # (relay/relay-core.js), at their repository paths so that the import resolves.
+      - name: Build the testkit desk
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p taskdeck-device --features test-trust --bin taskdeck-devicectl
+          out=dist/taskdeck-testkit
+          rm -rf dist
+          mkdir -p "$out/relay"
+          exe=taskdeck-devicectl
+          if [ "$RUNNER_OS" = Windows ]; then exe=taskdeck-devicectl.exe; fi
+          cp "target/release/$exe" "$out/$exe"
+          cp -R android/testkit/. "$out/"
+          cp relay/standby.js relay/relay-core.js "$out/relay/"
+          find "$out" -type f | sort
+      - name: Keep the testkit desk
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-testkit-${{ matrix.os }}
+          path: dist/taskdeck-testkit
+          retention-days: 14
+          if-no-files-found: error
 
   recovery:
     name: Stage recovery · ${{ matrix.os }}
@@ -407,6 +433,12 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: bash android/ci.sh rehearsal
+      # v2.0.1, the owner: a phone build to try fully offline (android/testkit/README.md). Debug key,
+      # test-trust, arm64-v8a: never for a real board.
+      - name: Testkit APK
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: bash android/ci.sh testkit
       # Not uploaded for a pull request from a fork (low 34 of the second outsider review): the
       # owner takes these from the branch's own runs.
       # The two APKs the owner installs (SYNC_PLAN.md §6.10 item 7): the unsigned
@@ -426,6 +458,14 @@ jobs:
         with:
           name: taskdeck-rehearsal
           path: android/app/build/outputs/apk/full/rehearsal/app-full-rehearsal.apk
+          retention-days: 14
+          if-no-files-found: error
+      - name: Keep the testkit APK
+        if: ${{ matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-testkit-apk
+          path: android/app/build/outputs/apk/full/kit/app-full-kit.apk
           retention-days: 14
           if-no-files-found: error
 

@@ -652,7 +652,9 @@ After the cutover every update is a release you sign and verify, never a build o
 41. **Update the three devices** from the verified folder: the PC (`install-windows.md`, "A
     release", R3: close TaskDeck first), the Mac (`install-macos.md`, R5 and R6: quit it first) and
     the phone (`install-android.md`, "A release", R1 and R2, then step 11 with `adb install -r`).
-    Each keeps its board and its keys.
+    Each keeps its board and its keys. From v2.0.1 on, the Mac's and the phone's part, with R1 to
+    R4 before it, is one command on the Mac: `install-macos.md`, "Update", "A release update in
+    one command"; then the PC.
 42. **Only if `relay/` changed**, redeploy the relay from `~/taskdeck` at the verified tag, with the
     Worker's name and the address from the paper of step 15 (the name is the first part of the
     address's host; never retype it from memory), after `deploy-relay.md` steps 5, 7 and 10:

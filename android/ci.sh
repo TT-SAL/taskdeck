@@ -9,6 +9,8 @@
 #   bash android/ci.sh apk-size           the release APK: size, zipalign, the eight permissions
 #   bash android/ci.sh rehearsal          the rehearsal APK (app.taskdeck.phone.rehearsal), signed with a throwaway
 #                                         key made for this build and deleted after it; apksigner verifies it
+#   bash android/ci.sh testkit            the testkit APK (app.taskdeck.phone.testkit, test-trust, arm64-v8a, debug key): its
+#                                         path, size and sha256; never for a real board
 #   bash android/ci.sh emulator-build     the fullDebug APK and its test APK, x86_64 only, and taskdeck-devicectl
 #   bash android/ci.sh instrumented <api> install both APKs on the running emulator, run the tests, then the
 #                                         end-to-end driver (android/e2e/driver.mjs)
@@ -204,6 +206,29 @@ step_rehearsal() {
     return "$bad"
 }
 
+# v2.0.1, the owner: a phone build to try fully offline (bridge.md §12.1). Signed with the debug key, which is
+# the runner's own throwaway, so there is no key to make or delete here.
+step_testkit() {
+    ensure_tools
+    export_page_flags
+    gradle assembleFullKit || return 1
+    local apk="$root/android/app/build/outputs/apk/full/kit/app-full-kit.apk"
+    if [[ ! -f "$apk" ]]; then
+        echo "testkit: $apk is missing"
+        return 1
+    fi
+    local size sum
+    size="$(wc -c <"$apk" | tr -d ' ')"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sum="$(sha256sum "$apk" | cut -d' ' -f1)"
+    else
+        sum="$(shasum -a 256 "$apk" | cut -d' ' -f1)"
+    fi
+    echo "testkit: $apk"
+    echo "testkit: $size bytes"
+    echo "testkit: sha256 $sum"
+}
+
 step_emulator_build() {
     ensure_tools
     export_page_flags
@@ -302,10 +327,11 @@ case "$mode" in
     link) step_link ;;
     apk-size) step_apk_size ;;
     rehearsal) step_rehearsal ;;
+    testkit) step_testkit ;;
     emulator-build) step_emulator_build ;;
     instrumented) step_instrumented "$@" ;;
     *)
-        echo "usage: bash android/ci.sh [unit|link|apk-size|rehearsal|emulator-build|instrumented <api>]" >&2
+        echo "usage: bash android/ci.sh [unit|link|apk-size|rehearsal|testkit|emulator-build|instrumented <api>]" >&2
         exit 2
         ;;
 esac

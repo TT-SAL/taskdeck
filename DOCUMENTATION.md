@@ -123,7 +123,7 @@ cargo build --release
 | `<root>/taskdeck_data/` | Tasks, archive, notepad, colour schemes, config (see below). |
 | `weather_svgs_2/` | Weather icon SVGs, **embedded at compile time** via `include_image!`. |
 | `fonts/` | TTF fonts, **embedded at compile time** (`FSEX300`, `DejaVuSans`, `Anton`, `SpaceMono`, `LexendGiga`, `FacultyGlyphic`). |
-| `1920px-Blue_Marble_2002.png`, `icon.png`, `noback.png` | Embedded at compile time. |
+| `1920px-Blue_Marble_2002.png`, `icon.png`, `images/pexels-francesco-ungaro-1525041.jpg` | Embedded at compile time. The photograph is the default backdrop: written into an `images/` folder that holds no picture, and drawn when the chosen picture cannot be read. |
 
 Only the first two exist at runtime; everything else is baked into the binary, so the
 executable plus those two folders is the whole install.
@@ -170,6 +170,7 @@ Files inside `taskdeck_data/`:
 | `.client-of` | the server's URL, plain text | `sync::mark_replica_of` — marks the folder as that server's replica, so a later start refreshes rather than sets aside (§22.3) |
 | `subscriptions.json` | JSON array of `subscriptions::Subscription` | `subscriptions::save` (atomic) — the calendars this board subscribes to (§23). Board data: it changes only through `Board::apply` |
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
+| `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -273,8 +274,9 @@ Created in `App::set_window` (called from `resumed`). Sets up:
 - a `HighPerformance` wgpu adapter + device,
 - a surface preferring `Bgra8Unorm`, falling back through `Rgba8Unorm` and the sRGB variants
   to whatever the surface reports (some Linux GL / software adapters offer no `Bgra8Unorm`;
-  `egui-wgpu` selects an sRGB-aware shader from the format it is given). `present_mode =
-  AutoNoVsync` — see §14.1.
+  `egui-wgpu` selects an sRGB-aware shader from the format it is given). It starts at
+  `AutoNoVsync`, and the first frame configures it for the presentation setting (Mailbox,
+  Immediate or Fifo) — see §14.1.
 - the `egui_winit::State` and `egui-wgpu::Renderer`.
 
 The window is sized in **logical** units (`with_inner_size(LogicalSize)`), and centred on the
@@ -825,14 +827,18 @@ nothing at all near the pole, and the flat comparison also breaks completely at 
   **26 ms per megapixel**, so the shipped 3000×2000 picture is 155 ms of startup and a
   fifty-megapixel photograph would be well over a second of frozen window. The cap is set above
   4K on purpose — a picture the window can actually show never meets it.
-- **The desktop blurs its backdrop from the same dial the phone turns.** `background_blur_percent`
-  is read as a fraction of the picture's own width (`phone::LookDials::blur_for`), so one number
-  means the same *look* on a 720-pixel phone crop and a 3000-pixel wall picture, and the two
-  surfaces look like one program. It is baked into the texture once rather than done per frame,
-  because a backdrop changes at most a few times in a session. The **other** half of the phone's
-  pipeline — AVIF, and the scale down to 1.12 MP — deliberately does *not* cross over: both are
-  transfer optimisations for a picture crossing a link, and the desktop reads its picture off the
-  local disk straight into a GPU texture. Encoding it smaller would cost quality and buy nothing.
+- **The desktop blurs its backdrop from its own dial,** `background_blur_percent`, set in
+  Settings → Appearance → Picture blur. It is read as a fraction of the picture's own width, so a
+  number means the same softness whatever the picture's size. It is baked into the texture once
+  rather than done per frame, because a backdrop changes at most a few times in a session, and the
+  slider makes the picture again only when its drag ends. The phone has a dial of the same name in
+  its own device file, turned from its Look sheet (§23); in v2 neither reaches the other, and the
+  desktop's default (3, about one to two pixels on a desktop screen) is lower than the phone's (11,
+  on a 720-pixel crop), which on a desktop screen was four to seven pixels. The **other** half of
+  the phone's pipeline — AVIF, and the scale down to 1.12 MP — deliberately does *not* cross over:
+  both are transfer optimisations for a picture crossing a link, and the desktop reads its picture
+  off the local disk straight into a GPU texture. Encoding it smaller would cost quality and buy
+  nothing.
 
 ---
 
@@ -856,17 +862,18 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `window_size_startup` | `[f32; 2]` | `[1280, 720]` | rejected if either dim `< 200` |
 | `calendar_weeks_to_show` | usize | `100` | clamped `CALENDAR_WEEKS_MIN..=MAX` (`6..=520`, ~10 years) |
 | `background_image_tint_percent` | u32 | `30` | clamped `1..=100` |
-| `background_blur_percent` | u32 | `11` | clamped `0..=100`; a fraction of the picture's width, not a pixel radius, so it means the same on both surfaces. Turned from the phone's Look sheet (§23) and applied to the desktop backdrop too |
+| `background_blur_percent` | u32 | `3` | clamped `0..=100`; a fraction of the picture's width, not a pixel radius. The desktop's own (Settings → Appearance → Picture blur, a slider to 30); the phone keeps its own dial (§23) |
 | `background_light_percent` | u32 | `39` | clamped `0..=100`; the ceiling the phone's darkening solves against (`39` → 0.13 relative luminance, where 14px text still clears 4.5:1). Phone only — the desktop has `background_image_tint_percent` |
 | `selected_monitor_name` | string | `""` | matched against `available_monitors()`; Settings shows "No monitors detected" (no crash) if the list is empty |
 | `selected_colorscheme_id` | u32 | `0` | clamped `0..=200000` |
 | `three_day_weather` | bool | `false` | |
-| `ui_scale_percent` | u32 | `0` (automatic) | `0` = fit to window, else clamped `UI_SCALE_MIN..=MAX` (`40..=100`) |
+| `ui_scale_percent` | u32 | `0` (automatic) | `0` = fit to window (at most `UI_SCALE_FIT_MAX`, 100), else clamped `UI_SCALE_MIN..=MAX` (`40..=200`) |
 | `phone_server_enabled` | bool | `false` | serve the phone view (§21) while the app runs |
 | `phone_server_port` | u16 | `7373` | `phone::PORT_MIN` (1024) or above; anything else falls back to the default |
 | `phone_bind_address` | string | `"127.0.0.1"` | an IP address (trimmed) to listen on alone; anything that is not one falls back to this machine alone (§21.7). The default is what `tailscale serve` proxies to, which is the recommended setup and the only one that gets HTTPS (and so the installed app); `100.x.y.z` serves the tailnet over plain HTTP on the raw port, `0.0.0.0` every interface. **Do not set the tailnet address while `tailscale serve` is configured** — the proxy's upstream is loopback, and it answers 502. File only — not on the settings sheet — and read at start: a change takes effect at the next start |
 | `phone_token` | string | `""` → minted | the key in the phone's link; `main` mints one on the first start and keeps it. **A credential**: anyone holding the link can edit the calendar |
 | `frame_cap_mode` | string | `"auto"` | `"auto"` = twice the refresh rate of the window's display, clamped `15..=360`, `120` when the display does not say (§14.1); `"fixed"` = `frame_cap_fps`; `"uncapped"` = the uncapped loop of §14.1. Missing (a file from before the key existed): `frame_cap_fps = 0` or none reads as `"auto"`, any other number as `"fixed"` at it |
+| `present_mode` | string | `"low_latency"` (`"vsync"` on macOS) | `"low_latency"` = Mailbox where the driver offers it, else Immediate: the newest frame at each refresh, paced by the frame cap; `"vsync"` = Fifo: every frame on the display's beat, about a frame of delay, paced by the display (§14.1). Missing or unknown: the platform's default. Settings → Window → Presentation; applied on the next frame |
 | `frame_cap_fps` | u32 | `0` | The fixed cap when `frame_cap_mode = "fixed"`, clamped `FRAME_CAP_MIN..=MAX` (`15..=360`); written `0` for the other two modes |
 | `server_url` | string | `""` | a `taskdeck-server` to keep the board on, `http://host:port`; empty means the board lives here (§22) |
 | `server_token` | string | `""` | that server's `phone_token`. **A credential** |
@@ -1054,10 +1061,10 @@ changes in these areas.**
 
 ### 14.1 Uncapped, forced-repaint render loop
 
-`present_mode = AutoNoVsync` (`AppState` in `initialization.rs`) together with an unconditional
-`window.request_redraw()` after every `RedrawRequested` while awake means the app renders as fast
-as the GPU allows, up to the frame cap (by default twice the display's refresh rate, below), whenever
-it is focused/active.
+A present mode that does not wait for the display (low latency, below; vsync waits) together with
+a frame asked for after every `RedrawRequested` while awake means the app renders as fast as the
+GPU allows, up to the frame cap (by default twice the display's refresh rate, below), whenever it
+is focused/active.
 
 This is **wanted**, for two reasons:
 
@@ -1083,14 +1090,52 @@ rehearsal) it is "auto": twice the refresh rate of the display the window is on
 (`MonitorHandle::refresh_rate_millihertz`, read again on `WindowEvent::Moved` and
 `ScaleFactorChanged`), clamped `15..=360`, 120 when the display does not say — so a 60 Hz screen
 draws at 120 fps and a 144 Hz one at 288. Settings → Window → Frame rate (`frame_cap_mode` and
-`frame_cap_fps`, §11) offers it beside a fixed number and uncapped. A cap paces only the
-self-chasing loop: `App::schedule_next_frame` defers the `request_redraw` that follows a frame until
-the frame's share of a second has passed (`ControlFlow::WaitUntil`, answered in `new_events`).
-Frames still arrive continuously, only slower, so the `dt`-driven animations are untouched, and
-input still draws immediately — the `CursorMoved` and friends arms call `handle_redraw` themselves
-and are not gated. The uncapped loop is still one setting away; the default is capped because the
-"secondary monitor, mostly idle" case above does not hold on a laptop with one screen, where the
-window is nearly always focused or under the cursor and a calendar drawn flat out is a fan.
+`frame_cap_fps`, §11) offers it beside a fixed number and uncapped. The uncapped loop is still one
+setting away; the default is capped because the "secondary monitor, mostly idle" case above does
+not hold on a laptop with one screen, where the window is nearly always focused or under the
+cursor and a calendar drawn flat out is a fan.
+
+**One pacing path (v2.0.1).** Every frame starts from `RedrawRequested`, and only the pacing asks
+for one: `App::schedule_next_frame`, after each frame, takes the rate from `paced_fps` and the time
+from `next_frame_due` (a fixed beat from the last due time; a late frame starts the beat again
+rather than running a burst). Input, the focus, a window shown again and the background threads
+only *wake* a loop that sleeps (`App::wake`); they draw no frame of their own. Before, each
+`CursorMoved` drew a frame and asked for another outside the cap: measured under Xvfb with the cap
+at 120, a pointer moving over the window ran 214 frames a second (two thirds of them from input);
+now 120. A window with neither the focus nor the pointer runs at half the rate (at least 30), and
+one that macOS reports hidden (`WindowEvent::Occluded`) draws nothing until shown. The 10 s idle
+lock is as before. On macOS a `RedrawRequested` that comes before the frame the pacing has set is
+left to that frame, at most a period away (`leave_redraw_to_pacing`): macOS asks for redraws of its
+own while the window is used, and the owner's Mac ran 380 to 440 frames a second at a cap of 63.
+The other systems draw every redraw, as before: the owner wants nothing changed that could touch
+the animations on the PC.
+
+**Presentation (v2.0.1).** `present_mode` (§11), Settings → Window → Presentation, applied on the
+next frame by configuring the surface again (no restart): **low latency** is Mailbox where the
+driver offers it (at each refresh the newest finished frame, without tearing, at most a refresh of
+delay), else Immediate, paced by the cap; **vsync** is Fifo with one frame in flight, every frame
+on the display's beat, paced by the display (`paced_fps` asks for no more than the display's rate
+and then leaves the beat to it). The default is vsync on macOS, where Metal offers no Mailbox and
+Immediate under a timer put frames off the display's beat (the jerky scrolling seen there), and
+low latency elsewhere, which the owner prefers. Settings shows what draws the window
+("Vulkan · Mailbox · <GPU>").
+
+**The frame counter** (Settings → Window → Diagnostics) counts frames *presented*, over the last
+second; a gap of half a second (the idle lock's sleep) starts it again, and it holds its last value
+until a quarter second of frames has come, instead of averaging the sleep in (it read 5 or 0.1).
+The frame before the idle lock's sleep says "FPS: idle", and so does every frame after it until a
+quarter second of them has come (it held "60" while nothing was drawn).
+**The frame log:** started with `TASKDECK_FRAME_LOG=<file>`, the app writes the GPU and the
+swapchain, then one line per presented frame (its time, what asked for it, focus and pointer, how
+long it took), for measuring on a real machine. Since v2.0.1 each frame's line also carries the
+card animation's smoothed scroll speed `v` (points a second) and intensity `i`, read after the
+frame without touching the pinned code (`TaskApp::scroll_readings`, §14.3); every wheel event
+gets a line of its own as the system reported it, before egui takes it (`wheel line|pixel x= y=
+phase=`); and when the app quits, five `#` lines sum the scrolls up (`ScrollSummary`): how many
+wheel events in which unit, their size and the gaps between them, and per scroll the top speed and
+how long after its last wheel event the rows slid in at full speed again (the intensity back at
+2.0). It is how a scroll on the Mac, by hand or through a remote desktop, is compared with one on
+the PC (the owner: on the Mac it "over activates the animation").
 
 ### 14.2 Single-file `ui.rs` / large `TaskApp`
 
@@ -1113,6 +1158,17 @@ many literal offsets, against an assumed ~160×215 cell. These numbers are the p
 hand-tuning that produced an animation the maintainer is happy with, and the literals are the
 accepted price of that result. **Do not "clean up" or parameterize the animation/widget magic
 numbers** — they are hard to re-derive and easy to break.
+
+**The card animation is pinned (v2.0.1).** The owner: "I spent a literal week on just the
+animation of the cards on the deck. Don't change any magic values, nor do anything that could
+negatively affect the animations on windows." Its code sits between `// card animation: begin`
+and `// card animation: end` marks in `ui.rs` (the animation fields' starting values in
+`TaskApp::new`, `sync_calendar_caches`, and `show_calendar` from its easing helpers to each cell's
+inner margin), word for word as v2.0.0 has it. `the_card_animation_keeps_the_owners_numbers` holds
+every number there (101 of them), `the_card_animation_keeps_the_owners_code` the code itself,
+comments and spacing aside, and `the_card_animation_pins_see_a_change` checks that the two see a
+change. Clippy's warnings inside the marks (casts it calls needless) are left as they are. A change
+there, and a new pinned list, needs the owner's word.
 
 (The separate, lower-stakes note about *static side-panel/dialog* spacers not adapting to non-100%
 DPI or arbitrary window sizes is tracked in `CODE_REVIEW.md`. It is largely moot while the app runs
@@ -1176,7 +1232,10 @@ points the window is worth, rather than by making the layout responsive. This is
 follows §14.3: the widget geometry stays exactly as hand-tuned, and one scalar makes it fit any
 window. The automatic value is the largest scale ≤ 100% at which the design width still fits, so on
 a 1920×1080/100% setup the zoom is exactly 1.0 and **nothing changes**. `ui_scale_percent` in the
-config pins it manually; `0` means automatic.
+config pins it manually; `0` means automatic. A scale set by hand goes on to 200% (v2.0.1: at most
+100%, a 2560-pixel screen at 100% display scaling left the weather well short of the window's
+edge); the automatic fit still stops at 100% (`UI_SCALE_FIT_MAX`, `fitted_ui_scale`), so a window
+that fits itself looks as it did.
 
 The computation is a fixed point, not a feedback loop: the window's physical width and its native
 scale factor are both independent of the zoom, so `points × zoom` is constant and re-running it on
@@ -1354,11 +1413,33 @@ There used to be a third kind, `Deadline`, which existed only because a due time
 *created* but never attached; the due editor (§16.3.4) made it an attribute, and the mode went
 away.
 
-Everything snaps to `SNAP_MINUTES` (15) and is clamped inside the day by `clamp_block`, which is
-shared by create, move, and resize so all three agree on what a legal block is. The board
-runs a client's `create` and `move_block` through the same clamp, and `snap` clamps while the value
-is still a float, so a start or length a body carries as `i32::MIN` or `u32::MAX` becomes a
-whole-day block at midnight rather than an integer overflow.
+Everything snaps to `SNAP_MINUTES` (15) and, for a task's block or a routine, is clamped inside the
+day by `clamp_block`, which is shared by create and move so both agree on what a legal block is: a
+block dragged to a new time stops at the day's end. Lengthening a block never moves its start (the
+owner, v2.0.1), so the resize drag, a drag-out range, and the length picker's `SetEstimate` go
+through `clamp_length` instead: the start is kept and the length is capped so the block ends at
+midnight at the latest. The picker offers a routine only the lengths that end by midnight from its
+start (`block_duration_options`); a task's estimate is not a block and keeps every length.
+
+**An event may run past midnight into the next day** (the owner, v2.0.1). Its stored shape is
+unchanged (`deadline` is its start, `duration_minutes` its length, 15 to 1440 minutes), but it is
+not cut at midnight: `planner::event_span` snaps its start (kept within 0 to 23:45) and its length
+(15 to 1440) with no midnight cap, and `SetEstimate` and `MoveBlock` use it for an event, so
+lengthening keeps the start and moving does not pull it back. `placements_of` gives an event that
+crosses midnight two pieces: on its start day a block from its start to 24:00 with `continues`
+set, and on the next day a block from 00:00 to its end (at least 15 minutes) with `continued` set;
+there is none when it ends exactly at midnight. The end is the start plus the length in local
+time, so a daylight-saving change in between is counted as the clock shows it. The day view draws
+the `continued` piece with a "↳ " before its name and says the event's real span (`22:00–02:00`)
+on both pieces; the `continued` piece is not dragged or resized, and pressing it selects the event
+so the footer acts on the whole event. Resizing an event's start-day piece by its bottom edge
+stays within the day. The footer offers an event every length (`duration_options`) and an "ends"
+field beside it that shows the end time, with "next day" when it falls after midnight; choosing an
+end sets the length to `end − start` (`length_to_end`: an end at or before the start means the next
+day, and the same time again is 1440). The board runs a client's `create` and a task's or
+routine's `move_block` through `clamp_block`, and `snap` clamps while the value is still a float,
+so a start or length a body carries as `i32::MIN` or `u32::MAX` becomes a whole-day block at
+midnight rather than an integer overflow.
 
 The controls live in a footer row rather than inside the block, for two reasons: a
 15-minute block has no room for three buttons, and — more subtly — the block's own drag target
@@ -1463,6 +1544,13 @@ combo box. The three sit under the body size — a timeline is denser than a tas
 puts it on a second line: the time line plus a `PLANNER_NAME_SIZE` name plus the block's margins.
 It is a constant rather than a literal because it is derived from the type scale and has to move
 when that does.
+
+A block at or under it has one row, centred on the block (v2.0.1, `one_row_label`): the name
+first, and the times after it only where both fit; a name wider than the row ends in "…" at its
+edge. Before, the name was right-aligned over the times and ran into them, and a 15-minute block
+(11 points between its margins) cut both. The name is `PLANNER_META_SIZE` on a block tall enough
+for that row, else `PLANNER_FINE_SIZE` (`one_row_name_size`): the planner's font is one em tall, so
+a 13-point row loses a point above and below in a 15-minute block and none of its capitals.
 
 ### 16.3.5 Naming, and undoing an accident
 
@@ -1983,7 +2071,7 @@ Recurrence is the feature most likely to metastasize, so the first cut is crude 
 are the known edges:
 
 - **No blocks across midnight.** A rule is one span inside one day, so sleep 23:00–07:00 cannot be
-  drawn as a single eight-hour block; `clamp_block` truncates it at midnight. A marker at 23:00 —
+  drawn as a single eight-hour block; `clamp_length` truncates it at midnight. A marker at 23:00 —
   which is what the day view mostly wants from it — works, and so do two routines meeting at
   midnight. Supporting a wrap means emitting a head and a tail placement on consecutive days and
   teaching the gestures to map the tail back to the rule.
@@ -3337,6 +3425,12 @@ because reflow already takes anchors and a subscribed hour is exactly one.
 - **The overlay** (`subscriptions::Overlay`) is *derived*. It is what the addresses last said.
   Losing it costs a refresh, not a calendar. It is cached to `subscribed_cache.json` only so a
   restart draws the calendars it drew before rather than an empty week for ten minutes.
+- **What a desktop hides** (`subscriptions::FeedFilters`, v2.0.1) is *its own*: per calendar,
+  series hidden by their exact title (Settings → Calendars offers the titles a calendar repeats
+  on two days or more, the most repeated first) and titles holding a piece of text, both
+  ignoring case. Kept in that desktop's `feed-filters.json`, never on the board, so the PC and
+  the Mac each hide what was chosen on them. Only the month view and the planner leave the
+  events out; the overlay keeps them, so a hidden meeting is still time the planner keeps free.
 
 The URL is usually the credential as well as the address, which is why it lives with the board
 rather than in each machine's `userconfig.toml`, and why the board's folder is the thing to keep
