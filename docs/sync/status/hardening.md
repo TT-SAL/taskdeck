@@ -55,16 +55,36 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   the phone's page does the same (A-14). Events spanning days: the owner is not sure a digital
   calendar wants them ("in a paper calendar I would just draw something like 'Christmas cabin'"); for
   now a several-day all-day event in a subscribed calendar shows on each day (core `ics::spread`),
-  and the board's own all-day or multi-day items, and events past midnight, are for a later round.
+  and the board's own all-day or multi-day items are for a later round. Events past midnight: below.
 - **Asked by the owner: testing the phone fully offline.** Possible without a relay of the owner's:
   `relay/standby.js` on the PC or the Mac, the phone over USB (`adb reverse`), and builds with
   `test-trust` (plain HTTP to loopback only) under their own ids and data folders; today's debug
-  APK has the real app's id. Needs CI changes (H19: the owner's word) and the Mac signing script;
-  proposed, not started.
+  APK has the real app's id. Done on the owner's word (2026-12-11, "a phone test build ASAP"): the
+  `kit` build type (`app.taskdeck.phone.testkit`, label "TaskDeck test", CI's throwaway debug key,
+  arm64 only) and `android/testkit/` (the standby, `taskdeck-devicectl` as the desk, `adb reverse`;
+  bridge.md §12.1); CI artifacts `taskdeck-testkit-apk` and `taskdeck-testkit-<os>`. Each new
+  build has a new key, so the old test app is uninstalled first and the phone pairs again (`p`).
+- **Events past midnight (the owner, 2026-12-11):** an event keeps its start and its length (15
+  minutes to 24 hours, core.md §5.5 `event_span`, no midnight cap) and shows on each day it
+  touches, as two pieces (§14.2; the owner: "just draw it as two events"); the desktop's "Ends"
+  picker and the phone's "Ends" field (A-15).
+- **The owner's tries of the test kit (2026-12-12):** the phone's title bar ("TaskDeck test") is
+  gone and the page has the whole screen (MainActivity's NoActionBar theme and the system bars'
+  insets as padding; bridge.md §5); the "Ends" field is no longer squeezed (A-16); each agenda day
+  names its month (A-17); a denser agenda, to see more of the timeline (A-18); the Tasks tabs on
+  one line (A-19). The two Android emulator jobs passed on them.
 - **The supply update moves to 2026-12-18 (found 2026-12-12).** CI's audit on this pull request also
   reports owned_ttf_parser 0.25.1 (egui's font stack) yanked; 0.25.2 and 0.25.3 came out on
   2026-12-11, so the 7-day rule allows them from 2026-12-18. One update then takes serde_json,
   pin-project-lite and owned_ttf_parser (PR comment 7639640712).
+- **CI on 2026-12-12, two jobs red in code this round does not change:** the desktop's headless
+  flow `a_reset_trust_that_failed_halfway_then_a_restart_then_finish` got `relay/unauthorized`
+  where no relay should answer. Its relay was stopped, and the OS gave the freed port to another
+  test's relay starting meanwhile (a bind to port 0; here about 1 in 600 within the next 8 binds),
+  whose create secret differs. The test relays, the Worker and the feed servers now hold their
+  ports until dropped (`tests/e2e/harness/ports.rs`, in the desktop's and the device's harnesses),
+  with a test that fails without it. The phone job failed on Maven Central answering 429 (too
+  many requests) to Gradle and its retries; the push run of the same commit built the app.
 - **Left:** the supply pull request on or after 2026-12-14 (serde_json, pin-project-lite 0.2.19,
   H29 undone, version 2.0.1; its base-commit gate fails by design on H29's unused entry, so it
   merges on the owner's word); seed 13982742149086140467 (F) not diagnosed; on the owner's

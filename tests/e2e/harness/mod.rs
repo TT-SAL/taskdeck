@@ -2,7 +2,8 @@
 //! relay on loopback (`standby.rs`), the Worker under `wrangler dev`
 //! (`worker.rs`), a `taskdeck-devicectl` process driven by
 //! the protocol of §19.2 (`ctl.rs`), a minimal HTTP client (`http.rs`) and a
-//! loopback server for the fetchers (`feeds.rs`).
+//! loopback server for the fetchers (`feeds.rs`). Their loopback ports are
+//! held by `ports.rs`, so that a stopped relay's port stays refused.
 //!
 //! Scenario tests are written with `Standby` and `Ctl` alone. Helpers are
 //! written for the scenarios of later tasks, so some are unused here.
@@ -12,6 +13,7 @@ mod ctl;
 mod feeds;
 mod http;
 mod node;
+mod ports;
 mod recover;
 mod standby;
 mod worker;
