@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.ValueCallback
 import android.webkit.WebView
 import android.widget.Button
@@ -52,12 +53,40 @@ class MainActivity : Activity(), BridgeHost, PageHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         root = FrameLayout(this)
+        // The whole screen for the page (v2.0.1, the owner): no title bar (the manifest's theme),
+        // the page's own dark ground behind the system bars, and the page padded clear of them and
+        // of an open keyboard (EdgeInsets), since from Android 15 an app is drawn under them.
+        root.setBackgroundColor(PAGE_GROUND)
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            val pad = edgePadding(insets)
+            view.setPadding(pad.left, pad.top, pad.right, pad.bottom)
+            insets
+        }
         setContentView(root)
         finder = PlaceFinder(this)
         // §5.8: the page starts loading at once, and the core opens in parallel (BRIDGE-MSG-013).
         if (WebViewCheck.passes(this)) createWebView() else showUpdate()
         openCore()
     }
+
+    private fun edgePadding(insets: WindowInsets): EdgeInsets.Padding =
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsets.Type.ime())
+            EdgeInsets.padding(
+                intArrayOf(bars.left, bars.top, bars.right, bars.bottom),
+                intArrayOf(cutout.left, cutout.top, cutout.right, cutout.bottom),
+                ime.bottom,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            EdgeInsets.padding(
+                intArrayOf(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom),
+                IntArray(4),
+                0,
+            )
+        }
 
     private fun openCore() {
         CoreHost.ensureOpenAsync(this) { state ->
@@ -305,6 +334,8 @@ class MainActivity : Activity(), BridgeHost, PageHost {
     }
 
     companion object {
+        /** The page's own ground (its theme-color, #0f1113), behind the status and navigation bars. */
+        private const val PAGE_GROUND = 0xFF0F1113.toInt()
         private const val PICK_REQUEST = 0x7d02
         private const val NOTIFICATIONS_REQUEST = 0x7d03
         private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
