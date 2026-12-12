@@ -515,6 +515,15 @@ struct PlannerEntry {
     /// backdrop a day is planned around, not something planned in it.
     routine: bool,
     placement: planner::Placement,
+    /// An event's piece that begins the day before: drawn from 00:00, not
+    /// dragged or resized; pressing it selects the event.
+    continued: bool,
+    /// An event's piece cut at 24:00 because the event runs on into the next day.
+    continues: bool,
+    /// For an event with a length, its real `(start, length)` — start in
+    /// minutes into the day it begins on — whichever piece this is, so a piece
+    /// can say the whole span (`22:00–02:00`).
+    span: Option<(i32, u32)>,
 }
 
 /// One block of a day that has already been accounted for: time an archived
@@ -3284,6 +3293,12 @@ impl TaskApp {
                     color_id: item.calendar_item_color(),
                     routine: item.is_routine(),
                     placement: placed.placement,
+                    continued: placed.continued,
+                    continues: placed.continues,
+                    span: item.is_event.then_some(()).and_then(|()| {
+                        let at = item.deadline?;
+                        Some((at.hour() as i32 * 60 + at.minute() as i32, item.duration_minutes?))
+                    }),
                 });
             }
         }
@@ -5607,13 +5622,17 @@ impl TaskApp {
                 ui,
                 recurrence.map_or(duration, |rule| Some(rule.minutes)),
                 is_event || is_routine,
-                recurrence.map(|rule| rule.start_minutes).or_else(|| {
-                    is_event
-                        .then_some(deadline)
-                        .flatten()
-                        .map(|at| at.hour() as i32 * 60 + at.minute() as i32)
-                }),
+                // Only a routine's length is capped at midnight; an event may
+                // run past it and is offered every length (the owner, v2.0.1).
+                recurrence.map(|rule| rule.start_minutes),
             );
+            // An event's end, next to its length: set it and the length follows.
+            if let (true, Some(at), Some(length)) = (is_event, deadline, duration) {
+                let start = at.hour() as i32 * 60 + at.minute() as i32;
+                if let Some(minutes) = self.planner_ends_picker(ui, start, length) {
+                    new_duration = Some(minutes);
+                }
+            }
 
             // The due editor's door. A planned slot is when you will *work on*
             // this; the deadline is when it is *owed* — and it is finally an
@@ -5832,8 +5851,8 @@ impl TaskApp {
         ComboBox::from_id_salt("planner_duration")
             .selected_text(RichText::new(label).size(PLANNER_META_SIZE))
             .show_ui(ui, |ui| {
-                // A block's length is capped at midnight from its start, so
-                // offer only what fits; a task's estimate keeps every length.
+                // A routine's length is capped at midnight from its start, so
+                // offer only what fits; an event or a task keeps every length.
                 let options = match block_start {
                     Some(start) => planner::block_duration_options(current, start),
                     None => planner::duration_options(current),
@@ -5860,13 +5879,53 @@ impl TaskApp {
         chosen
     }
 
+    /// The "Ends" field for an event: its end time, with "next day" after it
+    /// when it falls after midnight. Choosing an end sets the length to
+    /// `end − start` (`planner::length_to_end`): an end at or before the start
+    /// means the next day, and the same time again is a whole day.
+    fn planner_ends_picker(&self, ui: &mut Ui, start: i32, length: u32) -> Option<u32> {
+        let mut chosen = None;
+
+        ui.label(
+            RichText::new("ends")
+                .size(PLANNER_FINE_SIZE)
+                .color(Color32::from_white_alpha(140)),
+        );
+        ComboBox::from_id_salt("planner_ends")
+            .selected_text(RichText::new(planner::end_label(start, length)).size(PLANNER_META_SIZE))
+            .show_ui(ui, |ui| {
+                let step = planner::SNAP_MINUTES as u32;
+                let mut minutes = planner::MIN_BLOCK_MINUTES;
+                while minutes <= planner::DAY_MINUTES as u32 {
+                    let end = (start + minutes as i32) % planner::DAY_MINUTES;
+                    // The length this end gives, through the same arithmetic a
+                    // typed end would use.
+                    let length_here = planner::length_to_end(start, end);
+                    if ui
+                        .selectable_label(
+                            length == length_here,
+                            RichText::new(planner::end_label(start, length_here)).size(PLANNER_META_SIZE),
+                        )
+                        .clicked()
+                    {
+                        chosen = Some(length_here);
+                    }
+                    minutes += step;
+                }
+            })
+            .response
+            .on_hover_text("When it ends. Past midnight it runs into the next day.");
+
+        chosen
+    }
+
     /// Set how long an item takes, from the footer's picker: an event's block
     /// length, or a task's total estimate.
     ///
-    /// For an event, the board keeps its start and caps a length that would run
-    /// past midnight there, exactly as dragging its edge does (the owner,
-    /// v2.0.1); the picker already offers only lengths that fit. A task's
-    /// estimate is not a block, so there is nothing to clamp against the day.
+    /// For an event, the board keeps its start and its length up to a day, and
+    /// the event may run past midnight (the owner, v2.0.1); a routine's length
+    /// is capped at midnight, and the picker offers only lengths that fit. A
+    /// task's estimate is not a block, so there is nothing to clamp.
     fn set_item_duration(&mut self, id: u64, minutes: u32) {
         self.apply_or_report(board::Command::SetEstimate { id, minutes });
     }
@@ -6256,8 +6315,11 @@ impl TaskApp {
                         Some((id, session)) => {
                             if let Some(entry) = entries
                                 .iter_mut()
-                                .find(|e| e.id == id && e.session == session && matches!(e.placement, planner::Placement::Block { .. }))
+                                .find(|e| e.id == id && e.session == session && !e.continued && matches!(e.placement, planner::Placement::Block { .. }))
                             {
+                                // An event dragged by its start-day piece may
+                                // run past midnight; the day shows it to 24:00.
+                                let minutes = minutes.min((planner::DAY_MINUTES - start).max(0) as u32);
                                 entry.placement = planner::Placement::Block { start, minutes };
                             }
                         }
@@ -6283,6 +6345,9 @@ impl TaskApp {
                                 routine: self.planner_create_kind == planner::CreateKind::Routine
                                     && matches!(drag, PlannerDrag::Create { .. }),
                                 placement: planner::Placement::Block { start, minutes },
+                                continued: false,
+                                continues: false,
+                                span: None,
                             });
                         }
                     }
@@ -6650,13 +6715,26 @@ impl TaskApp {
                 let text_rect = rect.shrink2(vec2(8.0, 5.0));
                 // Says the block is a rule, not a one-off, right where the
                 // gesture that would move it every week happens.
-                let rule_mark = if recessive { "↻ " } else { "" };
-                let times = format!(
-                    "{}–{}  ·  {}",
-                    planner::format_minutes(start),
-                    planner::format_minutes(start + minutes as i32),
-                    planner::format_duration(minutes)
-                );
+                let rule_mark = if recessive {
+                    "↻ "
+                } else if entry.continued {
+                    "↳ "
+                } else {
+                    ""
+                };
+                // An event that crosses midnight says its real span on both of
+                // its pieces, not the part of it drawn on this day.
+                let times = match entry.span.filter(|_| entry.continued || entry.continues) {
+                    Some((from, length)) => {
+                        format!("{}  ·  {}", planner::format_span(from, length), planner::format_duration(length))
+                    }
+                    None => format!(
+                        "{}–{}  ·  {}",
+                        planner::format_minutes(start),
+                        planner::format_minutes(start + minutes as i32),
+                        planner::format_duration(minutes)
+                    ),
+                };
                 let times_color = Color32::from_white_alpha(if recessive { 155 } else { 200 });
                 let one_row = !naming && rect.height() <= PLANNER_TWO_LINE_BLOCK;
                 if !one_row {
@@ -6845,6 +6923,18 @@ impl TaskApp {
                     continue;
                 };
 
+                // The piece of an event that began yesterday is not dragged or
+                // resized from here: pressing it selects the event, so the
+                // footer's controls act on the event as a whole.
+                if entry.continued {
+                    let response = ui.interact(*rect, egui::Id::new(("planner_continued", widget_key)), egui::Sense::click());
+                    if response.clicked() {
+                        self.planner_selection = Some(entry.id);
+                        self.planner_selected_session = None;
+                    }
+                    continue;
+                }
+
                 // Body first, resize handle second. The handle sits *inside* the
                 // body's rect, and egui gives a click to the most recently added
                 // widget under the pointer — so registering the handle first, as
@@ -6896,6 +6986,8 @@ impl TaskApp {
                         .map(|p| (geometry.minutes_at(p.y) - start as f32).round() as i32)
                         .unwrap_or(0)
                         .clamp(0, minutes as i32);
+                    // An event is moved whole, not as the piece drawn here.
+                    let minutes = entry.span.filter(|_| entry.continues).map_or(minutes, |(_, length)| length);
                     self.planner_drag = Some(PlannerDrag::Move {
                         id: entry.id,
                         session: entry.session,
@@ -7015,7 +7107,15 @@ impl TaskApp {
             _ => planner::DEFAULT_BLOCK_MINUTES,
         };
 
-        Some(planner::preview(drag, minutes_at_pointer, default_minutes))
+        let (start, minutes) = planner::preview(drag, minutes_at_pointer, default_minutes);
+        // Moving an event keeps its whole length, even past midnight, where a
+        // task's block is pulled back to end by it (the owner, v2.0.1).
+        if let PlannerDrag::Move { id, grab_offset, minutes: whole, .. } = *drag
+            && self.board.items.iter().any(|item| item.id == id && item.is_event)
+        {
+            return Some(planner::event_span(minutes_at_pointer - grab_offset as f32, whole as f32));
+        }
+        Some((start, minutes))
     }
 
     /// Show an error.

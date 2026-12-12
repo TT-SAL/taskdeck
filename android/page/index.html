@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rDFi3HVrhsw/De/QI2ndI59sc3PBzPjy83SXD8crHpY='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pOAlemsVwiDP/Jq+DSejpyWEMEcMZPAw6PuFlfRD3L4='; style-src 'unsafe-inline'; img-src 'self' blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types taskdeck">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1220,24 +1220,39 @@
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }
   /* td:lengths:begin */
-  // Lengthening a block never moves its start (the owner, v2.0.1), and a block
-  // may not cross midnight in this release, so the most a length can be is
-  // what ends at midnight from the start. The page never asks for more than
-  // that, so the core has nothing to cut behind the user's back.
-  function fitLength(start, minutes) { return Math.min(minutes, 24 * 60 - start); }
+  // Lengthening a block never moves its start (the owner, v2.0.1). A task
+  // block or a routine may not cross midnight, so the most a length can be is
+  // what ends at midnight from the start; an event may run past midnight into
+  // the next day (the owner, v2.0.1), so only the day's own 1440 minutes cap
+  // it. The page never asks for more than that, so the core has nothing to cut
+  // behind the user's back. `kind` is the item's kind; left out, the block is
+  // one that ends by midnight.
+  function fitLength(start, minutes, kind) { return Math.min(minutes, kind === 'event' ? 24 * 60 : 24 * 60 - start); }
+  // The most a length chip may offer, or null for no limit (an event).
+  function lengthLimit(kind, start) { return kind === 'event' ? null : 24 * 60 - start; }
   // The lengths on offer for a block that starts at `start`.
-  function lengthsFrom(start) { return DURATIONS.filter((m) => start + m <= 24 * 60); }
+  function lengthsFrom(start, kind) {
+    const max = lengthLimit(kind, start);
+    return DURATIONS.filter((m) => max == null || m <= max);
+  }
   // The longest offered length that is at most `minutes` and fits (a length
   // the chips cannot show would otherwise be chosen without a chip).
-  function fitOffered(start, minutes) {
-    const fits = lengthsFrom(start).filter((m) => m <= minutes);
+  function fitOffered(start, minutes, kind) {
+    const fits = lengthsFrom(start, kind).filter((m) => m <= minutes);
     return fits.length ? fits[fits.length - 1] : SNAP;
   }
   // Where a typed start and the block's length go: the time as typed (snapped,
-  // at most 23:45, the last quarter hour), the length capped to end by midnight.
-  function blockMove(start, minutes) {
+  // at most 23:45, the last quarter hour), the length capped as above.
+  function blockMove(start, minutes, kind) {
     const at = Math.max(0, Math.min(24 * 60 - SNAP, snap(start)));
-    return { start: at, minutes: fitLength(at, minutes) };
+    return { start: at, minutes: fitLength(at, minutes, kind) };
+  }
+  // The length that makes an event starting at `start` end at `end` (both
+  // minutes into a day). An end at or before the start is on the next day, and
+  // an end equal to the start is a whole day, 1440 minutes (the owner, v2.0.1).
+  function lengthToEnd(start, end) {
+    const run = (((end - start) % (24 * 60)) + 24 * 60) % (24 * 60);
+    return run === 0 ? 24 * 60 : Math.max(SNAP, run);
   }
   // `max` limits the list to lengths up to it; a current length above it (it
   // should not be) is still shown, selected, as for a length not in the list.
@@ -1921,12 +1936,14 @@
     const doomed = doomedTargets();
     if (day) {
       for (const entry of day.entries) {
+        const times = agendaTimes(entry, state.items.get(entry.id));
         rows.push({
           doomed: doomed.has(entry.id),
           at: entry.start,
-          label: hhmm(entry.start),
-          until: entry.marker ? '' : hhmm(entry.start + entry.minutes),
-          name: entry.name,
+          label: times.label,
+          until: times.until,
+          say: times.say,
+          name: (entry.continued ? '↳ ' : '') + entry.name,
           where: entry.marker && entry.due ? 'due' : '',
           accent: colorOf(entry.color),
           ground: groundOf(entry.color),
@@ -1990,7 +2007,7 @@
         class: 'arow' + (row.sub ? ' sub' : '') + (row.done ? ' done' : '') + (row.doomed ? ' doomed' : ''),
         style: `--accent:${row.accent}; --ground:${row.ground}; --ink:${row.ink}`,
         type: row.act ? 'button' : null,
-        'aria-label': row.act ? `${row.name}, ${row.label}${row.until ? ' to ' + row.until : ''}` : null,
+        'aria-label': row.act ? `${row.name}, ${row.say || (row.label + (row.until ? ' to ' + row.until : ''))}` : null,
         onclick: row.act || null,
       });
       const at = el('span', { class: 'at', text: row.label });
@@ -3841,15 +3858,69 @@
     }
   }
 
+  /* td:eventSpan:begin */
+  // An event may run past midnight (the owner, v2.0.1), and the day snapshot
+  // then cuts it into one entry per day, each with only its own part. The
+  // item still has the event's real start (its deadline) and length, so what
+  // a row says about when it runs is read from the item. Null for anything
+  // that is not an event with a start and a length.
+  function eventSpan(item) {
+    if (!item || !item.deadline || !item.duration) return null;
+    const [day, time] = item.deadline.split('T');
+    const [h, m] = (time || '').split(':').map(Number);
+    if (!day || Number.isNaN(h) || Number.isNaN(m)) return null;
+    const start = h * 60 + m;
+    return { day, start, minutes: item.duration, end: start + item.duration };
+  }
+  // "22:00–02:00": the end is taken round the clock, as it is on the next day.
+  function spanText(span) { return `${hhmm(span.start)}–${hhmm(span.end % (24 * 60))}`; }
+  // The day, start and length a sheet acts on for a block: the item's own for
+  // an entry that is one part of an event across midnight (its entry holds
+  // only that day's part, and the move must name the day the event starts on),
+  // the entry's for any other.
+  function eventBase(item, entry) {
+    const span = (entry.continued || entry.continues) ? eventSpan(item) : null;
+    return span ? { day: span.day, start: span.start, minutes: span.minutes } : { day: null, start: entry.start, minutes: entry.minutes };
+  }
+  // What an agenda row says about when: its start and its end, as before; for
+  // the part of an event that continues from yesterday, "until" its end; for
+  // the part that continues tomorrow, its real span. `say` is what a screen
+  // reader is told where the two would not read well.
+  function agendaTimes(entry, item) {
+    const span = (entry.continued || entry.continues) ? eventSpan(item) : null;
+    if (span && entry.continued) {
+      const end = hhmm(span.end % (24 * 60));
+      return { label: 'until', until: end, say: `until ${end}` };
+    }
+    if (span) return { label: hhmm(span.start), until: hhmm(span.end % (24 * 60)), say: null };
+    return { label: hhmm(entry.start), until: entry.marker ? '' : hhmm(entry.start + entry.minutes), say: null };
+  }
+  // What a dragged block moves as. An event keeps its whole length, past
+  // midnight if need be, so it may start as late as 23:45; its entry may hold
+  // only the part before midnight, and moving that part as if it were all of it
+  // would have cut the event short. A task's block or a routine still ends by
+  // midnight (the owner, v2.0.1).
+  function dragSpan(entry, item) {
+    const span = entry.kind === 'event' ? eventSpan(item) : null;
+    const minutes = span ? span.minutes : entry.minutes;
+    return { minutes, latest: span ? 24 * 60 - SNAP : 24 * 60 - minutes };
+  }
+  /* td:eventSpan:end */
+
   /* td:entryParts:begin */
   // What a block shows, in order. A short block has one row and, in a narrow
   // column, little width: the name comes first and the start time after it, and
   // the time gives way first (the owner, v2.0.1: the name was cut to a few
-  // letters). The full range is in the block's aria-label.
-  function entryParts(entry, short) {
+  // letters). The full range is in the block's aria-label. A part of an event
+  // across midnight (`span`, from the item) shows the event's real span in
+  // place of the part's own, even when short, and the part that continues from
+  // yesterday has an arrow before its name.
+  function entryParts(entry, short, span) {
     const start = hhmm(entry.start);
-    if (short) return [{ class: 'name', text: entry.name }, { class: 'time mono', text: start }];
-    return [{ class: 'time mono', text: `${start}–${hhmm(entry.start + entry.minutes)}` }, { class: 'name', text: entry.name }];
+    const time = span ? spanText(span) : `${start}–${hhmm(entry.start + entry.minutes)}`;
+    const name = (entry.continued ? '↳ ' : '') + entry.name;
+    if (short) return [{ class: 'name', text: name }, { class: 'time mono', text: span ? time : start }];
+    return [{ class: 'time mono', text: time }, { class: 'name', text: name }];
   }
   /* td:entryParts:end */
 
@@ -3911,8 +3982,13 @@
         onclick: () => { if (!suppressClick) openItem(entry.id, entry.session); },
       });
       node.setAttribute('aria-label', `${hhmm(entry.start)}–${hhmm(entry.start + entry.minutes)} ${entry.name}`);
-      node.append(...entryParts(entry, short).map((part) => el('div', { class: part.class, text: part.text })));
-      attachDrag(node, entry);
+      const span = (entry.continued || entry.continues) ? eventSpan(state.items.get(entry.id)) : null;
+      if (span) node.setAttribute('aria-label', `${spanText(span)} ${entry.continued ? '↳ ' : ''}${entry.name}`);
+      node.append(...entryParts(entry, short, span).map((part) => el('div', { class: part.class, text: part.text })));
+      // The part that continues from yesterday is drawn from 00:00, but the
+      // event does not start there: dragging it would move the wrong thing, so
+      // it is moved from its own start day (the owner, v2.0.1).
+      if (!entry.continued) attachDrag(node, entry);
       lanes.append(node);
     }
   }
@@ -3981,13 +4057,14 @@
         if (Math.hypot(e.clientX - drag.origin.x, e.clientY - drag.origin.y) > HOLD_SLOP_PX) endDrag(node, { redraw: false });
         return;
       }
-      const start = Math.max(0, Math.min(24 * 60 - entry.minutes, snap(pointerMinutes(e) - drag.grabOffset)));
+      const span = dragSpan(entry, state.items.get(entry.id));
+      const start = Math.max(0, Math.min(span.latest, snap(pointerMinutes(e) - drag.grabOffset)));
       if (start === drag.start) return;
       drag.start = start;
       drag.moved = start !== entry.start;
       node.style.top = `${start / 60 * HOUR}px`;
       const time = node.querySelector('.time');
-      if (time) time.textContent = `${hhmm(start)}–${hhmm(start + entry.minutes)}`;
+      if (time) time.textContent = `${hhmm(start)}–${hhmm((start + span.minutes) % (24 * 60))}`;
     });
 
     node.addEventListener('pointerup', async () => {
@@ -3995,7 +4072,8 @@
       const d = endDrag(node, { redraw: false });
       if (!d || !d.active) return;
       if (d.moved) {
-        await send({ op: 'move_block', id: entry.id, session: entry.session, day: state.snap.days[0].date, start: d.start, minutes: entry.minutes });
+        const span = dragSpan(entry, state.items.get(entry.id));
+        await send({ op: 'move_block', id: entry.id, session: entry.session, day: state.snap.days[0].date, start: d.start, minutes: span.minutes });
       } else {
         render();
       }
@@ -4598,16 +4676,20 @@
   // one the timeline cannot make at all. The sheet closes with it, since the
   // block has left the day it was about; Undo brings it back.
   async function postpone(item, block, day) {
-    const to = shiftDay(day.date, 1);
+    // An event across midnight moves as a whole, from the day it starts on and
+    // with its whole length: its entry holds one day's part (the owner, v2.0.1).
+    const base = eventBase(item, block);
+    const from = base.day || day.date;
+    const to = shiftDay(from, 1);
     const key = requestKey();
-    const move = (onDay) => ({ op: 'move_block', id: item.id, session: block.session, day: onDay, start: block.start, minutes: block.minutes });
-    touch(day.date, to);
+    const move = (onDay) => ({ op: 'move_block', id: item.id, session: block.session, day: onDay, start: base.start, minutes: base.minutes });
+    touch(day.date, from, to, shiftDay(to, 1));
     closeSheet();
     const result = await send(move(to), { refreshSheet: false, key });
     if (!result) return;
-    toast(`${item.name} → ${shortDay(to)} ${hhmm(block.start)}`, { action: ['Undo', async () => {
-      touch(day.date, to);
-      await send(move(day.date));
+    toast(`${item.name} → ${shortDay(to)} ${hhmm(base.start)}`, { action: ['Undo', async () => {
+      touch(day.date, from, to, shiftDay(to, 1));
+      await send(move(from));
     }] });
   }
   // Two taps to delete: the first arms the button and turns it into the
@@ -4731,22 +4813,47 @@
       // from when the sheet was drawn: the desk may have moved the block
       // since, and a stale half would move it back.
       const live = () => ((state.snap && sheetDay(sel).entries) || []).find((e) => e.id === block.id && e.session === block.session) || block;
-      const moveTo = (start) => {
-        // The start stays where the user put it; only the length is capped.
-        const move = blockMove(start, live().minutes);
-        send({ op: 'move_block', id: item.id, session: block.session, day: day.date, start: move.start, minutes: move.minutes });
+      // Where the block really is: for the part of an event across midnight,
+      // the event's own day, start and length, not the part's (the owner, v2.0.1).
+      const where = () => {
+        const base = eventBase(state.items.get(item.id) || item, live());
+        return { day: base.day || day.date, start: base.start, minutes: base.minutes };
       };
-      const start = el('input', { type: 'time', step: String(SNAP * 60), value: timeValue(block.start), 'aria-label': 'Starts' });
+      const shown = where();
+      const moveTo = (start) => {
+        // The start stays where the user put it; only the length is capped
+        // (an event's is not, until 1440).
+        const at = where();
+        const move = blockMove(start, at.minutes, item.kind);
+        send({ op: 'move_block', id: item.id, session: block.session, day: at.day, start: move.start, minutes: move.minutes });
+      };
+      const start = el('input', { type: 'time', step: String(SNAP * 60), value: timeValue(shown.start), 'aria-label': 'Starts' });
       start.addEventListener('change', () => {
         const minutes = minutesOf(start.value);
         if (minutes != null) moveTo(minutes);
       });
       section.append(field('Starts', start));
-      section.append(nudges((delta, toNow) => moveTo(toNow ? nextQuarter() : live().start + delta), { now: isToday }));
+      if (isEvent) {
+        // The end, which may be on the next day: it sets the length, the start
+        // stays (the owner, v2.0.1).
+        const end = el('input', { type: 'time', step: String(SNAP * 60), value: hhmm((shown.start + shown.minutes) % (24 * 60)), 'aria-label': 'Ends' });
+        end.addEventListener('change', () => {
+          const m = minutesOf(end.value);
+          if (m == null) return;
+          const at = where();
+          send({ op: 'move_block', id: item.id, session: block.session, day: at.day, start: at.start, minutes: lengthToEnd(at.start, m) });
+        });
+        section.append(field('Ends', el('span', { class: 'endsat', style: 'display:flex; gap:8px; align-items:center' }, [
+          end,
+          shown.start + shown.minutes > 24 * 60 ? el('span', { class: 'nothing', text: 'next day' }) : null,
+        ])));
+      }
+      section.append(nudges((delta, toNow) => moveTo(toNow ? nextQuarter() : where().start + delta), { now: isToday }));
       section.append(el('div', { class: 'picklabel', text: 'Length' }));
-      section.append(durationPick(block.minutes, (minutes) =>
-        send({ op: 'move_block', id: item.id, session: block.session, day: day.date, start: live().start, minutes }),
-        24 * 60 - block.start));
+      section.append(durationPick(shown.minutes, (minutes) => {
+        const at = where();
+        send({ op: 'move_block', id: item.id, session: block.session, day: at.day, start: at.start, minutes });
+      }, lengthLimit(item.kind, shown.start)));
       if (isTask && block.session != null) {
         section.append(el('div', { class: 'actions' }, [
           el('button', { text: '↩ Remove this block', onclick: () => send({ op: 'remove_block', id: item.id, session: block.session }) }),
@@ -5000,7 +5107,12 @@
 
     const seg = el('div', { class: 'seg' });
     for (const [kind, label] of [['task', 'Task'], ['event', 'Event'], ['routine', 'Routine']]) {
-      seg.append(el('button', { class: draft.kind === kind ? 'on' : '', text: label, onclick: () => { draft.kind = kind; renderSheet(); } }));
+      seg.append(el('button', { class: draft.kind === kind ? 'on' : '', text: label, onclick: () => {
+        draft.kind = kind;
+        // A length that crosses midnight is for an event only.
+        if (kind !== 'event') draft.minutes = fitOffered(draft.start, draft.minutes, kind);
+        renderSheet();
+      } }));
     }
     sheet.append(seg);
 
@@ -5020,12 +5132,25 @@
       // The start is kept; a length that no longer fits becomes the longest
       // offered one that does (the owner, v2.0.1).
       draft.start = Math.max(0, Math.min(24 * 60 - SNAP, snap(m)));
-      draft.minutes = fitOffered(draft.start, draft.minutes);
+      if (draft.kind !== 'event') draft.minutes = fitOffered(draft.start, draft.minutes, draft.kind);
       renderSheet();
     });
     sheet.append(field('Starts', start));
+    if (draft.kind === 'event') {
+      const end = el('input', { type: 'time', step: String(SNAP * 60), value: hhmm((draft.start + draft.minutes) % (24 * 60)), 'aria-label': 'Ends' });
+      end.addEventListener('change', () => {
+        const m = minutesOf(end.value);
+        if (m == null) return;
+        draft.minutes = lengthToEnd(draft.start, m);
+        renderSheet();
+      });
+      sheet.append(field('Ends', el('span', { class: 'endsat', style: 'display:flex; gap:8px; align-items:center' }, [
+        end,
+        draft.start + draft.minutes > 24 * 60 ? el('span', { class: 'nothing', text: 'next day' }) : null,
+      ])));
+    }
     sheet.append(el('div', { class: 'picklabel', text: 'Length' }));
-    sheet.append(durationPick(draft.minutes, (m) => { draft.minutes = m; }, 24 * 60 - draft.start));
+    sheet.append(durationPick(draft.minutes, (m) => { draft.minutes = m; renderSheet(); }, lengthLimit(draft.kind, draft.start)));
 
     sheet.append(el('div', { class: 'section actions' }, [
       el('button', { text: 'Cancel', onclick: closeSheet }),

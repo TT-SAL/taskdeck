@@ -33,7 +33,7 @@ use taskdeck_core::legacy::{FailureKind, IdList, LegacyFolder, import};
 use taskdeck_core::overlay::Overlay;
 use taskdeck_core::planner::drop_length_for;
 use taskdeck_core::read::reflow_inputs;
-use taskdeck_core::time::{Instant, LocalTime, TableZone, Zone, clamp_block, fit_length, local_day, local_minutes, resolve_on_day, snap};
+use taskdeck_core::time::{Instant, LocalTime, TableZone, Zone, clamp_block, event_span, fit_length, local_day, local_minutes, resolve_on_day, snap};
 
 /// Today's server prefixes every parse failure with this (fixtures/README.md,
 /// "Transcript files"); what follows is serde's wording and is not compared.
@@ -563,10 +563,13 @@ fn keeps_start(item: &taskdeck_core::board::Item, session: Option<u64>, day: chr
     }
 }
 
-/// Where `move_block` puts a block's start, as the compiler does: kept
-/// (`fit_length`) when it is asked for at its own start, else `clamp_block`'s.
+/// Where `move_block` puts a block's start, as the compiler does: an event's
+/// is kept (`event_span`), and so is a block's asked for at its own start
+/// (`fit_length`); else `clamp_block`'s.
 fn moved_start(item: &taskdeck_core::board::Item, session: Option<u64>, day: chrono::NaiveDate, start: i32, minutes: u32, zone: &ReplayZone) -> i32 {
-    if keeps_start(item, session, day, start, zone) {
+    if item.kind == Kind::Event {
+        event_span(i64::from(start), i64::from(minutes)).0
+    } else if keeps_start(item, session, day, start, zone) {
         fit_length(i64::from(start), i64::from(minutes)).0
     } else {
         clamp_block(i64::from(start), i64::from(minutes)).0
@@ -575,19 +578,25 @@ fn moved_start(item: &taskdeck_core::board::Item, session: Option<u64>, day: chr
 
 /// §13.5, `create`, `move_block` and `set_estimate` (v2.0.1): a block that
 /// keeps its start and would run past midnight. Today pulled the start back
-/// (`clamp_block`); the core keeps it and the length ends at midnight
-/// (`fit_length`), the owner's rule.
+/// (`clamp_block`); the core keeps it, and an event its length too
+/// (`event_span`), a task's block or a routine ending at midnight
+/// (`fit_length`): the owner's rules.
 fn kept_start_past_midnight(b: &Before) -> bool {
-    let differs = |start: i64, minutes: i64| fit_length(start, minutes) != clamp_block(start, minutes);
+    let today = |start: i64, minutes: i64| clamp_block(start, minutes);
+    let differs = |event: bool, start: i64, minutes: i64| {
+        let now = if event { event_span(start, minutes) } else { fit_length(start, minutes) };
+        now != today(start, minutes)
+    };
     match b.intent {
-        Some(Intent::Create { start, minutes, .. }) => differs(i64::from(*start), i64::from(*minutes)),
+        Some(Intent::Create { kind, start, minutes, .. }) => differs(*kind == Kind::Event, i64::from(*start), i64::from(*minutes)),
         Some(Intent::MoveBlock { id, session, day, start, minutes }) => b.board.item(*id).is_some_and(|i| {
-            keeps_start(i, *session, *day, *start, b.zone) && differs(i64::from(*start), i64::from(*minutes))
+            let event = i.kind == Kind::Event;
+            (event || keeps_start(i, *session, *day, *start, b.zone)) && differs(event, i64::from(*start), i64::from(*minutes))
         }),
         Some(Intent::SetEstimate { id, minutes }) if (15..=1440).contains(minutes) => {
             b.board.item(*id).is_some_and(|i| match (i.kind, i.recurrence, i.deadline) {
-                (Kind::Routine, Some(rule), _) => differs(i64::from(rule.start_minutes), i64::from(*minutes)),
-                (Kind::Event, _, Some(d)) => differs(i64::from(local_minutes(d, b.zone)), i64::from(*minutes)),
+                (Kind::Routine, Some(rule), _) => differs(false, i64::from(rule.start_minutes), i64::from(*minutes)),
+                (Kind::Event, _, Some(d)) => differs(true, i64::from(local_minutes(d, b.zone)), i64::from(*minutes)),
                 _ => false,
             })
         }

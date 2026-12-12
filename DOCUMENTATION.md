@@ -1413,16 +1413,33 @@ There used to be a third kind, `Deadline`, which existed only because a due time
 *created* but never attached; the due editor (§16.3.4) made it an attribute, and the mode went
 away.
 
-Everything snaps to `SNAP_MINUTES` (15) and is clamped inside the day by `clamp_block`, which is
-shared by create and move so both agree on what a legal block is: a block dragged to a new time
-stops at the day's end. Lengthening a block never moves its start (the owner, v2.0.1), so the
-resize drag, a drag-out range, and the length picker's `SetEstimate` go through `clamp_length`
-instead: the start is kept and the length is capped so the block ends at midnight at the latest.
-The picker offers an event or a routine only the lengths that end by midnight from its start
-(`block_duration_options`); a task's estimate is not a block and keeps every length. The board
-runs a client's `create` and `move_block` through the same clamp, and `snap` clamps while the value
-is still a float, so a start or length a body carries as `i32::MIN` or `u32::MAX` becomes a
-whole-day block at midnight rather than an integer overflow.
+Everything snaps to `SNAP_MINUTES` (15) and, for a task's block or a routine, is clamped inside the
+day by `clamp_block`, which is shared by create and move so both agree on what a legal block is: a
+block dragged to a new time stops at the day's end. Lengthening a block never moves its start (the
+owner, v2.0.1), so the resize drag, a drag-out range, and the length picker's `SetEstimate` go
+through `clamp_length` instead: the start is kept and the length is capped so the block ends at
+midnight at the latest. The picker offers a routine only the lengths that end by midnight from its
+start (`block_duration_options`); a task's estimate is not a block and keeps every length.
+
+**An event may run past midnight into the next day** (the owner, v2.0.1). Its stored shape is
+unchanged (`deadline` is its start, `duration_minutes` its length, 15 to 1440 minutes), but it is
+not cut at midnight: `planner::event_span` snaps its start (kept within 0 to 23:45) and its length
+(15 to 1440) with no midnight cap, and `SetEstimate` and `MoveBlock` use it for an event, so
+lengthening keeps the start and moving does not pull it back. `placements_of` gives an event that
+crosses midnight two pieces: on its start day a block from its start to 24:00 with `continues`
+set, and on the next day a block from 00:00 to its end (at least 15 minutes) with `continued` set;
+there is none when it ends exactly at midnight. The end is the start plus the length in local
+time, so a daylight-saving change in between is counted as the clock shows it. The day view draws
+the `continued` piece with a "↳ " before its name and says the event's real span (`22:00–02:00`)
+on both pieces; the `continued` piece is not dragged or resized, and pressing it selects the event
+so the footer acts on the whole event. Resizing an event's start-day piece by its bottom edge
+stays within the day. The footer offers an event every length (`duration_options`) and an "ends"
+field beside it that shows the end time, with "next day" when it falls after midnight; choosing an
+end sets the length to `end − start` (`length_to_end`: an end at or before the start means the next
+day, and the same time again is 1440). The board runs a client's `create` and a task's or
+routine's `move_block` through `clamp_block`, and `snap` clamps while the value is still a float,
+so a start or length a body carries as `i32::MIN` or `u32::MAX` becomes a whole-day block at
+midnight rather than an integer overflow.
 
 The controls live in a footer row rather than inside the block, for two reasons: a
 15-minute block has no room for three buttons, and — more subtly — the block's own drag target

@@ -82,6 +82,32 @@ fn minutes_into_day(at: Instant, day: chrono::NaiveDate, zone: &(impl Zone + ?Si
 pub struct DayPlacement {
     pub session: Option<u64>,
     pub placement: Placement,
+    /// The piece of an event that began the day before: it starts at 00:00
+    /// (core.md §14.2, v2.0.1).
+    pub continued: bool,
+    /// The piece of an event that runs on into the next day: it ends at 24:00.
+    pub continues: bool,
+}
+
+impl DayPlacement {
+    /// A placement that is all of its item on this day.
+    pub fn whole(session: Option<u64>, placement: Placement) -> Self {
+        Self { session, placement, continued: false, continues: false }
+    }
+}
+
+/// The days an event of `minutes` from `start` touches, first and last,
+/// in `zone` (core.md §14.2, v2.0.1). An event that ends exactly at a midnight
+/// does not touch the day that midnight begins.
+pub fn event_days(start: Instant, minutes: u32, zone: &(impl Zone + ?Sized)) -> (chrono::NaiveDate, chrono::NaiveDate) {
+    let first = time::local_day(start, zone);
+    let Some(end) = start.plus_seconds(i64::from(minutes) * 60) else { return (first, first) };
+    let end_day = time::local_day(end, zone);
+    if end_day > first && time::local_minutes(end, zone) == 0 {
+        (first, end_day.pred_opt().unwrap_or(first))
+    } else {
+        (first, end_day.max(first))
+    }
 }
 
 /// Everything `item` puts on `day`'s timeline — possibly nothing, possibly
@@ -136,41 +162,64 @@ pub fn placements_of(item: Placeable, day: chrono::NaiveDate, zone: &(impl Zone 
     // the item appearing twice on its own day.
     if let Some(rule) = recurrence {
         if rule.falls_on(day) {
-            placements.push(DayPlacement {
-                session: None,
-                placement: Placement::Block {
+            placements.push(DayPlacement::whole(
+                None,
+                Placement::Block {
                     start: rule.start_minutes.clamp(0, DAY_MINUTES - 1),
                     minutes: rule.minutes.max(MIN_BLOCK_MINUTES),
                 },
-            });
+            ));
         }
         return placements;
     }
 
     if is_event {
-        if let Some(at) = deadline.and_then(|deadline| minutes_into_day(deadline, day, zone)) {
-            placements.push(DayPlacement {
-                session: None,
-                placement: match duration_minutes {
-                    Some(minutes) => Placement::Block { start: at, minutes: minutes.max(MIN_BLOCK_MINUTES) },
-                    None => Placement::Marker { at, due: false },
-                },
-            });
+        let Some(start) = deadline else { return placements };
+        let Some(minutes) = duration_minutes else {
+            if let Some(at) = minutes_into_day(start, day, zone) {
+                placements.push(DayPlacement::whole(None, Placement::Marker { at, due: false }));
+            }
+            return placements;
+        };
+        let minutes = minutes.max(MIN_BLOCK_MINUTES);
+        // An event may run past midnight (v2.0.1, the owner): it is drawn to
+        // 24:00 on its first day and from 00:00 on the days after, to its end,
+        // in the zone's local minutes (core.md §14.2).
+        let (first, last) = event_days(start, minutes, zone);
+        if day < first || day > last {
+            return placements;
         }
+        if first == last {
+            placements.push(DayPlacement::whole(None, Placement::Block { start: time::local_minutes(start, zone), minutes }));
+            return placements;
+        }
+        let from = if day == first { time::local_minutes(start, zone) } else { 0 };
+        let to = match start.plus_seconds(i64::from(minutes) * 60) {
+            Some(end) if day == last => time::local_minutes(end, zone),
+            _ => DAY_MINUTES,
+        };
+        let to = if day == last && to == 0 { DAY_MINUTES } else { to };
+        let length = u32::try_from((to - from).max(0)).unwrap_or(0).max(MIN_BLOCK_MINUTES);
+        placements.push(DayPlacement {
+            session: None,
+            placement: Placement::Block { start: from, minutes: length },
+            continued: day > first,
+            continues: day < last,
+        });
         return placements;
     }
 
     for block in blocks {
         if let Some(start) = minutes_into_day(block.start, day, zone) {
-            placements.push(DayPlacement {
-                session: Some(block.sid),
-                placement: Placement::Block { start, minutes: block.minutes.max(MIN_BLOCK_MINUTES) },
-            });
+            placements.push(DayPlacement::whole(
+                Some(block.sid),
+                Placement::Block { start, minutes: block.minutes.max(MIN_BLOCK_MINUTES) },
+            ));
         }
     }
 
     if let Some(due) = deadline.and_then(|deadline| minutes_into_day(deadline, day, zone)) {
-        placements.push(DayPlacement { session: None, placement: Placement::Marker { at: due, due: true } });
+        placements.push(DayPlacement::whole(None, Placement::Marker { at: due, due: true }));
     }
 
     placements
@@ -187,7 +236,15 @@ pub fn appears_on(item: &Item, day: chrono::NaiveDate, zone: &(impl Zone + ?Size
     }
     let falls_on = |at: Instant| time::local_day(at, zone) == day;
     if item.kind == Kind::Event {
-        return item.deadline.is_some_and(falls_on);
+        // On every day it touches: past midnight too (v2.0.1).
+        return match (item.deadline, item.duration_minutes) {
+            (Some(start), Some(minutes)) => {
+                let (first, last) = event_days(start, minutes.max(MIN_BLOCK_MINUTES), zone);
+                (first..=last).contains(&day)
+            }
+            (deadline, None) => deadline.is_some_and(falls_on),
+            (None, Some(_)) => false,
+        };
     }
     item.blocks.iter().any(|block| falls_on(block.start)) || item.deadline.is_some_and(falls_on)
 }

@@ -229,12 +229,12 @@ fn placements_distinguish_planned_work_from_a_due_date() {
     // Today's `session: Some(0)` (an index) is the block's sid, 1 (core.md §14.2).
     assert_eq!(
         placements_for(&item, planned_day, &ZONE),
-        vec![DayPlacement { session: Some(1), placement: Placement::Block { start: 9 * 60, minutes: 60 } }],
+        vec![DayPlacement::whole(Some(1), Placement::Block { start: 9 * 60, minutes: 60 })],
         "the planned day shows the work block"
     );
     assert_eq!(
         placements_for(&item, due_day, &ZONE),
-        vec![DayPlacement { session: None, placement: Placement::Marker { at: 17 * 60, due: true } }],
+        vec![DayPlacement::whole(None, Placement::Marker { at: 17 * 60, due: true })],
         "the due day still shows the deadline"
     );
     assert_eq!(placements_for(&item, date(2026, 8, 15), &ZONE), vec![], "an unrelated day shows nothing");
@@ -258,7 +258,7 @@ fn a_task_split_across_a_day_shows_every_session_and_its_deadline() {
     assert_eq!(placements[0].session, Some(1));
     assert_eq!(placements[1].session, Some(2));
     assert_eq!(placements[1].placement, Placement::Block { start: 14 * 60, minutes: 90 });
-    assert_eq!(placements[2], DayPlacement { session: None, placement: Placement::Marker { at: 17 * 60, due: true } });
+    assert_eq!(placements[2], DayPlacement::whole(None, Placement::Marker { at: 17 * 60, due: true }));
 
     // A block on another day stays on that day.
     assert_eq!(placements_for(&item, date(2026, 8, 13), &ZONE), vec![]);
@@ -269,13 +269,13 @@ fn events_are_blocks_once_they_have_a_length() {
     let without = event(at(2026, 8, 14, 14, 30), None);
     assert_eq!(
         placements_for(&without, day(), &ZONE),
-        vec![DayPlacement { session: None, placement: Placement::Marker { at: 14 * 60 + 30, due: false } }]
+        vec![DayPlacement::whole(None, Placement::Marker { at: 14 * 60 + 30, due: false })]
     );
 
     let with = event(at(2026, 8, 14, 14, 30), Some(45));
     assert_eq!(
         placements_for(&with, day(), &ZONE),
-        vec![DayPlacement { session: None, placement: Placement::Block { start: 14 * 60 + 30, minutes: 45 } }]
+        vec![DayPlacement::whole(None, Placement::Block { start: 14 * 60 + 30, minutes: 45 })]
     );
 }
 
@@ -478,11 +478,11 @@ fn placements_take_the_local_day_and_minutes_from_the_zone() {
     let item = task(vec![session(1, utc(2026, 3, 28, 22, 30), 60), session(2, utc(2026, 3, 29, 22, 30), 60)], None, None);
 
     let on = |d: chrono::NaiveDate, z: &dyn Zone| placements_for(&item, d, z);
-    assert_eq!(on(date(2026, 3, 28), &zone), vec![DayPlacement { session: Some(1), placement: block(23 * 60 + 30, 60) }]);
+    assert_eq!(on(date(2026, 3, 28), &zone), vec![DayPlacement::whole(Some(1), block(23 * 60 + 30, 60))]);
     assert_eq!(on(date(2026, 3, 29), &zone), vec![]);
-    assert_eq!(on(date(2026, 3, 30), &zone), vec![DayPlacement { session: Some(2), placement: block(30, 60) }]);
+    assert_eq!(on(date(2026, 3, 30), &zone), vec![DayPlacement::whole(Some(2), block(30, 60))]);
     // In UTC the same blocks sit at 22:30 on the 28th and the 29th.
-    assert_eq!(on(date(2026, 3, 29), &utc_zone), vec![DayPlacement { session: Some(2), placement: block(22 * 60 + 30, 60) }]);
+    assert_eq!(on(date(2026, 3, 29), &utc_zone), vec![DayPlacement::whole(Some(2), block(22 * 60 + 30, 60))]);
     assert!(!appears_on(&item, date(2026, 3, 29), &zone));
     assert!(appears_on(&item, date(2026, 3, 29), &utc_zone));
 
@@ -491,7 +491,7 @@ fn placements_take_the_local_day_and_minutes_from_the_zone() {
     for t in [utc(2026, 10, 25, 0, 30), utc(2026, 10, 25, 1, 30)] {
         assert_eq!(
             placements_for(&event(t, None), date(2026, 10, 25), &zone),
-            vec![DayPlacement { session: None, placement: Placement::Marker { at: 150, due: false } }]
+            vec![DayPlacement::whole(None, Placement::Marker { at: 150, due: false })]
         );
     }
 
@@ -534,4 +534,54 @@ fn the_planner_queries_leave_the_board_as_it_was() {
     assert_eq!(moved.iter().map(|&(k, _)| k).collect::<Vec<_>>(), (0..flow.len()).collect::<Vec<_>>());
     // The blocks keep their stored order; the placements follow it (ascending sid).
     assert_eq!(placements_for(&board.items[0], day(), &zone).iter().map(|p| p.session).collect::<Vec<_>>(), vec![Some(3), Some(4), None]);
+}
+
+/// v2.0.1, the owner: an event may run past midnight into the next day. On its
+/// first day it is drawn to 24:00 and marked `continues`; on the next day from
+/// 00:00 to its end, marked `continued` (core.md §14.2).
+// spec: CORE-READ-001
+#[test]
+fn an_event_past_midnight_has_a_piece_on_each_day() {
+    let zone = FixedZone(0);
+    let piece = |start: i32, minutes: u32, continued: bool, continues: bool| DayPlacement {
+        session: None,
+        placement: block(start, minutes),
+        continued,
+        continues,
+    };
+    let late = event(utc(2026, 3, 10, 22, 0), Some(240));
+    assert_eq!(placements_for(&late, date(2026, 3, 10), &zone), vec![piece(22 * 60, 120, false, true)]);
+    assert_eq!(placements_for(&late, date(2026, 3, 11), &zone), vec![piece(0, 120, true, false)]);
+    assert!(placements_for(&late, date(2026, 3, 12), &zone).is_empty());
+    assert!(appears_on(&late, date(2026, 3, 11), &zone));
+    assert!(!appears_on(&late, date(2026, 3, 12), &zone));
+
+    // Ending exactly at midnight: one piece, on its own day.
+    let to_midnight = event(utc(2026, 3, 10, 22, 0), Some(120));
+    assert_eq!(placements_for(&to_midnight, date(2026, 3, 10), &zone), vec![DayPlacement::whole(None, block(22 * 60, 120))]);
+    assert!(placements_for(&to_midnight, date(2026, 3, 11), &zone).is_empty());
+    assert!(!appears_on(&to_midnight, date(2026, 3, 11), &zone));
+
+    // A whole day from 23:45: the next day up to 23:45.
+    let day_long = event(utc(2026, 3, 10, 23, 45), Some(1440));
+    assert_eq!(placements_for(&day_long, date(2026, 3, 10), &zone), vec![piece(23 * 60 + 45, 15, false, true)]);
+    assert_eq!(placements_for(&day_long, date(2026, 3, 11), &zone), vec![piece(0, 23 * 60 + 45, true, false)]);
+
+    // A few minutes past midnight: drawn as a minimum block.
+    let tail = event(utc(2026, 3, 10, 23, 30), Some(35));
+    assert_eq!(placements_for(&tail, date(2026, 3, 11), &zone), vec![piece(0, MIN_BLOCK_MINUTES, true, false)]);
+
+    // An event within its day is marked neither way, and one with no length
+    // stays a marker on its own day.
+    let within = event(utc(2026, 3, 10, 9, 0), Some(60));
+    assert_eq!(placements_for(&within, date(2026, 3, 10), &zone), vec![DayPlacement::whole(None, block(9 * 60, 60))]);
+    let pin = event(utc(2026, 3, 10, 23, 30), None);
+    assert!(placements_for(&pin, date(2026, 3, 11), &zone).is_empty());
+
+    // Over the spring-forward night (+01:00 to +02:00 at 01:00 UTC on 29
+    // March): 23:00 local for four hours ends at 04:00 local.
+    let europe = europe();
+    let over = event(utc(2026, 3, 28, 22, 0), Some(240));
+    assert_eq!(placements_for(&over, date(2026, 3, 28), &europe), vec![piece(23 * 60, 60, false, true)]);
+    assert_eq!(placements_for(&over, date(2026, 3, 29), &europe), vec![piece(0, 4 * 60, true, false)]);
 }

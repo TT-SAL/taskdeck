@@ -391,7 +391,13 @@ impl<'a, Z: Zone + ?Sized> Rows<'_, 'a, Z> {
 
             Intent::Create { kind, name, day, start, minutes } => {
                 let day = self.day(*day)?;
-                let (start, minutes) = time::fit_length(i64::from(*start), i64::from(*minutes));
+                // An event may run past midnight; a task's block and a routine
+                // end by it (§13, v2.0.1).
+                let (start, minutes) = if *kind == Kind::Event {
+                    time::event_span(i64::from(*start), i64::from(*minutes))
+                } else {
+                    time::fit_length(i64::from(*start), i64::from(*minutes))
+                };
                 let when = match kind {
                     Kind::Task | Kind::Event => Some(self.resolve(day, start)?),
                     Kind::Routine => None,
@@ -498,7 +504,11 @@ impl<'a, Z: Zone + ?Sized> Rows<'_, 'a, Z> {
                     (Kind::Event, _) => item.deadline.is_some_and(at),
                     _ => item.recurrence.is_some_and(|rule| rule.start_minutes == asked),
                 };
-                let (start, minutes) = if keeps_start {
+                let (start, minutes) = if kind == Kind::Event {
+                    // An event keeps its start and its length, past midnight if
+                    // need be (v2.0.1).
+                    time::event_span(i64::from(*start), i64::from(*minutes))
+                } else if keeps_start {
                     time::fit_length(i64::from(*start), i64::from(*minutes))
                 } else {
                     time::clamp_block(i64::from(*start), i64::from(*minutes))
@@ -568,7 +578,7 @@ impl<'a, Z: Zone + ?Sized> Rows<'_, 'a, Z> {
                     }
                     (Kind::Event, _, Some(d)) => {
                         let zone = self.cx.zone;
-                        let (s, l) = time::fit_length(i64::from(time::local_minutes(d, zone)), i64::from(*minutes));
+                        let (s, l) = time::event_span(i64::from(time::local_minutes(d, zone)), i64::from(*minutes));
                         let when = time::resolve_on_day(time::local_day(d, zone), s, zone).unwrap_or(d);
                         done(LogCommand::SetEventSpan { id: *id, start: when, minutes: l })
                     }

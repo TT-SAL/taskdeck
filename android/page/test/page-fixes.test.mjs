@@ -1,4 +1,4 @@
-// Tests of the v2.0.1 fixes A-11 to A-14 (bridge.md §8.3), run with
+// Tests of the v2.0.1 fixes A-11 to A-15 (bridge.md §8.3), run with
 //   TZ=UTC LANG=en_GB.UTF-8 node --test android/page/test/
 // The page's functions are cut out between their td markers and evaluated in a
 // vm context whose global object holds the stubs of the page's own names.
@@ -176,10 +176,115 @@ test('A-14: durationPick passes the maximum on, and both sheets use the arithmet
   durationPick(30, () => {}, 60);
   assert.equal(JSON.stringify(seen[0]), '[15,30,60]');
   // The sheets build DOM through many helpers; they are checked by their text.
-  assert.ok(html.includes('durationPick(block.minutes, (minutes) =>'));
-  assert.ok(/durationPick\(block\.minutes,[\s\S]{0,200}24 \* 60 - block\.start\)/.test(html), 'block sheet limits its chips');
-  assert.ok(html.includes('const move = blockMove(start, live().minutes);'));
-  assert.ok(html.includes('durationPick(draft.minutes, (m) => { draft.minutes = m; }, 24 * 60 - draft.start)'), 'new sheet limits its chips');
-  assert.ok(html.includes('draft.minutes = fitOffered(draft.start, draft.minutes);'));
+  // A-15 passes the item's kind on, so that an event is not limited.
+  assert.ok(html.includes('durationPick(shown.minutes, (minutes) => {'));
+  assert.ok(html.includes('lengthLimit(item.kind, shown.start)'), 'block sheet limits its chips');
+  assert.ok(html.includes('const move = blockMove(start, at.minutes, item.kind);'));
+  assert.ok(html.includes('lengthLimit(draft.kind, draft.start)'), 'new sheet limits its chips');
+  assert.ok(html.includes('draft.minutes = fitOffered(draft.start, draft.minutes, draft.kind);'));
   assert.ok(!html.includes('Math.min(24 * 60 - minutes, snap(start))'), 'the block sheet no longer pulls the start back');
+});
+
+// ---- A-15 --------------------------------------------------------------------
+
+const hh = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const hhmmStub = (m) => hh(Math.max(0, Math.min(24 * 60, m)));
+const lengthKit2 = () => withStubs(['lengths'], { SNAP: 15, snap: (m) => Math.round(m / 15) * 15, DURATIONS: [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 420, 480, 600] },
+  ['lengthToEnd', 'lengthLimit', 'lengthsFrom', 'fitLength', 'fitOffered', 'blockMove', 'durationOptions']);
+
+test('A-15: an end time gives the length, an end at or before the start means the next day', () => {
+  const { lengthToEnd } = lengthKit2();
+  assert.equal(lengthToEnd(at(22), at(2)), 240);
+  assert.equal(lengthToEnd(at(9), at(17)), 480);
+  assert.equal(lengthToEnd(at(10), at(10)), 1440);
+  assert.equal(lengthToEnd(at(9), 0), at(15), '00:00 is the next midnight, not a zero length');
+  assert.equal(lengthToEnd(at(9), at(9, 15)), 15);
+  assert.ok(lengthToEnd(at(0), at(23, 45)) <= 1440);
+});
+
+test('A-15: an event is offered every length, a task block or routine only what ends by midnight', () => {
+  const { lengthsFrom, lengthLimit, fitLength, blockMove, fitOffered, durationOptions } = lengthKit2();
+  assert.equal(lengthsFrom(at(23), 'event').length, 14);
+  assert.equal(JSON.stringify(lengthsFrom(at(23))), '[15,30,45,60]');
+  assert.equal(JSON.stringify(lengthsFrom(at(23), 'routine')), '[15,30,45,60]');
+  assert.equal(lengthLimit('event', at(23)), null);
+  assert.equal(lengthLimit('task', at(23)), 60);
+  assert.equal(lengthLimit('routine', at(22)), 120);
+  assert.equal(durationOptions(60, lengthLimit('event', at(23))).length, 14);
+  assert.equal(fitLength(at(23), 600, 'event'), 600);
+  assert.equal(fitLength(at(23), 2000, 'event'), 1440);
+  assert.equal(fitLength(at(23), 600, 'task'), 60);
+  assert.equal(fitOffered(at(23), 600, 'event'), 600);
+  assert.equal(JSON.stringify(blockMove(at(23), 120, 'event')), JSON.stringify({ start: at(23), minutes: 120 }));
+  assert.equal(JSON.stringify(blockMove(at(23), 120, 'task')), JSON.stringify({ start: at(23), minutes: 60 }));
+});
+
+function spanKit() {
+  return withStubs(['eventSpan', 'entryParts'], { hhmm: hhmmStub, SNAP: 15 }, ['eventSpan', 'spanText', 'entryParts', 'eventBase', 'agendaTimes', 'dragSpan']);
+}
+const lateEvent = { id: 7, kind: 'event', deadline: '2026-12-10T22:00', duration: 240 };
+
+test('A-15: the real span of an event comes from the item, not from the entry', () => {
+  const { eventSpan, spanText, eventBase } = spanKit();
+  assert.equal(JSON.stringify(eventSpan(lateEvent)), JSON.stringify({ day: '2026-12-10', start: at(22), minutes: 240, end: at(26) }));
+  assert.equal(spanText(eventSpan(lateEvent)), '22:00–02:00');
+  assert.equal(eventSpan({ id: 1, kind: 'task' }), null);
+  const continued = { id: 7, start: 0, minutes: 120, continued: true, continues: false };
+  assert.equal(JSON.stringify(eventBase(lateEvent, continued)), JSON.stringify({ day: '2026-12-10', start: at(22), minutes: 240 }));
+  const plain = { id: 7, start: at(9), minutes: 60, continued: false, continues: false };
+  assert.equal(JSON.stringify(eventBase(lateEvent, plain)), JSON.stringify({ day: null, start: at(9), minutes: 60 }));
+});
+
+test('A-15: a continued block starts with an arrow and shows the real span, a continues block shows it too', () => {
+  const { eventSpan, entryParts } = spanKit();
+  const span = eventSpan(lateEvent);
+  const continued = { name: 'Night shift', start: 0, minutes: 120, continued: true, continues: false };
+  const continues = { name: 'Night shift', start: at(22), minutes: 120, continued: false, continues: true };
+  const rows = (e, short) => JSON.stringify(entryParts(e, short, span).map((p) => [p.class, p.text]));
+  assert.equal(rows(continued, false), JSON.stringify([['time mono', '22:00–02:00'], ['name', '↳ Night shift']]));
+  assert.equal(rows(continues, false), JSON.stringify([['time mono', '22:00–02:00'], ['name', 'Night shift']]));
+  assert.equal(rows(continued, true), JSON.stringify([['name', '↳ Night shift'], ['time mono', '22:00–02:00']]));
+  const plain = { name: 'Dentist', start: at(9, 30), minutes: 30, continued: false, continues: false };
+  assert.equal(JSON.stringify(entryParts(plain, false).map((p) => p.text)), JSON.stringify(['09:30–10:00', 'Dentist']));
+});
+
+test('A-15: the agenda row says "until 02:00" for a continued entry and the real span for a continues one', () => {
+  const { agendaTimes } = spanKit();
+  const continued = { id: 7, start: 0, minutes: 120, continued: true, continues: false };
+  const continues = { id: 7, start: at(22), minutes: 120, continued: false, continues: true };
+  const plain = { id: 8, start: at(9), minutes: 60, continued: false, continues: false };
+  assert.equal(JSON.stringify(agendaTimes(continued, lateEvent)), JSON.stringify({ label: 'until', until: '02:00', say: 'until 02:00' }));
+  assert.equal(JSON.stringify(agendaTimes(continues, lateEvent)), JSON.stringify({ label: '22:00', until: '02:00', say: null }));
+  assert.equal(JSON.stringify(agendaTimes(plain, null)), JSON.stringify({ label: '09:00', until: '10:00', say: null }));
+  assert.equal(JSON.stringify(agendaTimes({ id: 9, start: at(9), minutes: 0, marker: true }, null)), JSON.stringify({ label: '09:00', until: '', say: null }));
+});
+
+test('A-15: the page wires these in (checked by its text: the DOM helpers cannot be cut out)', () => {
+  assert.ok(html.includes('if (!entry.continued) attachDrag(node, entry);'), 'a continued block is not draggable');
+  assert.ok(html.includes('entryParts(entry, short, span)'));
+  assert.ok(html.includes("const times = agendaTimes(entry, state.items.get(entry.id));"));
+  assert.ok(html.includes("aria-label': row.act ? `${row.name}, ${row.say || "));
+  // Both sheets have an Ends field next to Starts, which sets the length by lengthToEnd.
+  assert.equal(html.split("field('Ends'").length, 3, 'one Ends field in the block sheet and one in the new sheet');
+  assert.equal(html.split('lengthToEnd(').length, 4, 'the definition and one call in each sheet');
+  assert.ok(/field\('Starts', start\)\);\s*if \(isEvent\) \{[^]*?section\.append\(field\('Ends'/.test(html), 'block sheet: Ends follows Starts, for an event');
+  assert.ok(/field\('Starts', start\)\);\s*if \(draft\.kind === 'event'\) \{[^]*?sheet\.append\(field\('Ends'/.test(html), 'new sheet: Ends follows Starts, for an event');
+  assert.ok(html.includes("text: 'next day'"));
+  assert.ok(html.includes('lengthLimit(item.kind, shown.start)'), 'block sheet chips');
+  assert.ok(html.includes('lengthLimit(draft.kind, draft.start)'), 'new sheet chips');
+});
+
+test('A-15: a dragged event keeps its whole length and may start as late as 23:45; a task block still ends by midnight', () => {
+  const { dragSpan } = spanKit();
+  // The part of 22:00 for four hours that is on its first day holds two hours.
+  const firstPart = { id: 7, kind: 'event', start: at(22), minutes: 120, continues: true };
+  assert.equal(JSON.stringify(dragSpan(firstPart, lateEvent)), JSON.stringify({ minutes: 240, latest: 24 * 60 - 15 }));
+  const block = { id: 3, kind: 'task', start: at(20), minutes: 90 };
+  assert.equal(JSON.stringify(dragSpan(block, { id: 3, kind: 'task' })), JSON.stringify({ minutes: 90, latest: 24 * 60 - 90 }));
+});
+
+test('A-15: Tomorrow and a drag send the event\'s whole length', () => {
+  assert.ok(html.includes('const base = eventBase(item, block);'));
+  assert.ok(html.includes("start: base.start, minutes: base.minutes });"));
+  assert.ok(html.includes('start: d.start, minutes: span.minutes });'));
 });
