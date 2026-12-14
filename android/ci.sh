@@ -9,8 +9,11 @@
 #   bash android/ci.sh apk-size           the release APK: size, zipalign, the eight permissions
 #   bash android/ci.sh rehearsal          the rehearsal APK (app.taskdeck.phone.rehearsal), signed with a throwaway
 #                                         key made for this build and deleted after it; apksigner verifies it
-#   bash android/ci.sh testkit            the testkit APK (app.taskdeck.phone.testkit, test-trust, arm64-v8a, debug key): its
-#                                         path, size and sha256; never for a real board
+#   bash android/ci.sh testkit            the testkit APK (app.taskdeck.phone.testkit, test-trust, arm64-v8a), signed with the
+#                                         test kit's own key (checked), copied to TaskDeck-test.apk; its path, size and
+#                                         sha256; never for a real board
+#   bash android/ci.sh signer-digests     the distinct signer certificate SHA-256 digests in `apksigner verify
+#                                         --print-certs` output on stdin, one a line (for scripts/tests)
 #   bash android/ci.sh emulator-build     the fullDebug APK and its test APK, x86_64 only, and taskdeck-devicectl
 #   bash android/ci.sh instrumented <api> install both APKs on the running emulator, run the tests, then the
 #                                         end-to-end driver (android/e2e/driver.mjs)
@@ -61,6 +64,13 @@ gradle() {
     done
     rm -f "$log"
     return "$rc"
+}
+
+# The distinct signer certificate SHA-256 digests, lowercase, in `apksigner verify --print-certs` output on stdin,
+# as scripts/release/apk-sign.sh reads them: "Signer #1 certificate SHA-256 digest: ..." before build-tools 37,
+# "V2 Signer: certificate SHA-256 digest: ..." (or V3.0, V3.1) from 37 on.
+signer_digests() {
+    sed -n 's/^.*[Ss]igner.* certificate SHA-256 digest: \([0-9a-fA-F]*\)$/\1/p' | tr '[:upper:]' '[:lower:]' | sort -u
 }
 
 # 16 KB pages (BRIDGE-PLAT-001), for the Android targets only, as android/app/build.gradle.kts does.
@@ -221,12 +231,17 @@ step_testkit() {
         echo "testkit: $apk is missing"
         return 1
     fi
-    local bt signer
+    local bt text signer n
     bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-    signer="$("$bt/apksigner" verify --min-sdk-version 26 --print-certs "$apk" 2>/dev/null |
-        sed -n 's/^Signer #1 certificate SHA-256 digest: *//p' | tr 'A-F' 'a-f' | head -1)"
-    if [[ "$signer" != "$TESTKIT_CERT_SHA256" ]]; then
-        echo "testkit: the APK is signed by ${signer:-nothing apksigner verifies}, not the test kit's key $TESTKIT_CERT_SHA256"
+    if ! text="$("$bt/apksigner" verify --min-sdk-version 26 --print-certs "$apk" 2>&1)"; then
+        echo "testkit: apksigner does not verify $apk: $(printf '%s\n' "$text" | head -3)"
+        return 1
+    fi
+    signer="$(printf '%s\n' "$text" | signer_digests)"
+    n="$(printf '%s\n' "$signer" | grep -c . || true)"
+    if [[ "$n" != 1 || "$signer" != "$TESTKIT_CERT_SHA256" ]]; then
+        echo "testkit: the APK's signer is $(echo ${signer:-unknown}) ($n distinct), not the test kit's key $TESTKIT_CERT_SHA256"
+        printf '%s\n' "$text" | grep -i "digest" | head -6
         return 1
     fi
     echo "testkit: signed by the test kit's key $TESTKIT_CERT_SHA256"
@@ -343,10 +358,11 @@ case "$mode" in
     apk-size) step_apk_size ;;
     rehearsal) step_rehearsal ;;
     testkit) step_testkit ;;
+    signer-digests) signer_digests ;;
     emulator-build) step_emulator_build ;;
     instrumented) step_instrumented "$@" ;;
     *)
-        echo "usage: bash android/ci.sh [unit|link|apk-size|rehearsal|testkit|emulator-build|instrumented <api>]" >&2
+        echo "usage: bash android/ci.sh [unit|link|apk-size|rehearsal|testkit|signer-digests|emulator-build|instrumented <api>]" >&2
         exit 2
         ;;
 esac
