@@ -206,8 +206,12 @@ step_rehearsal() {
     return "$bad"
 }
 
-# v2.0.1, the owner: a phone build to try fully offline (bridge.md §12.1). Signed with the debug key, which is
-# the runner's own throwaway, so there is no key to make or delete here.
+# v2.0.1, the owner: a phone build to try fully offline (bridge.md §12.1). Signed with the test kit's own key,
+# android/app/testkit.p12, public on purpose, so that every build installs over the last one and keeps its test
+# boards: the APK's signer must be that key's certificate (TESTKIT_CERT_SHA256), or a build signed with any other
+# key (the runner's debug key, as before) would make the owner uninstall the test app and lose its data. The APK
+# is copied to TaskDeck-test.apk, the file CI keeps, which the owner downloads on the phone itself.
+TESTKIT_CERT_SHA256=f7391d93d58720be4a72e0cb98c502b5a4e74efb9641779b7a482e3548245804
 step_testkit() {
     ensure_tools
     export_page_flags
@@ -217,14 +221,25 @@ step_testkit() {
         echo "testkit: $apk is missing"
         return 1
     fi
-    local size sum
-    size="$(wc -c <"$apk" | tr -d ' ')"
-    if command -v sha256sum >/dev/null 2>&1; then
-        sum="$(sha256sum "$apk" | cut -d' ' -f1)"
-    else
-        sum="$(shasum -a 256 "$apk" | cut -d' ' -f1)"
+    local bt signer
+    bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+    signer="$("$bt/apksigner" verify --min-sdk-version 26 --print-certs "$apk" 2>/dev/null |
+        sed -n 's/^Signer #1 certificate SHA-256 digest: *//p' | tr 'A-F' 'a-f' | head -1)"
+    if [[ "$signer" != "$TESTKIT_CERT_SHA256" ]]; then
+        echo "testkit: the APK is signed by ${signer:-nothing apksigner verifies}, not the test kit's key $TESTKIT_CERT_SHA256"
+        return 1
     fi
-    echo "testkit: $apk"
+    echo "testkit: signed by the test kit's key $TESTKIT_CERT_SHA256"
+    local out="$root/android/app/build/outputs/apk/full/kit/TaskDeck-test.apk"
+    cp "$apk" "$out" || return 1
+    local size sum
+    size="$(wc -c <"$out" | tr -d ' ')"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sum="$(sha256sum "$out" | cut -d' ' -f1)"
+    else
+        sum="$(shasum -a 256 "$out" | cut -d' ' -f1)"
+    fi
+    echo "testkit: $out"
     echo "testkit: $size bytes"
     echo "testkit: sha256 $sum"
 }

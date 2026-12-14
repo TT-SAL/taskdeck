@@ -64,6 +64,18 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   arm64 only) and `android/testkit/` (the standby, `taskdeck-devicectl` as the desk, `adb reverse`;
   bridge.md §12.1); CI artifacts `taskdeck-testkit-apk` and `taskdeck-testkit-<os>`. Each new
   build has a new key, so the old test app is uninstalled first and the phone pairs again (`p`).
+- **No cable for the phone (the owner, 2026-12-14):** "Having to plug my phone by usb c and then
+  using adb to get the app onto my phone is more of a problem", and "No wifi". The test app is
+  signed with the test kit's own key, `android/app/testkit.p12`, public on purpose, so each build
+  installs over the last and keeps its data (`android/ci.sh testkit` refuses another signer), and
+  CI keeps it unzipped as `TaskDeck-test.apk`, downloaded and installed on the phone itself. A
+  release's phone app goes through a draft release on GitHub that only the owner sees
+  (`scripts/release/phone-draft.sh`, run by `update-mac.sh` unless `--cable`); Android installs it
+  over the app only if the release key signed it. SYNC.md §8 still holds: register the app on a
+  free limited-distribution account before Android's developer verification (January 2027), after
+  which only `adb` installs would otherwise stay allowed. Tests: `test-release-phone-draft.sh`
+  (new), `test-release-update-mac.sh` (`--cable`, `--adb`; both fail on the old script), and the
+  signer check in CI (it fails on the old debug-key builds).
 - **Events past midnight (the owner, 2026-12-11):** an event keeps its start and its length (15
   minutes to 24 hours, core.md §5.5 `event_span`, no midnight cap) and shows on each day it
   touches, as two pieces (§14.2; the owner: "just draw it as two events"); the desktop's "Ends"

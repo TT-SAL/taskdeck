@@ -50,6 +50,17 @@ android {
                 keyPassword = rehearsalPassword
             }
         }
+        // The test kit's own key (v2.0.1, bridge.md §12.1): public on purpose, committed with its
+        // password, so that every build of the test app installs over the last one and keeps its
+        // test boards (the owner downloads it on the phone; no cable). Anyone can sign a
+        // "TaskDeck test" with it, which only ever holds test boards; it signs nothing else.
+        create("testkit") {
+            storeFile = file("testkit.p12")
+            storeType = "PKCS12"
+            storePassword = "taskdeck-test"
+            keyAlias = "testkit"
+            keyPassword = "taskdeck-test"
+        }
     }
 
     flavorDimensions += "backend"
@@ -86,7 +97,7 @@ android {
             applicationIdSuffix = ".testkit"
             manifestPlaceholders["appLabel"] = "TaskDeck test"
             matchingFallbacks += "debug"
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("testkit")
         }
     }
 

@@ -5,6 +5,10 @@ relay and a "desk" on your computer, and the phone talks to them over the USB ca
 your real relay, your real keys or your real data. The test app, "TaskDeck test"
 (`app.taskdeck.phone.testkit`), installs beside the real TaskDeck and does not touch it.
 
+**Only to look at a new build, you need none of the kit.** Install the test app on the phone (step
+2) and use it on its own: it keeps a board on the phone only. The kit, its cable and `adb` are for
+trying sync and pairing.
+
 ## What you need
 
 - Node 22 or later, from nodejs.org (`node --version` shows it).
@@ -15,18 +19,17 @@ your real relay, your real keys or your real data. The test app, "TaskDeck test"
 
 ## Steps
 
-1. From the CI run, download two artifacts: `taskdeck-testkit-apk`, and `taskdeck-testkit-macos-latest`
-   (Mac) or `taskdeck-testkit-windows-latest` (PC). Unzip both. The second holds the folder
-   `taskdeck-testkit/`.
-2. Install the app, either way:
-   - **On the phone itself:** open the run's page in the phone's browser, logged in to GitHub, and
-     download `taskdeck-testkit-apk`. Open the downloaded zip in the Files app, tap the `.apk` inside,
-     and allow installing from that app when Android asks.
-   - **From the computer:** `adb install <the .apk in the first zip>`.
+1. From the CI run, download the kit for your computer: `taskdeck-testkit-macos-latest` (Mac) or
+   `taskdeck-testkit-windows-latest` (PC), and unzip it. It holds the folder `taskdeck-testkit/`.
+2. Install the app, on the phone itself: open the run's page in the phone's browser, logged in to
+   GitHub, tap the artifact `TaskDeck-test.apk` (the APK itself, not a zip), and when it has
+   downloaded, tap it and **Install**; allow the browser to install apps when Android asks (once).
+   (From the computer instead: `adb install -r TaskDeck-test.apk`.)
 
-   Each build is signed with a new throwaway key, so before installing a later build remove the old
-   test app (Settings → Apps → TaskDeck test → Uninstall, or `adb uninstall app.taskdeck.phone.testkit`).
-   That deletes the test app's data; pair it again with `p` (below).
+   Every build is signed with the test kit's own key, so a later build installs **over** the test
+   app and keeps its board and its pairing. Only a test app from before that (a build of 12 December
+   2026 or earlier, each signed with a throwaway key) must be removed first: Settings → Apps →
+   TaskDeck test → Uninstall.
 3. Mac only: allow the downloaded program to run:
    `xattr -dr com.apple.quarantine taskdeck-testkit`
 4. In a terminal, in the `taskdeck-testkit` folder: `node testkit.mjs`
@@ -48,8 +51,9 @@ not, the devices). If you replug the cable, press `r` then Enter, or wait a minu
 paired you can unplug it and keep using "TaskDeck test" on its own: it keeps everything you do and
 shows that it is not synced; the next time it is on the cable with the kit running, it syncs.
 
-**A new test build.** Remove the old test app, install the new one, and press `p` then Enter in the
-kit's window: it starts a new pairing on the same test board, and you pair as the first time.
+**A new test build.** Install it over the old one (step 2): it keeps its board and its pairing.
+After you removed the test app, press `p` then Enter in the kit's window: it starts a new pairing
+on the same test board, and you pair as the first time.
 
 ## Stop and start again
 

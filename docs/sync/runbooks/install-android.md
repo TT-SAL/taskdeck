@@ -168,9 +168,24 @@ Blocker** and turn it **off**. Turn it **on again** right after the install (ste
 Samsung refuses the install.
 
 11. Get the signed file onto the phone. Pick one. From January 2027 Android may refuse to install
-    an app from a developer that is not registered with it; installs by `adb install -r` stay
-    exempt (SYNC.md §8), so prefer `adb` for every install and update, and never turn on
-    **Advanced Protection** on the phone before you have installed once with `adb`.
+    an app from a developer that is not registered with it, except by `adb install -r` (SYNC.md
+    §8: register the app and its certificate on a free limited-distribution account before then,
+    and the ways without a cable keep working). Never turn on **Advanced Protection** on the phone
+    before you have installed once with `adb`.
+
+    - Without a cable, through GitHub (v2.0.1): the signed file goes to a **draft release** that
+      only you see, and the phone downloads it, signed in to GitHub in its browser. On the Mac:
+
+```sh
+cd ~/taskdeck && TAG=vX.Y.Z && bash scripts/release/phone-draft.sh $TAG ~/Downloads/taskdeck-$TAG/TaskDeck-signed.apk
+```
+
+    It prints the draft's link. On the phone open it (or the repository's **Releases**), tap
+    `TaskDeck-signed.apk` under **Assets**, and when it has downloaded, tap it and **Install**.
+    Allow the browser to **install unknown apps** when the phone asks (once). If Play Protect says
+    the app is not checked, tap **Install anyway** (this is your own build). Then press Enter on
+    the Mac: the draft is deleted. Android installs it over TaskDeck only if your release key
+    signed it, so nobody can put another app in its place. `update-mac.sh` does this for you.
 
     - With a cable and `adb`: download **SDK Platform-Tools for Mac** from `developer.android.com`
       and unzip it (double-click it) in Downloads, so you have a folder `~/Downloads/platform-tools`
@@ -211,11 +226,12 @@ OLD=~/Downloads/old-android-builds/$(date +%Y%m%d-%H%M%S) && mkdir -p "$OLD" && 
     build of a run**: a run on `day-planner` is not built from a signed tag, but its APK is the
     same app (`app.taskdeck.phone`), so the phone would take it. Do `install-macos.md` R1 to R4 with
     the new tag, then "A release" R1 and R2 above, then step 11 with R2's path. In both cases use
-    `adb install -r` (or open the file on the phone); **the same release key** signs every build.
-    You should see `Success` (or the phone says "Updated"), and the app **keeps its board and its
-    pairing**. If you used `adb`, do step 13's last sentence again. From v2.0.1 on, a release's
-    update of the phone is part of one command on the Mac: `install-macos.md`, "Update", "A
-    release update in one command".
+    the draft release, `adb install -r` or the file opened on the phone (step 11); **the same
+    release key** signs every build. You should see `Success` (or the phone says "Updated"), and
+    the app **keeps its board and its pairing**. If you used `adb`, do step 13's last sentence
+    again. From v2.0.1 on, a release's update of the phone is part of one command on the Mac,
+    through the draft release unless you give `--cable`: `install-macos.md`, "Update", "A release
+    update in one command".
 
 ## What never to do
 

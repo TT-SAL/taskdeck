@@ -2,13 +2,14 @@
 # A release update from the Mac in one command (cutover.md part L step 41; the owner's item E of
 # v2.0.1, about fifteen minutes): the signed tag verified with git alone and checked out, the
 # release downloaded, every file's SHA-256 and provenance checked, the Mac app signed and
-# installed, the phone's APK signed and installed with adb. It runs, in order, install-macos.md
-# R1 to R6 and install-android.md "A release" R1, R2 and step 11, and stops at the first check
-# that fails. The PC's TaskDeck.exe is checked with the rest; install it on the PC
-# (install-windows.md, "A release").
+# installed, the phone's APK signed and handed to the phone: by default through a draft release on
+# GitHub that only the owner sees, opened on the phone (phone-draft.sh; no cable, v2.0.1), or with
+# adb over USB (--cable). It runs, in order, install-macos.md R1 to R6 and install-android.md
+# "A release" R1, R2 and step 11, and stops at the first check that fails. The PC's TaskDeck.exe is
+# checked with the rest; install it on the PC (install-windows.md, "A release").
 #
 #   bash scripts/release/update-mac.sh vX.Y.Z [--fingerprint SHA256:...] [--verify-only]
-#                                            [--no-phone] [--adb <path>]
+#                                            [--no-phone] [--cable] [--adb <path>]
 #
 # Run it in ~/taskdeck at the release you verified last time: its copy of this script is the one
 # you reviewed with that release, never the new tag's. Nothing of the new tag runs before
@@ -22,11 +23,14 @@
 #                   for you; without it you are shown git's and asked to type yes
 #   --verify-only   stop once the tag is verified and checked out (R1 and R2)
 #   --no-phone      the Mac app only
-#   --adb <path>    the adb to use (default: adb on PATH, else ~/Downloads/platform-tools/adb)
+#   --cable         the phone by USB with adb, instead of the draft release on GitHub
+#   --adb <path>    the adb to use, with --cable (default: adb on PATH, else
+#                   ~/Downloads/platform-tools/adb); it implies --cable
 #
 # What it asks of you: the fingerprint (unless given), the signing keychain's password and
 # macOS's "codesign wants to sign" window (mac-sign.sh), the release key's password
-# (apk-sign.sh), and on the phone to allow the Mac for USB debugging. Plain bash that runs
+# (apk-sign.sh), and on the phone to install the app from the draft's link (or, with --cable, to
+# allow the Mac for USB debugging). Plain bash that runs
 # under macOS's own /bin/bash 3.2.
 set -euo pipefail
 
@@ -43,18 +47,19 @@ die() { echo "update: STOP: $*" >&2; exit 1; }
 say() { echo "update: $*"; }
 step() { printf '\n==== update: %s ====\n' "$*"; }
 usage() {
-    echo "usage: bash scripts/release/update-mac.sh vX.Y.Z [--fingerprint SHA256:...] [--verify-only] [--no-phone] [--adb <path>]" >&2
+    echo "usage: bash scripts/release/update-mac.sh vX.Y.Z [--fingerprint SHA256:...] [--verify-only] [--no-phone] [--cable] [--adb <path>]" >&2
     exit 2
 }
 
 main() {
-    local tag="" fingerprint="" verify_only=0 phone=1 adb=""
+    local tag="" fingerprint="" verify_only=0 phone=1 cable=0 adb=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --fingerprint) [ $# -ge 2 ] || usage; fingerprint="$2"; shift 2 ;;
             --verify-only) verify_only=1; shift ;;
             --no-phone) phone=0; shift ;;
-            --adb) [ $# -ge 2 ] || usage; adb="$2"; shift 2 ;;
+            --cable) cable=1; shift ;;
+            --adb) [ $# -ge 2 ] || usage; adb="$2"; cable=1; shift 2 ;;
             v[0-9]*) [ -z "$tag" ] || usage; tag="$1"; shift ;;
             *) usage ;;
         esac
@@ -155,23 +160,28 @@ main() {
         apk_sha="$(awk '$2 == "TaskDeck-unsigned.apk" || $2 == "*TaskDeck-unsigned.apk" { print $1 }' "$dir/SHA256SUMS")"
         bash scripts/release/apk-sign.sh sign "$dir/TaskDeck-unsigned.apk" --sha256 "$apk_sha" || die "apk-sign.sh failed"
         [ -f "$dir/TaskDeck-signed.apk" ] || die "no $dir/TaskDeck-signed.apk"
-        if [ -z "$adb" ]; then
-            adb="$(command -v adb || echo "$HOME/Downloads/platform-tools/adb")"
+        if [ "$cable" = 0 ]; then
+            bash scripts/release/phone-draft.sh "$tag" "$dir/TaskDeck-signed.apk" || die "phone-draft.sh failed"
+            say "the phone app is updated; it keeps its board and its pairing"
+        else
+            if [ -z "$adb" ]; then
+                adb="$(command -v adb || echo "$HOME/Downloads/platform-tools/adb")"
+            fi
+            [ -x "$adb" ] || die "no adb at $adb: unzip Google's SDK Platform-Tools into ~/Downloads, or give --adb"
+            say "on a Samsung phone, turn Auto Blocker off now (Settings, Security and privacy)"
+            local tries=0 devices
+            while :; do
+                devices="$("$adb" devices | awk 'NR > 1 && $2 == "device"' | wc -l | tr -d ' ')"
+                [ "$devices" != 1 ] || break
+                tries=$((tries + 1))
+                [ "$tries" -le 3 ] || die "adb sees $devices phones ready; it needs exactly one"
+                printf 'update: connect the phone with USB debugging on, allow this Mac on it, then press Enter: '
+                read -r _ || true
+            done
+            "$adb" install -r "$dir/TaskDeck-signed.apk" | tee /dev/stderr | grep -q '^Success' || die "adb install failed"
+            say "the phone app is updated; it keeps its board and its pairing"
+            say "now on the phone: Developer options, Revoke USB debugging authorizations, then Developer options off; on a Samsung phone, Auto Blocker back on"
         fi
-        [ -x "$adb" ] || die "no adb at $adb: unzip Google's SDK Platform-Tools into ~/Downloads, or give --adb"
-        say "on a Samsung phone, turn Auto Blocker off now (Settings, Security and privacy)"
-        local tries=0 devices
-        while :; do
-            devices="$("$adb" devices | awk 'NR > 1 && $2 == "device"' | wc -l | tr -d ' ')"
-            [ "$devices" != 1 ] || break
-            tries=$((tries + 1))
-            [ "$tries" -le 3 ] || die "adb sees $devices phones ready; it needs exactly one"
-            printf 'update: connect the phone with USB debugging on, allow this Mac on it, then press Enter: '
-            read -r _ || true
-        done
-        "$adb" install -r "$dir/TaskDeck-signed.apk" | tee /dev/stderr | grep -q '^Success' || die "adb install failed"
-        say "the phone app is updated; it keeps its board and its pairing"
-        say "now on the phone: Developer options, Revoke USB debugging authorizations, then Developer options off; on a Samsung phone, Auto Blocker back on"
     fi
 
     step "done"

@@ -9,7 +9,9 @@
 #   - a wrong fingerprint, or anything but "yes", is refused before the checkout;
 #   - an unsigned tag, a tag signed by another key, and the owner's tag off day-planner are
 #     refused, and nothing is checked out;
-#   - a checkout with changes is refused; no copy of the script is left behind.
+#   - a checkout with changes is refused; no copy of the script is left behind;
+#   - --cable and --adb (the phone by USB instead of a draft release on GitHub) are accepted, and
+#     an unknown option is refused with the usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -90,6 +92,14 @@ else
     no "typing yes was refused: $(cat "$TMP/out")"
 fi
 [ -z "$(ls -A "$TMP/scratch")" ] && ok "no copy of the script is left behind" || no "copies left: $(ls -A "$TMP/scratch")"
+# The phone goes by a draft release on GitHub unless --cable (or --adb) asks for adb over USB.
+git checkout -q --detach v1.0.0
+run "" v1.0.1 --verify-only --fingerprint "$FP" --cable && ok "--cable is accepted" || no "--cable was refused: $(cat "$TMP/out")"
+git checkout -q --detach v1.0.0
+run "" v1.0.1 --verify-only --fingerprint "$FP" --adb /nowhere/adb && ok "--adb is accepted" || no "--adb was refused: $(cat "$TMP/out")"
+git checkout -q --detach v1.0.0
+run "" v1.0.1 --verify-only --fingerprint "$FP" --wifi && no "an unknown option passed" || ok "an unknown option is refused"
+grep -q "usage:.*--cable" "$TMP/out" && ok "  with the usage, which names --cable" || no "  no usage naming --cable: $(cat "$TMP/out")"
 git checkout -q --detach v1.0.0
 run "" v1.0 --verify-only && no "a tag that is not vX.Y.Z passed" || ok "a malformed tag is refused"
 
