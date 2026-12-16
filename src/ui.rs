@@ -256,6 +256,10 @@ const TILE_WASH: u8 = 90;
 /// the sky (the owner: "doesn't look as clean as the other glow effects").
 /// Over a light part of the photograph the frost alone left the readings
 /// faint: the wash keeps them as legible as on the plain tile.
+/// How light the photograph is in PASSE-PARTOUT's windows (§14.14): nearly
+/// full, where the rest of the screen dims it to its tint.
+const WINDOW_LIGHT: Color32 = Color32::from_gray(220);
+
 fn paint_tile_ground(ui: &Ui, rect: Rect, frost: egui::Shape) {
     if crate::glow::level() == crate::initialization::TrialGlow::Off {
         return;
@@ -270,6 +274,10 @@ fn paint_tile_ground(ui: &Ui, rect: Rect, frost: egui::Shape) {
 /// clock is in, drawn brighter. `open`: on the weather pane (§14.12), the
 /// slot has no tile of its own, the now slot a lit one, and the sky a halo.
 fn paint_weather_tile(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now: bool, open: bool) {
+    if crate::skin::is_passe() {
+        paint_weather_slot_passe(ui, rect, slot, now);
+        return;
+    }
     let (time, temp, wmo_code, is_day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
     // The readings' halo is the frost's shade rather than black.
     let _ground = crate::glow::OnGround::new(TILE_GROUND);
@@ -328,6 +336,21 @@ fn paint_weather_tile(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now:
         FontId::new(18.0, FontFamily::Monospace),
         ink,
     );
+}
+
+/// A forecast slot on PASSE-PARTOUT's mat (§14.14): the hour in Space Mono,
+/// the temperature large in Instrument Serif under it, the sky an ivory line
+/// pictogram beside it; the slot of now framed like a hung label.
+fn paint_weather_slot_passe(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now: bool) {
+    use crate::skin::{IVORY, ivory};
+    let (time, temp, wmo, day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
+    let painter = ui.painter();
+    if now {
+        painter.rect_stroke(rect, CornerRadius::same(1), Stroke::new(1.5, ivory(230)), StrokeKind::Inside);
+    }
+    painter.text(pos2(rect.left() + 9.0, rect.top() + 6.0), egui::Align2::LEFT_TOP, time, FontId::new(12.0, FontFamily::Name("space".into())), if now { IVORY } else { ivory(140) });
+    crate::glow::text(painter, pos2(rect.left() + 8.0, rect.top() + 22.0), egui::Align2::LEFT_TOP, format!("{temp:.0}°"), FontId::new(38.0, FontFamily::Name("display".into())), IVORY);
+    crate::skin::paint_sky(painter, Rect::from_min_size(pos2(rect.left() + 56.0, rect.top() + 32.0), Vec2::splat(36.0)), crate::skin::sky(wmo), day, IVORY, 1.7);
 }
 
 /// A label centred over a column `width` wide (today's: the forecast grid's).
@@ -540,9 +563,70 @@ fn settings_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
         .show(ui, contents);
 }
 
+/// A key of the top bar (the owner: "I want sort of a buttony design, for
+/// the things at the top"): raised, with a gloss on its upper half and a drop
+/// under it; pressed, it sinks. `active`, the view it opens is open: lit.
+/// In PASSE-PARTOUT a matte key of the mat with an ivory hairline (§14.14).
+fn top_button(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
+    let passe = crate::skin::is_passe();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let ink = match (passe, active) {
+        (true, true) => crate::skin::IVORY,
+        (true, false) => crate::skin::ivory(215),
+        (false, true) => Color32::from_rgb(255, 214, 120),
+        (false, false) => Color32::from_white_alpha(235),
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, ink);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 22.0, TOP_KEY_HEIGHT), egui::Sense::click());
+    let painter = ui.painter();
+    let pressed = response.is_pointer_button_down_on();
+    let hovered = response.hovered();
+    let radius = CornerRadius::same(if passe { 2 } else { 6 });
+    if passe {
+        let body = if pressed {
+            Color32::from_rgb(22, 18, 15)
+        } else if hovered || active {
+            Color32::from_rgb(52, 44, 38)
+        } else {
+            crate::skin::DEEP
+        };
+        painter.rect_filled(rect, radius, body);
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, crate::skin::ivory(if active { 200 } else { 90 })), StrokeKind::Inside);
+    } else {
+        let body = if pressed {
+            Color32::from_rgb(30, 33, 38)
+        } else if active {
+            Color32::from_rgb(74, 62, 36)
+        } else if hovered {
+            Color32::from_rgb(72, 78, 88)
+        } else {
+            Color32::from_rgb(52, 56, 64)
+        };
+        if !pressed {
+            painter.rect_filled(rect.translate(vec2(0.0, 1.5)), radius, Color32::from_black_alpha(130));
+        }
+        painter.rect_filled(rect, radius, body);
+        let gloss = Rect::from_min_max(rect.min + vec2(1.0, 1.0), pos2(rect.right() - 1.0, rect.center().y));
+        painter.rect_filled(gloss, CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, Color32::from_white_alpha(if pressed { 5 } else { 20 }));
+        painter.hline(rect.left() + 5.0..=rect.right() - 5.0, rect.top() + 1.5, Stroke::new(1.0, Color32::from_white_alpha(if pressed { 8 } else { 48 })));
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_black_alpha(210)), StrokeKind::Outside);
+    }
+    let at = rect.center() - galley.size() / 2.0 + vec2(0.0, if pressed { 1.0 } else { 0.0 });
+    painter.galley(at, galley, ink);
+    response
+}
+
+/// The top bar's keys' height.
+const TOP_KEY_HEIGHT: f32 = 26.0;
+
+/// The top bar's date and clock: "WED 16 DEC" and "09:31".
+fn top_clock_texts(now: DateTime<Local>) -> (String, String) {
+    (now.format("%a %-d %b").to_string().to_uppercase(), now.format("%H:%M").to_string())
+}
+
 /// The top bar's line of trial keys, each with what it is on now.
 fn trial_keys_hint(
-    (panes, neon, steady): (bool, bool, bool),
+    (skin, panes, neon, steady): (crate::initialization::TrialSkin, bool, bool, bool),
     layout: crate::initialization::TrialLayout,
     font: crate::initialization::TrialFont,
     glow: crate::initialization::TrialGlow,
@@ -550,7 +634,8 @@ fn trial_keys_hint(
 ) -> String {
     use crate::initialization as i;
     format!(
-        "F5 panes {} · F6 neon {} · F7 cards {} · F8 layout {} · F9 {} · F10 glow {} · F12 text {}",
+        "F4 skin {} · F5 panes {} · F6 neon {} · F7 cards {} · F8 layout {} · F9 {} · F10 glow {} · F12 text {}",
+        i::trial_skin_to_file(skin),
         i::trial_switch_to_file(panes),
         i::trial_switch_to_file(neon),
         i::trial_card_motion_to_file(steady),
@@ -1721,6 +1806,8 @@ pub struct TaskAppConfig {
     pub trial_panes: bool,
     /// The cards lit from their edges in their own colour (v2.0.1).
     pub trial_neon: bool,
+    /// Today's glass, or PASSE-PARTOUT (v2.0.1).
+    pub trial_skin: crate::initialization::TrialSkin,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -2033,6 +2120,17 @@ pub struct TaskApp {
     /// The cards lit from their edges in their own colour; F6 switches
     /// (§14.13). `neon` holds it for the card widgets.
     trial_neon: bool,
+    /// Today's glass or PASSE-PARTOUT; F4 switches (§14.14). `skin` holds it
+    /// for the card widgets.
+    trial_skin: crate::initialization::TrialSkin,
+    /// PASSE-PARTOUT's mat board, a tile made once (`skin::mat_pixels`).
+    mat_texture: Option<TextureHandle>,
+    /// The photograph unblurred, for PASSE-PARTOUT's windows; made with the
+    /// picture while the skin is on.
+    crisp_photo: Option<TextureHandle>,
+    /// This frame's free days in the calendar, each cell's rect and the
+    /// calendar's clip: PASSE-PARTOUT's windows (§14.14).
+    window_cells: Vec<(Rect, Rect)>,
     /// The photograph again, smaller and much more blurred: the panels' ground
     /// while the glow is on (§14.9).
     background_frost: Option<TextureHandle>,
@@ -2242,6 +2340,10 @@ impl TaskApp {
             trial_steady_cards: config.trial_steady_cards,
             trial_panes: config.trial_panes,
             trial_neon: config.trial_neon,
+            trial_skin: config.trial_skin,
+            mat_texture: None,
+            crisp_photo: None,
+            window_cells: Vec::new(),
             background_frost: None,
             frost_levels: None,
             backdrop: None,
@@ -2311,6 +2413,7 @@ impl TaskApp {
     }
 
     pub fn init_with_context(&mut self, ctx: &Context) {
+        crate::skin::set_passe(self.passe());
         load_fonts(ctx, self.trial_font, self.trial_text);
         crate::glow::set(self.trial_glow);
         crate::glow::set_steady(self.trial_steady_cards);
@@ -2443,7 +2546,7 @@ impl TaskApp {
                         // On the pane a hairline between the rows (§14.12).
                         if open && i + 1 < thing.len() {
                             let y = rect.bottom() + WEATHER_CELL_GAP / 2.0;
-                            ui.painter().hline(row_left + 8.0..=rect.right() - 8.0, y, Stroke::new(1.0, Color32::from_white_alpha(15)));
+                            ui.painter().hline(row_left + 8.0..=rect.right() - 8.0, y, Stroke::new(1.0, crate::skin::ink(if crate::skin::is_passe() { 20 } else { 15 })));
                         }
                         ui.end_row();
                     }
@@ -2518,7 +2621,8 @@ impl TaskApp {
 
         ui.horizontal(|ui| {
             let under = ui.painter().add(egui::Shape::Noop);
-            let card = notepad_card().show(ui, |ui| {
+            let passe = self.passe();
+            let card = notepad_card(passe).show(ui, |ui| {
                     ui.set_width(width);
 
                     // A `Frame` inherits the layout it is placed in, and this
@@ -2526,12 +2630,18 @@ impl TaskApp {
                     // the writing area were laid out *side by side*, and the
                     // note wrapped at two characters in what was left over.
                     ui.vertical(|ui| {
+                    // PASSE-PARTOUT's label (§14.14): umber ink, the cursor too.
+                    if passe {
+                        ui.visuals_mut().text_cursor.stroke.color = crate::skin::UMBER;
+                    }
                     ui.horizontal(|ui| {
-                        ui.label(
+                        ui.label(if passe {
+                            RichText::new("Notes").font(FontId::new(21.0, FontFamily::Name("display-italic".into()))).color(crate::skin::LABEL_INK)
+                        } else {
                             RichText::new("NOTES")
                                 .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
-                                .color(Color32::from_white_alpha(120)),
-                        );
+                                .color(Color32::from_white_alpha(120))
+                        });
                         // Quiet reassurance rather than a status bar: the draft
                         // is saved 30 s after the first change and when the
                         // notepad loses focus (`device.md` §17.6), so there is
@@ -2542,7 +2652,7 @@ impl TaskApp {
                             let heading = |text: &str| {
                                 RichText::new(text)
                                     .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
-                                    .color(Color32::from_white_alpha(85))
+                                    .color(if passe { crate::skin::LABEL_INK.gamma_multiply(0.7) } else { Color32::from_white_alpha(85) })
                             };
                             if self.board.notes_merge_open() {
                                 let link = ui
@@ -2556,6 +2666,10 @@ impl TaskApp {
                             }
                         });
                     });
+                    if passe {
+                        let at = ui.cursor().top() + 3.0;
+                        ui.painter().hline(ui.max_rect().x_range(), at, Stroke::new(1.0, Color32::from_rgba_unmultiplied(43, 36, 31, 64)));
+                    }
                     ui.add_space(8.0);
 
                     // The writing area is given the height, not the card: a
@@ -2592,7 +2706,12 @@ impl TaskApp {
                                     // inside it is just a box in a box.
                                     .frame(egui::Frame::NONE)
                                     .margin(Margin::ZERO)
-                                    .hint_text("anything worth keeping in front of you")
+                                    .hint_text(RichText::new("anything worth keeping in front of you").color(if passe {
+                                        crate::skin::LABEL_INK.gamma_multiply(0.6)
+                                    } else {
+                                        ui.visuals().weak_text_color()
+                                    }))
+                                    .text_color_opt(passe.then_some(crate::skin::UMBER))
                                     // The card's width, less room for the
                                     // scrollbar to sit beside the text rather
                                     // than over the ends of the lines.
@@ -2894,6 +3013,11 @@ impl TaskApp {
                                 let shown = shown_part(rect, row_ui.clip_rect());
                                 if let Some(shown) = shown {
                                     visible_cells.push((idx, shown));
+                                    // PASSE-PARTOUT: a free day is a window onto
+                                    // the photograph (§14.14).
+                                    if self.passe() && self.calendar_elements[idx].item_count == 0 {
+                                        self.window_cells.push((rect, row_ui.clip_rect()));
+                                    }
                                 }
 
                                 let hovered = pointer_pos.is_some_and(|p| shown.is_some_and(|s| s.contains(p)));
@@ -7784,10 +7908,7 @@ impl TaskApp {
     fn set_background_blur(&mut self, ctx: &Context) {
         self.background_blur_percent = self.background_blur_percent.min(100);
         if let Some(name) = self.background_options.get(self.selected_background_index).cloned() {
-            let (picture, frost, levels) = set_background(ctx, &self.dirs, name, self.background_blur_percent);
-            self.background_image_texture = Some(picture);
-            self.background_frost = Some(frost);
-            self.frost_levels = Some(levels);
+            self.load_backdrop(ctx, name);
         }
         self.persist_config_value("background_blur_percent", self.background_blur_percent as i64);
     }
@@ -7838,10 +7959,7 @@ impl TaskApp {
 
                     if previous_index != self.selected_background_index || reload.clicked() {
                         let name = self.background_options[self.selected_background_index].clone();
-                        let (picture, frost, levels) = set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent);
-                        self.background_image_texture = Some(picture);
-                        self.background_frost = Some(frost);
-                        self.frost_levels = Some(levels);
+                        self.load_backdrop(ctx, name.clone());
                         self.persist_config_value("background", name);
                     }
                 }
@@ -8187,7 +8305,77 @@ impl TaskApp {
             settings_row(ui, "", |ui| {
                 settings_note(ui, "F6 switches: each card dark glass lit from its edges in its own colour; the animation is the same");
             });
+
+            // The skin (v2.0.1, §14.14).
+            settings_row(ui, "Skin (trial)", |ui| {
+                use crate::initialization::TrialSkin;
+                let mut chosen = self.trial_skin;
+                for skin in [TrialSkin::Glass, TrialSkin::PassePartout] {
+                    ui.radio_value(&mut chosen, skin, RichText::new(skin.label()).size(SETTINGS_LABEL_SIZE));
+                }
+                if chosen != self.trial_skin {
+                    let ctx = ui.ctx().clone();
+                    self.set_trial_skin(&ctx, chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F4 switches: PASSE-PARTOUT lays a mat board over the photograph, free days are windows onto it; its own faces, whatever F9 says");
+            });
         });
+    }
+
+    /// The date and the clock at the top right, large; drawn once a minute
+    /// while the app sleeps (`next_change`). In PASSE-PARTOUT the clock in
+    /// Instrument Serif and the date in ivory (§14.14).
+    fn top_clock(&self, ui: &mut Ui) {
+        let (date, time) = top_clock_texts(self.date);
+        let passe = self.passe();
+        let (time_font, time_ink, date_ink) = if passe {
+            (FontId::new(32.0, FontFamily::Name("display".into())), crate::skin::IVORY, crate::skin::ivory(190))
+        } else {
+            (FontId::new(24.0, FontFamily::Name("space".into())), Color32::from_white_alpha(240), Color32::from_rgb(232, 178, 62))
+        };
+        let time = ui.painter().layout_no_wrap(time, time_font, time_ink);
+        let date = ui.painter().layout_no_wrap(date, FontId::new(13.0, FontFamily::Name("space".into())), date_ink);
+        let (rect, _) = ui.allocate_exact_size(vec2(date.size().x + 12.0 + time.size().x, TOP_KEY_HEIGHT), egui::Sense::hover());
+        let date_at = pos2(rect.left(), rect.center().y - date.size().y / 2.0 + 1.0);
+        let time_at = pos2(rect.right() - time.size().x, rect.center().y - time.size().y / 2.0 + if passe { 1.0 } else { 0.0 });
+        crate::glow::galley(ui.painter(), date_at, date, date_ink);
+        crate::glow::galley(ui.painter(), time_at, time, time_ink);
+    }
+
+    /// Whether PASSE-PARTOUT is the skin (§14.14).
+    fn passe(&self) -> bool {
+        self.trial_skin == crate::initialization::TrialSkin::PassePartout
+    }
+
+    /// The skin (v2.0.1, §14.14), saved for this desktop: its faces loaded
+    /// at once, and the photograph made again with its unblurred copy when
+    /// PASSE-PARTOUT needs one.
+    fn set_trial_skin(&mut self, ctx: &Context, skin: crate::initialization::TrialSkin) {
+        self.trial_skin = skin;
+        crate::skin::set_passe(self.passe());
+        load_fonts(ctx, self.trial_font, self.trial_text);
+        if self.passe()
+            && self.crisp_photo.is_none()
+            && let Some(name) = self.background_options.get(self.selected_background_index).cloned()
+        {
+            self.load_backdrop(ctx, name);
+        }
+        if !self.passe() {
+            self.crisp_photo = None;
+        }
+        self.persist_config_value("trial_skin", crate::initialization::trial_skin_to_file(skin));
+    }
+
+    /// The photograph `name`, with its frost, its frost's lightness, and in
+    /// PASSE-PARTOUT its unblurred copy.
+    fn load_backdrop(&mut self, ctx: &Context, name: String) {
+        let (picture, frost, levels, crisp) = set_background(ctx, &self.dirs, name, self.background_blur_percent, self.passe());
+        self.background_image_texture = Some(picture);
+        self.background_frost = Some(frost);
+        self.frost_levels = Some(levels);
+        self.crisp_photo = crisp;
     }
 
     /// The unified panes (v2.0.1, §14.12), saved for this desktop.
@@ -8234,7 +8422,7 @@ impl TaskApp {
         let (Some(frost), Some((screen, uv, tint))) = (self.background_frost.as_ref(), self.backdrop) else {
             return egui::Shape::Noop;
         };
-        if self.trial_glow == crate::initialization::TrialGlow::Off || screen.width() <= 0.0 || screen.height() <= 0.0 {
+        if self.trial_glow == crate::initialization::TrialGlow::Off || self.passe() || screen.width() <= 0.0 || screen.height() <= 0.0 {
             return egui::Shape::Noop;
         }
         let at = |p: Pos2| {
@@ -8246,6 +8434,31 @@ impl TaskApp {
         egui::epaint::RectShape::filled(rect, CornerRadius::same(radius), tint)
             .with_texture(frost.id(), Rect::from_min_max(at(rect.min), at(rect.max)))
             .into()
+    }
+
+    /// A window cut in the mat at `rect` (§14.14): the photograph where it
+    /// lies on the screen, unblurred and nearly at full light, the cut's
+    /// shadow falling inward, and the bevel.
+    pub(crate) fn photo_window(&self, rect: Rect, radius: u8) -> Vec<egui::Shape> {
+        let (Some(photo), Some((screen, uv, _))) = (self.crisp_photo.as_ref().or(self.background_image_texture.as_ref()), self.backdrop) else {
+            return Vec::new();
+        };
+        if screen.width() <= 0.0 || screen.height() <= 0.0 {
+            return Vec::new();
+        }
+        let at = |p: Pos2| {
+            pos2(
+                uv.min.x + (p.x - screen.min.x) / screen.width() * uv.width(),
+                uv.min.y + (p.y - screen.min.y) / screen.height() * uv.height(),
+            )
+        };
+        let mut shapes: Vec<egui::Shape> = vec![
+            egui::epaint::RectShape::filled(rect, CornerRadius::same(radius), WINDOW_LIGHT)
+                .with_texture(photo.id(), Rect::from_min_max(at(rect.min), at(rect.max)))
+                .into(),
+        ];
+        shapes.extend(crate::skin::window_frame(rect, radius));
+        shapes
     }
 
     /// The frost at `rect` once more, added to itself `gain` times (0 to 1):
@@ -8272,6 +8485,10 @@ impl TaskApp {
     /// What `under_panel` paints: the shadow and the frost, and with the
     /// panes on (§14.12) the wash that brings the frost to the panes' ground.
     fn glass_under(&self, rect: Rect, radius: u8) -> Vec<egui::Shape> {
+        // PASSE-PARTOUT has no glass: its panels are the mat's (§14.14).
+        if self.passe() {
+            return Vec::new();
+        }
         let mut glass = vec![
             crate::glow::panel_shadow(self.trial_glow).as_shape(rect, CornerRadius::same(radius)).into(),
             self.frost_shape(rect, radius),
@@ -8724,10 +8941,7 @@ impl TaskApp {
 
         if self.background_image_texture.is_none() {
             if let Some(name) = self.pending_initial_background.take() {
-                let (picture, frost, levels) = set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent);
-                self.background_image_texture = Some(picture);
-                self.background_frost = Some(frost);
-                self.frost_levels = Some(levels);
+                self.load_backdrop(ctx, name.clone());
             }
         }
 
@@ -8764,6 +8978,10 @@ impl TaskApp {
         if ctx.input(|i| i.key_pressed(Key::F7)) {
             self.set_trial_card_motion(!self.trial_steady_cards);
         }
+        // F4: the skin, today's glass or PASSE-PARTOUT (v2.0.1, §14.14), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F4)) {
+            self.set_trial_skin(ctx, self.trial_skin.next());
+        }
         // F5: the unified panes on or off (v2.0.1, §14.12), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F5)) {
             self.set_trial_panes(!self.trial_panes);
@@ -8794,14 +9012,16 @@ impl TaskApp {
         // anything that arrived since, before the frame draws it.
         self.take_background_changes();
 
-        egui::Panel::top("menu_bar").show(ui, |ui| {
+        // In PASSE-PARTOUT the top bar is the mat a shade deeper (§14.14).
+        let top_frame = egui::Frame::side_top_panel(ui.style()).fill(if self.passe() { Color32::from_rgb(25, 21, 18) } else { ui.style().visuals.panel_fill });
+        egui::Panel::top("menu_bar").frame(top_frame).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                if ui.button("New Task").on_hover_text("New task  (T)").clicked() {
+                if top_button(ui, "New Task", false).on_hover_text("New task  (T)").clicked() {
                     self.new_task_flag = true;
                     self.dialog_wants_focus = true;
                 }
                 ui.add_space(12.0);
-                if ui.button("New Event").on_hover_text("New event  (E)").clicked() {
+                if top_button(ui, "New Event", false).on_hover_text("New event  (E)").clicked() {
                     self.new_event_flag = true;
                     self.dialog_wants_focus = true;
                 }
@@ -8816,22 +9036,22 @@ impl TaskApp {
                 // calendar day still opens *that* day, which is the explicit
                 // gesture, and `Today` / `T` are one press away inside.
                 if self.planner_flag {
-                    if ui.button("Planner").highlight().on_hover_text("Close the planner  (P, Esc)").clicked() {
+                    if top_button(ui, "Planner", true).on_hover_text("Close the planner  (P, Esc)").clicked() {
                         self.close_planner();
                     }
                 } else {
-                    if ui.button("Planner").on_hover_text("The day you were last on  (P)").clicked() {
+                    if top_button(ui, "Planner", false).on_hover_text("The day you were last on  (P)").clicked() {
                         self.open_planner(self.planner_day);
                     }
                 }
                 ui.add_space(12.0);
 
                 if self.archive_view.open {
-                    if ui.button("Archive").highlight().on_hover_text("Close the archive  (A, Esc)").clicked() {
+                    if top_button(ui, "Archive", true).on_hover_text("Close the archive  (A, Esc)").clicked() {
                         self.toggle_archive();
                     }
                 } else {
-                    if ui.button("Archive").on_hover_text("What became of everything  (A)").clicked() {
+                    if top_button(ui, "Archive", false).on_hover_text("What became of everything  (A)").clicked() {
                         self.toggle_archive();
                     }
                 }
@@ -8839,11 +9059,11 @@ impl TaskApp {
                 ui.add_space(12.0);
 
                 if self.settings_flag {
-                    if ui.button("Settings").highlight().on_hover_text("Close settings  (S, Esc)").clicked() {
+                    if top_button(ui, "Settings", true).on_hover_text("Close settings  (S, Esc)").clicked() {
                         self.settings_flag = false;
                     }
                 } else {
-                    if ui.button("Settings").on_hover_text("Settings  (S)").clicked() {
+                    if top_button(ui, "Settings", false).on_hover_text("Settings  (S)").clicked() {
                         self.settings_flag = true;
                     }
                 }
@@ -8852,7 +9072,7 @@ impl TaskApp {
                 // text somewhere that says what the trial keys are").
                 ui.add_space(24.0);
                 ui.label(
-                    RichText::new(trial_keys_hint((self.trial_panes, self.trial_neon, self.trial_steady_cards), self.trial_layout, self.trial_font, self.trial_glow, self.trial_text))
+                    RichText::new(trial_keys_hint((self.trial_skin, self.trial_panes, self.trial_neon, self.trial_steady_cards), self.trial_layout, self.trial_font, self.trial_glow, self.trial_text))
                         .text_style(egui::TextStyle::Small)
                         .color(Color32::from_white_alpha(120)),
                 )
@@ -8860,10 +9080,15 @@ impl TaskApp {
 
                 // Push a right-aligned layout for the Quit button
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Quit").clicked() {
+                    if top_button(ui, "Quit", false).clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     self.sync_indicator(ui);
+                    // The clock and the date, large (the owner: "moving the
+                    // clock up top to the right ... the clock should have
+                    // actually a pretty big font").
+                    ui.add_space(14.0);
+                    self.top_clock(ui);
 
                     ui.add_space(45.0);
 
@@ -8893,6 +9118,16 @@ impl TaskApp {
                 ctx.layer_painter(egui::LayerId::background()).image(background_texture.id(), screen_rect, uv, tint);
                 self.backdrop = Some((screen_rect, uv, tint));
             }
+            // PASSE-PARTOUT: the mat board laid over the photograph (§14.14).
+            if self.passe() {
+                let tile = crate::skin::MAT_TILE;
+                let mat = self.mat_texture.get_or_insert_with(|| {
+                    ctx.load_texture("mat", ColorImage::new([tile, tile], crate::skin::mat_pixels()), egui::TextureOptions::LINEAR_MIRRORED_REPEAT)
+                });
+                let uv = Rect::from_min_size(Pos2::ZERO, screen_rect.size() / tile as f32);
+                ctx.layer_painter(egui::LayerId::background())
+                    .add(egui::epaint::RectShape::filled(screen_rect, CornerRadius::ZERO, Color32::WHITE).with_texture(mat.id(), uv));
+            }
 
             // The trial layouts (v2.0.1, §14.7): the task column and the right
             // column change; the calendar between them is the same in all three.
@@ -8906,7 +9141,15 @@ impl TaskApp {
                     _ => self.show_tasks_compact(ui),
                 }
 
-                self.show_calendar(ui);              
+                // PASSE-PARTOUT's windows go behind the calendar's cells
+                // (§14.14): a place kept before it, filled once they are laid out.
+                self.window_cells.clear();
+                let windows = self.passe().then(|| ui.painter().add(egui::Shape::Noop));
+                self.show_calendar(ui);
+                if let (Some(slot), Some(&(_, clip))) = (windows, self.window_cells.first()) {
+                    let shapes: Vec<egui::Shape> = self.window_cells.iter().flat_map(|(rect, _)| self.photo_window(*rect, 14)).collect();
+                    ui.painter().with_clip_rect(clip).set(slot, egui::Shape::Vec(shapes));
+                }
 
                 ui.add_space(-20.0);
 
@@ -9986,7 +10229,14 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
         fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_owned(), "dejavu".to_owned()]);
     }
     fonts.families.insert(FontFamily::Name("dejavu".into()), vec!["dejavu".to_owned()]);
-    let (reading, cards) = match trial {
+    // The large words' faces, PASSE-PARTOUT's (§14.14): there always, so that
+    // a family named anywhere exists.
+    fonts.font_data.insert("instrument".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/InstrumentSerif-Regular.ttf"#))));
+    fonts.font_data.insert("instrumentit".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/InstrumentSerif-Italic.ttf"#))));
+    fonts.families.insert(FontFamily::Name("display".into()), vec!["instrument".to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("display-italic".into()), vec!["instrumentit".to_owned(), "dejavu".to_owned()]);
+    let passe = crate::skin::is_passe();
+    let (reading, cards) = if passe { ("sourceserif", "sourceserifsm") } else { match trial {
         crate::initialization::TrialFont::Current => ("bungee", "space"),
         crate::initialization::TrialFont::Lexend => ("lexend", "lexend"),
         crate::initialization::TrialFont::Atkinson => ("atkinson", "atkinson"),
@@ -10007,14 +10257,21 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
         crate::initialization::TrialFont::CourierPrime => ("courierprime", "courierprime"),
         crate::initialization::TrialFont::PatrickHand => ("patrickhand", "patrickhand"),
         crate::initialization::TrialFont::SairaCondensed => ("sairacondensed", "sairacondensed"),
-    };
+    } };
     // Michael's shortlist and the second batch (§14.8): only the faces
     // chosen are loaded. The second batch's are each scaled so that their
     // lowercase stands as tall as IBM Plex Sans' at the same size (x-height
     // 0.516 of the size): their own run from 0.40 (VT323) to 0.55, and at
     // one size a short face looked small rather than different.
     use crate::initialization::TrialFont as F;
-    let shortlist: &[(&str, &'static [u8], f32)] = match trial {
+    // PASSE-PARTOUT's own faces, whatever F9 says: Source Serif 4's text cut
+    // at Ines's 16.5 for the names (15 here), its small-text cut at 12.5 in
+    // the cards (11 here).
+    let passe_faces: &[(&str, &'static [u8], f32)] = &[
+        ("sourceserif", include_bytes!(r#"../fonts/SourceSerif4-Regular.ttf"#), 1.10),
+        ("sourceserifsm", include_bytes!(r#"../fonts/SourceSerif4SmText-Regular.ttf"#), 1.14),
+    ];
+    let shortlist: &[(&str, &'static [u8], f32)] = if passe { passe_faces } else { match trial {
         F::Plex => &[
             ("plex", include_bytes!(r#"../fonts/IBMPlexSans-Regular.ttf"#), 1.0),
             ("plexc", include_bytes!(r#"../fonts/IBMPlexSansCondensed-Regular.ttf"#), 1.0),
@@ -10044,7 +10301,7 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
         F::PatrickHand => &[("patrickhand", include_bytes!(r#"../fonts/PatrickHand-Regular.ttf"#), 1.10)],
         F::SairaCondensed => &[("sairacondensed", include_bytes!(r#"../fonts/SairaCondensed-Regular.ttf"#), 1.01)],
         _ => &[],
-    };
+    } };
     for (name, bytes, scale) in shortlist {
         let tweak = egui::epaint::text::FontTweak { scale: *scale, ..Default::default() };
         fonts.font_data.insert((*name).to_owned(), Arc::new(FontData::from_static(bytes).tweak(tweak)));
@@ -10144,14 +10401,23 @@ impl FrostLevels {
 /// its shadow over whatever was laid under it, so the frame's own shadow
 /// covered the frost and darkened the whole note (the owner: "the tasks and
 /// the notepad with their very dark background stick out too much").
-fn notepad_card() -> egui::Frame {
+fn notepad_card(passe: bool) -> egui::Frame {
+    if passe {
+        // PASSE-PARTOUT (§14.14): the wall label, an ivory card mounted on
+        // the mat, with a small shadow; nothing under it shows through.
+        return egui::Frame::new()
+            .fill(crate::skin::LABEL)
+            .corner_radius(CornerRadius::same(1))
+            .shadow(egui::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(110) })
+            .inner_margin(Margin::same(NOTEPAD_PADDING as i8));
+    }
     egui::Frame::new()
         .stroke(Stroke::new(0.5, Color32::from_white_alpha(150)))
         .corner_radius(CornerRadius::same(15))
         .inner_margin(Margin::same(NOTEPAD_PADDING as i8))
 }
 
-fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32) -> (TextureHandle, TextureHandle, FrostLevels) {
+fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32, crisp: bool) -> (TextureHandle, TextureHandle, FrostLevels, Option<TextureHandle>) {
     // Fall back to the embedded default photograph if the name is unusable or
     // the file can't be loaded. `image_path` keeps this confined to `images/`.
     let image = dirs.image_path(&name)
@@ -10207,6 +10473,12 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
     };
     let (frost, levels) = frost;
 
+    // PASSE-PARTOUT's windows show the photograph unblurred (§14.14).
+    let crisp = crisp.then(|| {
+        let size = [image.width() as usize, image.height() as usize];
+        ctx.load_texture("background_crisp", ColorImage::from_rgba_unmultiplied(size, image.as_flat_samples().as_slice()), Default::default())
+    });
+
     let sigma = blur_sigma(image.width(), blur_percent);
     let image = if sigma >= 0.1 { image::imageops::blur(&image, sigma) } else { image };
 
@@ -10214,7 +10486,7 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
 
     let texture = ColorImage::from_rgba_unmultiplied(size, image.as_flat_samples().as_slice());
 
-    (ctx.load_texture("background", texture, Default::default()), frost, levels)
+    (ctx.load_texture("background", texture, Default::default()), frost, levels, crisp)
 }
 
 /// The blur's radius (the Gaussian's sigma) in the picture's own pixels for a
@@ -10575,10 +10847,11 @@ mod tests {
     #[test]
     fn the_trial_keys_are_named_with_what_they_are_on() {
         use crate::initialization::{TrialFont, TrialGlow, TrialLayout, TrialText};
-        let hint = super::trial_keys_hint((true, false, true), TrialLayout::A, TrialFont::Plex, TrialGlow::Strong, TrialText::Soft);
-        assert_eq!(hint, "F5 panes on · F6 neon off · F7 cards steady · F8 layout a · F9 IBM Plex Sans · F10 glow strong · F12 text soft");
-        let hint = super::trial_keys_hint((false, true, false), TrialLayout::Current, TrialFont::Current, TrialGlow::Off, TrialText::Light);
-        assert!(hint.starts_with("F5 panes off · F6 neon on · F7 cards before · F8 layout current"), "{hint}");
+        use crate::initialization::TrialSkin;
+        let hint = super::trial_keys_hint((TrialSkin::Glass, true, false, true), TrialLayout::A, TrialFont::Plex, TrialGlow::Strong, TrialText::Soft);
+        assert_eq!(hint, "F4 skin glass · F5 panes on · F6 neon off · F7 cards steady · F8 layout a · F9 IBM Plex Sans · F10 glow strong · F12 text soft");
+        let hint = super::trial_keys_hint((TrialSkin::PassePartout, false, true, false), TrialLayout::Current, TrialFont::Current, TrialGlow::Off, TrialText::Light);
+        assert!(hint.starts_with("F4 skin passe-partout · F5 panes off · F6 neon on · F7 cards before · F8 layout current"), "{hint}");
     }
 
     /// The notepad's frame paints no shadow of its own: one painted over the
@@ -10587,7 +10860,7 @@ mod tests {
     /// laid under the frost instead (`glass_under`).
     #[test]
     fn the_notepads_frame_casts_no_shadow_over_its_frost() {
-        assert_eq!(super::notepad_card().shadow, egui::Shadow::NONE);
+        assert_eq!(super::notepad_card(false).shadow, egui::Shadow::NONE);
     }
 
     /// The frost's lightness over a part of it, in its own coordinates.

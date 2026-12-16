@@ -238,11 +238,10 @@ impl<'a> egui::Widget for DayNumber<'a> {
         let number_pos = Pos2::new(rect.left() + 5.0, rect.top() + 5.0);
 
         // Choose font and color
-        let color = if self.is_strong {
-            ui.style().visuals.strong_text_color()
-        } else {
-            ui.style().visuals.text_color()
-        };
+        let color = crate::skin::number_ink(
+            self.is_strong,
+            if self.is_strong { ui.style().visuals.strong_text_color() } else { ui.style().visuals.text_color() },
+        );
         let font_id = FontId {
             size: 16.0,
             family: FontFamily::Name("anton".into()),
@@ -279,8 +278,11 @@ impl<'a> egui::Widget for DayHeader<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         // In neon (F6, §14.13) the card is dark glass lit in its colour, and
         // its text's halo a shade of that glass; else a shade of the card (§14.9).
-        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color));
-        let _ground = crate::glow::OnGround::new(neon.map_or(self.color, |n| n.body));
+        // PASSE-PARTOUT (F4, §14.14): gouache, the halo a shade of it or none
+        // under dark ink; it wins over the neon.
+        let passe = crate::skin::is_passe().then(|| crate::skin::card_look(self.color));
+        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color)).filter(|_| passe.is_none());
+        let _ground = crate::glow::OnGround::new(passe.map_or(neon.map_or(self.color, |n| n.body), |l| l.ground));
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
         let rect = crate::glow::steady(rect, ui.pixels_per_point());
@@ -294,11 +296,10 @@ impl<'a> egui::Widget for DayHeader<'a> {
 
         // Measure number
         let number_galley = ui.fonts_mut(|f| {
-            let color = if self.is_strong {
-                ui.style().visuals.strong_text_color()
-            } else {
-                ui.style().visuals.text_color()
-            };
+            let color = crate::skin::number_ink(
+                self.is_strong,
+                if self.is_strong { ui.style().visuals.strong_text_color() } else { ui.style().visuals.text_color() },
+            );
 
             let font_id = FontId { size: 16.0, family: FontFamily::Name("anton".into()) };
             f.layout_no_wrap(self.number.to_string(), font_id, color)
@@ -338,7 +339,9 @@ impl<'a> egui::Widget for DayHeader<'a> {
             path
         };
 
-        if let Some(neon) = &neon {
+        if let Some(look) = &passe {
+            crate::skin::paint_card(&painter, &path, look);
+        } else if let Some(neon) = &neon {
             crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon);
         } else {
             // Background fill
@@ -363,7 +366,7 @@ impl<'a> egui::Widget for DayHeader<'a> {
         // measured, which is the difference between this and what was here
         // before — the second row was never measured at all, so a long name ran
         // off the side and was clipped mid-glyph.
-        let color = neon.map_or(Color32::from_gray(150), |n| n.text);
+        let color = passe.map_or(neon.map_or(Color32::from_gray(150), |n| n.text), |l| l.text);
 
         let indented_left = number_pos.x + number_size.x + margin * 2.0 + 2.0;
         let full_left = rect.left() + margin + 2.0;
@@ -422,9 +425,13 @@ impl<'a> egui::Widget for DayHeader<'a> {
         let unclipped_painter = ui.painter().with_clip_rect(Rect::EVERYTHING);
 
         // 4. Draw outside the original bounds safely
-        unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
-        unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+        if crate::skin::is_passe() {
+            crate::skin::paint_tag(&unclipped_painter, bg_rect);
+        } else {
+            unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
+            unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
+        }
+        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, crate::skin::tag_ink());
 
         response
     }
@@ -447,8 +454,11 @@ impl<'a> egui::Widget for MiddleHeader<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         // In neon (F6, §14.13) the card is dark glass lit in its colour, and
         // its text's halo a shade of that glass; else a shade of the card (§14.9).
-        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color));
-        let _ground = crate::glow::OnGround::new(neon.map_or(self.color, |n| n.body));
+        // PASSE-PARTOUT (F4, §14.14): gouache, the halo a shade of it or none
+        // under dark ink; it wins over the neon.
+        let passe = crate::skin::is_passe().then(|| crate::skin::card_look(self.color));
+        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color)).filter(|_| passe.is_none());
+        let _ground = crate::glow::OnGround::new(passe.map_or(neon.map_or(self.color, |n| n.body), |l| l.ground));
 
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
@@ -461,15 +471,16 @@ impl<'a> egui::Widget for MiddleHeader<'a> {
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
 
         let rounding = CornerRadius::same(6);
-        match &neon {
-            Some(neon) => crate::neon::paint_rect_card(ui.painter(), &painter, rect, rounding, neon),
-            None => {
+        match (&passe, &neon) {
+            (Some(look), _) => crate::skin::paint_rect_card(&painter, rect, rounding, look),
+            (None, Some(neon)) => crate::neon::paint_rect_card(ui.painter(), &painter, rect, rounding, neon),
+            (None, None) => {
                 painter.rect(rect, rounding, bg_color, stroke, StrokeKind::Inside);
             }
         }
 
         let text_font = card_text_font();
-        let color = neon.map_or(Color32::from_gray(150), |n| n.text);
+        let color = passe.map_or(neon.map_or(Color32::from_gray(150), |n| n.text), |l| l.text);
 
         // A plain rectangle, so every row is the same width — and three of them
         // fit inside the card's 60 points. The old pair sat 18 points apart,
@@ -509,9 +520,13 @@ impl<'a> egui::Widget for MiddleHeader<'a> {
             let unclipped_painter = ui.painter().with_clip_rect(Rect::EVERYTHING);
 
             // 4. Draw outside the original bounds safely
-            unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
-            unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+            if crate::skin::is_passe() {
+                crate::skin::paint_tag(&unclipped_painter, bg_rect);
+            } else {
+                unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
+                unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
+            }
+            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, crate::skin::tag_ink());
         }        
 
         response
@@ -541,11 +556,10 @@ impl<'a> Widget for RotatedNumberOnly<'a> {
 
         // Prepare the number galley (rotated)
         let number_galley = ui.fonts_mut(|f| {
-            let color = if self.is_strong {
-                ui.style().visuals.strong_text_color()
-            } else {
-                ui.style().visuals.text_color()
-            };
+            let color = crate::skin::number_ink(
+                self.is_strong,
+                if self.is_strong { ui.style().visuals.strong_text_color() } else { ui.style().visuals.text_color() },
+            );
             let font_id = FontId {
                 size: 16.0,
                 family: FontFamily::Name("anton".into()),
@@ -601,8 +615,11 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         // In neon (F6, §14.13) the card is dark glass lit in its colour, and
         // its text's halo a shade of that glass; else a shade of the card (§14.9).
-        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color));
-        let _ground = crate::glow::OnGround::new(neon.map_or(self.color, |n| n.body));
+        // PASSE-PARTOUT (F4, §14.14): gouache, the halo a shade of it or none
+        // under dark ink; it wins over the neon.
+        let passe = crate::skin::is_passe().then(|| crate::skin::card_look(self.color));
+        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color)).filter(|_| passe.is_none());
+        let _ground = crate::glow::OnGround::new(passe.map_or(neon.map_or(self.color, |n| n.body), |l| l.ground));
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
         let rect = crate::glow::steady(rect, ui.pixels_per_point());
@@ -616,11 +633,10 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
 
         // Measure number galley (rotated)
         let number_galley = ui.fonts_mut(|f| {
-            let color = if self.is_strong {
-                ui.style().visuals.strong_text_color()
-            } else {
-                ui.style().visuals.text_color()
-            };
+            let color = crate::skin::number_ink(
+                self.is_strong,
+                if self.is_strong { ui.style().visuals.strong_text_color() } else { ui.style().visuals.text_color() },
+            );
 
             // let font_id = FontSelection::Default.resolve(ui.style());
             let font_id = FontId { size: 16.0, family: FontFamily::Name("anton".into()) };
@@ -671,7 +687,9 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
             path
         };
 
-        if let Some(neon) = &neon {
+        if let Some(look) = &passe {
+            crate::skin::paint_card(&painter, &path, look);
+        } else if let Some(neon) = &neon {
             crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon);
         } else {
             // Background fill
@@ -710,7 +728,7 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
         // so the name printed with its words out of order — and row two was
         // built with `push_str(word)` and no separator, so the rest of it
         // printed run together as one string.
-        let color = neon.map_or(Color32::from_gray(150), |n| n.text);
+        let color = passe.map_or(neon.map_or(Color32::from_gray(150), |n| n.text), |l| l.text);
 
         let left = rect.left() + margin + 7.0;
         let right = rect.right() - margin;
@@ -757,9 +775,13 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
         let unclipped_painter = ui.painter().with_clip_rect(Rect::EVERYTHING);
 
         // 4. Draw outside the original bounds safely
-        unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
-        unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+        if crate::skin::is_passe() {
+            crate::skin::paint_tag(&unclipped_painter, bg_rect);
+        } else {
+            unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
+            unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
+        }
+        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, crate::skin::tag_ink());
 
 
         if let Some(hour) = self.top_hour {
@@ -783,9 +805,13 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
 
             let unclipped_painter = ui.painter().with_clip_rect(Rect::EVERYTHING);
 
-            unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
-            unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+            if crate::skin::is_passe() {
+                crate::skin::paint_tag(&unclipped_painter, bg_rect);
+            } else {
+                unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
+                unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
+            }
+            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, crate::skin::tag_ink());
         }
 
 
@@ -820,8 +846,11 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         // In neon (F6, §14.13) the card is dark glass lit in its colour, and
         // its text's halo a shade of that glass; else a shade of the card (§14.9).
-        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color));
-        let _ground = crate::glow::OnGround::new(neon.map_or(self.color, |n| n.body));
+        // PASSE-PARTOUT (F4, §14.14): gouache, the halo a shade of it or none
+        // under dark ink; it wins over the neon.
+        let passe = crate::skin::is_passe().then(|| crate::skin::card_look(self.color));
+        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color)).filter(|_| passe.is_none());
+        let _ground = crate::glow::OnGround::new(passe.map_or(neon.map_or(self.color, |n| n.body), |l| l.ground));
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
         let rect = crate::glow::steady(rect, ui.pixels_per_point());
@@ -834,11 +863,10 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
 
         // Measure number galley (rotated)
         let number_galley = ui.fonts_mut(|f| {
-            let color = if self.is_strong {
-                ui.style().visuals.strong_text_color()
-            } else {
-                ui.style().visuals.text_color()
-            };
+            let color = crate::skin::number_ink(
+                self.is_strong,
+                if self.is_strong { ui.style().visuals.strong_text_color() } else { ui.style().visuals.text_color() },
+            );
 
             // let font_id = FontSelection::Default.resolve(ui.style());
             let font_id = FontId { size: 16.0, family: FontFamily::Name("anton".into()) };
@@ -890,7 +918,9 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
             path
         };
 
-        if let Some(neon) = &neon {
+        if let Some(look) = &passe {
+            crate::skin::paint_card(&painter, &path, look);
+        } else if let Some(neon) = &neon {
             crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon);
         } else {
             // Background fill
@@ -929,7 +959,7 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
         // so the name printed with its words out of order — and row two was
         // built with `push_str(word)` and no separator, so the rest of it
         // printed run together as one string.
-        let color = neon.map_or(Color32::from_gray(150), |n| n.text);
+        let color = passe.map_or(neon.map_or(Color32::from_gray(150), |n| n.text), |l| l.text);
 
         let left = rect.left() + margin + 7.0;
         let right = rect.right() - margin;
@@ -1008,9 +1038,13 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
         let unclipped_painter = ui.painter().with_clip_rect(Rect::EVERYTHING);
 
         // 4. Draw outside the original bounds safely
-        unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
-        unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+        if crate::skin::is_passe() {
+            crate::skin::paint_tag(&unclipped_painter, bg_rect);
+        } else {
+            unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
+            unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
+        }
+        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, crate::skin::tag_ink());
 
 
         if let Some(hour) = self.top_hour {
@@ -1034,9 +1068,13 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
 
             let unclipped_painter = ui.painter().with_clip_rect(Rect::EVERYTHING);
 
-            unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
-            unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+            if crate::skin::is_passe() {
+                crate::skin::paint_tag(&unclipped_painter, bg_rect);
+            } else {
+                unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
+                unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
+            }
+            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, crate::skin::tag_ink());
         }
 
 

@@ -493,6 +493,51 @@ pub fn trial_card_motion_to_file(steady: bool) -> &'static str {
     if steady { "steady" } else { "before" }
 }
 
+/// The skin while the owner tries them (v2.0.1, DOCUMENTATION.md §14.14):
+/// today's glass, or Ines's PASSE-PARTOUT (the owner: "I like it so much that
+/// I'd like to see it implemented ... I want to sort of get a feel for it in
+/// the app"). `trial_skin` in the file: `"glass"`, the default, or
+/// `"passe-partout"`; F4 switches it, and so does Settings, Window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrialSkin {
+    Glass,
+    PassePartout,
+}
+
+impl TrialSkin {
+    /// The one F4 switches to.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Glass => Self::PassePartout,
+            Self::PassePartout => Self::Glass,
+        }
+    }
+
+    /// How Settings names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Glass => "Glass (today's)",
+            Self::PassePartout => "PASSE-PARTOUT",
+        }
+    }
+}
+
+/// The skin from the file's `trial_skin`; missing or unknown is glass.
+pub fn trial_skin_from(text: Option<&str>) -> TrialSkin {
+    match text.map(str::trim) {
+        Some("passe-partout") => TrialSkin::PassePartout,
+        _ => TrialSkin::Glass,
+    }
+}
+
+/// The skin as the file spells it.
+pub fn trial_skin_to_file(skin: TrialSkin) -> &'static str {
+    match skin {
+        TrialSkin::Glass => "glass",
+        TrialSkin::PassePartout => "passe-partout",
+    }
+}
+
 /// An on/off trial switch from the file: `trial_panes` (F5, the unified
 /// panes, DOCUMENTATION.md §14.12) and `trial_neon` (F6, the neon cards,
 /// §14.13), v2.0.1. The owner: "at the very least, I want to try out the
@@ -843,6 +888,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
         trial_steady_cards: trial_card_motion_from(extracted.get("trial_card_motion").map(String::as_str)),
         trial_panes: trial_switch_from(extracted.get("trial_panes").map(String::as_str)),
         trial_neon: trial_switch_from(extracted.get("trial_neon").map(String::as_str)),
+        trial_skin: trial_skin_from(extracted.get("trial_skin").map(String::as_str)),
     }
 }
 
@@ -918,6 +964,7 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["trial_card_motion"] = value(trial_card_motion_to_file(config.trial_steady_cards));
     doc["trial_panes"] = value(trial_switch_to_file(config.trial_panes));
     doc["trial_neon"] = value(trial_switch_to_file(config.trial_neon));
+    doc["trial_skin"] = value(trial_skin_to_file(config.trial_skin));
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -969,6 +1016,8 @@ pub struct Config {
     pub trial_panes: bool,
     /// The cards lit from their edges in their own colour (v2.0.1).
     pub trial_neon: bool,
+    /// Today's glass, or PASSE-PARTOUT (v2.0.1).
+    pub trial_skin: TrialSkin,
 }
 
 #[cfg(feature = "desk")]
@@ -2038,6 +2087,7 @@ mod tests {
             trial_steady_cards: false,
             trial_panes: false,
             trial_neon: false,
+            trial_skin: TrialSkin::Glass,
         }
     }
 
@@ -2260,6 +2310,19 @@ mod tests {
         for steady in [false, true] {
             assert_eq!(trial_card_motion_from(Some(trial_card_motion_to_file(steady))), steady);
         }
+    }
+
+    #[test]
+    fn the_skin_reads_writes_and_switches() {
+        let read = |text: &str| config_from(&parse_config_text(text)).trial_skin;
+        assert_eq!(read(""), TrialSkin::Glass, "no key: today's glass");
+        assert_eq!(read("trial_skin = \"passe-partout\"\n"), TrialSkin::PassePartout);
+        assert_eq!(read("trial_skin = \"velvet\"\n"), TrialSkin::Glass, "unknown: glass");
+        for skin in [TrialSkin::Glass, TrialSkin::PassePartout] {
+            assert_eq!(trial_skin_from(Some(trial_skin_to_file(skin))), skin);
+            assert_eq!(skin.next().next(), skin);
+        }
+        assert_eq!(TrialSkin::Glass.next(), TrialSkin::PassePartout);
     }
 
     #[test]

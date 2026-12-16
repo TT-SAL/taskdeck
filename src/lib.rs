@@ -20,6 +20,9 @@ pub mod glow;
 // The neon cards trial (v2.0.1): each card dark glass lit from its edges.
 #[cfg(feature = "desk")]
 pub mod neon;
+// The skins (v2.0.1): today's glass, or Ines's PASSE-PARTOUT.
+#[cfg(feature = "desk")]
+pub mod skin;
 pub mod initialization;
 pub mod color;
 pub mod paths;

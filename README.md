@@ -174,6 +174,8 @@ Fonts, used under the SIL Open Font License (OFL 1.1):
 - Courier Prime — Copyright © 2015 The Courier Prime Project Authors
 - Patrick Hand — Copyright © 2010-2012 Patrick Wagesreiter
 - Saira Condensed — Copyright © 2016 The Saira Project Authors, with Reserved Font Name "Saira"
+- Instrument Serif — Copyright © 2022 The Instrument Serif Project Authors
+- Source Serif 4 — Copyright © 2014-2023 Adobe, with Reserved Font Name "Source"
 - Space Mono — Copyright © The Space Mono Project Authors
 
 The full license texts are in the `fonts/LICENSES` directory.

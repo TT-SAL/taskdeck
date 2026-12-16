@@ -135,10 +135,12 @@ const CARD_SHADE: f32 = 0.28;
 
 /// The colour of a halo stamp of `alpha`: black on the photograph; on a card,
 /// a deep shade of the card's own colour, fainter (the owner: "the black
-/// behind the text on the cards looks too intensely black on strong").
+/// behind the text on the cards looks too intensely black on strong"); none
+/// on a clear ground (PASSE-PARTOUT's dark ink on a light card, §14.14).
 pub fn halo(alpha: u8) -> Color32 {
     match GROUND.with(Cell::get) {
         None => Color32::from_black_alpha(alpha),
+        Some(ground) if ground.a() == 0 => Color32::TRANSPARENT,
         Some(ground) => {
             let [r, g, b, _] = ground.to_srgba_unmultiplied();
             let shade = |c: u8| (f32::from(c) * CARD_SHADE).round() as u8;
@@ -189,7 +191,10 @@ pub fn text(painter: &Painter, pos: Pos2, anchor: Align2, text: impl ToString, f
 /// `Painter::galley`, with the halo behind it.
 pub fn galley(painter: &Painter, pos: Pos2, galley: Arc<Galley>, fallback: Color32) {
     for &(dx, dy, alpha) in stamps(level()) {
-        painter.galley_with_override_text_color(pos + Vec2::new(dx, dy), galley.clone(), halo(alpha));
+        let color = halo(alpha);
+        if color != Color32::TRANSPARENT {
+            painter.galley_with_override_text_color(pos + Vec2::new(dx, dy), galley.clone(), color);
+        }
     }
     painter.galley(pos, galley, fallback);
 }
@@ -197,9 +202,13 @@ pub fn galley(painter: &Painter, pos: Pos2, galley: Arc<Galley>, fallback: Color
 /// A `TextShape` (the cards' turned numbers), with the halo behind it.
 pub fn text_shape(painter: &Painter, shape: TextShape) {
     for &(dx, dy, alpha) in stamps(level()) {
+        let color = halo(alpha);
+        if color == Color32::TRANSPARENT {
+            continue;
+        }
         let mut copy = shape.clone();
         copy.pos += Vec2::new(dx, dy);
-        copy.override_text_color = Some(halo(alpha));
+        copy.override_text_color = Some(color);
         painter.add(copy);
     }
     painter.add(shape);

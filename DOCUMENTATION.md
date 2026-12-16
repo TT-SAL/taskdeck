@@ -1497,6 +1497,57 @@ Only what each card's paint calls draw changes, in the widgets (`calendarwidgets
 sizes, places, rows and motion are the pinned code's, which is untouched. Like the glow, the
 switch is the process's (`neon::set`), read by the widgets.
 
+### 14.14 The skins: PASSE-PARTOUT (v2.0.1)
+
+Ines's third direction, the owner's pick to try: "I like it so much that I'd like to see it
+implemented ... I want to sort of get a feel for it in the app." **F4** switches the skin between
+today's glass and PASSE-PARTOUT (Settings, Window, "Skin (trial)"; `trial_skin`: `glass`, the
+default, or `passe-partout`). The wall is a deep umber mat board laid over the photograph, and
+wherever time is free a window is cut in it, with a bevel, and the photograph shows through
+crisp: the amount of landscape you see is how open the week is (`skin.rs`).
+
+- **The mat**: a tile of board fibre made once (`skin::mat_pixels`), mirrored as it repeats, over
+  the whole screen; the top bar is the mat a shade deeper. There is no glass: no frost, no panes.
+- **Windows**: every empty day, and "Next up" while you are free. A window is the photograph
+  unblurred (a copy made with the picture while the skin is on) where it lies on the screen,
+  nearly at full light, the cut's shadow falling inward, a 2-point ivory bevel and a dark line
+  inside it (`photo_window`, `skin::window_frame`). The calendar's cells are painted inside the
+  pinned card-animation code, so the windows are laid behind them: a place kept before the
+  calendar, filled once its cells are laid out, with the cells' rects gathered after the pinned
+  block (`window_cells`). The cells' own fill and edge lie over them, as before.
+- **Cards**: flat gouache, opaque, the card's colour a fifth of the way toward a warm earth; ivory
+  ink, or umber with no halo on a light card. The bent edge is the paper's core showing at the
+  bend: the fold lighter, with the bend along its diagonal (`skin::paint_card`, on the outline as
+  it shows, `neon::outline_and_fold`). The hour tags are deep mat tags with an ivory hairline;
+  the day numbers ivory.
+- **Type**: Instrument Serif for the large words (the popup's date at 86 points, the weekday in
+  italic, "Free for …" at 38, the temperatures at 38, the captions in italic), Source Serif 4 for
+  reading (its text cut for the names, its small-text cut in the cards), whatever F9 says; Space
+  Mono for times and Fixedsys for the menu and the note, as before. Under the OFL 1.1
+  (`fonts/LICENSES/instrumentserif.txt`, `sourceserif4.txt`).
+- **The columns**: the tasks on the mat under an italic caption, an ivory hairline between rows, a
+  square gouache bar; the weather on the mat, each slot the hour, the temperature large and an
+  original line pictogram of the sky (`skin::paint_sky`; drawn as open strokes, since egui's
+  mitred joins shot out of a closed outline's sharp corners as long lines); the note an ivory wall
+  label with umber ink; the popup a second, deeper mat with its own bevel and the deep shadow, its
+  line a fine ivory rule and its stations gouache.
+
+Every colour helper (`skin::ink`, `skin::tint`) gives today's colour while the skin is off, so a
+painter that takes one draws today's look unchanged. Like the glow and the neon, the switch is the
+process's (`skin::set_passe`), read by the card widgets.
+
+### 14.15 The top bar's keys and clock (v2.0.1)
+
+The owner, after Michael's analog skins: "I want sort of a buttony design, for the things at the
+top ... I want that done most certainly", and "moving the clock up top to the right ... I really,
+really like having a clock in Task Deck. And the date as well ... the clock should have actually a
+pretty big font." The top bar's keys are raised keys (`top_button`): a gloss on the upper half,
+a drop under them, sinking when pressed, lit while the view they open is open; in PASSE-PARTOUT
+matte keys of the mat with an ivory hairline. The date and the clock stand at the top right, the
+clock at 24 points in Space Mono (32 in Instrument Serif in PASSE-PARTOUT); "Next up" keeps only
+the date. The app draws one frame at the start of every minute while it sleeps, in every layout
+now (`next_change`).
+
 ---
 
 ## 15. Platform Notes

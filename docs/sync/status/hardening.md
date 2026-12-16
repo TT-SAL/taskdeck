@@ -138,7 +138,11 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   with each design direction. The owner asked for exploration ("We have usage, that's not a
   problem ... we can try out extremely different designs"): Michael mocked up three original
   retro skins in round 4 (Machined, Phosphor, Pixel Forge), and a second designer, Ines, three
-  radically different directions; mockups only, nothing built from them yet.
+  radically different directions; mockups only, nothing built from them yet. The owner then asked
+  for Ines's PASSE-PARTOUT in the app "to get a feel for it" (F4, §14.14), for raised keys and a
+  big clock at the top right (§14.15), and for two more mockups before anything is built: a
+  "bunker mainframe terminal" (Michael, round 5) and the panels as retro desktop windows (Ines),
+  both see-through: the owner's backdrop is illustrated art that the panels must not cover.
 - **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
   notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
   own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing
