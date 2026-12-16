@@ -242,8 +242,60 @@ const WEATHER_DAY_GAP: f32 = 16.0;
 /// place by an `add_space` guessed per call site — there were two different
 /// guesses for what was supposed to be the same position.
 fn weather_day_label(ui: &mut Ui, text: &str) {
+    weather_label_over(ui, text, WEATHER_GRID_WIDTH);
+}
+
+/// One two-hour slot of the forecast, painted at `rect`: the hour along the
+/// top, the sky filling the bottom, the temperature under the hour against
+/// the right edge. `now` is the slot the clock is in, drawn brighter.
+fn paint_weather_tile(ui: &Ui, rect: Rect, time: &str, temp: f64, wmo_code: i32, is_day: bool, now: bool) {
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(15),
+        if now {
+            Stroke::new(0.6, Color32::WHITE)
+        } else {
+            Stroke::new(0.5, Color32::from_white_alpha(150))
+        },
+        StrokeKind::Inside,
+    );
+
+    let ink = if now { Color32::WHITE } else { Color32::from_white_alpha(120) };
+
+    // The hour, along the top.
+    ui.painter().text(
+        pos2(rect.left() + 10.0, rect.top() + 7.0),
+        egui::Align2::LEFT_TOP,
+        time,
+        FontId::new(13.5, FontFamily::Name("space".into())),
+        ink,
+    );
+
+    // The sky, filling the bottom of the cell: centred, and sitting on the
+    // floor of it. The readings are laid over its top corners, which have very
+    // little sky in them — that overlap is the arrangement, not an accident of
+    // it.
+    egui::Image::new(weather::icon_for_wmo(wmo_code, is_day)).paint_at(
+        ui,
+        Rect::from_center_size(pos2(rect.center().x, rect.bottom() - WEATHER_ICON * 0.5 - 2.0), Vec2::splat(WEATHER_ICON)),
+    );
+
+    // The temperature under the hour and against the right edge: it is the
+    // one thing in the cell whose width isn't known in advance, so it grows
+    // towards a fixed edge rather than pushing one.
+    ui.painter().text(
+        pos2(rect.right() - 9.0, rect.top() + 20.0),
+        egui::Align2::RIGHT_TOP,
+        format!("{temp:.0}"),
+        FontId::new(18.0, FontFamily::Monospace),
+        ink,
+    );
+}
+
+/// A label centred over a column `width` wide (today's: the forecast grid's).
+fn weather_label_over(ui: &mut Ui, text: &str, width: f32) {
     ui.scope(|ui| {
-        ui.set_width(WEATHER_GRID_WIDTH);
+        ui.set_width(width);
         ui.vertical_centered(|ui| {
             ui.label(
                 RichText::new(text)
@@ -498,6 +550,9 @@ fn settings_button(ui: &mut Ui, text: &str) -> egui::Response {
 /// The timeline gesture and the maths that interprets it live in `planner`;
 /// this alias keeps the call sites here short.
 use planner::Drag as PlannerDrag;
+
+// The main screen's trial layouts (v2.0.1, §14.7): concepts A and B.
+mod trial;
 
 /// One row on the planner timeline: an item, and where it sits on the day being
 /// shown. Rebuilt each frame from `board.items` — the planner has no cached
@@ -1529,6 +1584,8 @@ pub struct TaskAppConfig {
     pub frame_cap_fps: u32,
     /// How frames reach the screen (v2.0.1).
     pub presentation: crate::initialization::Presentation,
+    /// The main screen's layout while the owner tries the concepts (v2.0.1).
+    pub trial_layout: crate::initialization::TrialLayout,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -1820,6 +1877,16 @@ pub struct TaskApp {
     /// What draws the window, as `App` last configured it: the API, the
     /// present mode and the GPU, for Settings → Window.
     gpu_summary: String,
+
+    /* ──────────────── The trial layouts (v2.0.1, §14.7) ──────────────── */
+    /// Today's main screen, concept A or concept B; F8 switches.
+    trial_layout: crate::initialization::TrialLayout,
+    /// The month view's day under the pointer this frame, set by
+    /// `show_calendar` for the day list (A, B).
+    hovered_day: Option<NaiveDate>,
+    /// The day list's day while the pointer crosses the gaps between cells,
+    /// and when it last saw one: B goes back to today 1.5 s after it leaves.
+    dock_day: Option<(NaiveDate, f64)>,
     /// The window's focus rule for `notify_resume` (rehearsal r-6).
     focus_resume: crate::resume_watch::Debounce,
 
@@ -2006,6 +2073,9 @@ impl TaskApp {
             frame_cap_fps: config.frame_cap_fps,
             presentation: config.presentation,
             gpu_summary: String::new(),
+            trial_layout: config.trial_layout,
+            hovered_day: None,
+            dock_day: None,
             focus_resume: crate::resume_watch::Debounce::new(crate::resume_watch::FOCUS_EVERY),
             frame_cap_input: if config.frame_cap_fps == FRAME_CAP_UNCAPPED || config.frame_cap_fps == FRAME_CAP_AUTO {
                 FRAME_CAP_DEFAULT
@@ -2157,11 +2227,11 @@ impl TaskApp {
     /// reading `7`, the column grew to fit it, and the whole grid changed shape
     /// when the forecast did. A wall calendar that reflows because it got cold
     /// is not a wall calendar.
-    fn display_stuff(&self, thing: &Vec<(String, f64, i32, bool)>, ui: &mut Ui, grid_id: String, upper_day: bool) {
+    fn display_stuff(&self, thing: &Vec<(String, f64, i32, bool)>, ui: &mut Ui, grid_id: String, upper_day: bool, cell: Vec2) {
         egui::Grid::new(grid_id)
             .spacing(Vec2::new(WEATHER_CELL_GAP, WEATHER_CELL_GAP))
-            .min_col_width(WEATHER_CELL.x)
-            .max_col_width(WEATHER_CELL.x)
+            .min_col_width(cell.x)
+            .max_col_width(cell.x)
             .show(ui, |ui| {
                 let nth_cell_to_highlight = match self.date.hour() {
                     0..2 => 0,
@@ -2179,53 +2249,8 @@ impl TaskApp {
                 };
                 for (i, (time, temp, wmo_code, is_day)) in thing.iter().enumerate() {
                     let now = i == nth_cell_to_highlight && upper_day;
-                    let (rect, _) = ui.allocate_exact_size(WEATHER_CELL, egui::Sense::hover());
-
-                    ui.painter().rect_stroke(
-                        rect,
-                        CornerRadius::same(15),
-                        if now {
-                            Stroke::new(0.6, Color32::WHITE)
-                        } else {
-                            Stroke::new(0.5, Color32::from_white_alpha(150))
-                        },
-                        StrokeKind::Inside,
-                    );
-
-                    let ink = if now { Color32::WHITE } else { Color32::from_white_alpha(120) };
-
-                    // The hour, along the top.
-                    ui.painter().text(
-                        pos2(rect.left() + 10.0, rect.top() + 7.0),
-                        egui::Align2::LEFT_TOP,
-                        time,
-                        FontId::new(13.5, FontFamily::Name("space".into())),
-                        ink,
-                    );
-
-                    // The sky, filling the bottom of the cell: centred, and
-                    // sitting on the floor of it. The readings are laid over its
-                    // top corners, which have very little sky in them — that
-                    // overlap is the arrangement, not an accident of it.
-                    egui::Image::new(weather::icon_for_wmo(*wmo_code, *is_day)).paint_at(
-                        ui,
-                        Rect::from_center_size(
-                            pos2(rect.center().x, rect.bottom() - WEATHER_ICON * 0.5 - 2.0),
-                            Vec2::splat(WEATHER_ICON),
-                        ),
-                    );
-
-                    // The temperature under the hour and against the right edge:
-                    // it is the one thing in the cell whose width isn't known in
-                    // advance, so it grows towards a fixed edge rather than
-                    // pushing one.
-                    ui.painter().text(
-                        pos2(rect.right() - 9.0, rect.top() + 20.0),
-                        egui::Align2::RIGHT_TOP,
-                        format!("{temp:.0}"),
-                        FontId::new(18.0, FontFamily::Monospace),
-                        ink,
-                    );
+                    let (rect, _) = ui.allocate_exact_size(cell, egui::Sense::hover());
+                    paint_weather_tile(ui, rect, time, *temp, *wmo_code, *is_day, now);
 
                     if (i + 1) % 4 == 0 {
                         ui.end_row();
@@ -2247,14 +2272,14 @@ impl TaskApp {
                 ui.add_space(WEATHER_LABEL_GAP);
 
                 let day_1 = &self.weather_data_cache[0];
-                self.display_stuff(day_1, ui, "firstweathergrid".to_string(), true);
+                self.display_stuff(day_1, ui, "firstweathergrid".to_string(), true, WEATHER_CELL);
 
                 ui.add_space(WEATHER_DAY_GAP);
                 weather_day_label(ui, &self.next_three_weekdays.1.clone());
                 ui.add_space(WEATHER_LABEL_GAP);
 
                 let day_2 = &self.weather_data_cache[1];
-                self.display_stuff(day_2, ui, "secondweathergrid".to_string(), false);
+                self.display_stuff(day_2, ui, "secondweathergrid".to_string(), false, WEATHER_CELL);
 
                 if self.three_day_weather {
                     ui.add_space(WEATHER_DAY_GAP);
@@ -2262,7 +2287,7 @@ impl TaskApp {
                     ui.add_space(WEATHER_LABEL_GAP);
 
                     let day_3 = &self.weather_data_cache[2];
-                    self.display_stuff(day_3, ui, "thirdweathergrid".to_string(), false);
+                    self.display_stuff(day_3, ui, "thirdweathergrid".to_string(), false, WEATHER_CELL);
                 }
             }
 
@@ -2271,7 +2296,7 @@ impl TaskApp {
             // or still-pending weather fetch can never hide the user's notes
             // (CODE_REVIEW A6).
             if !self.three_day_weather {
-                self.show_notepad(ui);
+                self.show_notepad(ui, NOTEPAD_WIDTH, NOTEPAD_MAX_HEIGHT, NOTEPAD_TEXT_SIZE);
             }
         });
     }
@@ -2285,14 +2310,19 @@ impl TaskApp {
     /// slab, wider than the forecast it sat under, with generous padding eating
     /// the space the notes were supposed to have: three separate ways of
     /// announcing itself in a column whose whole manner is to be quiet.
-    fn show_notepad(&mut self, ui: &mut Ui) {
+    ///
+    /// `width` is the writing area's (the column's, less the card's padding),
+    /// `max_height` the card's at most and `text_size` the note's: today's
+    /// layout gives `NOTEPAD_WIDTH`, `NOTEPAD_MAX_HEIGHT` and
+    /// `NOTEPAD_TEXT_SIZE`; the trial layouts a wider, shorter card (§14.7).
+    fn show_notepad(&mut self, ui: &mut Ui, width: f32, max_height: f32, text_size: f32) {
         ui.add_space(12.0);
 
         // What the column has left under the forecast, whatever the UI scale
         // has made of it — measured here, in the column's own vertical ui,
         // because that is the only place the answer is meaningful.
         let card_height = (ui.available_height() - NOTEPAD_BOTTOM_MARGIN)
-            .clamp(NOTEPAD_MIN_HEIGHT, NOTEPAD_MAX_HEIGHT);
+            .clamp(NOTEPAD_MIN_HEIGHT.min(max_height), max_height);
 
         ui.horizontal(|ui| {
             egui::Frame::new()
@@ -2300,7 +2330,7 @@ impl TaskApp {
                 .corner_radius(CornerRadius::same(15))
                 .inner_margin(Margin::same(NOTEPAD_PADDING as i8))
                 .show(ui, |ui| {
-                    ui.set_width(NOTEPAD_WIDTH);
+                    ui.set_width(width);
 
                     // A `Frame` inherits the layout it is placed in, and this
                     // one is placed in a row — so without this the heading and
@@ -2343,7 +2373,7 @@ impl TaskApp {
                     // the card and an empty note is the same rectangle as a full
                     // one.
                     let text_height = card_height - NOTEPAD_CHROME_HEIGHT;
-                    let font = FontId::new(NOTEPAD_TEXT_SIZE, FontFamily::Monospace);
+                    let font = FontId::new(text_size, FontFamily::Monospace);
                     let row_height = ui
                         .ctx()
                         .fonts_mut(|fonts| fonts.row_height(&font))
@@ -2355,7 +2385,7 @@ impl TaskApp {
                         .auto_shrink([false, false])
                         .min_scrolled_height(text_height)
                         .max_height(text_height)
-                        .max_width(NOTEPAD_WIDTH)
+                        .max_width(width)
                         .show(ui, |ui| {
                             let response = ui.add(
                                 egui::TextEdit::multiline(&mut self.notes_input)
@@ -2367,7 +2397,7 @@ impl TaskApp {
                                     // The card's width, less room for the
                                     // scrollbar to sit beside the text rather
                                     // than over the ends of the lines.
-                                    .desired_width(NOTEPAD_WIDTH - 10.0)
+                                    .desired_width(width - 10.0)
                                     .desired_rows(rows)
                                     .font(font.clone()),
                             );
@@ -2731,6 +2761,11 @@ impl TaskApp {
                                 // hover, so the day click still belongs to the
                                 // calendar's own press/drag handling.
                                 if hovered && !self.any_modal_open() {
+                                    let date = self.calendar_elements[idx].date;
+                                    // The trial layouts' day list shows this
+                                    // day whole, in a place of its own (A, B;
+                                    // §14.7), so they have no tip.
+                                    self.hovered_day = Some(date);
                                     // Built from the live set, not from the
                                     // cell's three-item preview: the tip exists
                                     // precisely to say what the cell had no room
@@ -2738,37 +2773,41 @@ impl TaskApp {
                                     // would have it answer its own question with
                                     // "the same three, again".
                                     //
-                                    // Not stored on the `DayCell` either. That
-                                    // is how the day popup used to work — a
-                                    // second, fully-cloned copy of every dated
-                                    // item, rebuilt on every `summarize_calendar`
-                                    // — and it was removed for good reason. One
-                                    // scan of one hovered day costs nothing.
-                                    let (lines, hidden) = {
-                                        let date = self.calendar_elements[idx].date;
-                                        let mut dated: Vec<&Active> = self
-                                            .board.items
+                                    // Everything the day holds, as the day list
+                                    // has it (`daydock`): the feeds' events and
+                                    // the planned blocks too. It listed only the
+                                    // board's items due that day, so a day of
+                                    // calendar events read as one line (the
+                                    // owner, v2.0.1: "that popup only contains
+                                    // one thing"). One build of one hovered day
+                                    // costs nothing.
+                                    let (lines, hidden) = if self.trial_layout == crate::initialization::TrialLayout::Current {
+                                        let day = crate::daydock::build(
+                                            &self.board.items,
+                                            self.board.overlay(),
+                                            self.board.subscriptions(),
+                                            &self.feed_filters,
+                                            date,
+                                            self.date,
+                                        );
+                                        let all: Vec<(String, String)> = day
+                                            .all_day
                                             .iter()
-                                            .filter(|item| {
-                                                item.deadline
-                                                    .is_some_and(|when| when.date_naive() == date)
-                                            })
+                                            .map(|(name, _)| (String::new(), format!("◇ {name}")))
+                                            .chain(day.rows.iter().map(|row| {
+                                                let time = if row.continued {
+                                                    format!("–{}", planner::format_minutes(row.end.unwrap_or(0)))
+                                                } else {
+                                                    planner::format_minutes(row.start)
+                                                };
+                                                (time, row.name.clone())
+                                            }))
                                             .collect();
-                                        dated.sort_by_key(|item| item.deadline);
-                                        let lines: Vec<(String, String)> = dated
-                                            .iter()
-                                            .take(CELL_TIP_MAX_ROWS)
-                                            .map(|item| {
-                                                (
-                                                    item.deadline
-                                                        .map(|when| when.format("%H:%M").to_string())
-                                                        .unwrap_or_default(),
-                                                    item.name.clone(),
-                                                )
-                                            })
-                                            .collect();
-                                        let hidden = dated.len().saturating_sub(lines.len());
+                                        let lines: Vec<(String, String)> = all.iter().take(CELL_TIP_MAX_ROWS).cloned().collect();
+                                        let hidden = all.len().saturating_sub(lines.len());
                                         (lines, hidden)
+                                    } else {
+                                        (Vec::new(), 0)
                                     };
                                     if !lines.is_empty() {
                                         let tip = row_ui.interact(
@@ -7852,7 +7891,30 @@ impl TaskApp {
             if !self.gpu_summary.is_empty() {
                 settings_row(ui, "", |ui| settings_note(ui, format!("now: {}", self.gpu_summary)));
             }
+
+            // The trial layouts (v2.0.1, §14.7): the owner tries Michael's two
+            // concepts on this desktop. F8 does the same from the main screen.
+            settings_row(ui, "Layout (trial)", |ui| {
+                use crate::initialization::TrialLayout;
+                let mut chosen = self.trial_layout;
+                for layout in [TrialLayout::Current, TrialLayout::A, TrialLayout::B] {
+                    ui.radio_value(&mut chosen, layout, RichText::new(layout.label()).size(SETTINGS_LABEL_SIZE));
+                }
+                if chosen != self.trial_layout {
+                    self.set_trial_layout(chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F8 switches on the main screen; the calendar and its animation are the same in all three");
+            });
         });
+    }
+
+    /// The main screen's layout (v2.0.1, §14.7), saved for this desktop.
+    fn set_trial_layout(&mut self, layout: crate::initialization::TrialLayout) {
+        self.trial_layout = layout;
+        self.dock_day = None;
+        self.persist_config_value("trial_layout", crate::initialization::trial_layout_to_file(layout));
     }
 
     /// Apply the frame-rate setting: auto, the slider's value, or uncapped.
@@ -8301,6 +8363,11 @@ impl TaskApp {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!old_fullscreen));
         }
 
+        // F8: the next trial layout (v2.0.1, §14.7), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F8)) {
+            self.set_trial_layout(self.trial_layout.next());
+        }
+
         let current_weather = self.board.weather_version();
         if current_weather != self.last_weather_version {
             self.fix_and_cache_weather_data();
@@ -8410,17 +8477,27 @@ impl TaskApp {
                 );
             }
 
+            // The trial layouts (v2.0.1, §14.7): the task column and the right
+            // column change; the calendar between them is the same in all three.
+            self.hovered_day = None;
             ui.horizontal_top(|ui| {
 
                 ui.add_space(5.0);
 
-                self.show_tasks(ui);
+                match self.trial_layout {
+                    crate::initialization::TrialLayout::Current => self.show_tasks(ui),
+                    _ => self.show_tasks_compact(ui),
+                }
 
                 self.show_calendar(ui);              
 
                 ui.add_space(-20.0);
 
-                self.show_weather_forecast(ui);
+                match self.trial_layout {
+                    crate::initialization::TrialLayout::Current => self.show_weather_forecast(ui),
+                    crate::initialization::TrialLayout::A => self.show_right_column_a(ui),
+                    crate::initialization::TrialLayout::B => self.show_right_column_b(ui),
+                }
             });
         });
 

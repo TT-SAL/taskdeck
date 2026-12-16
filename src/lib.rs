@@ -18,6 +18,9 @@ pub mod initialization;
 pub mod color;
 pub mod paths;
 pub mod planner;
+// Everything one day holds, in time order: the day list of the desktop's trial
+// layouts (v2.0.1). Plain data, so not behind `desk`.
+pub mod daydock;
 pub mod board;
 // The board on the device runtime, and the display mirror the window reads.
 pub mod deck;

@@ -263,6 +263,61 @@ pub fn presentation_to_file(presentation: Presentation) -> &'static str {
     }
 }
 
+/// The main screen's layout while the owner tries Michael's two concepts
+/// (v2.0.1): today's, concept A or concept B. `trial_layout` in the file; F8
+/// switches it, and so does Settings, Window (DOCUMENTATION.md §14.7). The
+/// calendar's cells and their animation are the same in all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrialLayout {
+    /// Today's main screen. `"current"` in the file, and the default.
+    Current,
+    /// Compact task rows; the whole hovered day over the weather; "Next up".
+    /// `"a"` in the file.
+    A,
+    /// Compact task rows; the next 24 hours of weather; the day list always
+    /// in the right column, today at rest and the hovered day on hover.
+    /// `"b"` in the file.
+    B,
+}
+
+impl TrialLayout {
+    /// The one F8 switches to: today's, A, B, then today's again.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Current => Self::A,
+            Self::A => Self::B,
+            Self::B => Self::Current,
+        }
+    }
+
+    /// How Settings and the switch's note name it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Current => "Current",
+            Self::A => "Concept A",
+            Self::B => "Concept B",
+        }
+    }
+}
+
+/// The layout from the file's `trial_layout`; missing or unknown is today's.
+pub fn trial_layout_from(text: Option<&str>) -> TrialLayout {
+    match text.map(str::trim) {
+        Some("a") => TrialLayout::A,
+        Some("b") => TrialLayout::B,
+        _ => TrialLayout::Current,
+    }
+}
+
+/// The layout as the file spells it.
+pub fn trial_layout_to_file(layout: TrialLayout) -> &'static str {
+    match layout {
+        TrialLayout::Current => "current",
+        TrialLayout::A => "a",
+        TrialLayout::B => "b",
+    }
+}
+
 /// The rate the loop paces to now, `FRAME_CAP_UNCAPPED` (0) for "as soon as
 /// the last frame is presented" (v2.0.1: one pacing path for every state).
 /// `cap` is the setting with auto resolved; `display_hz` the window's display
@@ -431,6 +486,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
             .min(100),
         frame_cap_fps: frame_cap_from(extracted.get("frame_cap_mode").map(String::as_str), extracted.get("frame_cap_fps").map(String::as_str)),
         presentation: presentation_from(extracted.get("present_mode").map(String::as_str)),
+        trial_layout: trial_layout_from(extracted.get("trial_layout").map(String::as_str)),
     }
 }
 
@@ -499,6 +555,7 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["frame_cap_mode"] = value(mode);
     doc["frame_cap_fps"] = value(fps);
     doc["present_mode"] = value(presentation_to_file(config.presentation));
+    doc["trial_layout"] = value(trial_layout_to_file(config.trial_layout));
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -536,6 +593,8 @@ pub struct Config {
     pub frame_cap_fps: u32,
     /// How frames reach the screen: `present_mode` in the file (v2.0.1).
     pub presentation: Presentation,
+    /// The main screen's layout while the owner tries the concepts (v2.0.1).
+    pub trial_layout: TrialLayout,
 }
 
 #[cfg(feature = "desk")]
@@ -1567,6 +1626,7 @@ mod tests {
             ui_scale_percent: UI_SCALE_AUTO,
             frame_cap_fps: FRAME_CAP_AUTO,
             presentation: PRESENTATION_DEFAULT,
+            trial_layout: TrialLayout::Current,
         }
     }
 
@@ -1719,6 +1779,22 @@ mod tests {
             assert_eq!(presentation_from(Some(presentation_to_file(p))), p);
         }
         assert_eq!(PRESENTATION_DEFAULT == Presentation::Vsync, cfg!(target_os = "macos"));
+    }
+
+    /// v2.0.1: the trial layout; today's unless the file says otherwise, and F8's order.
+    #[test]
+    fn the_trial_layout_reads_writes_and_cycles() {
+        let read = |text: &str| config_from(&parse_config_text(text)).trial_layout;
+        assert_eq!(read(""), TrialLayout::Current, "no key: today's main screen");
+        assert_eq!(read("trial_layout = \"a\"\n"), TrialLayout::A);
+        assert_eq!(read("trial_layout = \"b\"\n"), TrialLayout::B);
+        assert_eq!(read("trial_layout = \"z\"\n"), TrialLayout::Current);
+        for layout in [TrialLayout::Current, TrialLayout::A, TrialLayout::B] {
+            assert_eq!(trial_layout_from(Some(trial_layout_to_file(layout))), layout);
+        }
+        assert_eq!(TrialLayout::Current.next(), TrialLayout::A);
+        assert_eq!(TrialLayout::A.next(), TrialLayout::B);
+        assert_eq!(TrialLayout::B.next(), TrialLayout::Current);
     }
 
     #[test]

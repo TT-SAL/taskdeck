@@ -95,6 +95,15 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   reports owned_ttf_parser 0.25.1 (egui's font stack) yanked; 0.25.2 and 0.25.3 came out on
   2026-12-11, so the 7-day rule allows them from 2026-12-18. One update then takes serde_json,
   pin-project-lite and owned_ttf_parser (PR comment 7639640712).
+- **The desktop's trial layouts (the owner, 2026-12-16: "Do it.").** Michael, a designer agent,
+  proposed two concepts for the 1080p main screen (2026-12-14; the owner: "the tasks take up way
+  too much space", the hover tip "only contains one thing"). Both are in the app behind F8 and
+  Settings, Window, "Layout (trial)" (`trial_layout`, today's by default; DOCUMENTATION.md §14.7):
+  compact task rows; A lays the whole hovered day over the weather and adds "Next up"; B shows the
+  next 24 hours of weather and keeps the day list in the column. The day list is `daydock.rs`
+  (tested: the board's and the feeds' things in time order, past midnight, what comes next), and
+  today's hover tip lists the same. The calendar's cells and animation are untouched (its pinned
+  tests pass); Michael's "today" ring is left out. When the owner has chosen, the others go.
 - **CI on 2026-12-12, two jobs red in code this round does not change:** the desktop's headless
   flow `a_reset_trust_that_failed_halfway_then_a_restart_then_finish` got `relay/unauthorized`
   where no relay should answer. Its relay was stopped, and the OS gave the freed port to another

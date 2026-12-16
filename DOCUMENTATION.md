@@ -1263,6 +1263,46 @@ An explicit `ui_scale_percent` is **not** quantized: a number the user typed is 
 At 1× — a Windows display at 100% — the common sizes are already whole pixels and nothing moves
 except `Heading`, which takes 32px over 30px because it is within tolerance of the grid.
 
+### 14.7 The trial layouts (v2.0.1)
+
+The owner asked for the main screen to get more out of the static 1080p display (the tasks took
+too much space, the note could be smaller, the calendar's hover tip "only contains one thing") and
+for a designer's view of it. Michael's two concepts are in the app to be tried on the owner's own
+board: **F8** switches between today's main screen, concept A and concept B, and so does Settings,
+Window, "Layout (trial)". The choice is this desktop's (`trial_layout` in `userconfig.toml`,
+`current`, `a` or `b`; missing is today's).
+
+- **Both concepts**: the task column is 252 px of compact rows (`ui/trial.rs`,
+  `show_tasks_compact`): the name in at most two lines of 15 px, a 3 px urgency bar in the item's
+  colour, and a chip with when it is due (`planner::relative_due`) or how long it takes (`~30m`).
+  The right column is 422 px (four 98 px weather tiles), from what the task column gives up and
+  the layout's spare; the calendar moves 44 px left and is otherwise untouched.
+- **The day list** (`daydock.rs`, `paint_day_list`) is the phone's agenda: everything the day
+  holds, in time order, from the planner's own sources (`planner::placements_for` on every board
+  item, the subscribed calendars' `Overlay::events_on`, enabled calendars only, without what this
+  desktop hides of them), with a time column, a line with a station for each thing (a dot for the
+  board's events and deadlines, a ring for a feed's, a square for planned time), the name and a
+  second line in the thing's colour. The feeds' all-day events are chips; routines are one dim
+  line; the next days follow, to the last whole row that fits. The headline (`daydock::next`)
+  says what now is spent on, or how long it is free and what comes then.
+- **Concept A**: two days of weather, as today's but across the wider column (the third day is
+  not shown); while a day is hovered, the whole day is laid over them, in the same place for every
+  day (held 0.3 s across the gaps between cells); "Next up" below (the headline and the next
+  three things); the note's card at most 220 px.
+- **Concept B**: the next 24 hours of weather (twelve slots from the one the clock is in; the slot
+  at midnight names its day); the day list always in the column, today from now at rest (what is
+  over folded into one line above a coral now-line) and the hovered day while one is, back to
+  today 1.5 s after the pointer leaves the cells; the note's card 160 px.
+- **Today's layout** keeps everything as it was, except that the hover tip now lists what the
+  day list lists (the feeds' events and the planned blocks too), up to `CELL_TIP_MAX_ROWS`.
+
+The calendar's cells and their animation are the same in all three layouts: nothing of the trial
+is inside `show_calendar` but the line that says which day is hovered, after the animation's end
+mark, and the pinned tests (`the_card_animation_keeps_the_owners_numbers`,
+`the_card_animation_keeps_the_owners_code`) pass unchanged. Michael's amber "today" ring is left
+out for that reason, until the owner has looked at the rest. When the owner has chosen, the
+layouts not chosen are removed and the switch with them.
+
 ---
 
 ## 15. Platform Notes
