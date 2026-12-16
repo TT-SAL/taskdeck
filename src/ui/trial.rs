@@ -171,6 +171,7 @@ impl TaskApp {
                     let height = name.size().y.max(18.0) + 12.0;
                     let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
                     let painter = ui.painter();
+                    self.under_panel(painter, rect, 8);
                     painter.rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(70));
                     painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
                     painter.rect_filled(
@@ -262,7 +263,8 @@ impl TaskApp {
             }
             let weather = Rect::from_min_max(top, pos2(top.x + TRIAL_COLUMN_WIDTH, ui.cursor().min.y.max(top.y + 560.0)));
             if let Some(day) = held {
-                let painter = ui.painter_at(weather.expand(2.0));
+                let painter = ui.painter_at(weather.expand(24.0));
+                self.under_panel(&painter, weather, 15);
                 painter.rect_filled(weather, CornerRadius::same(15), PANEL_FILL);
                 painter.rect_stroke(weather, CornerRadius::same(15), Stroke::new(0.8, Color32::from_white_alpha(150)), StrokeKind::Inside);
                 self.paint_day_list(&painter, weather, day, false);
@@ -284,7 +286,8 @@ impl TaskApp {
             let notes = 12.0 + NOTES_HEIGHT_B + NOTEPAD_BOTTOM_MARGIN;
             let height = (ui.available_height() - notes).max(240.0);
             let (rect, _) = ui.allocate_exact_size(vec2(TRIAL_COLUMN_WIDTH, height), egui::Sense::hover());
-            let painter = ui.painter_at(rect.expand(2.0));
+            let painter = ui.painter_at(rect.expand(24.0));
+            self.under_panel(&painter, rect, 15);
             painter.rect_filled(rect, CornerRadius::same(15), Color32::from_black_alpha(110));
             painter.rect_stroke(rect, CornerRadius::same(15), Stroke::new(0.5, Color32::from_white_alpha(150)), StrokeKind::Inside);
             let today = self.date.date_naive();
@@ -329,7 +332,8 @@ impl TaskApp {
     /// comes then, and the next three things.
     fn show_next_up(&self, ui: &mut Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(TRIAL_COLUMN_WIDTH, NEXT_UP_HEIGHT), egui::Sense::hover());
-        let painter = ui.painter_at(rect.expand(2.0));
+        let painter = ui.painter_at(rect.expand(24.0));
+        self.under_panel(&painter, rect, 15);
         painter.rect_stroke(rect, CornerRadius::same(15), Stroke::new(0.5, Color32::from_white_alpha(150)), StrokeKind::Inside);
         let now = self.date;
         let days = self.days_from(now.date_naive(), 7);

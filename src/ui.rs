@@ -249,6 +249,8 @@ fn weather_day_label(ui: &mut Ui, text: &str) {
 /// top, the sky filling the bottom, the temperature under the hour against
 /// the right edge. `now` is the slot the clock is in, drawn brighter.
 fn paint_weather_tile(ui: &Ui, rect: Rect, time: &str, temp: f64, wmo_code: i32, is_day: bool, now: bool) {
+    // The glow's shadow (§14.9): nothing while it is off.
+    ui.painter().add(crate::glow::panel_shadow(crate::glow::level()).as_shape(rect, CornerRadius::same(15)));
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(15),
@@ -263,7 +265,8 @@ fn paint_weather_tile(ui: &Ui, rect: Rect, time: &str, temp: f64, wmo_code: i32,
     let ink = if now { Color32::WHITE } else { Color32::from_white_alpha(120) };
 
     // The hour, along the top.
-    ui.painter().text(
+    crate::glow::text(
+        ui.painter(),
         pos2(rect.left() + 10.0, rect.top() + 7.0),
         egui::Align2::LEFT_TOP,
         time,
@@ -283,7 +286,8 @@ fn paint_weather_tile(ui: &Ui, rect: Rect, time: &str, temp: f64, wmo_code: i32,
     // The temperature under the hour and against the right edge: it is the
     // one thing in the cell whose width isn't known in advance, so it grows
     // towards a fixed edge rather than pushing one.
-    ui.painter().text(
+    crate::glow::text(
+        ui.painter(),
         pos2(rect.right() - 9.0, rect.top() + 20.0),
         egui::Align2::RIGHT_TOP,
         format!("{temp:.0}"),
@@ -1588,6 +1592,8 @@ pub struct TaskAppConfig {
     pub trial_layout: crate::initialization::TrialLayout,
     /// The names' and the cards' faces while the owner tries others (v2.0.1).
     pub trial_font: crate::initialization::TrialFont,
+    /// The glow while the owner tries it (v2.0.1).
+    pub trial_glow: crate::initialization::TrialGlow,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -1885,6 +1891,14 @@ pub struct TaskApp {
     trial_layout: crate::initialization::TrialLayout,
     /// The names' and the cards' faces: today's, Lexend or Atkinson; F9 switches (§14.8).
     trial_font: crate::initialization::TrialFont,
+    /// Off, soft or strong; F10 switches (§14.9). `glow` holds it for the cards.
+    trial_glow: crate::initialization::TrialGlow,
+    /// The photograph again, smaller and much more blurred: the panels' ground
+    /// while the glow is on (§14.9).
+    background_frost: Option<TextureHandle>,
+    /// Where the photograph was drawn this frame: the screen rect, its uv and
+    /// its tint, for the frost to line up with it.
+    backdrop: Option<(Rect, Rect, Color32)>,
     /// The month view's day under the pointer this frame, set by
     /// `show_calendar` for the day list (A, B).
     hovered_day: Option<NaiveDate>,
@@ -2079,6 +2093,9 @@ impl TaskApp {
             gpu_summary: String::new(),
             trial_layout: config.trial_layout,
             trial_font: config.trial_font,
+            trial_glow: config.trial_glow,
+            background_frost: None,
+            backdrop: None,
             hovered_day: None,
             dock_day: None,
             focus_resume: crate::resume_watch::Debounce::new(crate::resume_watch::FOCUS_EVERY),
@@ -2145,6 +2162,7 @@ impl TaskApp {
 
     pub fn init_with_context(&mut self, ctx: &Context) {
         load_fonts(ctx, self.trial_font);
+        crate::glow::set(self.trial_glow);
         set_styles(ctx);
 
         if self.start_in_fullscreen {
@@ -2184,7 +2202,10 @@ impl TaskApp {
             ui.set_width(300f32);
             ui.vertical(|ui| {
                 for task in self.list_tasks.iter() {
-                    egui::Frame::new()
+                    // The glow's frost under the card (§14.9), put in once the card's size is known.
+                    let under = ui.painter().add(egui::Shape::Noop);
+                    let card = egui::Frame::new()
+                        .shadow(crate::glow::panel_shadow(self.trial_glow))
                         .fill(Color32::from_black_alpha(60))
                         .stroke(egui::Stroke::new(1.5, Color32::from_white_alpha(55)))
                         .corner_radius(egui::CornerRadius::same(14))
@@ -2219,6 +2240,7 @@ impl TaskApp {
                                 };
                             });
                         });
+                    ui.painter().set(under, self.frost_shape(card.response.rect, 14));
                 }
             });
         });
@@ -2330,7 +2352,9 @@ impl TaskApp {
             .clamp(NOTEPAD_MIN_HEIGHT.min(max_height), max_height);
 
         ui.horizontal(|ui| {
-            egui::Frame::new()
+            let under = ui.painter().add(egui::Shape::Noop);
+            let card = egui::Frame::new()
+                .shadow(crate::glow::panel_shadow(self.trial_glow))
                 .stroke(Stroke::new(0.5, Color32::from_white_alpha(150)))
                 .corner_radius(CornerRadius::same(15))
                 .inner_margin(Margin::same(NOTEPAD_PADDING as i8))
@@ -2430,6 +2454,7 @@ impl TaskApp {
                         });
                     });
                 });
+            ui.painter().set(under, self.frost_shape(card.response.rect, 15));
         });
     }
 
@@ -7605,7 +7630,9 @@ impl TaskApp {
     fn set_background_blur(&mut self, ctx: &Context) {
         self.background_blur_percent = self.background_blur_percent.min(100);
         if let Some(name) = self.background_options.get(self.selected_background_index).cloned() {
-            self.background_image_texture = Some(set_background(ctx, &self.dirs, name, self.background_blur_percent));
+            let (picture, frost) = set_background(ctx, &self.dirs, name, self.background_blur_percent);
+            self.background_image_texture = Some(picture);
+            self.background_frost = Some(frost);
         }
         self.persist_config_value("background_blur_percent", self.background_blur_percent as i64);
     }
@@ -7656,8 +7683,9 @@ impl TaskApp {
 
                     if previous_index != self.selected_background_index || reload.clicked() {
                         let name = self.background_options[self.selected_background_index].clone();
-                        self.background_image_texture =
-                            Some(set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent));
+                        let (picture, frost) = set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent);
+                        self.background_image_texture = Some(picture);
+                        self.background_frost = Some(frost);
                         self.persist_config_value("background", name);
                     }
                 }
@@ -7928,7 +7956,57 @@ impl TaskApp {
             settings_row(ui, "", |ui| {
                 settings_note(ui, "F9 switches: the names and the cards' text; times stay in Space Mono, the rest in Fixedsys");
             });
+
+            // The glow trial (v2.0.1, §14.9).
+            settings_row(ui, "Glow (trial)", |ui| {
+                use crate::initialization::TrialGlow;
+                let mut chosen = self.trial_glow;
+                for glow in [TrialGlow::Off, TrialGlow::Soft, TrialGlow::Strong] {
+                    ui.radio_value(&mut chosen, glow, RichText::new(glow.label()).size(SETTINGS_LABEL_SIZE));
+                }
+                if chosen != self.trial_glow {
+                    self.set_trial_glow(chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F10 switches: a halo behind text (the cards' day numbers too), shadows and frost behind panels");
+            });
         });
+    }
+
+    /// The glow (v2.0.1, §14.9), saved for this desktop.
+    fn set_trial_glow(&mut self, glow: crate::initialization::TrialGlow) {
+        self.trial_glow = glow;
+        crate::glow::set(glow);
+        self.persist_config_value("trial_glow", crate::initialization::trial_glow_to_file(glow));
+    }
+
+    /// The frost behind a panel at `rect` (§14.9): the matching piece of the
+    /// more blurred photograph, with the photograph's tint, under whatever the
+    /// panel paints. Nothing while the glow is off.
+    fn frost_shape(&self, rect: Rect, radius: u8) -> egui::Shape {
+        let (Some(frost), Some((screen, uv, tint))) = (self.background_frost.as_ref(), self.backdrop) else {
+            return egui::Shape::Noop;
+        };
+        if self.trial_glow == crate::initialization::TrialGlow::Off || screen.width() <= 0.0 || screen.height() <= 0.0 {
+            return egui::Shape::Noop;
+        }
+        let at = |p: Pos2| {
+            pos2(
+                uv.min.x + (p.x - screen.min.x) / screen.width() * uv.width(),
+                uv.min.y + (p.y - screen.min.y) / screen.height() * uv.height(),
+            )
+        };
+        egui::epaint::RectShape::filled(rect, CornerRadius::same(radius), tint)
+            .with_texture(frost.id(), Rect::from_min_max(at(rect.min), at(rect.max)))
+            .into()
+    }
+
+    /// The shadow and the frost under a panel at `rect`, painted now: for the
+    /// panels painted by hand (the trial's), before their own fill.
+    fn under_panel(&self, painter: &egui::Painter, rect: Rect, radius: u8) {
+        painter.add(crate::glow::panel_shadow(self.trial_glow).as_shape(rect, CornerRadius::same(radius)));
+        painter.add(self.frost_shape(rect, radius));
     }
 
     /// The names' and the cards' faces (v2.0.1, §14.8), saved for this desktop
@@ -8373,7 +8451,9 @@ impl TaskApp {
 
         if self.background_image_texture.is_none() {
             if let Some(name) = self.pending_initial_background.take() {
-                self.background_image_texture = Some(set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent));
+                let (picture, frost) = set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent);
+                self.background_image_texture = Some(picture);
+                self.background_frost = Some(frost);
             }
         }
 
@@ -8399,6 +8479,10 @@ impl TaskApp {
         // F9: the next trial font (v2.0.1, §14.8), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F9)) {
             self.set_trial_font(ctx, self.trial_font.next());
+        }
+        // F10: the next glow (v2.0.1, §14.9), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F10)) {
+            self.set_trial_glow(self.trial_glow.next());
         }
 
         let current_weather = self.board.weather_version();
@@ -8502,12 +8586,10 @@ impl TaskApp {
             // `pending_initial_background` at the top of `ui()`, but guarding here
             // removes the latent crash if that ever fails to run.
             if let Some(background_texture) = self.background_image_texture.as_ref() {
-                ctx.layer_painter(egui::LayerId::background()).image(
-                    background_texture.id(),
-                    screen_rect,
-                    cover_uv(background_texture.size_vec2(), screen_rect.size()),
-                    egui::Color32::WHITE.gamma_multiply((self.background_image_tint_percent as f32 / 100.0).clamp(0.0, 1.0)),
-                );
+                let uv = cover_uv(background_texture.size_vec2(), screen_rect.size());
+                let tint = egui::Color32::WHITE.gamma_multiply((self.background_image_tint_percent as f32 / 100.0).clamp(0.0, 1.0));
+                ctx.layer_painter(egui::LayerId::background()).image(background_texture.id(), screen_rect, uv, tint);
+                self.backdrop = Some((screen_rect, uv, tint));
             }
 
             // The trial layouts (v2.0.1, §14.7): the task column and the right
@@ -9619,7 +9701,10 @@ const BACKGROUND_BLUR_SLIDER_MAX: u32 = 30;
 /// setting, and a picture the window can actually show should never meet it.
 const BACKDROP_MAX_SIDE: u32 = 4608;
 
-fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32) -> TextureHandle {
+/// The photograph as the window's ground, and its frost (§14.9): the same
+/// picture a quarter wide and much more blurred, for the panels' ground while
+/// the glow is on. Made once a picture, so it costs nothing a frame.
+fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32) -> (TextureHandle, TextureHandle) {
     // Fall back to the embedded default photograph if the name is unusable or
     // the file can't be loaded. `image_path` keeps this confined to `images/`.
     let image = dirs.image_path(&name)
@@ -9664,6 +9749,15 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
     // it is baked into the texture rather than done per frame, because this is
     // a backdrop that changes once in a session. The scale puts the default 3
     // near one to two pixels on a desktop screen.
+    let frost = {
+        let width = 480u32.min(image.width()).max(1);
+        let height = ((image.height() as f32 * width as f32 / image.width() as f32) as u32).max(1);
+        let small = image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
+        let small = image::imageops::blur(&small, 7.0);
+        let size = [small.width() as usize, small.height() as usize];
+        ctx.load_texture("background_frost", ColorImage::from_rgba_unmultiplied(size, small.as_flat_samples().as_slice()), Default::default())
+    };
+
     let sigma = blur_sigma(image.width(), blur_percent);
     let image = if sigma >= 0.1 { image::imageops::blur(&image, sigma) } else { image };
 
@@ -9671,7 +9765,7 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
 
     let texture = ColorImage::from_rgba_unmultiplied(size, image.as_flat_samples().as_slice());
 
-    ctx.load_texture("background", texture, Default::default())
+    (ctx.load_texture("background", texture, Default::default()), frost)
 }
 
 /// The blur's radius (the Gaussian's sigma) in the picture's own pixels for a

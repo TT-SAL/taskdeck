@@ -14,6 +14,9 @@ pub mod utilities;
 pub mod weather;
 #[cfg(feature = "desk")]
 pub mod calendarwidgets;
+// The glow trial (v2.0.1): halos behind text, shadows behind panels.
+#[cfg(feature = "desk")]
+pub mod glow;
 pub mod initialization;
 pub mod color;
 pub mod paths;

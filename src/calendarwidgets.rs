@@ -213,7 +213,7 @@ fn paint_rows(
     for (index, row) in rows.iter().enumerate() {
         let left = lefts.get(index).copied().unwrap_or(first.x);
         let pos = Pos2::new(left, first.y + index as f32 * CARD_LINE_HEIGHT);
-        painter.text(pos, Align2::LEFT_TOP, row, font.clone(), color);
+        crate::glow::text(painter, pos, Align2::LEFT_TOP, row, font.clone(), color);
     }
 }
 
@@ -253,7 +253,7 @@ impl<'a> egui::Widget for DayNumber<'a> {
         });
 
         // Draw number
-        painter.galley(number_pos, number_galley, Color32::WHITE);
+        crate::glow::galley(&painter, number_pos, number_galley, Color32::WHITE);
 
         response
     }
@@ -345,7 +345,7 @@ impl<'a> egui::Widget for DayHeader<'a> {
 
 
         // Paint the number
-        painter.galley(number_pos, number_galley, Color32::WHITE);
+        crate::glow::galley(&painter, number_pos, number_galley, Color32::WHITE);
 
         // The name, in a shape that is not a rectangle: the first row starts
         // after the day number, the rows under it get the whole card. Both are
@@ -373,7 +373,7 @@ impl<'a> egui::Widget for DayHeader<'a> {
         let rows = fit_text_rows(ui, self.text, &text_font, &widths);
 
         if let Some(first) = rows.first() {
-            painter.text(first_row, Align2::LEFT_TOP, first, text_font.clone(), color);
+            crate::glow::text(&painter, first_row, Align2::LEFT_TOP, first, text_font.clone(), color);
         }
         if rows.len() > 1 {
             paint_rows(
@@ -413,7 +413,7 @@ impl<'a> egui::Widget for DayHeader<'a> {
         // 4. Draw outside the original bounds safely
         unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
         unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-        unclipped_painter.text(hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
 
         response
     }
@@ -490,7 +490,7 @@ impl<'a> egui::Widget for MiddleHeader<'a> {
             // 4. Draw outside the original bounds safely
             unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
             unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-            unclipped_painter.text(hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
         }        
 
         response
@@ -545,7 +545,7 @@ impl<'a> Widget for RotatedNumberOnly<'a> {
 
         let number_pos = number_center - (rotation * (number_size / 2.0));
 
-        painter.add(TextShape {
+        crate::glow::text_shape(&painter, TextShape {
             galley: number_galley,
             pos: number_pos,
             angle: std::f32::consts::PI,
@@ -656,7 +656,7 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
 
         // Paint the rotated number
         let number_pos = number_center - (rotation * (number_size / 2.0));
-        painter.add(TextShape {
+        crate::glow::text_shape(&painter, TextShape {
             galley: number_galley,
             pos: number_pos,
             angle: std::f32::consts::PI,
@@ -725,7 +725,7 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
         // 4. Draw outside the original bounds safely
         unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
         unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-        unclipped_painter.text(hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
 
 
         if let Some(hour) = self.top_hour {
@@ -751,7 +751,7 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
 
             unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
             unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-            unclipped_painter.text(hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
         }
 
 
@@ -864,7 +864,7 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
 
         // Paint the rotated number
         let number_pos = number_center - (rotation * (number_size / 2.0));
-        painter.add(TextShape {
+        crate::glow::text_shape(&painter, TextShape {
             galley: number_galley,
             pos: number_pos,
             angle: std::f32::consts::PI,
@@ -928,7 +928,8 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
 
             // Draw the text centered
             let text_pos = button_rect.center();
-            painter.text(
+            crate::glow::text(
+                &painter,
                 text_pos,
                 egui::Align2::CENTER_CENTER,
                 "…",
@@ -964,7 +965,7 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
         // 4. Draw outside the original bounds safely
         unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
         unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-        unclipped_painter.text(hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+        crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
 
 
         if let Some(hour) = self.top_hour {
@@ -990,7 +991,7 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
 
             unclipped_painter.rect_filled(bg_rect, 6.0, Color32::from_black_alpha(40));
             unclipped_painter.rect_stroke(bg_rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
-            unclipped_painter.text(hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
+            crate::glow::text(&unclipped_painter, hourmark_pos, Align2::LEFT_TOP, hour_label, hour_font, Color32::from_white_alpha(150));
         }
 
 

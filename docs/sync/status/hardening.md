@@ -107,7 +107,10 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   Then the faces (the owner: "I don't like faculty glyphic", Space Mono "quite decent as a time
   indicator" but not in the cards, Lexend worth another try): F9 switches the names' and the
   cards' text between today's, Lexend and Atkinson Hyperlegible Next (§14.8); times stay in Space
-  Mono and the rest in Fixedsys.
+  Mono and the rest in Fixedsys. And the glow (the owner: "the gaussation trick", and on the cards'
+  day numbers, poorly legible on some colours): F10, off, soft or strong (§14.9), a halo behind the
+  cards' text and numbers and the weather's, shadows and a frosted ground under panels; the cards'
+  frames (inside the pinned code) are left as they are.
 - **CI on 2026-12-12, two jobs red in code this round does not change:** the desktop's headless
   flow `a_reset_trust_that_failed_halfway_then_a_restart_then_finish` got `relay/unauthorized`
   where no relay should answer. Its relay was stopped, and the OS gave the freed port to another

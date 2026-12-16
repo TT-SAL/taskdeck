@@ -1319,6 +1319,29 @@ note) and Anton's numbers do not change. A switch loads the fonts again at once
 (`fonts/LICENSES/lexend.txt`, `fonts/LICENSES/atkinsonhyperlegiblenext.txt`); the glyph test
 checks every family as each choice builds it.
 
+### 14.9 The glow trial (v2.0.1)
+
+The owner asked for "the gaussation trick with the text and components to make them pop better",
+and for it on the cards' day numbers: "depending on the color of the task or event the number
+might be poorly legible". **F10** switches it Off, Soft or Strong (Settings, Window, "Glow
+(trial)"; `trial_glow`: `off`, `soft`, `strong`; off by default).
+
+- **A halo behind text** (`glow.rs`): egui cannot blur text, so the text is drawn a few times
+  around itself in faint black before it is drawn (Soft: a ring of eight at 1.2 points; Strong:
+  sixteen in two rings, fading out), the way the phone page draws its halo. It is behind every
+  text of the calendar cards (`calendarwidgets.rs`: the names, the times, the day numbers and the
+  turned numbers) and the weather tiles' hours and temperatures.
+- **A shadow behind panels**: egui's own soft shadow (`glow::panel_shadow`) under today's task
+  cards, the trial's task rows, the note's card, the weather tiles, the day list and "Next up".
+- **Frost**: under those panels, the photograph again, a quarter wide and blurred hard
+  (`set_background` makes it with the picture, once), lined up with the photograph and tinted
+  as it is (`frost_shape`), so a panel reads as frosted glass at no cost a frame.
+
+The calendar cards' frames are drawn inside the pinned card-animation code, so they get no shadow
+or frost; their text gets the halo from the widgets, which read the level from `glow` (a process
+setting, so that no call inside the pinned code changes). Off, every `glow` call draws exactly what
+the plain call draws.
+
 ---
 
 ## 15. Platform Notes

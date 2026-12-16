@@ -336,6 +336,59 @@ impl TrialFont {
     }
 }
 
+/// The glow while the owner tries it (v2.0.1: "the gaussation trick with the
+/// text and components to make them pop better", and on the cards' day numbers):
+/// a halo behind text, a shadow behind panels, the panels' ground a more blurred
+/// photograph. `trial_glow` in the file; F10 switches it, and so does Settings,
+/// Window (DOCUMENTATION.md §14.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrialGlow {
+    /// None of it: today's look. `"off"` in the file, and the default.
+    Off,
+    /// `"soft"` in the file.
+    Soft,
+    /// `"strong"` in the file.
+    Strong,
+}
+
+impl TrialGlow {
+    /// The one F10 switches to: off, soft, strong, then off again.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Soft,
+            Self::Soft => Self::Strong,
+            Self::Strong => Self::Off,
+        }
+    }
+
+    /// How Settings names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Soft => "Soft",
+            Self::Strong => "Strong",
+        }
+    }
+}
+
+/// The glow from the file's `trial_glow`; missing or unknown is off.
+pub fn trial_glow_from(text: Option<&str>) -> TrialGlow {
+    match text.map(str::trim) {
+        Some("soft") => TrialGlow::Soft,
+        Some("strong") => TrialGlow::Strong,
+        _ => TrialGlow::Off,
+    }
+}
+
+/// The glow as the file spells it.
+pub fn trial_glow_to_file(glow: TrialGlow) -> &'static str {
+    match glow {
+        TrialGlow::Off => "off",
+        TrialGlow::Soft => "soft",
+        TrialGlow::Strong => "strong",
+    }
+}
+
 /// The faces from the file's `trial_font`; missing or unknown is today's.
 pub fn trial_font_from(text: Option<&str>) -> TrialFont {
     match text.map(str::trim) {
@@ -542,6 +595,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
         presentation: presentation_from(extracted.get("present_mode").map(String::as_str)),
         trial_layout: trial_layout_from(extracted.get("trial_layout").map(String::as_str)),
         trial_font: trial_font_from(extracted.get("trial_font").map(String::as_str)),
+        trial_glow: trial_glow_from(extracted.get("trial_glow").map(String::as_str)),
     }
 }
 
@@ -612,6 +666,7 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["present_mode"] = value(presentation_to_file(config.presentation));
     doc["trial_layout"] = value(trial_layout_to_file(config.trial_layout));
     doc["trial_font"] = value(trial_font_to_file(config.trial_font));
+    doc["trial_glow"] = value(trial_glow_to_file(config.trial_glow));
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -653,6 +708,8 @@ pub struct Config {
     pub trial_layout: TrialLayout,
     /// The names' and the cards' faces while the owner tries others (v2.0.1).
     pub trial_font: TrialFont,
+    /// The glow while the owner tries it (v2.0.1).
+    pub trial_glow: TrialGlow,
 }
 
 #[cfg(feature = "desk")]
@@ -1686,6 +1743,7 @@ mod tests {
             presentation: PRESENTATION_DEFAULT,
             trial_layout: TrialLayout::Current,
             trial_font: TrialFont::Current,
+            trial_glow: TrialGlow::Off,
         }
     }
 
@@ -1870,6 +1928,22 @@ mod tests {
         assert_eq!(TrialFont::Current.next(), TrialFont::Lexend);
         assert_eq!(TrialFont::Lexend.next(), TrialFont::Atkinson);
         assert_eq!(TrialFont::Atkinson.next(), TrialFont::Current);
+    }
+
+    /// v2.0.1: the glow trial; off unless the file says otherwise, and F10's order.
+    #[test]
+    fn the_trial_glow_reads_writes_and_cycles() {
+        let read = |text: &str| config_from(&parse_config_text(text)).trial_glow;
+        assert_eq!(read(""), TrialGlow::Off, "no key: no glow");
+        assert_eq!(read("trial_glow = \"soft\"\n"), TrialGlow::Soft);
+        assert_eq!(read("trial_glow = \"strong\"\n"), TrialGlow::Strong);
+        assert_eq!(read("trial_glow = \"neon\"\n"), TrialGlow::Off);
+        for glow in [TrialGlow::Off, TrialGlow::Soft, TrialGlow::Strong] {
+            assert_eq!(trial_glow_from(Some(trial_glow_to_file(glow))), glow);
+        }
+        assert_eq!(TrialGlow::Off.next(), TrialGlow::Soft);
+        assert_eq!(TrialGlow::Soft.next(), TrialGlow::Strong);
+        assert_eq!(TrialGlow::Strong.next(), TrialGlow::Off);
     }
 
     #[test]
