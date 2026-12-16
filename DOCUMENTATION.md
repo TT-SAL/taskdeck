@@ -122,7 +122,7 @@ cargo build --release
 | `<root>/images/` | User background images (`*.jpg/png`); the Settings dropdown lists this directory. Names are resolved through `AppDirs::image_path` (final component only — no traversal out of `images/`). |
 | `<root>/taskdeck_data/` | Tasks, archive, notepad, colour schemes, config (see below). |
 | `weather_svgs_2/` | Weather icon SVGs, **embedded at compile time** via `include_image!`. |
-| `fonts/` | TTF fonts, **embedded at compile time** (`FSEX300`, `DejaVuSans`, `Anton`, `SpaceMono`, `LexendGiga`, `FacultyGlyphic`). |
+| `fonts/` | TTF fonts, **embedded at compile time** (`FSEX300`, `DejaVuSans`, `Anton`, `SpaceMono`, `LexendGiga`, `FacultyGlyphic`; and for the trial of §14.8, `Lexend` and `AtkinsonHyperlegibleNext`). |
 | `1920px-Blue_Marble_2002.png`, `icon.png`, `images/pexels-francesco-ungaro-1525041.jpg` | Embedded at compile time. The photograph is the default backdrop: written into an `images/` folder that holds no picture, and drawn when the chosen picture cannot be read. |
 
 Only the first two exist at runtime; everything else is baked into the binary, so the
@@ -1302,6 +1302,22 @@ mark, and the pinned tests (`the_card_animation_keeps_the_owners_numbers`,
 `the_card_animation_keeps_the_owners_code`) pass unchanged. Michael's amber "today" ring is left
 out for that reason, until the owner has looked at the rest. When the owner has chosen, the
 layouts not chosen are removed and the switch with them.
+
+### 14.8 The trial fonts (v2.0.1)
+
+The owner on the faces: "I don't like faculty glyphic", "I don't like space mono in the cards, but
+it is actually quite decent as a time indicator", Fixedsys is liked where it is (the menu), and
+Lexend is worth another try. **F9** switches the faces of the names and of the cards' text between
+today's (Faculty Glyphic and Space Mono), Lexend and Atkinson Hyperlegible Next (Braille Institute:
+letters that are easily confused made distinct); so does Settings, Window, "Font (trial)", saved
+as `trial_font` (`current`, `lexend`, `atkinson`). Two font families carry the choice
+(`font_definitions(trial)`): `reading`, the names (today's task column, the trial rows, the day
+list), and `cards`, the calendar cards' text (`calendarwidgets::card_text_font`). The cards' times
+keep Space Mono (`space`), and Fixedsys (egui's text styles: the menu, buttons, Settings, the
+note) and Anton's numbers do not change. A switch loads the fonts again at once
+(`set_trial_font`). Both faces are the projects' static Regular, under the SIL OFL 1.1
+(`fonts/LICENSES/lexend.txt`, `fonts/LICENSES/atkinsonhyperlegiblenext.txt`); the glyph test
+checks every family as each choice builds it.
 
 ---
 

@@ -104,6 +104,10 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   (tested: the board's and the feeds' things in time order, past midnight, what comes next), and
   today's hover tip lists the same. The calendar's cells and animation are untouched (its pinned
   tests pass); Michael's "today" ring is left out. When the owner has chosen, the others go.
+  Then the faces (the owner: "I don't like faculty glyphic", Space Mono "quite decent as a time
+  indicator" but not in the cards, Lexend worth another try): F9 switches the names' and the
+  cards' text between today's, Lexend and Atkinson Hyperlegible Next (§14.8); times stay in Space
+  Mono and the rest in Fixedsys.
 - **CI on 2026-12-12, two jobs red in code this round does not change:** the desktop's headless
   flow `a_reset_trust_that_failed_halfway_then_a_restart_then_finish` got `relay/unauthorized`
   where no relay should answer. Its relay was stopped, and the OS gave the freed port to another

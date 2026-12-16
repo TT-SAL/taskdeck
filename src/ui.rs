@@ -1586,6 +1586,8 @@ pub struct TaskAppConfig {
     pub presentation: crate::initialization::Presentation,
     /// The main screen's layout while the owner tries the concepts (v2.0.1).
     pub trial_layout: crate::initialization::TrialLayout,
+    /// The names' and the cards' faces while the owner tries others (v2.0.1).
+    pub trial_font: crate::initialization::TrialFont,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -1881,6 +1883,8 @@ pub struct TaskApp {
     /* ──────────────── The trial layouts (v2.0.1, §14.7) ──────────────── */
     /// Today's main screen, concept A or concept B; F8 switches.
     trial_layout: crate::initialization::TrialLayout,
+    /// The names' and the cards' faces: today's, Lexend or Atkinson; F9 switches (§14.8).
+    trial_font: crate::initialization::TrialFont,
     /// The month view's day under the pointer this frame, set by
     /// `show_calendar` for the day list (A, B).
     hovered_day: Option<NaiveDate>,
@@ -2074,6 +2078,7 @@ impl TaskApp {
             presentation: config.presentation,
             gpu_summary: String::new(),
             trial_layout: config.trial_layout,
+            trial_font: config.trial_font,
             hovered_day: None,
             dock_day: None,
             focus_resume: crate::resume_watch::Debounce::new(crate::resume_watch::FOCUS_EVERY),
@@ -2139,7 +2144,7 @@ impl TaskApp {
     }
 
     pub fn init_with_context(&mut self, ctx: &Context) {
-        load_fonts(ctx);
+        load_fonts(ctx, self.trial_font);
         set_styles(ctx);
 
         if self.start_in_fullscreen {
@@ -2189,7 +2194,7 @@ impl TaskApp {
                             ui.set_min_size(egui::Vec2 { x: 258.0, y: 40.0 });
                             ui.set_max_size(egui::Vec2 { x: 245.0, y: 40.0 });
                             ui.horizontal(|ui| {
-                                let task_font = FontId::new(17.0, FontFamily::Name("bungee".into()));
+                                let task_font = FontId::new(17.0, FontFamily::Name("reading".into()));
                                 ui.set_width(245.0);
                                 ui.set_min_size(egui::Vec2 { x: 245.0, y: 40.0 });
                                 ui.set_max_size(egui::Vec2 { x: 245.0, y: 40.0 });
@@ -7907,7 +7912,31 @@ impl TaskApp {
             settings_row(ui, "", |ui| {
                 settings_note(ui, "F8 switches on the main screen; the calendar and its animation are the same in all three");
             });
+
+            // The trial font (v2.0.1, §14.8): the names' and the cards' faces.
+            settings_row(ui, "Font (trial)", |ui| {
+                use crate::initialization::TrialFont;
+                let mut chosen = self.trial_font;
+                for font in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson] {
+                    ui.radio_value(&mut chosen, font, RichText::new(font.label()).size(SETTINGS_LABEL_SIZE));
+                }
+                if chosen != self.trial_font {
+                    let ctx = ui.ctx().clone();
+                    self.set_trial_font(&ctx, chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F9 switches: the names and the cards' text; times stay in Space Mono, the rest in Fixedsys");
+            });
         });
+    }
+
+    /// The names' and the cards' faces (v2.0.1, §14.8), saved for this desktop
+    /// and loaded at once.
+    fn set_trial_font(&mut self, ctx: &Context, font: crate::initialization::TrialFont) {
+        self.trial_font = font;
+        load_fonts(ctx, font);
+        self.persist_config_value("trial_font", crate::initialization::trial_font_to_file(font));
     }
 
     /// The main screen's layout (v2.0.1, §14.7), saved for this desktop.
@@ -8366,6 +8395,10 @@ impl TaskApp {
         // F8: the next trial layout (v2.0.1, §14.7), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F8)) {
             self.set_trial_layout(self.trial_layout.next());
+        }
+        // F9: the next trial font (v2.0.1, §14.8), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F9)) {
+            self.set_trial_font(ctx, self.trial_font.next());
         }
 
         let current_weather = self.board.weather_version();
@@ -9461,13 +9494,19 @@ pub fn set_styles(ctx: &egui::Context) {
     ctx.set_global_style(style);
 }
 
-pub fn load_fonts(ctx: &egui::Context) {
-    ctx.set_fonts(font_definitions());
+pub fn load_fonts(ctx: &egui::Context, trial: crate::initialization::TrialFont) {
+    ctx.set_fonts(font_definitions(trial));
 }
 
 /// The fonts and the families the UI draws with: egui's own, the bundled ones
 /// under `fonts/`, and each family's fallbacks.
-fn font_definitions() -> FontDefinitions {
+///
+/// `trial` (v2.0.1, §14.8) decides two families of their own: "reading", the
+/// names (the task column, the day list), and "cards", the calendar cards'
+/// text. Today's are Faculty Glyphic and Space Mono; the faces being tried
+/// are Lexend and Atkinson Hyperlegible Next. The cards' times keep Space
+/// Mono ("space"), and Fixedsys keeps everything else it has.
+fn font_definitions(trial: crate::initialization::TrialFont) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
     fonts.font_data.insert(
@@ -9494,6 +9533,14 @@ fn font_definitions() -> FontDefinitions {
         "bungee".to_owned(),
         Arc::new(FontData::from_static(include_bytes!(r#"../fonts/FacultyGlyphic-Regular.ttf"#))),
     );    
+    fonts.font_data.insert(
+        "lexend".to_owned(),
+        Arc::new(FontData::from_static(include_bytes!(r#"../fonts/Lexend-Regular.ttf"#))),
+    );
+    fonts.font_data.insert(
+        "atkinson".to_owned(),
+        Arc::new(FontData::from_static(include_bytes!(r#"../fonts/AtkinsonHyperlegibleNext-Regular.ttf"#))),
+    );
 
     fonts.families.get_mut(&egui::FontFamily::Monospace).unwrap().clear();
 
@@ -9526,6 +9573,13 @@ fn font_definitions() -> FontDefinitions {
         fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_owned(), "dejavu".to_owned()]);
     }
     fonts.families.insert(FontFamily::Name("dejavu".into()), vec!["dejavu".to_owned()]);
+    let (reading, cards) = match trial {
+        crate::initialization::TrialFont::Current => ("bungee", "space"),
+        crate::initialization::TrialFont::Lexend => ("lexend", "lexend"),
+        crate::initialization::TrialFont::Atkinson => ("atkinson", "atkinson"),
+    };
+    fonts.families.insert(FontFamily::Name("reading".into()), vec![reading.to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("cards".into()), vec![cards.to_owned(), "dejavu".to_owned()]);
     fonts
         .families
         .get_mut(&egui::FontFamily::Proportional)
@@ -9887,7 +9941,7 @@ mod tests {
     #[test]
     fn a_long_note_keeps_the_settings_sheet_its_width() {
         let ctx = egui::Context::default();
-        super::load_fonts(&ctx);
+        super::load_fonts(&ctx, crate::initialization::TrialFont::Current);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
             ..Default::default()
@@ -9926,7 +9980,7 @@ mod tests {
         type Shown<'a> = &'a dyn Fn(&egui::Context, &mut dyn FnMut(&mut egui::Ui)) -> Option<egui::Rect>;
         let width_of = |window: Shown<'_>, texts: &[&str]| -> Vec<f32> {
             let ctx = egui::Context::default();
-            super::load_fonts(&ctx);
+            super::load_fonts(&ctx, crate::initialization::TrialFont::Current);
             texts
                 .iter()
                 .map(|text| {
@@ -10091,23 +10145,28 @@ mod tests {
             include_str!("planner.rs"), include_str!("resume_watch.rs"), include_str!("secret_field.rs"),
             include_str!("sheet_print.rs"), include_str!("subscriptions.rs"), include_str!("tasks.rs"),
             include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
+            include_str!("daydock.rs"), include_str!("ui/trial.rs"),
         ];
         let mut glyphs: Vec<char> = sources.iter().flat_map(|s| literal_text(s).chars().collect::<Vec<_>>()).filter(|c| !c.is_ascii()).collect();
         glyphs.sort_unstable();
         glyphs.dedup();
         assert!(glyphs.contains(&'◇') && glyphs.contains(&'…'), "the scan finds the UI's own glyphs: {glyphs:?}");
-        let fonts = super::font_definitions();
-        // The reader against a known font: DejaVu Sans has ◇ and ä, and no U+0378 (unassigned).
-        let dejavu = &fonts.font_data["dejavu"].font;
-        assert!(font_maps(dejavu, '◇') && font_maps(dejavu, 'ä') && font_maps(dejavu, 'A') && !font_maps(dejavu, '\u{378}'));
-        let mut missing = Vec::new();
-        for (family, names) in &fonts.families {
-            let lacking: String = glyphs.iter().filter(|c| !names.iter().any(|n| font_maps(&fonts.font_data[n].font, **c))).collect();
-            if !lacking.is_empty() {
-                missing.push(format!("{family:?}: {lacking}"));
+        use crate::initialization::TrialFont;
+        // Every face being tried too (v2.0.1, §14.8): a family is checked as each choice builds it.
+        for trial in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson] {
+            let fonts = super::font_definitions(trial);
+            // The reader against a known font: DejaVu Sans has ◇ and ä, and no U+0378 (unassigned).
+            let dejavu = &fonts.font_data["dejavu"].font;
+            assert!(font_maps(dejavu, '◇') && font_maps(dejavu, 'ä') && font_maps(dejavu, 'A') && !font_maps(dejavu, '\u{378}'));
+            let mut missing = Vec::new();
+            for (family, names) in &fonts.families {
+                let lacking: String = glyphs.iter().filter(|c| !names.iter().any(|n| font_maps(&fonts.font_data[n].font, **c))).collect();
+                if !lacking.is_empty() {
+                    missing.push(format!("{family:?}: {lacking}"));
+                }
             }
+            assert!(missing.is_empty(), "{trial:?}: glyphs no font of the family has: {missing:?}");
         }
-        assert!(missing.is_empty(), "glyphs no font of the family has: {missing:?}");
     }
 
     /// r-5: the sheet's text items at the window's smallest size (200 by
@@ -10548,7 +10607,7 @@ mod tests {
         assert_eq!(one_row_name_size(PLANNER_HOUR_HEIGHT / 2.0 - 2.0), PLANNER_META_SIZE);
         // Measured with the app's own fonts.
         let ctx = egui::Context::default();
-        ctx.set_fonts(super::font_definitions());
+        ctx.set_fonts(super::font_definitions(crate::initialization::TrialFont::Current));
         let mut measured = None;
         for _ in 0..2 {
             let _ = ctx.run_ui(egui::RawInput::default(), |ui| {

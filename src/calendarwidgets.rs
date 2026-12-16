@@ -41,7 +41,9 @@ const CARD_TEXT_SIZE: f32 = 11.0;
 const CARD_LINE_HEIGHT: f32 = 13.0;
 
 fn card_text_font() -> FontId {
-    FontId::new(CARD_TEXT_SIZE, FontFamily::Name("space".into()))
+    // "cards": Space Mono, or the face being tried (v2.0.1, DOCUMENTATION.md
+    // §14.8); the cards' times stay in Space Mono ("space").
+    FontId::new(CARD_TEXT_SIZE, FontFamily::Name("cards".into()))
 }
 
 /// Lay `text` out into rows of the given widths: breaking at spaces where it

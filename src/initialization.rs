@@ -300,6 +300,60 @@ impl TrialLayout {
     }
 }
 
+/// The faces of the names and of the calendar cards' text while the owner
+/// tries others (v2.0.1: "I don't like faculty glyphic", "I don't like space
+/// mono in the cards, but it is actually quite decent as a time indicator").
+/// `trial_font` in the file; F9 switches it, and so does Settings, Window
+/// (DOCUMENTATION.md §14.8). Fixedsys (the menu, buttons, Settings, the note)
+/// and Space Mono's times stay in all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrialFont {
+    /// Faculty Glyphic for names, Space Mono in the cards. `"current"`, the default.
+    Current,
+    /// Lexend. `"lexend"` in the file.
+    Lexend,
+    /// Atkinson Hyperlegible Next. `"atkinson"` in the file.
+    Atkinson,
+}
+
+impl TrialFont {
+    /// The one F9 switches to: today's, Lexend, Atkinson, then today's again.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Current => Self::Lexend,
+            Self::Lexend => Self::Atkinson,
+            Self::Atkinson => Self::Current,
+        }
+    }
+
+    /// How Settings names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Current => "Current",
+            Self::Lexend => "Lexend",
+            Self::Atkinson => "Atkinson Hyperlegible",
+        }
+    }
+}
+
+/// The faces from the file's `trial_font`; missing or unknown is today's.
+pub fn trial_font_from(text: Option<&str>) -> TrialFont {
+    match text.map(str::trim) {
+        Some("lexend") => TrialFont::Lexend,
+        Some("atkinson") => TrialFont::Atkinson,
+        _ => TrialFont::Current,
+    }
+}
+
+/// The faces as the file spells them.
+pub fn trial_font_to_file(font: TrialFont) -> &'static str {
+    match font {
+        TrialFont::Current => "current",
+        TrialFont::Lexend => "lexend",
+        TrialFont::Atkinson => "atkinson",
+    }
+}
+
 /// The layout from the file's `trial_layout`; missing or unknown is today's.
 pub fn trial_layout_from(text: Option<&str>) -> TrialLayout {
     match text.map(str::trim) {
@@ -487,6 +541,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
         frame_cap_fps: frame_cap_from(extracted.get("frame_cap_mode").map(String::as_str), extracted.get("frame_cap_fps").map(String::as_str)),
         presentation: presentation_from(extracted.get("present_mode").map(String::as_str)),
         trial_layout: trial_layout_from(extracted.get("trial_layout").map(String::as_str)),
+        trial_font: trial_font_from(extracted.get("trial_font").map(String::as_str)),
     }
 }
 
@@ -556,6 +611,7 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["frame_cap_fps"] = value(fps);
     doc["present_mode"] = value(presentation_to_file(config.presentation));
     doc["trial_layout"] = value(trial_layout_to_file(config.trial_layout));
+    doc["trial_font"] = value(trial_font_to_file(config.trial_font));
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -595,6 +651,8 @@ pub struct Config {
     pub presentation: Presentation,
     /// The main screen's layout while the owner tries the concepts (v2.0.1).
     pub trial_layout: TrialLayout,
+    /// The names' and the cards' faces while the owner tries others (v2.0.1).
+    pub trial_font: TrialFont,
 }
 
 #[cfg(feature = "desk")]
@@ -1627,6 +1685,7 @@ mod tests {
             frame_cap_fps: FRAME_CAP_AUTO,
             presentation: PRESENTATION_DEFAULT,
             trial_layout: TrialLayout::Current,
+            trial_font: TrialFont::Current,
         }
     }
 
@@ -1795,6 +1854,22 @@ mod tests {
         assert_eq!(TrialLayout::Current.next(), TrialLayout::A);
         assert_eq!(TrialLayout::A.next(), TrialLayout::B);
         assert_eq!(TrialLayout::B.next(), TrialLayout::Current);
+    }
+
+    /// v2.0.1: the trial font; today's faces unless the file says otherwise, and F9's order.
+    #[test]
+    fn the_trial_font_reads_writes_and_cycles() {
+        let read = |text: &str| config_from(&parse_config_text(text)).trial_font;
+        assert_eq!(read(""), TrialFont::Current, "no key: today's faces");
+        assert_eq!(read("trial_font = \"lexend\"\n"), TrialFont::Lexend);
+        assert_eq!(read("trial_font = \"atkinson\"\n"), TrialFont::Atkinson);
+        assert_eq!(read("trial_font = \"comic\"\n"), TrialFont::Current);
+        for font in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson] {
+            assert_eq!(trial_font_from(Some(trial_font_to_file(font))), font);
+        }
+        assert_eq!(TrialFont::Current.next(), TrialFont::Lexend);
+        assert_eq!(TrialFont::Lexend.next(), TrialFont::Atkinson);
+        assert_eq!(TrialFont::Atkinson.next(), TrialFont::Current);
     }
 
     #[test]

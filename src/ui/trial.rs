@@ -52,8 +52,9 @@ fn space(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("space".into()))
 }
 
-fn bungee(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("bungee".into()))
+/// The names' face: Faculty Glyphic today, or the face being tried (§14.8).
+fn reading(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("reading".into()))
 }
 
 fn anton(size: f32) -> FontId {
@@ -166,7 +167,7 @@ impl TaskApp {
                     let name_width = width - 18.0 - if hovered_before { 68.0 } else { 40.0 };
                     let name = ui
                         .painter()
-                        .layout_job(job(&task.name, bungee(15.0), Color32::from_white_alpha(220), name_width, 2, 0.0));
+                        .layout_job(job(&task.name, reading(15.0), Color32::from_white_alpha(220), name_width, 2, 0.0));
                     let height = name.size().y.max(18.0) + 12.0;
                     let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
                     let painter = ui.painter();
@@ -364,7 +365,7 @@ impl TaskApp {
                 if room > 0.0 {
                     painter.text(pos2(rect.right() - PAD, y + 2.0), Align2::RIGHT_TOP, on, space(11.0), Color32::from_white_alpha(130));
                 }
-                let name = painter.layout_job(job(&row.name, bungee(15.0), Color32::from_white_alpha(230), rect.width() - 104.0 - room, 1, 0.0));
+                let name = painter.layout_job(job(&row.name, reading(15.0), Color32::from_white_alpha(230), rect.width() - 104.0 - room, 1, 0.0));
                 painter.galley(pos2(rect.left() + 92.0, y), name, Color32::WHITE);
                 y += 27.0;
                 shown += 1;
@@ -383,7 +384,7 @@ impl TaskApp {
             Next::Clear => ("Nothing planned".to_string(), "in the days ahead".to_string()),
         };
         painter.circle_stroke(pos2(rect.left() + PAD + 6.0, y + 14.0), 5.5, Stroke::new(2.0, AMBER));
-        let title = painter.layout_job(job(&title, bungee(21.0), Color32::from_white_alpha(240), rect.width() - 2.0 * PAD - 22.0, 1, 0.0));
+        let title = painter.layout_job(job(&title, reading(21.0), Color32::from_white_alpha(240), rect.width() - 2.0 * PAD - 22.0, 1, 0.0));
         let height = title.size().y;
         painter.galley(pos2(rect.left() + PAD + 22.0, y), title, Color32::WHITE);
         let under = painter.layout_job(job(&under, space(12.0), Color32::from_white_alpha(170), rect.width() - 2.0 * PAD - 22.0, 2, 0.0));
@@ -410,7 +411,7 @@ impl TaskApp {
         let number = painter.layout_no_wrap(first.format("%-d").to_string(), anton(56.0), Color32::from_white_alpha(245));
         let number_width = number.size().x;
         painter.galley(pos2(left + PAD, y - 4.0), number, Color32::WHITE);
-        painter.text(pos2(left + PAD + number_width + 12.0, y + 8.0), Align2::LEFT_TOP, first.format("%A").to_string(), bungee(25.0), Color32::from_white_alpha(235));
+        painter.text(pos2(left + PAD + number_width + 12.0, y + 8.0), Align2::LEFT_TOP, first.format("%A").to_string(), reading(25.0), Color32::from_white_alpha(235));
         painter.text(pos2(left + PAD + number_width + 13.0, y + 40.0), Align2::LEFT_TOP, first.format("%B %Y").to_string(), space(12.0), Color32::from_white_alpha(160));
         let tag = day_tag(first, today);
         let tag_galley = painter.layout_no_wrap(tag.clone(), space(11.0), if first == today { Color32::from_rgb(20, 20, 20) } else { Color32::from_white_alpha(170) });
@@ -516,7 +517,7 @@ impl TaskApp {
 
             for row in rows {
                 let color = row_hue(palette, row, 235);
-                let name = painter.layout_job(job(&row.name, bungee(16.0), Color32::from_white_alpha(235), rect.right() - PAD - (left + NAME_X), 2, 0.0));
+                let name = painter.layout_job(job(&row.name, reading(16.0), Color32::from_white_alpha(235), rect.right() - PAD - (left + NAME_X), 2, 0.0));
                 let detail = (!row.detail.is_empty()).then(|| {
                     painter.layout_job(job(&row.detail.to_uppercase(), space(11.0), row_hue(palette, row, 210), rect.right() - PAD - (left + NAME_X), 1, 1.0))
                 });
@@ -559,7 +560,7 @@ impl TaskApp {
                 y += 24.0;
             }
             if n == 0 && day.is_empty() && !from_now {
-                painter.text(pos2(left + NAME_X, y), Align2::LEFT_TOP, "Nothing planned", bungee(16.0), Color32::from_white_alpha(150));
+                painter.text(pos2(left + NAME_X, y), Align2::LEFT_TOP, "Nothing planned", reading(16.0), Color32::from_white_alpha(150));
                 y += 30.0;
             }
         }

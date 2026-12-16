@@ -156,7 +156,8 @@ Fonts, used under the SIL Open Font License (OFL 1.1):
 - Faculty Glyphic — Copyright © The Faculty Glyphic Project Authors
 - Anton — Copyright © The Anton Project Authors
 - DejaVu Sans — Copyright © DejaVu Fonts
-- Lexend Giga — Copyright © The Lexend Project Authors
+- Lexend and Lexend Giga — Copyright © The Lexend Project Authors
+- Atkinson Hyperlegible Next — Copyright © The Atkinson Hyperlegible Next Project Authors
 - Space Mono — Copyright © The Space Mono Project Authors
 
 The full license texts are in the `fonts/LICENSES` directory.

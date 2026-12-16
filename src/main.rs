@@ -52,7 +52,7 @@ async fn run() {
     // which differs per platform — see `paths`).
     let dirs = AppDirs::resolve();
 
-    let Config { start_in_fullscreen, coordinates, background, enable_fps_counter, window_size_startup, calendar_weeks_to_show, selected_monitor_name, mut selected_colorscheme_id, three_day_weather, background_image_tint_percent, background_blur_percent, background_light_percent: _, ui_scale_percent, frame_cap_fps, presentation, trial_layout } = get_check_and_set_config(&dirs.config_file());
+    let Config { start_in_fullscreen, coordinates, background, enable_fps_counter, window_size_startup, calendar_weeks_to_show, selected_monitor_name, mut selected_colorscheme_id, three_day_weather, background_image_tint_percent, background_blur_percent, background_light_percent: _, ui_scale_percent, frame_cap_fps, presentation, trial_layout, trial_font } = get_check_and_set_config(&dirs.config_file());
 
     // Collected non-fatal startup recovery messages (e.g. quarantined corrupt
     // files), surfaced in the error window once the UI is up.
@@ -156,6 +156,7 @@ async fn run() {
         frame_cap_fps,
         presentation,
         trial_layout,
+        trial_font,
     };
 
     let mut task_app = TaskApp::new(setup_config);
