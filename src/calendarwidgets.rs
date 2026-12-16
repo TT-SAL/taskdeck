@@ -232,6 +232,7 @@ impl<'a> egui::Widget for DayNumber<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let desired_size = vec2(ui.available_width(), 60.0); // same height as DayHeader
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
+        let rect = crate::glow::steady(rect, ui.pixels_per_point());
         let painter = ui.painter_at(rect);
 
         let number_pos = Pos2::new(rect.left() + 5.0, rect.top() + 5.0);
@@ -280,6 +281,7 @@ impl<'a> egui::Widget for DayHeader<'a> {
         let _ground = crate::glow::OnGround::new(self.color);
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
+        let rect = crate::glow::steady(rect, ui.pixels_per_point());
 
         let painter = ui.painter_at(rect);
 
@@ -441,6 +443,7 @@ impl<'a> egui::Widget for MiddleHeader<'a> {
 
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
+        let rect = crate::glow::steady(rect, ui.pixels_per_point());
         let painter = ui.painter_at(rect);
 
         // let bg_color = ui.visuals().widgets.hovered.bg_fill;
@@ -517,6 +520,7 @@ impl<'a> Widget for RotatedNumberOnly<'a> {
     fn ui(self, ui: &mut Ui) -> egui::Response {
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
+        let rect = crate::glow::steady(rect, ui.pixels_per_point());
 
         let painter = ui.painter_at(rect);
         let margin = 7.0;
@@ -585,6 +589,7 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
         let _ground = crate::glow::OnGround::new(self.color);
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
+        let rect = crate::glow::steady(rect, ui.pixels_per_point());
 
         let painter = ui.painter_at(rect);
 
@@ -794,6 +799,7 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
         let _ground = crate::glow::OnGround::new(self.color);
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
+        let rect = crate::glow::steady(rect, ui.pixels_per_point());
 
         let painter = ui.painter_at(rect);
 
@@ -1104,5 +1110,51 @@ mod tests {
         let rows = fit("日本語のとても長い名前です", &[50.0, 50.0]);
         assert_eq!(rows[0].chars().count(), 5);
         assert!(rows[1].ends_with(ELLIPSIS));
+    }
+}
+
+
+#[cfg(test)]
+mod steady_tests {
+    use super::*;
+
+    /// The owner: the cards jitter as they come to rest, at the end of every
+    /// scroll and of the rows' animation. egui puts text and plain rectangles
+    /// on whole pixels and draws paths where they fall, so while a card moves
+    /// by less than a pixel a frame its text, its halo and its cell's outline
+    /// jump a pixel at a time and its shape glides under them. Steady, a card
+    /// paints from a whole pixel: its shape, its text and its halo move as one.
+    #[test]
+    fn a_steady_card_paints_on_whole_pixels() {
+        let ctx = egui::Context::default();
+        crate::ui::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let path_points = |steady: bool, at: f32| {
+            crate::glow::set_steady(steady);
+            let output = ctx.run_ui(input.clone(), |ui| {
+                ui.add_space(at);
+                ui.add(DayHeader::new("17", "Fixture stand-up", false, "10:00", egui::Color32::from_rgb(200, 120, 40)));
+            });
+            crate::glow::set_steady(false);
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Path(path) => Some(path.points.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        // A card that moves by a quarter of a pixel, as at the end of a scroll.
+        let (a, b) = (path_points(true, 10.12), path_points(true, 10.37));
+        assert!(!a.is_empty(), "the card's shape was drawn");
+        assert_eq!(a, b, "steady, a quarter pixel of motion moves nothing");
+        let top = a.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        assert_eq!(top, top.round(), "steady, its edge is on a whole pixel");
+        assert_ne!(path_points(false, 10.12), path_points(false, 10.37), "as before, it slides under its snapped text");
     }
 }

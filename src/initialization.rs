@@ -379,6 +379,22 @@ impl TrialText {
     }
 }
 
+/// The cards in motion while the owner compares (v2.0.1, the owner: "The
+/// animation causes a lot of jittering in the cards when they approach 0"):
+/// as before, or steady, each card painted from a whole pixel so that its
+/// shape, its text and its halo move as one (`glow::steady`,
+/// DOCUMENTATION.md §14.11). `trial_card_motion` in the file: `"before"`,
+/// the default, or `"steady"`; F7 switches it, and so does Settings, Window.
+/// The animation's own code and numbers are the same in both.
+pub fn trial_card_motion_from(text: Option<&str>) -> bool {
+    matches!(text.map(str::trim), Some("steady"))
+}
+
+/// The cards in motion as the file spells it.
+pub fn trial_card_motion_to_file(steady: bool) -> &'static str {
+    if steady { "steady" } else { "before" }
+}
+
 /// The text drawing from the file's `trial_text`; missing or unknown is light.
 pub fn trial_text_from(text: Option<&str>) -> TrialText {
     match text.map(str::trim) {
@@ -679,6 +695,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
         trial_font: trial_font_from(extracted.get("trial_font").map(String::as_str)),
         trial_glow: trial_glow_from(extracted.get("trial_glow").map(String::as_str)),
         trial_text: trial_text_from(extracted.get("trial_text").map(String::as_str)),
+        trial_steady_cards: trial_card_motion_from(extracted.get("trial_card_motion").map(String::as_str)),
     }
 }
 
@@ -751,6 +768,7 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["trial_font"] = value(trial_font_to_file(config.trial_font));
     doc["trial_glow"] = value(trial_glow_to_file(config.trial_glow));
     doc["trial_text"] = value(trial_text_to_file(config.trial_text));
+    doc["trial_card_motion"] = value(trial_card_motion_to_file(config.trial_steady_cards));
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -796,6 +814,8 @@ pub struct Config {
     pub trial_glow: TrialGlow,
     /// How text is drawn while the owner compares the faces (v2.0.1).
     pub trial_text: TrialText,
+    /// The cards painted steady in motion, while the owner compares (v2.0.1).
+    pub trial_steady_cards: bool,
 }
 
 #[cfg(feature = "desk")]
@@ -1862,6 +1882,7 @@ mod tests {
             trial_font: TrialFont::Current,
             trial_glow: TrialGlow::Off,
             trial_text: TrialText::Light,
+            trial_steady_cards: false,
         }
     }
 
@@ -2061,6 +2082,18 @@ mod tests {
         assert_eq!(change_wake(Some(at_ten), wall, now), Some(now + std::time::Duration::from_secs(30 * 60) + CHANGE_MARGIN));
         assert_eq!(change_wake(None, wall, now), None, "nothing coming: no timer");
         assert_eq!(change_wake(Some(wall - chrono::Duration::minutes(1)), wall, now), None, "past: no timer");
+    }
+
+    #[test]
+    fn the_card_motion_reads_and_writes() {
+        let read = |text: &str| config_from(&parse_config_text(text)).trial_steady_cards;
+        assert!(!read(""), "no key: as before");
+        assert!(read("trial_card_motion = \"steady\"\n"));
+        assert!(!read("trial_card_motion = \"before\"\n"));
+        assert!(!read("trial_card_motion = \"wobbly\"\n"));
+        for steady in [false, true] {
+            assert_eq!(trial_card_motion_from(Some(trial_card_motion_to_file(steady))), steady);
+        }
     }
 
     #[test]

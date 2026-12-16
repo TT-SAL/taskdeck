@@ -1401,6 +1401,26 @@ egui's dark-mode 2c − c²). The hinting is a `FontTweak` on every outline face
 (`outline_tweak`); Fixedsys, whole pixels drawn at its own sizes, is left as egui draws it, and
 looked the same under every setting tried.
 
+
+### 14.11 The cards in motion (v2.0.1)
+
+The owner: "The animation causes a lot of jittering in the cards when they approach 0. I was never
+able to fix it." The cause is in how egui paints, not in the animation: its tessellator puts text
+and plain rectangles on whole pixels (`round_text_to_pixels`, `round_rects_to_pixels`) and draws
+paths where they fall. A card's shape (the bent corner) is a path; its text, its day numbers, the
+halo's copies of them and its cell's outline are snapped. While a card moves by less than a pixel a
+frame, at the end of every scroll (egui eases each wheel step out over about 0.1 s) and as the rows
+come to rest, the snapped parts jumped a pixel at a time and the shape glided under them; the
+halo's eight or sixteen offset copies each snapped differently, so it shimmered too.
+
+**F7** switches it (Settings, Window, "Cards in motion (trial)"; `trial_card_motion`: `before`,
+the default, or `steady`). Steady, each card widget paints from its rect moved to the nearest
+whole pixel, its size kept so that no text wraps anew (`glow::steady`, in `calendarwidgets.rs`):
+the shape, the text and the halo move as one, a whole pixel at a time. Nothing inside the pinned
+card-animation code changes, nor its numbers; the pinned tests pass as they are.
+`a_steady_card_paints_on_whole_pixels` moves a card a quarter of a pixel and checks that a
+steady one does not move.
+
 ---
 
 ## 15. Platform Notes

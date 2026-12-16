@@ -123,7 +123,10 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   trial's clock is kept to the minute: asleep, the app draws one frame at the start of each
   minute and none besides (the owner: "a singular redraw is essentially free ... a clock that is
   synced up to the minute"; measured here with the frame log, which is buffered and is read after
-  the app quits).
+  the app quits). The owner's old problem, "a lot of jittering in the cards when they approach 0":
+  egui snaps text and rectangles to whole pixels and draws the cards' shapes where they fall, so
+  in the slow end of a scroll or of the rows' animation the parts of a card moved apart by up to
+  half a pixel; F7 paints each card from a whole pixel (§14.11). The pinned animation is untouched.
 - **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
   notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
   own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing

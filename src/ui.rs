@@ -1679,6 +1679,8 @@ pub struct TaskAppConfig {
     pub trial_glow: crate::initialization::TrialGlow,
     /// How text is drawn while the owner compares the faces (v2.0.1).
     pub trial_text: crate::initialization::TrialText,
+    /// The cards painted steady in motion, while the owner compares (v2.0.1).
+    pub trial_steady_cards: bool,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -1982,6 +1984,9 @@ pub struct TaskApp {
     trial_glow: crate::initialization::TrialGlow,
     /// egui's hinting, light, or light with softer edges; F12 switches (§14.10).
     trial_text: crate::initialization::TrialText,
+    /// The cards painted from whole pixels in motion; F7 switches (§14.11).
+    /// `glow` holds it for the card widgets.
+    trial_steady_cards: bool,
     /// The photograph again, smaller and much more blurred: the panels' ground
     /// while the glow is on (§14.9).
     background_frost: Option<TextureHandle>,
@@ -2186,6 +2191,7 @@ impl TaskApp {
             trial_font: config.trial_font,
             trial_glow: config.trial_glow,
             trial_text: config.trial_text,
+            trial_steady_cards: config.trial_steady_cards,
             background_frost: None,
             backdrop: None,
             hovered_day: None,
@@ -2256,6 +2262,7 @@ impl TaskApp {
     pub fn init_with_context(&mut self, ctx: &Context) {
         load_fonts(ctx, self.trial_font, self.trial_text);
         crate::glow::set(self.trial_glow);
+        crate::glow::set_steady(self.trial_steady_cards);
         set_styles(ctx);
         apply_text_rendering(ctx, self.trial_text);
 
@@ -8076,7 +8083,28 @@ impl TaskApp {
             settings_row(ui, "", |ui| {
                 settings_note(ui, "F12 switches: how the outline faces are fitted to the pixels; Fixedsys is the same in all three");
             });
+
+            // The cards in motion (v2.0.1, §14.11).
+            settings_row(ui, "Cards in motion (trial)", |ui| {
+                let mut steady = self.trial_steady_cards;
+                ui.radio_value(&mut steady, false, RichText::new("As before").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut steady, true, RichText::new("Steady").size(SETTINGS_LABEL_SIZE));
+                if steady != self.trial_steady_cards {
+                    self.set_trial_card_motion(steady);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F7 switches: steady paints each card from a whole pixel, so its shape, text and halo move as one; the animation is the same");
+            });
         });
+    }
+
+    /// The cards in motion (v2.0.1, §14.11): steady or as before, saved for
+    /// this desktop.
+    fn set_trial_card_motion(&mut self, steady: bool) {
+        self.trial_steady_cards = steady;
+        crate::glow::set_steady(steady);
+        self.persist_config_value("trial_card_motion", crate::initialization::trial_card_motion_to_file(steady));
     }
 
     /// How text is drawn (v2.0.1, §14.10), saved for this desktop and applied
@@ -8597,6 +8625,10 @@ impl TaskApp {
         // F10: the next glow (v2.0.1, §14.9), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F10)) {
             self.set_trial_glow(self.trial_glow.next());
+        }
+        // F7: the cards in motion, as before or steady (v2.0.1, §14.11), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F7)) {
+            self.set_trial_card_motion(!self.trial_steady_cards);
         }
         // F12: the next way of drawing text (v2.0.1, §14.10), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F12)) {

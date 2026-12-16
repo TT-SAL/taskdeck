@@ -147,6 +147,34 @@ pub fn halo(alpha: u8) -> Color32 {
     }
 }
 
+static STEADY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets whether the cards are painted steady (`steady`) from now on.
+pub fn set_steady(on: bool) {
+    STEADY.store(on, Ordering::Relaxed);
+}
+
+/// Whether the cards are painted steady.
+pub fn is_steady() -> bool {
+    STEADY.load(Ordering::Relaxed)
+}
+
+/// Where a card widget paints: steady (the owner's trial, F7), its rect moved
+/// to the nearest whole pixel, its size kept so no text wraps anew; as before,
+/// where the layout puts it. egui puts text and plain rectangles on whole
+/// pixels and draws paths where they fall: while a card moves by less than a
+/// pixel a frame (the end of a scroll, the rows coming to rest) its text,
+/// halo and cell outline jumped a pixel at a time while its shape glided
+/// under them, the jitter the owner saw. Steady, they move as one.
+pub fn steady(rect: Rect, pixels_per_point: f32) -> Rect {
+    use egui::emath::GuiRounding as _;
+    if is_steady() {
+        Rect::from_min_size(rect.min.round_to_pixels(pixels_per_point), rect.size())
+    } else {
+        rect
+    }
+}
+
 /// `Painter::text`, with the halo behind it. The same layout and the same
 /// returned rect as `Painter::text`.
 pub fn text(painter: &Painter, pos: Pos2, anchor: Align2, text: impl ToString, font: FontId, color: Color32) -> Rect {
