@@ -528,6 +528,25 @@ fn settings_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 /// A note beside a control: units, a range, what the setting costs. It wraps
 /// within the sheet: a calendar's status line, with every problem its feed had
 /// or its error, made the sheet as wide as the text (cutover finding 13).
+/// The top bar's line of trial keys, each with what it is on now.
+fn trial_keys_hint(
+    steady: bool,
+    layout: crate::initialization::TrialLayout,
+    font: crate::initialization::TrialFont,
+    glow: crate::initialization::TrialGlow,
+    text: crate::initialization::TrialText,
+) -> String {
+    use crate::initialization as i;
+    format!(
+        "F7 cards {} · F8 layout {} · F9 {} · F10 glow {} · F12 text {}",
+        i::trial_card_motion_to_file(steady),
+        i::trial_layout_to_file(layout),
+        font.label(),
+        i::trial_glow_to_file(glow),
+        i::trial_text_to_file(text),
+    )
+}
+
 /// What the notes merge view's buttons answered (`device.md` §17.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MergeAnswer {
@@ -8041,9 +8060,13 @@ impl TaskApp {
             settings_row(ui, "Font (trial)", |ui| {
                 use crate::initialization::TrialFont;
                 let mut chosen = self.trial_font;
-                for font in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson, TrialFont::Mixed] {
-                    ui.radio_value(&mut chosen, font, RichText::new(font.label()).size(SETTINGS_LABEL_SIZE));
-                }
+                ComboBox::from_id_salt("trial_font")
+                    .selected_text(RichText::new(chosen.label()).size(SETTINGS_LABEL_SIZE))
+                    .show_ui(ui, |ui| {
+                        for font in TrialFont::ALL {
+                            ui.selectable_value(&mut chosen, font, RichText::new(font.label()).size(SETTINGS_LABEL_SIZE));
+                        }
+                    });
                 if chosen != self.trial_font {
                     let ctx = ui.ctx().clone();
                     self.set_trial_font(&ctx, chosen);
@@ -8705,6 +8728,16 @@ impl TaskApp {
                         self.settings_flag = true;
                     }
                 }
+
+                // The trial switches and what each is on (the owner: "put some
+                // text somewhere that says what the trial keys are").
+                ui.add_space(24.0);
+                ui.label(
+                    RichText::new(trial_keys_hint(self.trial_steady_cards, self.trial_layout, self.trial_font, self.trial_glow, self.trial_text))
+                        .text_style(egui::TextStyle::Small)
+                        .color(Color32::from_white_alpha(120)),
+                )
+                .on_hover_text("The trial switches; each is also in Settings, Window");
 
                 // Push a right-aligned layout for the Quit button
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -9839,7 +9872,38 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
         crate::initialization::TrialFont::Lexend => ("lexend", "lexend"),
         crate::initialization::TrialFont::Atkinson => ("atkinson", "atkinson"),
         crate::initialization::TrialFont::Mixed => ("atkinson", "lexend"),
+        crate::initialization::TrialFont::Plex => ("plex", "plexc"),
+        crate::initialization::TrialFont::Barlow => ("barlow", "barlowsc"),
+        crate::initialization::TrialFont::SpaceGrotesk => ("spacegrotesk", "spacegrotesk"),
+        crate::initialization::TrialFont::Mona => ("mona", "monasc"),
+        crate::initialization::TrialFont::Fira => ("fira", "firac"),
+        crate::initialization::TrialFont::B612 => ("b612", "b612"),
     };
+    // Michael's shortlist (§14.8): only the pair chosen is loaded.
+    let shortlist: &[(&str, &'static [u8])] = match trial {
+        crate::initialization::TrialFont::Plex => &[
+            ("plex", include_bytes!(r#"../fonts/IBMPlexSans-Regular.ttf"#)),
+            ("plexc", include_bytes!(r#"../fonts/IBMPlexSansCondensed-Regular.ttf"#)),
+        ],
+        crate::initialization::TrialFont::Barlow => &[
+            ("barlow", include_bytes!(r#"../fonts/Barlow-Regular.ttf"#)),
+            ("barlowsc", include_bytes!(r#"../fonts/BarlowSemiCondensed-Regular.ttf"#)),
+        ],
+        crate::initialization::TrialFont::SpaceGrotesk => &[("spacegrotesk", include_bytes!(r#"../fonts/SpaceGrotesk-Regular.ttf"#))],
+        crate::initialization::TrialFont::Mona => &[
+            ("mona", include_bytes!(r#"../fonts/MonaSans-Regular.ttf"#)),
+            ("monasc", include_bytes!(r#"../fonts/MonaSansSemiCondensed-Regular.ttf"#)),
+        ],
+        crate::initialization::TrialFont::Fira => &[
+            ("fira", include_bytes!(r#"../fonts/FiraSans-Regular.ttf"#)),
+            ("firac", include_bytes!(r#"../fonts/FiraSansCondensed-Regular.ttf"#)),
+        ],
+        crate::initialization::TrialFont::B612 => &[("b612", include_bytes!(r#"../fonts/B612-Regular.ttf"#))],
+        _ => &[],
+    };
+    for (name, bytes) in shortlist {
+        fonts.font_data.insert((*name).to_owned(), Arc::new(FontData::from_static(bytes)));
+    }
     fonts.families.insert(FontFamily::Name("reading".into()), vec![reading.to_owned(), "dejavu".to_owned()]);
     fonts.families.insert(FontFamily::Name("cards".into()), vec![cards.to_owned(), "dejavu".to_owned()]);
     fonts
@@ -10309,6 +10373,16 @@ mod tests {
         assert!(height < 820.0, "the merge view is {height} tall");
     }
 
+    /// The owner: "put some text somewhere that says what the trial keys are
+    /// so that I don't have to open the settings menu for it". The top bar's
+    /// line names each key and what it is on.
+    #[test]
+    fn the_trial_keys_are_named_with_what_they_are_on() {
+        use crate::initialization::{TrialFont, TrialGlow, TrialLayout, TrialText};
+        let hint = super::trial_keys_hint(true, TrialLayout::A, TrialFont::Plex, TrialGlow::Strong, TrialText::Soft);
+        assert_eq!(hint, "F7 cards steady · F8 layout a · F9 IBM Plex Sans · F10 glow strong · F12 text soft");
+    }
+
     /// The merged text starts as this device's version and follows it while
     /// it is not edited in the view: the notepad still takes typing while
     /// the merge waits. Once edited there, it is the user's and stays.
@@ -10510,7 +10584,7 @@ mod tests {
         assert!(glyphs.contains(&'◇') && glyphs.contains(&'…'), "the scan finds the UI's own glyphs: {glyphs:?}");
         use crate::initialization::TrialFont;
         // Every face being tried too (v2.0.1, §14.8): a family is checked as each choice builds it.
-        for trial in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson, TrialFont::Mixed] {
+        for trial in TrialFont::ALL {
             let fonts = super::font_definitions(trial, crate::initialization::TrialText::Light);
             // The reader against a known font: DejaVu Sans has ◇ and ä, and no U+0378 (unassigned).
             let dejavu = &fonts.font_data["dejavu"].font;

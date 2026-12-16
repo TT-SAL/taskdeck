@@ -1344,8 +1344,14 @@ Lexend is worth another try. **F9** switches the faces of the names and of the c
 today's (Faculty Glyphic and Space Mono), Lexend, Atkinson Hyperlegible Next (Braille Institute:
 letters that are easily confused made distinct) and the two together, Atkinson for the names and
 Lexend in the cards (the owner: "I kind of like atkinson on the tasks and lexend on the cards");
-so does Settings, Window, "Font (trial)", saved as `trial_font` (`current`, `lexend`, `atkinson`,
-`mixed`). Two font families carry the choice
+so does Settings, Window, "Font (trial)" (a list), saved as `trial_font` (`current`, `lexend`,
+`atkinson`, `mixed`). Then Michael's shortlist (the owner: "we need to try out new fonts"), in
+his order: IBM Plex Sans with Plex Sans Condensed in the cards (`plex`), Barlow with Barlow Semi
+Condensed (`barlow`), Space Grotesk (`space-grotesk`), Mona Sans with Mona Sans SemiCondensed
+(`mona`), Fira Sans with Fira Sans Condensed (`fira`), and B612 (`b612`): each the project's
+static Regular from its repository, under the OFL 1.1 (`fonts/LICENSES/`), and only the pair
+chosen is loaded. The top bar names every trial key and what it is on now (`trial_keys_hint`),
+so the owner need not open Settings. Two font families carry the choice
 (`font_definitions(trial)`): `reading`, the names (today's task column, the trial rows, the day
 list), and `cards`, the calendar cards' text (`calendarwidgets::card_text_font`). The cards' times
 keep Space Mono (`space`), and Fixedsys (egui's text styles: the menu, buttons, Settings, the

@@ -158,6 +158,12 @@ Fonts, used under the SIL Open Font License (OFL 1.1):
 - DejaVu Sans — Copyright © DejaVu Fonts
 - Lexend and Lexend Giga — Copyright © The Lexend Project Authors
 - Atkinson Hyperlegible Next — Copyright © The Atkinson Hyperlegible Next Project Authors
+- IBM Plex Sans and IBM Plex Sans Condensed — Copyright © 2017 IBM Corp., with Reserved Font Name "Plex"
+- Barlow and Barlow Semi Condensed — Copyright © 2017 The Barlow Project Authors
+- Space Grotesk — Copyright © 2020 The Space Grotesk Project Authors
+- Mona Sans and Mona Sans SemiCondensed — Copyright © 2023 GitHub
+- Fira Sans and Fira Sans Condensed — Copyright © 2012-2015 The Mozilla Foundation and Telefonica S.A.
+- B612 — Copyright © 2012 The B612 Project Authors
 - Space Mono — Copyright © The Space Mono Project Authors
 
 The full license texts are in the `fonts/LICENSES` directory.

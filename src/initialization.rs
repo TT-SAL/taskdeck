@@ -318,17 +318,40 @@ pub enum TrialFont {
     /// "I kind of like atkinson on the tasks and lexend on the cards").
     /// `"mixed"` in the file.
     Mixed,
+    /// Michael's shortlist (the owner: "we need to try out new fonts"), first
+    /// to last: IBM Plex Sans, Condensed in the cards. `"plex"`.
+    Plex,
+    /// Barlow, Semi Condensed in the cards. `"barlow"`.
+    Barlow,
+    /// Space Grotesk, Space Mono's proportional sibling. `"space-grotesk"`.
+    SpaceGrotesk,
+    /// Mona Sans, SemiCondensed in the cards. `"mona"`.
+    Mona,
+    /// Fira Sans, Condensed in the cards. `"fira"`.
+    Fira,
+    /// B612, the cockpit-display face. `"b612"`.
+    B612,
 }
 
 impl TrialFont {
-    /// The one F9 switches to: today's, Lexend, Atkinson, both, then today's again.
+    /// Every choice, in F9's order.
+    pub const ALL: [TrialFont; 10] = [
+        Self::Current,
+        Self::Lexend,
+        Self::Atkinson,
+        Self::Mixed,
+        Self::Plex,
+        Self::Barlow,
+        Self::SpaceGrotesk,
+        Self::Mona,
+        Self::Fira,
+        Self::B612,
+    ];
+
+    /// The one F9 switches to: the next of `ALL`, then today's again.
     pub fn next(self) -> Self {
-        match self {
-            Self::Current => Self::Lexend,
-            Self::Lexend => Self::Atkinson,
-            Self::Atkinson => Self::Mixed,
-            Self::Mixed => Self::Current,
-        }
+        let at = Self::ALL.iter().position(|f| *f == self).unwrap_or(0);
+        Self::ALL[(at + 1) % Self::ALL.len()]
     }
 
     /// How Settings names it.
@@ -338,6 +361,12 @@ impl TrialFont {
             Self::Lexend => "Lexend",
             Self::Atkinson => "Atkinson Hyperlegible",
             Self::Mixed => "Atkinson + Lexend",
+            Self::Plex => "IBM Plex Sans",
+            Self::Barlow => "Barlow",
+            Self::SpaceGrotesk => "Space Grotesk",
+            Self::Mona => "Mona Sans",
+            Self::Fira => "Fira Sans",
+            Self::B612 => "B612",
         }
     }
 }
@@ -478,6 +507,12 @@ pub fn trial_font_from(text: Option<&str>) -> TrialFont {
         Some("lexend") => TrialFont::Lexend,
         Some("atkinson") => TrialFont::Atkinson,
         Some("mixed") => TrialFont::Mixed,
+        Some("plex") => TrialFont::Plex,
+        Some("barlow") => TrialFont::Barlow,
+        Some("space-grotesk") => TrialFont::SpaceGrotesk,
+        Some("mona") => TrialFont::Mona,
+        Some("fira") => TrialFont::Fira,
+        Some("b612") => TrialFont::B612,
         _ => TrialFont::Current,
     }
 }
@@ -489,6 +524,12 @@ pub fn trial_font_to_file(font: TrialFont) -> &'static str {
         TrialFont::Lexend => "lexend",
         TrialFont::Atkinson => "atkinson",
         TrialFont::Mixed => "mixed",
+        TrialFont::Plex => "plex",
+        TrialFont::Barlow => "barlow",
+        TrialFont::SpaceGrotesk => "space-grotesk",
+        TrialFont::Mona => "mona",
+        TrialFont::Fira => "fira",
+        TrialFont::B612 => "b612",
     }
 }
 
@@ -2062,13 +2103,15 @@ mod tests {
         assert_eq!(read("trial_font = \"atkinson\"\n"), TrialFont::Atkinson);
         assert_eq!(read("trial_font = \"comic\"\n"), TrialFont::Current);
         assert_eq!(read("trial_font = \"mixed\"\n"), TrialFont::Mixed);
-        for font in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson, TrialFont::Mixed] {
+        for font in TrialFont::ALL {
             assert_eq!(trial_font_from(Some(trial_font_to_file(font))), font);
         }
         assert_eq!(TrialFont::Current.next(), TrialFont::Lexend);
         assert_eq!(TrialFont::Lexend.next(), TrialFont::Atkinson);
         assert_eq!(TrialFont::Atkinson.next(), TrialFont::Mixed);
-        assert_eq!(TrialFont::Mixed.next(), TrialFont::Current);
+        assert_eq!(TrialFont::Mixed.next(), TrialFont::Plex);
+        assert_eq!(TrialFont::B612.next(), TrialFont::Current, "round to today's");
+        assert_eq!(read("trial_font = \"space-grotesk\"\n"), TrialFont::SpaceGrotesk);
     }
 
     /// Asleep, the app draws one frame just after the screen next reads
