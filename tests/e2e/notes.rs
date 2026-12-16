@@ -25,6 +25,29 @@ fn set_draft(c: &mut Ctl, text: &str) {
     c.call_ok("set_notes_draft", json!({"text": text}));
 }
 
+/// `settle` at a pace the relay's clock can follow: one second of the
+/// device's clock a step and at least 20 ms of real time between steps, so at
+/// most 50 s of it a real second. Its clock never runs an hour ahead of the
+/// relay within the minute, where the engine composes nothing (`engine.md`
+/// §27.2). `settle` moves it on at every change the device publishes; on CI
+/// that spun about a thousand steps a second, and a save to be composed
+/// during the settle was held back.
+fn settle_paced(dev: &mut Ctl, what: &str, mut done: impl FnMut(&Value, &str) -> bool) -> Value {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let s = dev.status();
+        let board = if s["mode"] == json!("synced") { text(&dev.board().canonical) } else { String::new() };
+        if done(&s, &board) {
+            return s;
+        }
+        assert!(std::time::Instant::now() < end, "{what}: not reached in 60s; last status {s}\n{}", dev.context());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        dev.clock_advance(1_000);
+        let since = dev.wait(0, 0)["any"].as_u64().unwrap_or(0);
+        dev.wait(since, 100);
+    }
+}
+
 /// The confirmed board's notes contain `t`.
 fn holds(board: &str, t: &str) -> bool {
     board.contains(&format!("\"notes\":\"{t}\""))
@@ -154,7 +177,8 @@ fn typing_on_while_a_save_is_on_its_way_is_saved_too() {
     set_draft(&mut desk, "one two");
     let second = desk.call("flush_notes_draft", json!({}));
     assert_eq!(second["ok"], json!(true), "the device's own first save is no conflict: {second}\n{}", desk.context());
-    settle(&mut desk, 30_000, "both saves applied", |s, b| synced(s, None) && holds(b, "one two"));
+    // The second save is composed during the settle: paced (`settle_paced`).
+    settle_paced(&mut desk, "both saves applied", |s, b| synced(s, None) && holds(b, "one two"));
     assert!(merge(&mut desk).is_null(), "no merge on the device's own saves");
     assert!(draft(&mut desk).is_null(), "the draft ends once its text is on the board");
     assert_eq!(desk.shutdown(), 0);
@@ -193,11 +217,10 @@ fn notes_written_in_two_sittings_while_the_relay_is_off_arrive_when_it_is_back()
     assert_eq!(draft(&mut desk)["text"], json!("monday tuesday"), "the newest text is the one on disk");
 
     standby.restart();
-    // Small steps, as `transport.rs` takes after an outage: while the device
-    // reconnects, each step moves its clock on, and in 30 s steps it ran more
-    // than an hour ahead of the relay on CI, where the engine composes nothing
-    // (`engine.md` §27.2: the old save landed, the new one was held back).
-    settle(&mut desk, 2_000, "the relay is back", |s, b| synced(s, None) && holds(b, "monday tuesday"));
+    // The save after the waiting one is composed during the settle: paced
+    // (`settle_paced`; in 30 s steps on CI the old save landed and the new one
+    // was held back).
+    settle_paced(&mut desk, "the relay is back", |s, b| synced(s, None) && holds(b, "monday tuesday"));
     assert!(merge(&mut desk).is_null(), "no merge: {}", merge(&mut desk));
     assert!(draft(&mut desk).is_null(), "the draft ends once its text is on the board");
     assert_eq!(desk.shutdown(), 0);
