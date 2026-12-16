@@ -140,6 +140,19 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   and pass after. The phone saves each sheet from a fresh snapshot and was not affected. One part
   of the owner's report is not explained yet: the owner saw the board's side as the edited one.
   Their notes were safe; the owner was told how to keep both versions before choosing.
+- **CI on 2026-12-16, a desktop flow red on a commit of fonts and the top bar:** the headless
+  flow `a_reset_trust_whose_close_timed_out_then_finish_again` had its last edit refused with
+  `engine/clock_unconfirmed`. The flows' manual clocks are moved by `settle`, a whole step (30 s
+  in most waits) each turn, also while the device waits on its relay in real time, and turns come
+  fast while the device changes; on a slow machine the clock ran more than an hour ahead of the
+  relay's, which keeps real time, and the guard blocked composing (`engine.md` §27.2). Here the
+  flows peaked at 17 to 23 minutes ahead, also with the CPU loaded. A wait now moves a clock at
+  most 45 minutes ahead of real time (`LEAD_MS`), past which it follows real time;
+  `a_long_settle_keeps_the_clock_within_an_hour_of_the_relays` (130 turns of 30 s, under a second
+  here) failed before, the clock 72 minutes ahead (without that check, its edit was refused as on
+  CI), and passes after. The device crate's end-to-end
+  harness keeps its own clock (one test moves it 200 days on purpose); its notes tests were paced
+  earlier the same day (`settle_paced`).
 - **CI on 2026-12-12, two jobs red in code this round does not change:** the desktop's headless
   flow `a_reset_trust_that_failed_halfway_then_a_restart_then_finish` got `relay/unauthorized`
   where no relay should answer. Its relay was stopped, and the OS gave the freed port to another

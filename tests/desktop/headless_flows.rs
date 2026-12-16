@@ -241,6 +241,15 @@ use zeroize::Zeroizing;
 /// How long one condition may take, in real time.
 const SETTLE: Duration = Duration::from_secs(90);
 
+/// How far a test device's clock may run ahead of real time while the test
+/// waits on it. The standby relays keep real time, and a device whose clock
+/// runs more than an hour ahead of its relay's composes nothing
+/// (`engine/clock_unconfirmed`, engine.md §27.2). A turn of `settle` adds
+/// its whole step, also while the device waits on the relay in real time:
+/// turns come fast while the device changes, and on a slow machine they ran
+/// the clock past that hour. Past this lead, the clock follows real time.
+const LEAD_MS: i64 = 2_700_000;
+
 /// The manual clock of a test device (`TestClock`): moved only by the test,
 /// so the engine's 2 s pairing polls and 30 s `hello` polls run at once.
 struct Clock(Mutex<(i64, u64)>);
@@ -251,6 +260,12 @@ impl Clock {
             g.0 += ms as i64;
             g.1 += ms;
         }
+    }
+    /// A step of a wait: `advance` by `ms` at most, the clock never more
+    /// than `LEAD_MS` ahead of real time.
+    fn step(&self, ms: u64) {
+        let room = real_now_ms() + LEAD_MS - self.wall();
+        self.advance(ms.min(u64::try_from(room).unwrap_or(0)));
     }
     fn wall(&self) -> i64 {
         self.0.lock().map_or(0, |g| g.0)
@@ -360,7 +375,7 @@ fn settle(nodes: &mut [&mut Node], step_ms: u64, what: &str, mut done: impl FnMu
             panic!("{what}: not reached in {SETTLE:?}\n{}", statuses.join("\n"));
         }
         for n in nodes.iter_mut() {
-            n.clock.advance(step_ms);
+            n.clock.step(step_ms);
             let since = n.device().changes().any;
             n.device().wait_for_change(since, 50);
         }
@@ -854,7 +869,7 @@ fn change_the_recovery_key_from_the_sync_section() {
     a.flows.finish_recovery_change(change);
     let mut done = None;
     for _ in 0..600 {
-        a.clock.advance(1_000);
+        a.clock.step(1_000);
         if let Some(d) = a.flows.wait(Duration::from_millis(100)) {
             done = Some(d);
             break;
@@ -966,7 +981,7 @@ fn finish_answer(a: &mut Node, kind: Unfinished) -> Option<(Result<String, taskd
         if Instant::now() >= end {
             return None;
         }
-        a.clock.advance(2_000);
+        a.clock.step(2_000);
     };
     match done {
         Done::CreateResumed(k, result) => {
@@ -1461,6 +1476,28 @@ fn a_reset_trust_whose_close_timed_out_then_finish_again() {
     assert!(!a.has_item("During the close"), "the refused edit is on no board");
     a.add("After the reset");
     settle(&mut [&mut a], 30_000, "an edit on the new board", |n| synced(&n[0].status()) && confirmed_holds(n[0], "After the reset"));
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// A settle that runs long (on CI, the test above: its last edit refused
+/// with `engine/clock_unconfirmed`): 130 turns of 30 s, more than the hour
+/// a device's clock may run ahead of its relay's (engine.md §27.2). The
+/// clock stays within `LEAD_MS` of real time, the relay's clock, and the
+/// device still composes.
+#[test]
+fn a_long_settle_keeps_the_clock_within_an_hour_of_the_relays() {
+    let relay = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = synced_with_an_item(root.path(), &relay);
+    let mut turns = 0;
+    settle(&mut [&mut a], 30_000, "130 turns", |_| {
+        turns += 1;
+        turns > 130
+    });
+    let lead = a.clock.wall() - real_now_ms();
+    assert!(lead < 3_600_000, "the clock runs {lead} ms ahead of real time");
+    a.add("After a long settle");
+    settle(&mut [&mut a], 30_000, "the edit confirmed", |n| synced(&n[0].status()) && confirmed_holds(n[0], "After a long settle"));
     a.deck.shutdown().expect("a clean shutdown");
 }
 
