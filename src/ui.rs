@@ -245,12 +245,31 @@ fn weather_day_label(ui: &mut Ui, text: &str) {
     weather_label_over(ui, text, WEATHER_GRID_WIDTH);
 }
 
+/// The ground the weather tiles' halo is a shade of: about the frost's.
+const TILE_GROUND: Color32 = Color32::from_rgb(60, 66, 76);
+/// The dark wash over a weather tile's frost (black's alpha).
+const TILE_WASH: u8 = 90;
+
+/// What a weather tile stands on while the glow is on (§14.9): `frost`, the
+/// blurred photograph, and a dark wash over it; nothing while it is off. It
+/// had a shadow, which showed through the open tile as a dark smudge around
+/// the sky (the owner: "doesn't look as clean as the other glow effects").
+/// Over a light part of the photograph the frost alone left the readings
+/// faint: the wash keeps them as legible as on the plain tile.
+fn paint_tile_ground(ui: &Ui, rect: Rect, frost: egui::Shape) {
+    if crate::glow::level() == crate::initialization::TrialGlow::Off {
+        return;
+    }
+    ui.painter().add(frost);
+    ui.painter().rect_filled(rect, CornerRadius::same(15), Color32::from_black_alpha(TILE_WASH));
+}
+
 /// One two-hour slot of the forecast, painted at `rect`: the hour along the
 /// top, the sky filling the bottom, the temperature under the hour against
 /// the right edge. `now` is the slot the clock is in, drawn brighter.
 fn paint_weather_tile(ui: &Ui, rect: Rect, time: &str, temp: f64, wmo_code: i32, is_day: bool, now: bool) {
-    // The glow's shadow (§14.9): nothing while it is off.
-    ui.painter().add(crate::glow::panel_shadow(crate::glow::level()).as_shape(rect, CornerRadius::same(15)));
+    // The readings' halo is the frost's shade rather than black.
+    let _ground = crate::glow::OnGround::new(TILE_GROUND);
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(15),
@@ -1658,6 +1677,8 @@ pub struct TaskAppConfig {
     pub trial_font: crate::initialization::TrialFont,
     /// The glow while the owner tries it (v2.0.1).
     pub trial_glow: crate::initialization::TrialGlow,
+    /// How text is drawn while the owner compares the faces (v2.0.1).
+    pub trial_text: crate::initialization::TrialText,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -1957,8 +1978,10 @@ pub struct TaskApp {
     trial_layout: crate::initialization::TrialLayout,
     /// The names' and the cards' faces: today's, Lexend or Atkinson; F9 switches (§14.8).
     trial_font: crate::initialization::TrialFont,
-    /// Off, soft or strong; F10 switches (§14.9). `glow` holds it for the cards.
+    /// Off, soft, medium or strong; F10 switches (§14.9). `glow` holds it for the cards.
     trial_glow: crate::initialization::TrialGlow,
+    /// egui's hinting, light, or light with softer edges; F12 switches (§14.10).
+    trial_text: crate::initialization::TrialText,
     /// The photograph again, smaller and much more blurred: the panels' ground
     /// while the glow is on (§14.9).
     background_frost: Option<TextureHandle>,
@@ -1968,9 +1991,11 @@ pub struct TaskApp {
     /// The month view's day under the pointer this frame, set by
     /// `show_calendar` for the day list (A, B).
     hovered_day: Option<NaiveDate>,
-    /// The day list's day while the pointer crosses the gaps between cells,
-    /// and when it last saw one: B goes back to today 1.5 s after it leaves.
-    dock_day: Option<(NaiveDate, f64)>,
+    /// The day list's day while the pointer crosses the gaps between cells.
+    dock_day: Option<NaiveDate>,
+    /// The month view's day cells this frame, gaps between them included:
+    /// the day list keeps its day while the pointer is inside (A, B).
+    days_area: Option<Rect>,
     /// The window's focus rule for `notify_resume` (rehearsal r-6).
     focus_resume: crate::resume_watch::Debounce,
 
@@ -2160,10 +2185,12 @@ impl TaskApp {
             trial_layout: config.trial_layout,
             trial_font: config.trial_font,
             trial_glow: config.trial_glow,
+            trial_text: config.trial_text,
             background_frost: None,
             backdrop: None,
             hovered_day: None,
             dock_day: None,
+            days_area: None,
             focus_resume: crate::resume_watch::Debounce::new(crate::resume_watch::FOCUS_EVERY),
             frame_cap_input: if config.frame_cap_fps == FRAME_CAP_UNCAPPED || config.frame_cap_fps == FRAME_CAP_AUTO {
                 FRAME_CAP_DEFAULT
@@ -2227,9 +2254,10 @@ impl TaskApp {
     }
 
     pub fn init_with_context(&mut self, ctx: &Context) {
-        load_fonts(ctx, self.trial_font);
+        load_fonts(ctx, self.trial_font, self.trial_text);
         crate::glow::set(self.trial_glow);
         set_styles(ctx);
+        apply_text_rendering(ctx, self.trial_text);
 
         if self.start_in_fullscreen {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
@@ -2343,6 +2371,7 @@ impl TaskApp {
                 for (i, (time, temp, wmo_code, is_day)) in thing.iter().enumerate() {
                     let now = i == nth_cell_to_highlight && upper_day;
                     let (rect, _) = ui.allocate_exact_size(cell, egui::Sense::hover());
+                    paint_tile_ground(ui, rect, self.frost_shape(rect, 15));
                     paint_weather_tile(ui, rect, time, *temp, *wmo_code, *is_day, now);
 
                     if (i + 1) % 4 == 0 {
@@ -2986,6 +3015,9 @@ impl TaskApp {
                             let rows_after = rows_total - (end_row + 1);
                             ui.add_space(row_height * rows_after as f32);
                         }
+                        // The cells' area, the gaps between them included (the
+                        // day list holds its day across them, A and B).
+                        self.days_area = visible_cells.iter().map(|(_, shown)| *shown).reduce(|a, b| a.union(b));
 
                         const DRAG_THRESHOLD_POINTS: f32 = 6.0;
 
@@ -8002,7 +8034,7 @@ impl TaskApp {
             settings_row(ui, "Font (trial)", |ui| {
                 use crate::initialization::TrialFont;
                 let mut chosen = self.trial_font;
-                for font in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson] {
+                for font in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson, TrialFont::Mixed] {
                     ui.radio_value(&mut chosen, font, RichText::new(font.label()).size(SETTINGS_LABEL_SIZE));
                 }
                 if chosen != self.trial_font {
@@ -8018,7 +8050,7 @@ impl TaskApp {
             settings_row(ui, "Glow (trial)", |ui| {
                 use crate::initialization::TrialGlow;
                 let mut chosen = self.trial_glow;
-                for glow in [TrialGlow::Off, TrialGlow::Soft, TrialGlow::Strong] {
+                for glow in [TrialGlow::Off, TrialGlow::Soft, TrialGlow::Medium, TrialGlow::Strong] {
                     ui.radio_value(&mut chosen, glow, RichText::new(glow.label()).size(SETTINGS_LABEL_SIZE));
                 }
                 if chosen != self.trial_glow {
@@ -8028,7 +8060,32 @@ impl TaskApp {
             settings_row(ui, "", |ui| {
                 settings_note(ui, "F10 switches: a halo behind text (the cards' day numbers too), shadows and frost behind panels");
             });
+
+            // How text is drawn (v2.0.1, §14.10).
+            settings_row(ui, "Text (trial)", |ui| {
+                use crate::initialization::TrialText;
+                let mut chosen = self.trial_text;
+                for text in [TrialText::Egui, TrialText::Light, TrialText::Soft] {
+                    ui.radio_value(&mut chosen, text, RichText::new(text.label()).size(SETTINGS_LABEL_SIZE));
+                }
+                if chosen != self.trial_text {
+                    let ctx = ui.ctx().clone();
+                    self.set_trial_text(&ctx, chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F12 switches: how the outline faces are fitted to the pixels; Fixedsys is the same in all three");
+            });
         });
+    }
+
+    /// How text is drawn (v2.0.1, §14.10), saved for this desktop and applied
+    /// at once.
+    fn set_trial_text(&mut self, ctx: &Context, text: crate::initialization::TrialText) {
+        self.trial_text = text;
+        load_fonts(ctx, self.trial_font, text);
+        apply_text_rendering(ctx, text);
+        self.persist_config_value("trial_text", crate::initialization::trial_text_to_file(text));
     }
 
     /// The glow (v2.0.1, §14.9), saved for this desktop.
@@ -8070,7 +8127,7 @@ impl TaskApp {
     /// and loaded at once.
     fn set_trial_font(&mut self, ctx: &Context, font: crate::initialization::TrialFont) {
         self.trial_font = font;
-        load_fonts(ctx, font);
+        load_fonts(ctx, font, self.trial_text);
         self.persist_config_value("trial_font", crate::initialization::trial_font_to_file(font));
     }
 
@@ -8540,6 +8597,10 @@ impl TaskApp {
         // F10: the next glow (v2.0.1, §14.9), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F10)) {
             self.set_trial_glow(self.trial_glow.next());
+        }
+        // F12: the next way of drawing text (v2.0.1, §14.10), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F12)) {
+            self.set_trial_text(ctx, self.trial_text.next());
         }
 
         let current_weather = self.board.weather_version();
@@ -9633,8 +9694,37 @@ pub fn set_styles(ctx: &egui::Context) {
     ctx.set_global_style(style);
 }
 
-pub fn load_fonts(ctx: &egui::Context, trial: crate::initialization::TrialFont) {
-    ctx.set_fonts(font_definitions(trial));
+pub fn load_fonts(ctx: &egui::Context, trial: crate::initialization::TrialFont, text: crate::initialization::TrialText) {
+    ctx.set_fonts(font_definitions(trial, text));
+}
+
+/// How glyph edges turn into alpha (§14.10): egui's dark-mode curve, or a
+/// gentler one for "Light, softer edges".
+fn apply_text_rendering(ctx: &egui::Context, text: crate::initialization::TrialText) {
+    let mut style = (*ctx.global_style()).clone();
+    style.visuals.text_options.color_transfer_function = match text {
+        crate::initialization::TrialText::Soft => egui::epaint::FontColorTransferFunction::Gamma(TEXT_SOFT_GAMMA),
+        _ => egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq,
+    };
+    ctx.set_global_style(style);
+}
+
+/// The softer edges' curve: alpha = coverage^0.8.
+const TEXT_SOFT_GAMMA: f32 = 0.8;
+
+/// The hinting for the outline faces at `text` (§14.10): light snaps the
+/// stems vertically only and keeps each face's widths and shapes. Fixedsys,
+/// a face of whole pixels drawn at its own sizes, is left as egui draws it.
+fn outline_tweak(text: crate::initialization::TrialText) -> egui::epaint::text::FontTweak {
+    use egui::epaint::text::{FontTweak, HintingTarget, SmoothHinting};
+    match text {
+        crate::initialization::TrialText::Egui => FontTweak::default(),
+        _ => FontTweak {
+            hinting: Some(true),
+            hinting_target: HintingTarget::Smooth(SmoothHinting { light: true, symmetric_rendering: false, preserve_linear_metrics: true }),
+            ..FontTweak::default()
+        },
+    }
 }
 
 /// The fonts and the families the UI draws with: egui's own, the bundled ones
@@ -9645,7 +9735,7 @@ pub fn load_fonts(ctx: &egui::Context, trial: crate::initialization::TrialFont) 
 /// text. Today's are Faculty Glyphic and Space Mono; the faces being tried
 /// are Lexend and Atkinson Hyperlegible Next. The cards' times keep Space
 /// Mono ("space"), and Fixedsys keeps everything else it has.
-fn font_definitions(trial: crate::initialization::TrialFont) -> FontDefinitions {
+fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initialization::TrialText) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
     fonts.font_data.insert(
@@ -9716,6 +9806,7 @@ fn font_definitions(trial: crate::initialization::TrialFont) -> FontDefinitions 
         crate::initialization::TrialFont::Current => ("bungee", "space"),
         crate::initialization::TrialFont::Lexend => ("lexend", "lexend"),
         crate::initialization::TrialFont::Atkinson => ("atkinson", "atkinson"),
+        crate::initialization::TrialFont::Mixed => ("atkinson", "lexend"),
     };
     fonts.families.insert(FontFamily::Name("reading".into()), vec![reading.to_owned(), "dejavu".to_owned()]);
     fonts.families.insert(FontFamily::Name("cards".into()), vec![cards.to_owned(), "dejavu".to_owned()]);
@@ -9724,6 +9815,15 @@ fn font_definitions(trial: crate::initialization::TrialFont) -> FontDefinitions 
         .get_mut(&egui::FontFamily::Proportional)
         .unwrap()
         .push("dejavu".to_owned());
+
+    let tweak = outline_tweak(text);
+    for (name, data) in fonts.font_data.iter_mut() {
+        if name != "fixedsys" {
+            let mut outline = (**data).clone();
+            outline.tweak = tweak.clone();
+            *data = Arc::new(outline);
+        }
+    }
 
     fonts
 }
@@ -10092,7 +10192,7 @@ mod tests {
     #[test]
     fn a_long_note_keeps_the_settings_sheet_its_width() {
         let ctx = egui::Context::default();
-        super::load_fonts(&ctx, crate::initialization::TrialFont::Current);
+        super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
             ..Default::default()
@@ -10118,6 +10218,31 @@ mod tests {
         assert!(sheet.width() <= super::SETTINGS_WIDTH + 40.0, "the sheet is {} wide", sheet.width());
     }
 
+    /// The owner: "The fonts become very crunchy looking". egui hints the
+    /// outline faces in its normal mode, which narrows them and makes their
+    /// stems uneven at 100 %; light hinting keeps their shapes. Light is what
+    /// a settings file without `trial_text` gets; Fixedsys, whole pixels at
+    /// its own sizes, is left as egui draws it; "egui's" is 2.0.0's drawing.
+    #[test]
+    fn the_outline_faces_are_hinted_lightly_and_fixedsys_is_left_alone() {
+        use crate::initialization::{TrialFont, TrialText};
+        use egui::epaint::text::{HintingTarget, SmoothHinting};
+        let light = |t: &egui::epaint::text::FontTweak| {
+            t.hinting == Some(true) && matches!(t.hinting_target, HintingTarget::Smooth(SmoothHinting { light: true, .. }))
+        };
+        let default_text = crate::initialization::trial_text_from(None);
+        let fonts = super::font_definitions(TrialFont::Mixed, default_text);
+        for (name, data) in &fonts.font_data {
+            if name == "fixedsys" {
+                assert!(!light(&data.tweak) && data.tweak.hinting.is_none(), "fixedsys as egui draws it");
+            } else {
+                assert!(light(&data.tweak), "{name} is hinted lightly");
+            }
+        }
+        let egui_own = super::font_definitions(TrialFont::Mixed, TrialText::Egui);
+        assert!(egui_own.font_data.values().all(|d| d.tweak.hinting.is_none() && !light(&d.tweak)), "egui's: 2.0.0's drawing");
+    }
+
     /// The owner's notes conflict (16 Dec 2026): with long notes the merge
     /// view's boxes grew with their text and ran behind the settings below.
     /// Each box now scrolls in a bounded height, so the whole view fits on
@@ -10125,7 +10250,7 @@ mod tests {
     #[test]
     fn the_notes_merge_view_fits_however_long_the_notes() {
         let ctx = egui::Context::default();
-        super::load_fonts(&ctx, crate::initialization::TrialFont::Current);
+        super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
             ..Default::default()
@@ -10180,7 +10305,7 @@ mod tests {
         type Shown<'a> = &'a dyn Fn(&egui::Context, &mut dyn FnMut(&mut egui::Ui)) -> Option<egui::Rect>;
         let width_of = |window: Shown<'_>, texts: &[&str]| -> Vec<f32> {
             let ctx = egui::Context::default();
-            super::load_fonts(&ctx, crate::initialization::TrialFont::Current);
+            super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
             texts
                 .iter()
                 .map(|text| {
@@ -10353,8 +10478,8 @@ mod tests {
         assert!(glyphs.contains(&'◇') && glyphs.contains(&'…'), "the scan finds the UI's own glyphs: {glyphs:?}");
         use crate::initialization::TrialFont;
         // Every face being tried too (v2.0.1, §14.8): a family is checked as each choice builds it.
-        for trial in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson] {
-            let fonts = super::font_definitions(trial);
+        for trial in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson, TrialFont::Mixed] {
+            let fonts = super::font_definitions(trial, crate::initialization::TrialText::Light);
             // The reader against a known font: DejaVu Sans has ◇ and ä, and no U+0378 (unassigned).
             let dejavu = &fonts.font_data["dejavu"].font;
             assert!(font_maps(dejavu, '◇') && font_maps(dejavu, 'ä') && font_maps(dejavu, 'A') && !font_maps(dejavu, '\u{378}'));
@@ -10807,7 +10932,7 @@ mod tests {
         assert_eq!(one_row_name_size(PLANNER_HOUR_HEIGHT / 2.0 - 2.0), PLANNER_META_SIZE);
         // Measured with the app's own fonts.
         let ctx = egui::Context::default();
-        ctx.set_fonts(super::font_definitions(crate::initialization::TrialFont::Current));
+        ctx.set_fonts(super::font_definitions(crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light));
         let mut measured = None;
         for _ in 0..2 {
             let _ = ctx.run_ui(egui::RawInput::default(), |ui| {

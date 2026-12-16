@@ -32,10 +32,8 @@ const NOTES_HEIGHT_A: f32 = 220.0;
 const NOTES_HEIGHT_B: f32 = 160.0;
 /// The note's text: Fixedsys's own 16 px grid (today's is 17).
 const TRIAL_NOTES_TEXT: f32 = 16.0;
-/// How long a hovered day stays after the pointer leaves the cells: A across
-/// the gaps between cells only, B before it goes back to today.
-const HOLD_A: f64 = 0.3;
-const HOLD_B: f64 = 1.5;
+/// What the end of a hovered task row gives its two buttons.
+const ROW_BUTTONS_WIDTH: f32 = 64.0;
 
 /// The day list's inside: padding, the time column, the line, the names.
 const PAD: f32 = 14.0;
@@ -128,6 +126,84 @@ fn job(text: &str, font: FontId, color: Color32, width: f32, rows: usize, spacin
     job
 }
 
+/// What a compact task row's buttons answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowAction {
+    Complete,
+    Delete,
+}
+
+/// One row of the trial task column: the name in at most two lines of 15 px,
+/// an urgency bar, and the chip; hovered, ✓ and ✕ over the row's end. The
+/// row is laid out the same hovered or not: the name made room for the
+/// buttons while hovered, wrapped anew, and the row changed its height under
+/// the pointer (the owner, trying concept A). Hovered, the end of the name
+/// under the buttons is cut instead.
+fn compact_task_row(
+    ui: &mut Ui,
+    name: &str,
+    bar: Color32,
+    chip: Option<(String, Color32)>,
+    under: &dyn Fn(&egui::Painter, Rect),
+) -> Option<RowAction> {
+    // Painted at a width of its own rather than laid out: a label in this row
+    // takes the row's whole width and does not wrap, and the column grew to
+    // the longest name.
+    let width = COMPACT_TASKS_WIDTH - 8.0;
+    let name_width = width - 18.0 - 40.0;
+    let name = ui.painter().layout_job(job(name, reading(15.0), Color32::from_white_alpha(220), name_width, 2, 0.0));
+    let height = name.size().y.max(18.0) + 12.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+    under(painter, rect);
+    painter.rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(70));
+    painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
+    painter.rect_filled(
+        Rect::from_min_size(pos2(rect.left() + 5.0, rect.top() + 6.0), vec2(3.0, rect.height() - 12.0)),
+        CornerRadius::same(2),
+        bar,
+    );
+    let hovered = response.hovered();
+    let mut text = painter.clone();
+    if hovered {
+        text.set_clip_rect(painter.clip_rect().intersect(Rect::from_min_max(rect.min, pos2(rect.right() - ROW_BUTTONS_WIDTH, rect.bottom()))));
+    }
+    text.galley(pos2(rect.left() + 14.0, rect.top() + 6.0), name, Color32::WHITE);
+    let mut action = None;
+    if hovered {
+        let size = Vec2::new(26.0, 26.0);
+        let tick = Rect::from_min_size(pos2(rect.right() - 60.0, rect.center().y - 13.0), size);
+        let cross = Rect::from_min_size(pos2(rect.right() - 30.0, rect.center().y - 13.0), size);
+        // In children of their own: `ui.put` advances this column's cursor to
+        // below the button, inside the row, and every row under a hovered one
+        // moved up.
+        let mut button = |at: Rect, text: &str| {
+            let layout = Layout::centered_and_justified(egui::Direction::TopDown);
+            ui.new_child(egui::UiBuilder::new().max_rect(at).layout(layout))
+                .add(Button::new(text).corner_radius(CornerRadius::same(7)))
+                .clicked()
+        };
+        if button(tick, "✓") {
+            action = Some(RowAction::Complete);
+        }
+        if button(cross, "x") {
+            action = Some(RowAction::Delete);
+        }
+    } else if let Some((chip, color)) = chip {
+        ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, chip, space(12.0), color);
+    }
+    action
+}
+
+/// The day the day list shows (A's popup, B's dock): the day under the
+/// pointer; while the pointer crosses a gap between two days (inside `days`,
+/// the cells' area), the last one; else none, at once. It used to stay 0.3 s
+/// (A) or 1.5 s (B) wherever the pointer went; the owner: "vanish immediately
+/// after no longer hovering on a day".
+fn shown_day(hovered: Option<NaiveDate>, last: Option<NaiveDate>, pointer: Option<Pos2>, days: Option<Rect>) -> Option<NaiveDate> {
+    hovered.or_else(|| last.filter(|_| pointer.zip(days).is_some_and(|(p, area)| area.contains(p))))
+}
+
 impl TaskApp {
     /// The task column of the trial layouts: a row a task, its name in at most
     /// two lines of 15 px, an urgency bar in the item's colour, and a chip with
@@ -158,41 +234,17 @@ impl TaskApp {
                     });
                 });
                 ui.add_space(4.0);
+                let under = |painter: &egui::Painter, rect: Rect| self.under_panel(painter, rect, 8);
                 for task in &self.list_tasks {
-                    // Painted at a width of its own rather than laid out: a
-                    // label in this row takes the row's whole width and does
-                    // not wrap, and the column grew to the longest name.
-                    let width = COMPACT_TASKS_WIDTH - 8.0;
-                    let hovered_before = ui.rect_contains_pointer(Rect::from_min_size(ui.cursor().min, vec2(width, 30.0)));
-                    let name_width = width - 18.0 - if hovered_before { 68.0 } else { 40.0 };
-                    let name = ui
-                        .painter()
-                        .layout_job(job(&task.name, reading(15.0), Color32::from_white_alpha(220), name_width, 2, 0.0));
-                    let height = name.size().y.max(18.0) + 12.0;
-                    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
-                    let painter = ui.painter();
-                    self.under_panel(painter, rect, 8);
-                    painter.rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(70));
-                    painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
-                    painter.rect_filled(
-                        Rect::from_min_size(pos2(rect.left() + 5.0, rect.top() + 6.0), vec2(3.0, rect.height() - 12.0)),
-                        CornerRadius::same(2),
-                        hue(palette[task.calendar_item_color().min(5)], 235),
-                    );
-                    painter.galley(pos2(rect.left() + 14.0, rect.top() + 6.0), name, Color32::WHITE);
-                    if response.hovered() {
-                        let size = Vec2::new(26.0, 26.0);
-                        let tick = Rect::from_min_size(pos2(rect.right() - 60.0, rect.center().y - 13.0), size);
-                        let cross = Rect::from_min_size(pos2(rect.right() - 30.0, rect.center().y - 13.0), size);
-                        if ui.put(tick, Button::new("✓").corner_radius(CornerRadius::same(7))).clicked() {
-                            complete = Some(task.id);
-                        }
-                        if ui.put(cross, Button::new("x").corner_radius(CornerRadius::same(7))).clicked() {
-                            delete = Some(task.id);
-                        }
-                    } else if let Some(chip) = task_chip(task, now) {
+                    let chip = task_chip(task, now).map(|chip| {
                         let color = if chip == "overdue" { CORAL } else { Color32::from_white_alpha(150) };
-                        ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, chip, space(12.0), color);
+                        (chip, color)
+                    });
+                    let bar = hue(palette[task.calendar_item_color().min(5)], 235);
+                    match compact_task_row(ui, &task.name, bar, chip, &under) {
+                        Some(RowAction::Complete) => complete = Some(task.id),
+                        Some(RowAction::Delete) => delete = Some(task.id),
+                        None => {}
                     }
                     ui.add_space(1.0);
                 }
@@ -208,24 +260,16 @@ impl TaskApp {
         }
     }
 
-    /// The day under the pointer, or the last one for `hold` seconds after it
-    /// left the cells (crossing the gaps between them), else `None`.
-    fn held_day(&mut self, ctx: &Context, hold: f64) -> Option<NaiveDate> {
-        let now = ctx.input(|i| i.time);
-        if let Some(day) = self.hovered_day {
-            self.dock_day = Some((day, now));
-            return Some(day);
-        }
-        match self.dock_day {
-            Some((day, at)) if now - at < hold => {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64((hold - (now - at)).max(0.01)));
-                Some(day)
-            }
-            _ => {
-                self.dock_day = None;
-                None
-            }
-        }
+    /// The day the day list shows this frame (`shown_day`); none while a
+    /// dialog is open.
+    fn held_day(&mut self, ctx: &Context) -> Option<NaiveDate> {
+        let day = if self.any_modal_open() {
+            None
+        } else {
+            shown_day(self.hovered_day, self.dock_day, ctx.pointer_hover_pos(), self.days_area)
+        };
+        self.dock_day = day;
+        day
     }
 
     /// `count` days from `first`, each with everything it holds.
@@ -242,26 +286,10 @@ impl TaskApp {
     /// Concept A's right column: two days of weather, with the whole hovered
     /// day laid over them in the same place for every day; "Next up"; the note.
     pub(super) fn show_right_column_a(&mut self, ui: &mut Ui) {
-        let held = self.held_day(&ui.ctx().clone(), HOLD_A);
+        let held = self.held_day(&ui.ctx().clone());
         ui.vertical(|ui| {
             ui.set_width(TRIAL_COLUMN_WIDTH);
-            let top = ui.cursor().min;
-            if self.weather_is_broken_flag {
-                ui.add_space(WEATHER_DAY_GAP);
-                weather_label_over(ui, "WEATHER IS BROKEN", TRIAL_COLUMN_WIDTH);
-            } else {
-                for (n, label) in [&self.next_three_weekdays.0, &self.next_three_weekdays.1].into_iter().enumerate() {
-                    if n > 0 {
-                        ui.add_space(WEATHER_DAY_GAP);
-                    }
-                    weather_label_over(ui, label, TRIAL_COLUMN_WIDTH);
-                    ui.add_space(WEATHER_LABEL_GAP);
-                    if let Some(day) = self.weather_data_cache.get(n) {
-                        self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, TRIAL_WEATHER_CELL);
-                    }
-                }
-            }
-            let weather = Rect::from_min_max(top, pos2(top.x + TRIAL_COLUMN_WIDTH, ui.cursor().min.y.max(top.y + 560.0)));
+            let weather = self.show_two_days_of_weather(ui);
             if let Some(day) = held {
                 let painter = ui.painter_at(weather.expand(24.0));
                 self.under_panel(&painter, weather, 15);
@@ -278,10 +306,10 @@ impl TaskApp {
     /// Concept B's right column: the next 24 hours of weather, the day list
     /// (today from now at rest, the hovered day while one is), the note.
     pub(super) fn show_right_column_b(&mut self, ui: &mut Ui) {
-        let held = self.held_day(&ui.ctx().clone(), HOLD_B);
+        let held = self.held_day(&ui.ctx().clone());
         ui.vertical(|ui| {
             ui.set_width(TRIAL_COLUMN_WIDTH);
-            self.show_next_24_hours(ui);
+            let _ = self.show_two_days_of_weather(ui);
             ui.add_space(12.0);
             let notes = 12.0 + NOTES_HEIGHT_B + NOTEPAD_BOTTOM_MARGIN;
             let height = (ui.available_height() - notes).max(240.0);
@@ -299,33 +327,27 @@ impl TaskApp {
         });
     }
 
-    /// Twelve two-hour slots from now, the one the clock is in first: the
-    /// slot at midnight names its day.
-    fn show_next_24_hours(&self, ui: &mut Ui) {
+    /// Two days of weather, today's and tomorrow's, the same in A and B: the
+    /// owner found B's rolling next 24 hours "kind of bad and weird". Returns
+    /// the area they take, at least 560 px high.
+    fn show_two_days_of_weather(&self, ui: &mut Ui) -> Rect {
+        let top = ui.cursor().min;
         if self.weather_is_broken_flag {
             ui.add_space(WEATHER_DAY_GAP);
             weather_label_over(ui, "WEATHER IS BROKEN", TRIAL_COLUMN_WIDTH);
-            return;
-        }
-        weather_label_over(ui, "Next 24 hours", TRIAL_COLUMN_WIDTH);
-        ui.add_space(WEATHER_LABEL_GAP);
-        let slot = (self.date.hour() / 2) as usize;
-        let slots: Vec<&(String, f64, i32, bool)> = self.weather_data_cache.iter().take(2).flatten().skip(slot).take(12).collect();
-        let tomorrow = (self.date + chrono::Duration::days(1)).format("%a").to_string();
-        egui::Grid::new("trial_weather_24h")
-            .spacing(Vec2::new(WEATHER_CELL_GAP, WEATHER_CELL_GAP))
-            .min_col_width(TRIAL_WEATHER_CELL.x)
-            .max_col_width(TRIAL_WEATHER_CELL.x)
-            .show(ui, |ui| {
-                for (i, (time, temp, wmo_code, is_day)) in slots.iter().enumerate() {
-                    let (rect, _) = ui.allocate_exact_size(TRIAL_WEATHER_CELL, egui::Sense::hover());
-                    let label = if i > 0 && time.starts_with("00") { tomorrow.as_str() } else { time.as_str() };
-                    paint_weather_tile(ui, rect, label, *temp, *wmo_code, *is_day, i == 0);
-                    if (i + 1) % 4 == 0 {
-                        ui.end_row();
-                    }
+        } else {
+            for (n, label) in [&self.next_three_weekdays.0, &self.next_three_weekdays.1].into_iter().enumerate() {
+                if n > 0 {
+                    ui.add_space(WEATHER_DAY_GAP);
                 }
-            });
+                weather_label_over(ui, label, TRIAL_COLUMN_WIDTH);
+                ui.add_space(WEATHER_LABEL_GAP);
+                if let Some(day) = self.weather_data_cache.get(n) {
+                    self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, TRIAL_WEATHER_CELL);
+                }
+            }
+        }
+        Rect::from_min_max(top, pos2(top.x + TRIAL_COLUMN_WIDTH, ui.cursor().min.y.max(top.y + 560.0)))
     }
 
     /// A's "Next up": what now is spent on, or how long it is free and what
@@ -585,5 +607,67 @@ fn paint_station(painter: &egui::Painter, at: Pos2, kind: Kind, color: Color32) 
         Kind::Planned => {
             painter.rect_filled(Rect::from_center_size(at, Vec2::splat(9.0)), CornerRadius::same(2), color);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen() -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+            ..Default::default()
+        }
+    }
+
+    /// The owner, trying concept A: hovering a task row changed its size, and
+    /// a name on one line went onto two. The row is the same hovered or not.
+    #[test]
+    fn a_task_row_keeps_its_size_when_hovered() {
+        let ctx = egui::Context::default();
+        super::super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
+        // A name that fills most of the row's line: at most 186 px, over 158.
+        let mut name = String::new();
+        let _ = ctx.run_ui(screen(), |ui| {
+            let width = |text: &str| ui.painter().layout_no_wrap(text.to_string(), reading(15.0), Color32::WHITE).size().x;
+            for letters in 1..40 {
+                let candidate = format!("Polish the {}", "m".repeat(letters));
+                if (159.0..=184.0).contains(&width(&candidate)) {
+                    name = candidate;
+                    break;
+                }
+            }
+        });
+        assert!(!name.is_empty(), "no name of the right width");
+        let mut heights = Vec::new();
+        for pointer in [pos2(40.0, 12.0), pos2(1200.0, 900.0)] {
+            let mut height = 0.0;
+            for _ in 0..3 {
+                let mut input = screen();
+                input.events.push(egui::Event::PointerMoved(pointer));
+                let _ = ctx.run_ui(input, |ui| {
+                    let top = ui.cursor().top();
+                    let _ = compact_task_row(ui, &name, Color32::RED, Some(("~30m".into(), Color32::WHITE)), &|_, _| {});
+                    height = ui.cursor().top() - top;
+                });
+            }
+            heights.push(height);
+        }
+        assert_eq!(heights[0], heights[1], "hovered {} high, not hovered {} ({name:?})", heights[0], heights[1]);
+    }
+
+    /// The owner: the day popup goes "immediately after no longer hovering on
+    /// a day". It stays only while the pointer crosses a gap between two days.
+    #[test]
+    fn the_day_list_follows_the_pointer_at_once() {
+        let wed = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        let fri = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let days = Some(Rect::from_min_max(pos2(300.0, 60.0), pos2(1440.0, 1060.0)));
+        assert_eq!(shown_day(Some(fri), Some(wed), Some(pos2(900.0, 400.0)), days), Some(fri), "the day under the pointer");
+        assert_eq!(shown_day(None, Some(fri), Some(pos2(905.0, 400.0)), days), Some(fri), "a gap between two days");
+        assert_eq!(shown_day(None, Some(fri), Some(pos2(1600.0, 400.0)), days), None, "off the days: gone at once");
+        assert_eq!(shown_day(None, Some(fri), None, days), None, "the pointer left the window");
+        assert_eq!(shown_day(None, None, Some(pos2(905.0, 400.0)), days), None);
     }
 }

@@ -110,7 +110,14 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   Mono and the rest in Fixedsys. And the glow (the owner: "the gaussation trick", and on the cards'
   day numbers, poorly legible on some colours): F10, off, soft or strong (§14.9), a halo behind the
   cards' text and numbers and the weather's, shadows and a frosted ground under panels; the cards'
-  frames (inside the pinned code) are left as they are.
+  frames (inside the pinned code) are left as they are. After the owner's tries (2026-12-16: the
+  strong glow loved, the frost under "Next up" "amazing", the popup "a great idea"): the task rows
+  keep their size when hovered (two causes, each in a test that failed before); the hovered day
+  goes at once off the days; B has the fixed two days of weather again; a Medium glow near Strong;
+  the cards' halo a shade of the card and lighter; the weather tiles on frost instead of a shadow;
+  text drawn with light hinting (F12, §14.10: egui's normal hinting narrowed the faces and made
+  them "crunchy"); and "Atkinson + Lexend" in F9. Michael is asked about a larger popup over the
+  note.
 - **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
   notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
   own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing

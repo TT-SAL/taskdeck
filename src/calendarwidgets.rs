@@ -276,6 +276,8 @@ impl<'a> DayHeader<'a> {
 
 impl<'a> egui::Widget for DayHeader<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        // The halo of the card's text is a shade of the card (§14.9).
+        let _ground = crate::glow::OnGround::new(self.color);
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
 
@@ -434,6 +436,8 @@ impl<'a> MiddleHeader<'a> {
 
 impl<'a> egui::Widget for MiddleHeader<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        // The halo of the card's text is a shade of the card (§14.9).
+        let _ground = crate::glow::OnGround::new(self.color);
 
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
@@ -577,6 +581,8 @@ impl<'a> BottomHeaderRotated<'a> {
 
 impl<'a> egui::Widget for BottomHeaderRotated<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        // The halo of the card's text is a shade of the card (§14.9).
+        let _ground = crate::glow::OnGround::new(self.color);
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
 
@@ -784,6 +790,8 @@ impl<'a> ButtonHeaderRotated<'a> {
 
 impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        // The halo of the card's text is a shade of the card (§14.9).
+        let _ground = crate::glow::OnGround::new(self.color);
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
 

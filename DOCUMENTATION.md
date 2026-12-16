@@ -1280,7 +1280,10 @@ Window, "Layout (trial)". The choice is this desktop's (`trial_layout` in `userc
 - **Both concepts**: the task column is 252 px of compact rows (`ui/trial.rs`,
   `show_tasks_compact`): the name in at most two lines of 15 px, a 3 px urgency bar in the item's
   colour, and a chip with when it is due (`planner::relative_due`) or how long it takes (`~30m`).
-  The right column is 422 px (four 98 px weather tiles), from what the task column gives up and
+  A row is laid out the same hovered or not (`compact_task_row`): hovered, ✓ and ✕ lie over its
+  end and the name is cut under them. The name used to make room for them, wrapped anew, and the
+  buttons (`ui.put`) moved the column's cursor, so rows changed size under the pointer (the
+  owner; `a_task_row_keeps_its_size_when_hovered`). The right column is 422 px (four 98 px weather tiles), from what the task column gives up and
   the layout's spare; the calendar moves 44 px left and is otherwise untouched.
 - **The day list** (`daydock.rs`, `paint_day_list`) is the phone's agenda: everything the day
   holds, in time order, from the planner's own sources (`planner::placements_for` on every board
@@ -1290,14 +1293,16 @@ Window, "Layout (trial)". The choice is this desktop's (`trial_layout` in `userc
   second line in the thing's colour. The feeds' all-day events are chips; routines are one dim
   line; the next days follow, to the last whole row that fits. The headline (`daydock::next`)
   says what now is spent on, or how long it is free and what comes then.
+- **The hovered day** shows while the pointer is on a day, and across the gaps between two days
+  (`shown_day`: inside the cells' area, `days_area`); off the days it goes at once (the owner:
+  "vanish immediately after no longer hovering on a day"; it stayed 0.3 s in A and 1.5 s in B).
 - **Concept A**: two days of weather, as today's but across the wider column (the third day is
   not shown); while a day is hovered, the whole day is laid over them, in the same place for every
-  day (held 0.3 s across the gaps between cells); "Next up" below (the headline and the next
-  three things); the note's card at most 220 px.
-- **Concept B**: the next 24 hours of weather (twelve slots from the one the clock is in; the slot
-  at midnight names its day); the day list always in the column, today from now at rest (what is
-  over folded into one line above a coral now-line) and the hovered day while one is, back to
-  today 1.5 s after the pointer leaves the cells; the note's card 160 px.
+  day; "Next up" below (the headline and the next three things); the note's card at most 220 px.
+- **Concept B**: the same two days of weather (`show_two_days_of_weather`; its rolling next 24
+  hours felt "kind of bad and weird" to the owner); the day list always in the column, today from
+  now at rest (what is over folded into one line above a coral now-line) and the hovered day while
+  one is; the note's card 160 px.
 - **Today's layout** keeps everything as it was, except that the hover tip now lists what the
   day list lists (the feeds' events and the planned blocks too), up to `CELL_TIP_MAX_ROWS`.
 
@@ -1313,9 +1318,11 @@ layouts not chosen are removed and the switch with them.
 The owner on the faces: "I don't like faculty glyphic", "I don't like space mono in the cards, but
 it is actually quite decent as a time indicator", Fixedsys is liked where it is (the menu), and
 Lexend is worth another try. **F9** switches the faces of the names and of the cards' text between
-today's (Faculty Glyphic and Space Mono), Lexend and Atkinson Hyperlegible Next (Braille Institute:
-letters that are easily confused made distinct); so does Settings, Window, "Font (trial)", saved
-as `trial_font` (`current`, `lexend`, `atkinson`). Two font families carry the choice
+today's (Faculty Glyphic and Space Mono), Lexend, Atkinson Hyperlegible Next (Braille Institute:
+letters that are easily confused made distinct) and the two together, Atkinson for the names and
+Lexend in the cards (the owner: "I kind of like atkinson on the tasks and lexend on the cards");
+so does Settings, Window, "Font (trial)", saved as `trial_font` (`current`, `lexend`, `atkinson`,
+`mixed`). Two font families carry the choice
 (`font_definitions(trial)`): `reading`, the names (today's task column, the trial rows, the day
 list), and `cards`, the calendar cards' text (`calendarwidgets::card_text_font`). The cards' times
 keep Space Mono (`space`), and Fixedsys (egui's text styles: the menu, buttons, Settings, the
@@ -1328,16 +1335,24 @@ checks every family as each choice builds it.
 
 The owner asked for "the gaussation trick with the text and components to make them pop better",
 and for it on the cards' day numbers: "depending on the color of the task or event the number
-might be poorly legible". **F10** switches it Off, Soft or Strong (Settings, Window, "Glow
-(trial)"; `trial_glow`: `off`, `soft`, `strong`; off by default).
+might be poorly legible". **F10** switches it Off, Soft, Medium or Strong (Settings, Window, "Glow
+(trial)"; `trial_glow`: `off`, `soft`, `medium`, `strong`; off by default). Medium is the owner's
+"somewhere between strong and soft, but much closer to strong": Strong's two rings a little
+lighter, and a shadow nearly as deep.
 
 - **A halo behind text** (`glow.rs`): egui cannot blur text, so the text is drawn a few times
   around itself in faint black before it is drawn (Soft: a ring of eight at 1.2 points; Strong:
   sixteen in two rings, fading out), the way the phone page draws its halo. It is behind every
   text of the calendar cards (`calendarwidgets.rs`: the names, the times, the day numbers and the
-  turned numbers) and the weather tiles' hours and temperatures.
+  turned numbers) and the weather tiles' hours and temperatures. On a card the halo is a deep
+  shade of the card's own colour (its colour × 0.28) at 72 % of the stamp's darkness rather than
+  black (`glow::OnGround`; the owner: "the black behind the text on the cards looks too intensely
+  black on strong"); on the weather tiles, a shade of the frost.
 - **A shadow behind panels**: egui's own soft shadow (`glow::panel_shadow`) under today's task
-  cards, the trial's task rows, the note's card, the weather tiles, the day list and "Next up".
+  cards, the trial's task rows, the note's card, the day list and "Next up". The weather tiles
+  have none: their open middle showed it as a dark smudge around the sky (the owner: "doesn't
+  look as clean as the other glow effects"); they stand on frost and a dark wash instead
+  (`paint_tile_ground`).
 - **Frost**: under those panels, the photograph again, a quarter wide and blurred hard
   (`set_background` makes it with the picture, once), lined up with the photograph and tinted
   as it is (`frost_shape`), so a panel reads as frosted glass at no cost a frame.
@@ -1346,6 +1361,22 @@ The calendar cards' frames are drawn inside the pinned card-animation code, so t
 or frost; their text gets the halo from the widgets, which read the level from `glow` (a process
 setting, so that no call inside the pinned code changes). Off, every `glow` call draws exactly what
 the plain call draws.
+
+### 14.10 How text is drawn (v2.0.1)
+
+The owner: "The fonts become very crunchy looking ... To be able to judge these fonts against each
+other you need to first fix the rendering issue." egui 0.35 hints the outline faces with their
+TrueType instructions in skrifa's "normal" smooth mode, which fits them horizontally as well: at
+100 % on a 1080p screen Lexend and Faculty Glyphic came out narrower than drawn and their stems
+uneven. Light hinting (`SmoothHinting { light: true }`) snaps the stems vertically only and keeps
+each face's widths and shapes; glyphs are still placed from the shaper's advances, so no layout
+moves. Compared side by side under Xvfb, zoomed, on the task rows, the cards and the menu.
+
+**F12** switches it (Settings, Window, "Text (trial)"; `trial_text`: `egui`, 2.0.0's drawing;
+`light`, the default; `soft`, light hinting with softer edges, alpha = coverage^0.8 instead of
+egui's dark-mode 2c − c²). The hinting is a `FontTweak` on every outline face
+(`outline_tweak`); Fixedsys, whole pixels drawn at its own sizes, is left as egui draws it, and
+looked the same under every setting tried.
 
 ---
 

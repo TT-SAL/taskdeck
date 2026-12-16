@@ -314,15 +314,20 @@ pub enum TrialFont {
     Lexend,
     /// Atkinson Hyperlegible Next. `"atkinson"` in the file.
     Atkinson,
+    /// Atkinson Hyperlegible Next for names, Lexend in the cards (the owner:
+    /// "I kind of like atkinson on the tasks and lexend on the cards").
+    /// `"mixed"` in the file.
+    Mixed,
 }
 
 impl TrialFont {
-    /// The one F9 switches to: today's, Lexend, Atkinson, then today's again.
+    /// The one F9 switches to: today's, Lexend, Atkinson, both, then today's again.
     pub fn next(self) -> Self {
         match self {
             Self::Current => Self::Lexend,
             Self::Lexend => Self::Atkinson,
-            Self::Atkinson => Self::Current,
+            Self::Atkinson => Self::Mixed,
+            Self::Mixed => Self::Current,
         }
     }
 
@@ -332,7 +337,63 @@ impl TrialFont {
             Self::Current => "Current",
             Self::Lexend => "Lexend",
             Self::Atkinson => "Atkinson Hyperlegible",
+            Self::Mixed => "Atkinson + Lexend",
         }
+    }
+}
+
+/// How text is drawn while the owner compares the faces (v2.0.1: "The fonts
+/// become very crunchy looking ... To be able to judge these fonts against
+/// each other you need to first fix the rendering issue"). egui hints the
+/// outline fonts in its "normal" mode, which at 100 % on a 1080p screen
+/// narrows them and makes their stems uneven; "light" hinting snaps only
+/// vertically and keeps each face's own shapes. `trial_text` in the file; F12
+/// switches it, and so does Settings, Window (DOCUMENTATION.md §14.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrialText {
+    /// egui's own hinting, as 2.0.0 drew. `"egui"` in the file.
+    Egui,
+    /// Light hinting. `"light"` in the file, and the default.
+    Light,
+    /// Light hinting and softer edges. `"soft"` in the file.
+    Soft,
+}
+
+impl TrialText {
+    /// The one F12 switches to: egui's, light, softer, then egui's again.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Egui => Self::Light,
+            Self::Light => Self::Soft,
+            Self::Soft => Self::Egui,
+        }
+    }
+
+    /// How Settings names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Egui => "egui's",
+            Self::Light => "Light hinting",
+            Self::Soft => "Light, softer edges",
+        }
+    }
+}
+
+/// The text drawing from the file's `trial_text`; missing or unknown is light.
+pub fn trial_text_from(text: Option<&str>) -> TrialText {
+    match text.map(str::trim) {
+        Some("egui") => TrialText::Egui,
+        Some("soft") => TrialText::Soft,
+        _ => TrialText::Light,
+    }
+}
+
+/// The text drawing as the file spells it.
+pub fn trial_text_to_file(text: TrialText) -> &'static str {
+    match text {
+        TrialText::Egui => "egui",
+        TrialText::Light => "light",
+        TrialText::Soft => "soft",
     }
 }
 
@@ -347,16 +408,19 @@ pub enum TrialGlow {
     Off,
     /// `"soft"` in the file.
     Soft,
+    /// Between the two, near Strong: `"medium"` in the file.
+    Medium,
     /// `"strong"` in the file.
     Strong,
 }
 
 impl TrialGlow {
-    /// The one F10 switches to: off, soft, strong, then off again.
+    /// The one F10 switches to: off, soft, medium, strong, then off again.
     pub fn next(self) -> Self {
         match self {
             Self::Off => Self::Soft,
-            Self::Soft => Self::Strong,
+            Self::Soft => Self::Medium,
+            Self::Medium => Self::Strong,
             Self::Strong => Self::Off,
         }
     }
@@ -366,6 +430,7 @@ impl TrialGlow {
         match self {
             Self::Off => "Off",
             Self::Soft => "Soft",
+            Self::Medium => "Medium",
             Self::Strong => "Strong",
         }
     }
@@ -375,6 +440,7 @@ impl TrialGlow {
 pub fn trial_glow_from(text: Option<&str>) -> TrialGlow {
     match text.map(str::trim) {
         Some("soft") => TrialGlow::Soft,
+        Some("medium") => TrialGlow::Medium,
         Some("strong") => TrialGlow::Strong,
         _ => TrialGlow::Off,
     }
@@ -385,6 +451,7 @@ pub fn trial_glow_to_file(glow: TrialGlow) -> &'static str {
     match glow {
         TrialGlow::Off => "off",
         TrialGlow::Soft => "soft",
+        TrialGlow::Medium => "medium",
         TrialGlow::Strong => "strong",
     }
 }
@@ -394,6 +461,7 @@ pub fn trial_font_from(text: Option<&str>) -> TrialFont {
     match text.map(str::trim) {
         Some("lexend") => TrialFont::Lexend,
         Some("atkinson") => TrialFont::Atkinson,
+        Some("mixed") => TrialFont::Mixed,
         _ => TrialFont::Current,
     }
 }
@@ -404,6 +472,7 @@ pub fn trial_font_to_file(font: TrialFont) -> &'static str {
         TrialFont::Current => "current",
         TrialFont::Lexend => "lexend",
         TrialFont::Atkinson => "atkinson",
+        TrialFont::Mixed => "mixed",
     }
 }
 
@@ -596,6 +665,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
         trial_layout: trial_layout_from(extracted.get("trial_layout").map(String::as_str)),
         trial_font: trial_font_from(extracted.get("trial_font").map(String::as_str)),
         trial_glow: trial_glow_from(extracted.get("trial_glow").map(String::as_str)),
+        trial_text: trial_text_from(extracted.get("trial_text").map(String::as_str)),
     }
 }
 
@@ -667,6 +737,7 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["trial_layout"] = value(trial_layout_to_file(config.trial_layout));
     doc["trial_font"] = value(trial_font_to_file(config.trial_font));
     doc["trial_glow"] = value(trial_glow_to_file(config.trial_glow));
+    doc["trial_text"] = value(trial_text_to_file(config.trial_text));
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -710,6 +781,8 @@ pub struct Config {
     pub trial_font: TrialFont,
     /// The glow while the owner tries it (v2.0.1).
     pub trial_glow: TrialGlow,
+    /// How text is drawn while the owner compares the faces (v2.0.1).
+    pub trial_text: TrialText,
 }
 
 #[cfg(feature = "desk")]
@@ -1744,6 +1817,7 @@ mod tests {
             trial_layout: TrialLayout::Current,
             trial_font: TrialFont::Current,
             trial_glow: TrialGlow::Off,
+            trial_text: TrialText::Light,
         }
     }
 
@@ -1922,12 +1996,29 @@ mod tests {
         assert_eq!(read("trial_font = \"lexend\"\n"), TrialFont::Lexend);
         assert_eq!(read("trial_font = \"atkinson\"\n"), TrialFont::Atkinson);
         assert_eq!(read("trial_font = \"comic\"\n"), TrialFont::Current);
-        for font in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson] {
+        assert_eq!(read("trial_font = \"mixed\"\n"), TrialFont::Mixed);
+        for font in [TrialFont::Current, TrialFont::Lexend, TrialFont::Atkinson, TrialFont::Mixed] {
             assert_eq!(trial_font_from(Some(trial_font_to_file(font))), font);
         }
         assert_eq!(TrialFont::Current.next(), TrialFont::Lexend);
         assert_eq!(TrialFont::Lexend.next(), TrialFont::Atkinson);
-        assert_eq!(TrialFont::Atkinson.next(), TrialFont::Current);
+        assert_eq!(TrialFont::Atkinson.next(), TrialFont::Mixed);
+        assert_eq!(TrialFont::Mixed.next(), TrialFont::Current);
+    }
+
+    #[test]
+    fn the_trial_text_reads_writes_and_cycles() {
+        let read = |text: &str| config_from(&parse_config_text(text)).trial_text;
+        assert_eq!(read(""), TrialText::Light, "no key: light hinting, the fix");
+        assert_eq!(read("trial_text = \"egui\"\n"), TrialText::Egui);
+        assert_eq!(read("trial_text = \"soft\"\n"), TrialText::Soft);
+        assert_eq!(read("trial_text = \"blurry\"\n"), TrialText::Light);
+        for text in [TrialText::Egui, TrialText::Light, TrialText::Soft] {
+            assert_eq!(trial_text_from(Some(trial_text_to_file(text))), text);
+        }
+        assert_eq!(TrialText::Egui.next(), TrialText::Light);
+        assert_eq!(TrialText::Light.next(), TrialText::Soft);
+        assert_eq!(TrialText::Soft.next(), TrialText::Egui);
     }
 
     /// v2.0.1: the glow trial; off unless the file says otherwise, and F10's order.
@@ -1937,12 +2028,14 @@ mod tests {
         assert_eq!(read(""), TrialGlow::Off, "no key: no glow");
         assert_eq!(read("trial_glow = \"soft\"\n"), TrialGlow::Soft);
         assert_eq!(read("trial_glow = \"strong\"\n"), TrialGlow::Strong);
+        assert_eq!(read("trial_glow = \"medium\"\n"), TrialGlow::Medium);
         assert_eq!(read("trial_glow = \"neon\"\n"), TrialGlow::Off);
-        for glow in [TrialGlow::Off, TrialGlow::Soft, TrialGlow::Strong] {
+        for glow in [TrialGlow::Off, TrialGlow::Soft, TrialGlow::Medium, TrialGlow::Strong] {
             assert_eq!(trial_glow_from(Some(trial_glow_to_file(glow))), glow);
         }
         assert_eq!(TrialGlow::Off.next(), TrialGlow::Soft);
-        assert_eq!(TrialGlow::Soft.next(), TrialGlow::Strong);
+        assert_eq!(TrialGlow::Soft.next(), TrialGlow::Medium);
+        assert_eq!(TrialGlow::Medium.next(), TrialGlow::Strong);
         assert_eq!(TrialGlow::Strong.next(), TrialGlow::Off);
     }
 
