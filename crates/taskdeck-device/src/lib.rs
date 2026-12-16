@@ -1483,6 +1483,12 @@ impl Published {
     pub fn notices(&self) -> &[NoticeView] {
         &self.notices
     }
+
+    /// Whether the notes merge is open (device.md §17.6), without copying
+    /// its two texts: the notepad asks on every frame.
+    pub fn notes_merge_open(&self) -> bool {
+        self.merge.is_some()
+    }
 }
 
 /// A picture ready to show (device.md §17.5, §14.2).

@@ -111,6 +111,19 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   day numbers, poorly legible on some colours): F10, off, soft or strong (§14.9), a halo behind the
   cards' text and numbers and the weather's, shadows and a frosted ground under panels; the cards'
   frames (inside the pinned code) are left as they are.
+- **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
+  notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
+  own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing
+  on while a save was on its way (or before it was applied) left the draft on its first base, so
+  the next save was this device's own `core/notes_stale`; from then on nothing was saved, and text
+  typed while the merge was open lived in memory only and was gone at the next start. Fixed in the
+  device crate (`device.md` §17.6, DEV-FACADE-012: one save on its way at a time, the typing kept
+  meanwhile follows it, a held draft is written to `draft.tdk`; at open the draft's base decides,
+  not an old refusal) and in the merge view (bounded, scrolling, the versions selectable; the
+  notepad says "not saved · Settings"). Three end-to-end tests and two desktop tests failed before
+  and pass after. The phone saves each sheet from a fresh snapshot and was not affected. One part
+  of the owner's report is not explained yet: the owner saw the board's side as the edited one.
+  Their notes were safe; the owner was told how to keep both versions before choosing.
 - **CI on 2026-12-12, two jobs red in code this round does not change:** the desktop's headless
   flow `a_reset_trust_that_failed_halfway_then_a_restart_then_finish` got `relay/unauthorized`
   where no relay should answer. Its relay was stopped, and the OS gave the freed port to another

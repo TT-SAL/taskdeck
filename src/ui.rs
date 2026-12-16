@@ -509,6 +509,70 @@ fn settings_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 /// A note beside a control: units, a range, what the setting costs. It wraps
 /// within the sheet: a calendar's status line, with every problem its feed had
 /// or its error, made the sheet as wide as the text (cutover finding 13).
+/// What the notes merge view's buttons answered (`device.md` §17.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MergeAnswer {
+    SaveMerged,
+    KeepTheBoards,
+}
+
+/// The merged text of the notes merge view: it starts as this device's
+/// version and follows it while it is not edited in the view, since the
+/// notepad still takes typing while the merge waits. Once edited there, it
+/// is the user's and stays.
+fn follow_mine(merged: &mut Option<String>, from: &mut Option<String>, mine: &str) {
+    let untouched = merged.is_none() || *merged == *from;
+    if untouched && from.as_deref() != Some(mine) {
+        *merged = Some(mine.to_owned());
+        *from = Some(mine.to_owned());
+    }
+}
+
+/// The tallest a box of the notes merge view grows; it scrolls inside.
+const NOTES_MERGE_BOX_HEIGHT: f32 = 200.0;
+
+/// The notes merge view's rows (`device.md` §17.6). Each box scrolls in a
+/// bounded height, so long notes do not run behind the settings below (the
+/// owner's conflict, 16 Dec 2026, drew 50,000 px of text); the two versions
+/// are read-only but can be selected and copied.
+fn notes_merge_rows(ui: &mut Ui, merge: &taskdeck_device::NotesMerge, merged: &mut String) -> Option<MergeAnswer> {
+    settings_row(ui, "Notes changed elsewhere", |ui| {
+        settings_note(ui, "Another device saved the notes after this one started. Until you choose here, the notepad is not saved to the board.");
+    });
+    settings_row(ui, "", |ui| {
+        ui.vertical(|ui| {
+            settings_note(ui, "On the board");
+            notes_merge_box(ui, "notes_merge_theirs", &mut merge.theirs.as_str(), SETTINGS_CONTROL_WIDTH * 0.9);
+        });
+        ui.vertical(|ui| {
+            settings_note(ui, "This device's version");
+            notes_merge_box(ui, "notes_merge_mine", &mut merge.mine.as_str(), SETTINGS_CONTROL_WIDTH * 0.9);
+        });
+    });
+    settings_row(ui, "Merged", |ui| {
+        notes_merge_box(ui, "notes_merge_merged", merged, SETTINGS_CONTROL_WIDTH * 1.8);
+    });
+    let mut answer = None;
+    settings_row(ui, "", |ui| {
+        if settings_button(ui, "Save merged").clicked() {
+            answer = Some(MergeAnswer::SaveMerged);
+        }
+        if settings_button(ui, "Keep the board's").clicked() {
+            answer = Some(MergeAnswer::KeepTheBoards);
+        }
+    });
+    answer
+}
+
+/// One box of the notes merge view: `width` wide, at most
+/// `NOTES_MERGE_BOX_HEIGHT` tall and scrolling inside. A `&str` is
+/// selectable and not editable.
+fn notes_merge_box(ui: &mut Ui, id: &str, text: &mut dyn egui::TextBuffer, width: f32) {
+    egui::ScrollArea::vertical().id_salt(id).max_height(NOTES_MERGE_BOX_HEIGHT).show(ui, |ui| {
+        ui.add(egui::TextEdit::multiline(text).desired_width(width));
+    });
+}
+
 fn settings_note(ui: &mut Ui, text: impl Into<String>) {
     ui.add(
         Label::new(
@@ -1625,6 +1689,8 @@ struct SyncUi {
     confirm: Option<SyncPending>,
     /// The notes merge view's merged text.
     merged: Option<String>,
+    /// This device's version the merged text was last taken from.
+    merged_from: Option<String>,
     /// The flow in `flow` is a trust reset, not a create (§18.6).
     resetting: bool,
     /// The purge dialog is open (SYNC.md §4.7 wording, `purge_preview`).
@@ -2372,17 +2438,27 @@ impl TaskApp {
                                 .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
                                 .color(Color32::from_white_alpha(120)),
                         );
-                        // Quiet reassurance rather than a status bar: the
-                        // autosave is on a two-second debounce, so there is a
-                        // moment where a keystroke is only in memory, and this
-                        // is that moment made visible.
+                        // Quiet reassurance rather than a status bar: the draft
+                        // is saved 30 s after the first change and when the
+                        // notepad loses focus (`device.md` §17.6), so there is
+                        // a while where a keystroke is only here, and this is
+                        // that while made visible. A notes merge stops the
+                        // saving until it is resolved: then it says where.
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if self.board.notes_unsaved() {
-                                ui.label(
-                                    RichText::new("unsaved")
-                                        .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
-                                        .color(Color32::from_white_alpha(85)),
-                                );
+                            let heading = |text: &str| {
+                                RichText::new(text)
+                                    .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
+                                    .color(Color32::from_white_alpha(85))
+                            };
+                            if self.board.notes_merge_open() {
+                                let link = ui
+                                    .add(egui::Label::new(heading("not saved · Settings")).sense(egui::Sense::click()))
+                                    .on_hover_text("The notes changed on another device: choose in Settings → SYNC");
+                                if link.clicked() {
+                                    self.settings_flag = true;
+                                }
+                            } else if self.board.notes_unsaved() {
+                                ui.label(heading("unsaved"));
                             }
                         });
                     });
@@ -4622,37 +4698,18 @@ impl TaskApp {
     /// The notes merge view: mine and theirs side by side, the merged text
     /// editable (`device.md` §17.6).
     fn sync_notes_merge(&mut self, ui: &mut Ui, merge: &taskdeck_device::NotesMerge) {
+        follow_mine(&mut self.sync_ui.merged, &mut self.sync_ui.merged_from, &merge.mine);
         let merged = self.sync_ui.merged.get_or_insert_with(|| merge.mine.clone());
-        let mut theirs = merge.theirs.clone();
-        let mut mine = merge.mine.clone();
-        settings_row(ui, "Notes changed elsewhere", |ui| {
-            ui.vertical(|ui| {
-                settings_note(ui, "On the board");
-                ui.add(egui::TextEdit::multiline(&mut theirs).interactive(false).desired_width(SETTINGS_CONTROL_WIDTH * 0.9));
-            });
-            ui.vertical(|ui| {
-                settings_note(ui, "This device's version");
-                ui.add(egui::TextEdit::multiline(&mut mine).interactive(false).desired_width(SETTINGS_CONTROL_WIDTH * 0.9));
-            });
-        });
-        settings_row(ui, "Merged", |ui| {
-            ui.add(egui::TextEdit::multiline(merged).desired_width(SETTINGS_CONTROL_WIDTH * 1.8));
-        });
-        let mut action = None;
-        settings_row(ui, "", |ui| {
-            if settings_button(ui, "Save").clicked() {
-                action = Some(true);
-            }
-            if settings_button(ui, "Discard mine").clicked() {
-                action = Some(false);
-            }
-        });
-        let result = match action {
-            Some(true) => {
+        let answer = notes_merge_rows(ui, merge, merged);
+        if answer.is_some() {
+            self.sync_ui.merged_from = None;
+        }
+        let result = match answer {
+            Some(MergeAnswer::SaveMerged) => {
                 let text = self.sync_ui.merged.take().unwrap_or_default();
                 self.board.resolve_notes(text)
             }
-            Some(false) => {
+            Some(MergeAnswer::KeepTheBoards) => {
                 self.sync_ui.merged = None;
                 self.board.discard_notes_draft()
             }
@@ -10059,6 +10116,55 @@ mod tests {
         }
         let sheet = sheet.expect("the sheet was drawn");
         assert!(sheet.width() <= super::SETTINGS_WIDTH + 40.0, "the sheet is {} wide", sheet.width());
+    }
+
+    /// The owner's notes conflict (16 Dec 2026): with long notes the merge
+    /// view's boxes grew with their text and ran behind the settings below.
+    /// Each box now scrolls in a bounded height, so the whole view fits on
+    /// the 1080p screen however long the notes are.
+    #[test]
+    fn the_notes_merge_view_fits_however_long_the_notes() {
+        let ctx = egui::Context::default();
+        super::load_fonts(&ctx, crate::initialization::TrialFont::Current);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let long: String = (1..=400).map(|n| format!("line {n} of the notes, long enough to wrap once or twice in the box\n")).collect();
+        let merge = taskdeck_device::NotesMerge { mine: long.clone(), theirs: format!("{long}and one more line"), base_rev: 3, current_rev: 4 };
+        let mut merged = long.clone();
+        let mut height = 0.0;
+        for _ in 0..3 {
+            let _ = ctx.run_ui(input.clone(), |ui| {
+                super::set_styles(ui.ctx());
+                let _ = super::settings_window(ui.ctx(), |ui| {
+                    super::settings_body(ui, |ui| {
+                        let top = ui.cursor().top();
+                        super::settings_section(ui, "SYNC", "test_notes_merge", |ui| {
+                            let _ = super::notes_merge_rows(ui, &merge, &mut merged);
+                        });
+                        height = ui.cursor().top() - top;
+                    });
+                });
+            });
+        }
+        assert!(height > 200.0, "the view was drawn: {height}");
+        assert!(height < 820.0, "the merge view is {height} tall");
+    }
+
+    /// The merged text starts as this device's version and follows it while
+    /// it is not edited in the view: the notepad still takes typing while
+    /// the merge waits. Once edited there, it is the user's and stays.
+    #[test]
+    fn the_merged_text_follows_this_devices_version_until_edited() {
+        let (mut merged, mut from) = (None, None);
+        super::follow_mine(&mut merged, &mut from, "monday");
+        assert_eq!(merged.as_deref(), Some("monday"));
+        super::follow_mine(&mut merged, &mut from, "monday tuesday");
+        assert_eq!(merged.as_deref(), Some("monday tuesday"), "typing in the notepad reaches the merged text");
+        merged = Some("monday, merged by hand".to_owned());
+        super::follow_mine(&mut merged, &mut from, "monday tuesday wednesday");
+        assert_eq!(merged.as_deref(), Some("monday, merged by hand"), "an edit in the view is kept");
     }
 
     /// The owner, v2.0.1: a dialog keeps its width whatever its text, and the

@@ -702,8 +702,13 @@ loop, the server hands in one that does nothing.
 
 The bottom of the same column, whenever the third day of weather is off. It is drawn as **one more
 cell of the weather column** — the same hairline stroke, the same 15pt corner, no fill of its own —
-with a `NOTES` heading and, while the two-second autosave debounce is still pending, a quiet
-`unsaved` beside it.
+with a `NOTES` heading and, while the draft holds text not yet on the board (it is saved 30 s
+after the first change and when the notepad loses focus, `device.md` §17.6), a quiet `unsaved`
+beside it. While a notes merge waits (another device saved first), the heading says `not saved ·
+Settings` instead, and a click on it opens Settings, where SYNC shows both versions: each in a box
+that scrolls inside a bounded height, the two read-only versions selectable for copying, and a
+merged text that starts as this device's version and follows it until it is edited there ("Save
+merged" or "Keep the board's").
 
 Its width is `WEATHER_GRID_WIDTH` less its own margins, so the card ends exactly where the cells
 above it do; its height is the column's remaining space (`available_height()` measured in the

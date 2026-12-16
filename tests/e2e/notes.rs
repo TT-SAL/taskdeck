@@ -5,7 +5,9 @@
 //! (DEV-FACADE-008); a `core/notes_stale` refusal of this device's flush
 //! opens the merge and stops the flushes until `resolve_notes`
 //! (DEV-FACADE-006); `shutdown` flushes the draft and `draft.tdk` brings it
-//! back at the next start.
+//! back at the next start. One flush is on its way at a time, and the typing
+//! kept meanwhile is saved once it is applied, or written to `draft.tdk`
+//! while it waits (DEV-FACADE-012).
 
 use crate::first_sync::{converged, create, pairing, restart, settle, settle_both, start, synced, text};
 use crate::harness::{Ctl, Standby};
@@ -128,6 +130,109 @@ fn the_notes_draft_in_synced_mode() {
     assert!(draft(&mut desk).is_null());
     let b = text(&desk.board().canonical);
     assert!(holds(&b, "at exit"));
+    assert_eq!(desk.shutdown(), 0);
+    assert_eq!(laptop.shutdown(), 0);
+}
+
+/// The owner's notes stopped saving on the 2.0.0 desktop (16 Dec 2026):
+/// typing on while a save was on its way left the draft on its first base,
+/// so the next save was this device's own `core/notes_stale`. The merge
+/// opened against the device's own earlier save, and nothing was saved
+/// again. Two saves in a row from one device work (`core.md` §10.5;
+/// DEV-FACADE-012).
+#[test]
+fn typing_on_while_a_save_is_on_its_way_is_saved_too() {
+    let standby = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = start(dir.path(), "desk");
+    create(&mut desk, &standby, "desk");
+    settle(&mut desk, 30_000, "genesis", |s, _| synced(s, None));
+
+    set_draft(&mut desk, "one");
+    assert!(desk.call_ok("flush_notes_draft", json!({}))["submitted"].is_object(), "the first save goes out");
+    // Typed before the first save is applied; the notepad loses focus again.
+    set_draft(&mut desk, "one two");
+    let second = desk.call("flush_notes_draft", json!({}));
+    assert_eq!(second["ok"], json!(true), "the device's own first save is no conflict: {second}\n{}", desk.context());
+    settle(&mut desk, 30_000, "both saves applied", |s, b| synced(s, None) && holds(b, "one two"));
+    assert!(merge(&mut desk).is_null(), "no merge on the device's own saves");
+    assert!(draft(&mut desk).is_null(), "the draft ends once its text is on the board");
+    assert_eq!(desk.shutdown(), 0);
+}
+
+/// The owner's relay runs on a laptop that is often off. Notes written in
+/// two sittings while it is unreachable, and the app closed in between, are
+/// all on the board once it is back: no merge, and the newest text is the
+/// one kept on disk (DEV-FACADE-005, DEV-FACADE-012).
+#[test]
+fn notes_written_in_two_sittings_while_the_relay_is_off_arrive_when_it_is_back() {
+    let mut standby = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = start(dir.path(), "desk");
+    create(&mut desk, &standby, "desk");
+    settle(&mut desk, 30_000, "genesis", |s, _| synced(s, None));
+
+    standby.stop();
+    set_draft(&mut desk, "monday");
+    assert!(desk.call_ok("flush_notes_draft", json!({}))["submitted"].is_object(), "the first save waits for the relay");
+    set_draft(&mut desk, "monday tuesday");
+    let second = desk.call("flush_notes_draft", json!({}));
+    assert_eq!(second["ok"], json!(true), "the device's own waiting save is no conflict: {second}\n{}", desk.context());
+    for _ in 0..3 {
+        desk.clock_advance(30_000);
+        let since = desk.wait(0, 0)["any"].as_u64().unwrap_or(0);
+        desk.wait(since, 100);
+    }
+    assert!(merge(&mut desk).is_null(), "no merge while the relay is off: {}", merge(&mut desk));
+    assert_eq!(draft(&mut desk)["text"], json!("monday tuesday"));
+
+    // Closed and opened again before the relay is back: the newest text.
+    let wall = desk.clock_advance(0);
+    assert_eq!(desk.shutdown(), 0);
+    restart(&mut desk, wall);
+    assert_eq!(draft(&mut desk)["text"], json!("monday tuesday"), "the newest text is the one on disk");
+
+    standby.restart();
+    settle(&mut desk, 30_000, "the relay is back", |s, b| synced(s, None) && holds(b, "monday tuesday"));
+    assert!(merge(&mut desk).is_null(), "no merge: {}", merge(&mut desk));
+    assert!(draft(&mut desk).is_null(), "the draft ends once its text is on the board");
+    assert_eq!(desk.shutdown(), 0);
+}
+
+/// While the merge is open the notepad still takes typing; that text is
+/// kept on disk, so closing the app does not lose it (DEV-FACADE-005: the
+/// draft is kept until its entry is applied or the user discards it;
+/// DEV-FACADE-012).
+#[test]
+fn typing_while_the_merge_is_open_survives_a_restart() {
+    let standby = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut desk, mut laptop) = two_devices(&standby, dir.path());
+
+    set_draft(&mut desk, "desk wins");
+    assert!(desk.call_ok("flush_notes_draft", json!({}))["submitted"].is_object());
+    settle(&mut desk, 30_000, "the desk's save", |s, b| synced(s, None) && holds(b, "desk wins"));
+    set_draft(&mut laptop, "laptop loses");
+    assert!(laptop.call_ok("flush_notes_draft", json!({}))["submitted"].is_object());
+    let mut m = Value::Null;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while m.is_null() && std::time::Instant::now() < end {
+        laptop.clock_advance(30_000);
+        desk.clock_advance(30_000);
+        let since = laptop.wait(0, 0)["any"].as_u64().unwrap_or(0);
+        laptop.wait(since, 100);
+        m = merge(&mut laptop);
+    }
+    assert_eq!(m["mine"], json!("laptop loses"), "{m}\n{}", laptop.context());
+
+    // Typed on in the notepad while the merge waits, then the app closes.
+    set_draft(&mut laptop, "laptop loses, and a line more");
+    let wall = laptop.clock_advance(0);
+    assert_eq!(laptop.shutdown(), 0);
+    restart(&mut laptop, wall);
+    let m = merge(&mut laptop);
+    assert_eq!(m["mine"], json!("laptop loses, and a line more"), "the typing is on disk: {m}\n{}", laptop.context());
+    assert_eq!(m["theirs"], json!("desk wins"));
     assert_eq!(desk.shutdown(), 0);
     assert_eq!(laptop.shutdown(), 0);
 }
