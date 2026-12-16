@@ -143,7 +143,7 @@ fn compact_task_row(
     let name_width = width - 18.0 - 40.0;
     let name = ui.painter().layout_job(job(name, reading(15.0), Color32::from_white_alpha(220), name_width, 2, 0.0));
     let height = name.size().y.max(18.0) + 12.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
     under(painter, rect);
     painter.rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(70));
@@ -153,7 +153,11 @@ fn compact_task_row(
         CornerRadius::same(2),
         bar,
     );
-    let hovered = response.hovered();
+    // The pointer over the row, the buttons included: egui gives the hover to
+    // the button under the pointer, so the row's own `hovered()` went false on
+    // the buttons, they went, the row was hovered again, and they came back
+    // every frame and could not be clicked (the owner).
+    let hovered = ui.rect_contains_pointer(rect);
     let mut text = painter.clone();
     if hovered {
         text.set_clip_rect(painter.clip_rect().intersect(Rect::from_min_max(rect.min, pos2(rect.right() - ROW_BUTTONS_WIDTH, rect.bottom()))));
@@ -828,6 +832,41 @@ mod tests {
         assert_eq!(next_minute(at(16, 23, 59, 30)), at(17, 0, 0, 0), "midnight");
         // The clock, to the minute.
         assert_eq!(next_up_date(at(16, 9, 31, 0)), "WED 16 DEC · 09:31");
+    }
+
+    /// The owner: with the pointer on a row's ✓ or ✕ the buttons "start
+    /// phasing in and out of existence at high speed" and could not be
+    /// clicked. The pointer on ✓, a press and a release complete the task.
+    #[test]
+    fn a_task_rows_button_stays_under_the_pointer_and_takes_the_click() {
+        let ctx = egui::Context::default();
+        super::super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
+        let row = |input: egui::RawInput| {
+            let mut out = (None, Rect::NOTHING);
+            let _ = ctx.run_ui(input, |ui| {
+                let top = ui.cursor().min;
+                let action = compact_task_row(ui, "polish the trophy", Color32::RED, Some(("~30m".into(), Color32::WHITE)), &|_, _| {});
+                out = (action, Rect::from_min_max(top, pos2(top.x + COMPACT_TASKS_WIDTH - 8.0, ui.cursor().top())));
+            });
+            out
+        };
+        let (_, rect) = row(screen());
+        let tick = pos2(rect.right() - 60.0 + 13.0, rect.top() + 18.0);
+        let mut actions = Vec::new();
+        for event in [
+            Some(egui::Event::PointerMoved(tick)),
+            None,
+            None,
+            None,
+            Some(egui::Event::PointerButton { pos: tick, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }),
+            Some(egui::Event::PointerButton { pos: tick, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }),
+            None,
+        ] {
+            let mut input = screen();
+            input.events.extend(event);
+            actions.push(row(input).0);
+        }
+        assert!(actions.contains(&Some(RowAction::Complete)), "the click on ✓ was lost: {actions:?}");
     }
 
     /// The owner: the day popup goes "immediately after no longer hovering on
