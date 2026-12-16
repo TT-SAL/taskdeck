@@ -277,8 +277,10 @@ impl<'a> DayHeader<'a> {
 
 impl<'a> egui::Widget for DayHeader<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        // The halo of the card's text is a shade of the card (§14.9).
-        let _ground = crate::glow::OnGround::new(self.color);
+        // In neon (F6, §14.13) the card is dark glass lit in its colour, and
+        // its text's halo a shade of that glass; else a shade of the card (§14.9).
+        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color));
+        let _ground = crate::glow::OnGround::new(neon.map_or(self.color, |n| n.body));
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
         let rect = crate::glow::steady(rect, ui.pixels_per_point());
@@ -336,19 +338,24 @@ impl<'a> egui::Widget for DayHeader<'a> {
             path
         };
 
-        // Background fill
-        let bg_color = self.color;
+        if let Some(neon) = &neon {
+            crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon);
+        } else {
+            // Background fill
+            let bg_color = self.color;
 
-        painter.add(Shape::convex_polygon(path.clone(), bg_color, Stroke::NONE));
+            painter.add(Shape::convex_polygon(path.clone(), bg_color, Stroke::NONE));
 
-        // Outline with slightly rounded appearance (stroke overlays the filled shape)
-        let stroke_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
-        let stroke = Stroke::new(1.0, stroke_color);
-        painter.add(Shape::closed_line(path, stroke));
-
-
+            // Outline with slightly rounded appearance (stroke overlays the filled shape)
+            let stroke_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
+            let stroke = Stroke::new(1.0, stroke_color);
+            painter.add(Shape::closed_line(path, stroke));
+        }
 
         // Paint the number
+        if let Some(neon) = &neon {
+            crate::neon::number_glow(&painter, &TextShape::new(number_pos, number_galley.clone(), Color32::WHITE), neon);
+        }
         crate::glow::galley(&painter, number_pos, number_galley, Color32::WHITE);
 
         // The name, in a shape that is not a rectangle: the first row starts
@@ -356,7 +363,7 @@ impl<'a> egui::Widget for DayHeader<'a> {
         // measured, which is the difference between this and what was here
         // before — the second row was never measured at all, so a long name ran
         // off the side and was clipped mid-glyph.
-        let color = Color32::from_gray(150);
+        let color = neon.map_or(Color32::from_gray(150), |n| n.text);
 
         let indented_left = number_pos.x + number_size.x + margin * 2.0 + 2.0;
         let full_left = rect.left() + margin + 2.0;
@@ -438,8 +445,10 @@ impl<'a> MiddleHeader<'a> {
 
 impl<'a> egui::Widget for MiddleHeader<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        // The halo of the card's text is a shade of the card (§14.9).
-        let _ground = crate::glow::OnGround::new(self.color);
+        // In neon (F6, §14.13) the card is dark glass lit in its colour, and
+        // its text's halo a shade of that glass; else a shade of the card (§14.9).
+        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color));
+        let _ground = crate::glow::OnGround::new(neon.map_or(self.color, |n| n.body));
 
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
@@ -452,10 +461,15 @@ impl<'a> egui::Widget for MiddleHeader<'a> {
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
 
         let rounding = CornerRadius::same(6);
-        painter.rect(rect, rounding, bg_color, stroke, StrokeKind::Inside);
+        match &neon {
+            Some(neon) => crate::neon::paint_rect_card(ui.painter(), &painter, rect, rounding, neon),
+            None => {
+                painter.rect(rect, rounding, bg_color, stroke, StrokeKind::Inside);
+            }
+        }
 
         let text_font = card_text_font();
-        let color = Color32::from_gray(150);
+        let color = neon.map_or(Color32::from_gray(150), |n| n.text);
 
         // A plain rectangle, so every row is the same width — and three of them
         // fit inside the card's 60 points. The old pair sat 18 points apart,
@@ -585,8 +599,10 @@ impl<'a> BottomHeaderRotated<'a> {
 
 impl<'a> egui::Widget for BottomHeaderRotated<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        // The halo of the card's text is a shade of the card (§14.9).
-        let _ground = crate::glow::OnGround::new(self.color);
+        // In neon (F6, §14.13) the card is dark glass lit in its colour, and
+        // its text's halo a shade of that glass; else a shade of the card (§14.9).
+        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color));
+        let _ground = crate::glow::OnGround::new(neon.map_or(self.color, |n| n.body));
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
         let rect = crate::glow::steady(rect, ui.pixels_per_point());
@@ -655,19 +671,23 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
             path
         };
 
-        // Background fill
-        let bg_color = self.color;
+        if let Some(neon) = &neon {
+            crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon);
+        } else {
+            // Background fill
+            let bg_color = self.color;
 
-        painter.add(Shape::convex_polygon(path.clone(), bg_color, Stroke::NONE));
+            painter.add(Shape::convex_polygon(path.clone(), bg_color, Stroke::NONE));
 
-        // Outline stroke
-        let stroke_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
-        let stroke = Stroke::new(1.0, stroke_color);
-        painter.add(Shape::closed_line(path, stroke));
+            // Outline stroke
+            let stroke_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
+            let stroke = Stroke::new(1.0, stroke_color);
+            painter.add(Shape::closed_line(path, stroke));
+        }
 
         // Paint the rotated number
         let number_pos = number_center - (rotation * (number_size / 2.0));
-        crate::glow::text_shape(&painter, TextShape {
+        let number = TextShape {
             galley: number_galley,
             pos: number_pos,
             angle: std::f32::consts::PI,
@@ -675,8 +695,11 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
             fallback_color: Color32::WHITE,
             opacity_factor: 1.0,
             override_text_color: None,
-            
-        });
+        };
+        if let Some(neon) = &neon {
+            crate::neon::number_glow(&painter, &number, neon);
+        }
+        crate::glow::text_shape(&painter, number);
 
         // The name runs down from the top-left; the rotated day number sits in
         // the bottom-right, so the third row has to stop short of it. That is
@@ -687,7 +710,7 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
         // so the name printed with its words out of order — and row two was
         // built with `push_str(word)` and no separator, so the rest of it
         // printed run together as one string.
-        let color = Color32::from_gray(150);
+        let color = neon.map_or(Color32::from_gray(150), |n| n.text);
 
         let left = rect.left() + margin + 7.0;
         let right = rect.right() - margin;
@@ -795,8 +818,10 @@ impl<'a> ButtonHeaderRotated<'a> {
 
 impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        // The halo of the card's text is a shade of the card (§14.9).
-        let _ground = crate::glow::OnGround::new(self.color);
+        // In neon (F6, §14.13) the card is dark glass lit in its colour, and
+        // its text's halo a shade of that glass; else a shade of the card (§14.9).
+        let neon = crate::neon::is_on().then(|| crate::neon::neon(self.color));
+        let _ground = crate::glow::OnGround::new(neon.map_or(self.color, |n| n.body));
         let desired_size = vec2(ui.available_width(), 60.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::hover());
         let rect = crate::glow::steady(rect, ui.pixels_per_point());
@@ -865,20 +890,23 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
             path
         };
 
-        // Background fill
-        // let bg_color = ui.visuals().widgets.hovered.bg_fill;
-        let bg_color = self.color;
+        if let Some(neon) = &neon {
+            crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon);
+        } else {
+            // Background fill
+            let bg_color = self.color;
 
-        painter.add(Shape::convex_polygon(path.clone(), bg_color, Stroke::NONE));
+            painter.add(Shape::convex_polygon(path.clone(), bg_color, Stroke::NONE));
 
-        // Outline stroke
-        let stroke_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
-        let stroke = Stroke::new(1.0, stroke_color);
-        painter.add(Shape::closed_line(path, stroke));
+            // Outline stroke
+            let stroke_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
+            let stroke = Stroke::new(1.0, stroke_color);
+            painter.add(Shape::closed_line(path, stroke));
+        }
 
         // Paint the rotated number
         let number_pos = number_center - (rotation * (number_size / 2.0));
-        crate::glow::text_shape(&painter, TextShape {
+        let number = TextShape {
             galley: number_galley,
             pos: number_pos,
             angle: std::f32::consts::PI,
@@ -886,8 +914,11 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
             fallback_color: Color32::WHITE,
             opacity_factor: 1.0,
             override_text_color: None,
-            
-        });
+        };
+        if let Some(neon) = &neon {
+            crate::neon::number_glow(&painter, &number, neon);
+        }
+        crate::glow::text_shape(&painter, number);
 
         // The name runs down from the top-left; the rotated day number sits in
         // the bottom-right, so the third row has to stop short of it. That is
@@ -898,7 +929,7 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
         // so the name printed with its words out of order — and row two was
         // built with `push_str(word)` and no separator, so the rest of it
         // printed run together as one string.
-        let color = Color32::from_gray(150);
+        let color = neon.map_or(Color32::from_gray(150), |n| n.text);
 
         let left = rect.left() + margin + 7.0;
         let right = rect.right() - margin;

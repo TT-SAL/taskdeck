@@ -48,6 +48,51 @@ const NAME_X: f32 = 106.0;
 const ROW_GAP: f32 = 10.0;
 /// The list's ground over the photograph, and its edge.
 const PANEL_FILL: Color32 = Color32::from_rgba_premultiplied(12, 13, 15, 252);
+/// The panes' ground (§14.12): the frost's lightness under "Next up" on the
+/// default photograph, the glass the owner likes ("the next up section, the
+/// glass style in that is more along the lines of what I really like"). A
+/// lighter frost is washed down to it and a darker one lifted, so every pane
+/// reads the same; the photograph runs from very light (top right) to very
+/// dark (bottom left).
+const PANE_GROUND: f32 = 24.0;
+/// The most a dark frost is lifted: twice its own light.
+const PANE_MAX_GAIN: f32 = 1.0;
+/// The panes' corners, "Next up"'s.
+const PANE_RADIUS: u8 = 15;
+
+/// What brings a frost of lightness `mean` (0 to 255, as drawn) to
+/// `PANE_GROUND`: a black wash over a lighter one, the frost added to itself
+/// over a darker one, at most `PANE_MAX_GAIN`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PaneLevel {
+    Wash(u8),
+    Gain(f32),
+}
+
+/// The ground a frost of lightness `frost` makes as drawn (§14.12): at the
+/// photograph's tint `t`, over a shadow of alpha `shadow`, over the
+/// photograph at `t` over black, the photograph taken as light as its frost:
+/// `t·F + (1 − t)(1 − shadow)·t·F`.
+fn frost_ground(frost: f32, t: f32, shadow: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    frost * (t + (1.0 - t) * (1.0 - shadow.clamp(0.0, 1.0)) * t)
+}
+
+fn pane_level(mean: f32) -> PaneLevel {
+    if mean > PANE_GROUND {
+        PaneLevel::Wash(((1.0 - PANE_GROUND / mean) * 255.0).round().clamp(0.0, 255.0) as u8)
+    } else {
+        PaneLevel::Gain((PANE_GROUND / mean.max(1.0) - 1.0).min(PANE_MAX_GAIN))
+    }
+}
+
+/// How a compact task row is grounded: a tile of its own (as before), or
+/// open on the task pane (§14.12), a hairline over it unless it is the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowGround {
+    Tile,
+    Pane { first: bool },
+}
 const AMBER: Color32 = Color32::from_rgb(232, 178, 62);
 const CORAL: Color32 = Color32::from_rgb(240, 112, 92);
 
@@ -135,6 +180,7 @@ fn compact_task_row(
     bar: Color32,
     chip: Option<(String, Color32)>,
     under: &dyn Fn(&egui::Painter, Rect),
+    ground: RowGround,
 ) -> Option<RowAction> {
     // Painted at a width of its own rather than laid out: a label in this row
     // takes the row's whole width and does not wrap, and the column grew to
@@ -145,9 +191,21 @@ fn compact_task_row(
     let height = name.size().y.max(18.0) + 12.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
-    under(painter, rect);
-    painter.rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(70));
-    painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
+    match ground {
+        RowGround::Tile => {
+            under(painter, rect);
+            painter.rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(70));
+            painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
+        }
+        RowGround::Pane { first } => {
+            if !first {
+                painter.hline(rect.left() + 12.0..=rect.right() - 6.0, rect.top() - 1.0, Stroke::new(1.0, Color32::from_white_alpha(19)));
+            }
+            if ui.rect_contains_pointer(rect) {
+                painter.rect_filled(rect, CornerRadius::same(8), Color32::from_white_alpha(15));
+            }
+        }
+    }
     painter.rect_filled(
         Rect::from_min_size(pos2(rect.left() + 5.0, rect.top() + 6.0), vec2(3.0, rect.height() - 12.0)),
         CornerRadius::same(2),
@@ -250,10 +308,14 @@ impl TaskApp {
         let palette = self.active_colorscheme;
         let mut complete = None;
         let mut delete = None;
-        egui::ScrollArea::vertical()
+        // On the panes (§14.12) the column is one pane, painted behind the
+        // rows once they are laid out, and it runs to the bottom.
+        let pane = self.trial_panes.then(|| ui.painter().add(egui::Shape::Noop));
+        let shown = egui::ScrollArea::vertical()
             .id_salt("compact_tasks")
             .scroll_source(egui::scroll_area::ScrollSource::ALL)
             .wheel_scroll_multiplier(vec2(1.0, 1.5))
+            .auto_shrink([true, !self.trial_panes])
             .show(ui, |ui| {
                 ui.set_width(COMPACT_TASKS_WIDTH);
                 // The column is placed in the main screen's row: without this
@@ -271,13 +333,14 @@ impl TaskApp {
                 });
                 ui.add_space(4.0);
                 let under = |painter: &egui::Painter, rect: Rect| self.under_panel(painter, rect, 8);
-                for task in &self.list_tasks {
+                for (n, task) in self.list_tasks.iter().enumerate() {
                     let chip = task_chip(task, now).map(|chip| {
                         let color = if chip == "overdue" { CORAL } else { Color32::from_white_alpha(150) };
                         (chip, color)
                     });
                     let bar = hue(palette[task.calendar_item_color().min(5)], 235);
-                    match compact_task_row(ui, &task.name, bar, chip, &under) {
+                    let ground = if self.trial_panes { RowGround::Pane { first: n == 0 } } else { RowGround::Tile };
+                    match compact_task_row(ui, &task.name, bar, chip, &under, ground) {
                         Some(RowAction::Complete) => complete = Some(task.id),
                         Some(RowAction::Delete) => delete = Some(task.id),
                         None => {}
@@ -286,6 +349,11 @@ impl TaskApp {
                 }
                 });
             });
+        if let Some(slot) = pane {
+            let area = shown.inner_rect;
+            let rect = Rect::from_min_max(pos2(area.left() - 4.0, area.top() - 4.0), pos2(area.left() + COMPACT_TASKS_WIDTH, area.bottom()));
+            ui.painter().set(slot, egui::Shape::Vec(self.pane_glass(rect)));
+        }
         if let Some(id) = complete {
             self.user_wants_to_complete_task_flag = true;
             self.confirm_complete_task = Some(id);
@@ -354,6 +422,9 @@ impl TaskApp {
         } else {
             painter.rect_filled(rect, CornerRadius::same(15), Color32::BLACK);
             painter.add(self.frost_shape(rect, 15));
+            if self.trial_panes {
+                painter.add(self.pane_wash_shape(rect, 15));
+            }
         }
         painter.rect_stroke(rect, CornerRadius::same(15), Stroke::new(0.8, Color32::from_white_alpha(150)), StrokeKind::Inside);
         self.paint_day_list(&painter, rect, day, false, Some(ui));
@@ -383,7 +454,9 @@ impl TaskApp {
             let (rect, _) = ui.allocate_exact_size(vec2(TRIAL_COLUMN_WIDTH, height), egui::Sense::hover());
             let painter = ui.painter_at(rect.expand(24.0));
             self.under_panel(&painter, rect, 15);
-            painter.rect_filled(rect, CornerRadius::same(15), Color32::from_black_alpha(110));
+            if !self.trial_panes {
+                painter.rect_filled(rect, CornerRadius::same(15), Color32::from_black_alpha(110));
+            }
             painter.rect_stroke(rect, CornerRadius::same(15), Stroke::new(0.5, Color32::from_white_alpha(150)), StrokeKind::Inside);
             let today = self.date.date_naive();
             match held {
@@ -399,6 +472,8 @@ impl TaskApp {
     /// the area they take, at least 560 px high.
     fn show_two_days_of_weather(&self, ui: &mut Ui) -> Rect {
         let top = ui.cursor().min;
+        // On the panes (§14.12) the weather is one pane, its slots open on it.
+        let pane = self.trial_panes.then(|| ui.painter().add(egui::Shape::Noop));
         if self.weather_is_broken_flag {
             ui.add_space(WEATHER_DAY_GAP);
             weather_label_over(ui, "WEATHER IS BROKEN", TRIAL_COLUMN_WIDTH);
@@ -410,11 +485,66 @@ impl TaskApp {
                 weather_label_over(ui, label, TRIAL_COLUMN_WIDTH);
                 ui.add_space(WEATHER_LABEL_GAP);
                 if let Some(day) = self.weather_data_cache.get(n) {
-                    self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, TRIAL_WEATHER_CELL);
+                    self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, TRIAL_WEATHER_CELL, self.trial_panes);
                 }
             }
         }
-        Rect::from_min_max(top, pos2(top.x + TRIAL_COLUMN_WIDTH, ui.cursor().min.y.max(top.y + 560.0)))
+        let area = Rect::from_min_max(top, pos2(top.x + TRIAL_COLUMN_WIDTH, ui.cursor().min.y.max(top.y + 560.0)));
+        if let Some(slot) = pane {
+            ui.painter().set(slot, egui::Shape::Vec(self.pane_glass(area.expand2(vec2(0.0, 4.0)))));
+        }
+        area
+    }
+
+    /// The ground the frost makes under `rect` as drawn; none before the
+    /// photograph is. The frost lies at the photograph's tint `t` (its alpha
+    /// too) over the panel's shadow, which lies over the photograph, itself at
+    /// `t` over black: `frost_ground` of the frost's own lightness.
+    fn frost_lightness(&self, rect: Rect) -> Option<f32> {
+        let (levels, (screen, uv, tint)) = (self.frost_levels.as_ref()?, self.backdrop?);
+        if screen.width() <= 0.0 || screen.height() <= 0.0 {
+            return None;
+        }
+        let at = |p: Pos2| {
+            pos2(
+                uv.min.x + (p.x - screen.min.x) / screen.width() * uv.width(),
+                uv.min.y + (p.y - screen.min.y) / screen.height() * uv.height(),
+            )
+        };
+        let shadow = f32::from(crate::glow::panel_shadow(self.trial_glow).color.a()) / 255.0;
+        let frost = levels.mean(Rect::from_min_max(at(rect.min), at(rect.max)))?;
+        Some(frost_ground(frost, f32::from(tint.a()) / 255.0, shadow))
+    }
+
+    /// Over the frost at `rect`, what brings it to the panes' ground
+    /// (§14.12, `pane_level`); nothing while the glow, and with it the
+    /// frost, is off.
+    pub(super) fn pane_wash_shape(&self, rect: Rect, radius: u8) -> egui::Shape {
+        if self.trial_glow == crate::initialization::TrialGlow::Off {
+            return egui::Shape::Noop;
+        }
+        match self.frost_lightness(rect).map(pane_level) {
+            Some(PaneLevel::Wash(alpha)) => {
+                egui::epaint::RectShape::filled(rect, CornerRadius::same(radius), Color32::from_black_alpha(alpha)).into()
+            }
+            Some(PaneLevel::Gain(gain)) => self.frost_gain_shape(rect, radius, gain),
+            None => egui::Shape::Noop,
+        }
+    }
+
+    /// One pane at `rect` (§14.12): "Next up"'s glass (its shadow, the frost
+    /// and its hairline), the frost washed down to the panes' ground where the
+    /// photograph is lighter. With the glow off, the panels' near-black.
+    fn pane_glass(&self, rect: Rect) -> Vec<egui::Shape> {
+        let radius = CornerRadius::same(PANE_RADIUS);
+        let edge = egui::epaint::RectShape::stroke(rect, radius, Stroke::new(0.5, Color32::from_white_alpha(150)), StrokeKind::Inside);
+        let mut glass = if self.trial_glow == crate::initialization::TrialGlow::Off {
+            vec![egui::epaint::RectShape::filled(rect, radius, PANEL_FILL).into()]
+        } else {
+            self.glass_under(rect, PANE_RADIUS)
+        };
+        glass.push(edge.into());
+        glass
     }
 
     /// A's "Next up": what now is spent on, or how long it is free and what
@@ -810,13 +940,73 @@ mod tests {
                 input.events.push(egui::Event::PointerMoved(pointer));
                 let _ = ctx.run_ui(input, |ui| {
                     let top = ui.cursor().top();
-                    let _ = compact_task_row(ui, &name, Color32::RED, Some(("~30m".into(), Color32::WHITE)), &|_, _| {});
+                    let _ = compact_task_row(ui, &name, Color32::RED, Some(("~30m".into(), Color32::WHITE)), &|_, _| {}, RowGround::Tile);
                     height = ui.cursor().top() - top;
                 });
             }
             heights.push(height);
         }
         assert_eq!(heights[0], heights[1], "hovered {} high, not hovered {} ({name:?})", heights[0], heights[1]);
+    }
+
+    /// The panes (§14.12) are brought to "Next up"'s ground both ways: a
+    /// lighter frost washed down to it, a darker one lifted by adding it to
+    /// itself, at most twice its own light.
+    #[test]
+    fn a_pane_is_brought_to_next_ups_ground_both_ways() {
+        for mean in [30.0, 48.0, 85.0, 200.0] {
+            let PaneLevel::Wash(alpha) = pane_level(mean) else { panic!("{mean}: a wash") };
+            let ground = mean * (1.0 - f32::from(alpha) / 255.0);
+            assert!((ground - PANE_GROUND).abs() < 0.6, "{mean}: {ground}");
+        }
+        for mean in [14.0, 16.5, 23.0] {
+            let PaneLevel::Gain(gain) = pane_level(mean) else { panic!("{mean}: a lift") };
+            assert!((mean * (1.0 + gain) - PANE_GROUND).abs() < 0.01, "{mean}: {gain}");
+        }
+        assert_eq!(pane_level(2.0), PaneLevel::Gain(PANE_MAX_GAIN), "a near-black frost: at most twice its light");
+        assert_eq!(pane_level(PANE_GROUND), PaneLevel::Gain(0.0), "at the ground: as it is");
+    }
+
+    /// The frost's ground as drawn: at the photograph's tint it is laid over
+    /// the panel's shadow over the photograph, so the shadow darkens what
+    /// shows through it. Opaque, it is the frost; at the default 30 % under
+    /// Strong's shadow, about 0.37 of it, as measured on the screen.
+    #[test]
+    fn the_frosts_ground_counts_what_shows_through_it() {
+        assert!((frost_ground(64.0, 1.0, 0.647) - 64.0).abs() < 0.01);
+        assert!((frost_ground(64.0, 0.3, 0.0) - 64.0 * (0.3 + 0.7 * 0.3)).abs() < 0.01, "no shadow: the photograph shows");
+        let strong = frost_ground(64.0, 0.3, 165.0 / 255.0);
+        assert!((strong / 64.0 - 0.374).abs() < 0.002, "{strong}");
+        assert!(frost_ground(64.0, 0.3, 1.0) < strong, "a darker shadow, a darker ground");
+    }
+
+    /// On the task pane (§14.12) a row is as tall as on a tile of its own,
+    /// hovered or not, and has no fill and no edge of its own: the pane is
+    /// its ground.
+    #[test]
+    fn a_task_row_on_the_pane_is_the_size_of_a_tile_row_and_has_no_ground() {
+        let ctx = egui::Context::default();
+        super::super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
+        let row_black = Color32::from_black_alpha(70);
+        let mut heights = Vec::new();
+        for ground in [RowGround::Tile, RowGround::Pane { first: false }] {
+            for pointer in [pos2(40.0, 12.0), pos2(1200.0, 900.0)] {
+                let (mut height, mut black) = (0.0, false);
+                for _ in 0..3 {
+                    let mut input = screen();
+                    input.events.push(egui::Event::PointerMoved(pointer));
+                    let out = ctx.run_ui(input, |ui| {
+                        let top = ui.cursor().top();
+                        let _ = compact_task_row(ui, "Polish the pretend trophy", Color32::RED, Some(("~30m".into(), Color32::WHITE)), &|_, _| {}, ground);
+                        height = ui.cursor().top() - top;
+                    });
+                    black = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == row_black));
+                }
+                assert_eq!(black, ground == RowGround::Tile, "{ground:?}: a fill of its own only on a tile");
+                heights.push(height);
+            }
+        }
+        assert!(heights.windows(2).all(|w| w[0] == w[1]), "{heights:?}");
     }
 
     /// The owner: "a clock that is synced up to the minute". Asleep, the app
@@ -845,7 +1035,7 @@ mod tests {
             let mut out = (None, Rect::NOTHING);
             let _ = ctx.run_ui(input, |ui| {
                 let top = ui.cursor().min;
-                let action = compact_task_row(ui, "polish the trophy", Color32::RED, Some(("~30m".into(), Color32::WHITE)), &|_, _| {});
+                let action = compact_task_row(ui, "polish the trophy", Color32::RED, Some(("~30m".into(), Color32::WHITE)), &|_, _| {}, RowGround::Tile);
                 out = (action, Rect::from_min_max(top, pos2(top.x + COMPACT_TASKS_WIDTH - 8.0, ui.cursor().top())));
             });
             out

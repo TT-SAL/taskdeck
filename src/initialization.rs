@@ -331,11 +331,34 @@ pub enum TrialFont {
     Fira,
     /// B612, the cockpit-display face. `"b612"`.
     B612,
+    /// The second batch, each a style of its own (the owner: "all of these
+    /// fonts look extremely similar ... maybe we could try going with more
+    /// options, more different options, different styles"): Zilla Slab, a
+    /// slab serif. `"zilla-slab"`.
+    ZillaSlab,
+    /// PT Serif, a serif. `"pt-serif"`.
+    PtSerif,
+    /// Varela Round, rounded. `"varela-round"`.
+    VarelaRound,
+    /// Poppins, geometric. `"poppins"`.
+    Poppins,
+    /// Chakra Petch, squared techno. `"chakra-petch"`.
+    ChakraPetch,
+    /// JetBrains Mono, a monospace. `"jetbrains-mono"`.
+    JetBrainsMono,
+    /// VT323, an old terminal's. `"vt323"`.
+    Vt323,
+    /// Courier Prime, a typewriter's. `"courier-prime"`.
+    CourierPrime,
+    /// Patrick Hand, handwriting. `"patrick-hand"`.
+    PatrickHand,
+    /// Saira Condensed, condensed. `"saira-condensed"`.
+    SairaCondensed,
 }
 
 impl TrialFont {
     /// Every choice, in F9's order.
-    pub const ALL: [TrialFont; 10] = [
+    pub const ALL: [TrialFont; 20] = [
         Self::Current,
         Self::Lexend,
         Self::Atkinson,
@@ -346,12 +369,48 @@ impl TrialFont {
         Self::Mona,
         Self::Fira,
         Self::B612,
+        Self::ZillaSlab,
+        Self::PtSerif,
+        Self::VarelaRound,
+        Self::Poppins,
+        Self::ChakraPetch,
+        Self::JetBrainsMono,
+        Self::Vt323,
+        Self::CourierPrime,
+        Self::PatrickHand,
+        Self::SairaCondensed,
     ];
 
     /// The one F9 switches to: the next of `ALL`, then today's again.
     pub fn next(self) -> Self {
         let at = Self::ALL.iter().position(|f| *f == self).unwrap_or(0);
         Self::ALL[(at + 1) % Self::ALL.len()]
+    }
+
+    /// The one Shift+F9 switches to: the one before in `ALL`.
+    pub fn prev(self) -> Self {
+        let at = Self::ALL.iter().position(|f| *f == self).unwrap_or(0);
+        Self::ALL[(at + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+
+    /// Its style in a word or two, for Settings: the second batch is one face
+    /// of each kind.
+    pub fn style(self) -> &'static str {
+        match self {
+            Self::Current => "today's",
+            Self::Mixed => "two faces",
+            Self::ZillaSlab => "slab serif",
+            Self::PtSerif => "serif",
+            Self::VarelaRound => "rounded",
+            Self::Poppins => "geometric",
+            Self::ChakraPetch => "squared",
+            Self::JetBrainsMono => "monospace",
+            Self::Vt323 => "terminal",
+            Self::CourierPrime => "typewriter",
+            Self::PatrickHand => "handwritten",
+            Self::SairaCondensed => "condensed",
+            _ => "sans",
+        }
     }
 
     /// How Settings names it.
@@ -367,6 +426,16 @@ impl TrialFont {
             Self::Mona => "Mona Sans",
             Self::Fira => "Fira Sans",
             Self::B612 => "B612",
+            Self::ZillaSlab => "Zilla Slab",
+            Self::PtSerif => "PT Serif",
+            Self::VarelaRound => "Varela Round",
+            Self::Poppins => "Poppins",
+            Self::ChakraPetch => "Chakra Petch",
+            Self::JetBrainsMono => "JetBrains Mono",
+            Self::Vt323 => "VT323",
+            Self::CourierPrime => "Courier Prime",
+            Self::PatrickHand => "Patrick Hand",
+            Self::SairaCondensed => "Saira Condensed",
         }
     }
 }
@@ -422,6 +491,21 @@ pub fn trial_card_motion_from(text: Option<&str>) -> bool {
 /// The cards in motion as the file spells it.
 pub fn trial_card_motion_to_file(steady: bool) -> &'static str {
     if steady { "steady" } else { "before" }
+}
+
+/// An on/off trial switch from the file: `trial_panes` (F5, the unified
+/// panes, DOCUMENTATION.md §14.12) and `trial_neon` (F6, the neon cards,
+/// §14.13), v2.0.1. The owner: "at the very least, I want to try out the
+/// style with the unified panels, as Michael had it, and the neon. That can
+/// be on and off, the neon, so I can see different styles." Missing or
+/// unknown is off.
+pub fn trial_switch_from(text: Option<&str>) -> bool {
+    matches!(text.map(str::trim), Some("on"))
+}
+
+/// An on/off trial switch as the file spells it.
+pub fn trial_switch_to_file(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }
 
 /// The text drawing from the file's `trial_text`; missing or unknown is light.
@@ -513,6 +597,16 @@ pub fn trial_font_from(text: Option<&str>) -> TrialFont {
         Some("mona") => TrialFont::Mona,
         Some("fira") => TrialFont::Fira,
         Some("b612") => TrialFont::B612,
+        Some("zilla-slab") => TrialFont::ZillaSlab,
+        Some("pt-serif") => TrialFont::PtSerif,
+        Some("varela-round") => TrialFont::VarelaRound,
+        Some("poppins") => TrialFont::Poppins,
+        Some("chakra-petch") => TrialFont::ChakraPetch,
+        Some("jetbrains-mono") => TrialFont::JetBrainsMono,
+        Some("vt323") => TrialFont::Vt323,
+        Some("courier-prime") => TrialFont::CourierPrime,
+        Some("patrick-hand") => TrialFont::PatrickHand,
+        Some("saira-condensed") => TrialFont::SairaCondensed,
         _ => TrialFont::Current,
     }
 }
@@ -530,6 +624,16 @@ pub fn trial_font_to_file(font: TrialFont) -> &'static str {
         TrialFont::Mona => "mona",
         TrialFont::Fira => "fira",
         TrialFont::B612 => "b612",
+        TrialFont::ZillaSlab => "zilla-slab",
+        TrialFont::PtSerif => "pt-serif",
+        TrialFont::VarelaRound => "varela-round",
+        TrialFont::Poppins => "poppins",
+        TrialFont::ChakraPetch => "chakra-petch",
+        TrialFont::JetBrainsMono => "jetbrains-mono",
+        TrialFont::Vt323 => "vt323",
+        TrialFont::CourierPrime => "courier-prime",
+        TrialFont::PatrickHand => "patrick-hand",
+        TrialFont::SairaCondensed => "saira-condensed",
     }
 }
 
@@ -737,6 +841,8 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
         trial_glow: trial_glow_from(extracted.get("trial_glow").map(String::as_str)),
         trial_text: trial_text_from(extracted.get("trial_text").map(String::as_str)),
         trial_steady_cards: trial_card_motion_from(extracted.get("trial_card_motion").map(String::as_str)),
+        trial_panes: trial_switch_from(extracted.get("trial_panes").map(String::as_str)),
+        trial_neon: trial_switch_from(extracted.get("trial_neon").map(String::as_str)),
     }
 }
 
@@ -810,6 +916,8 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["trial_glow"] = value(trial_glow_to_file(config.trial_glow));
     doc["trial_text"] = value(trial_text_to_file(config.trial_text));
     doc["trial_card_motion"] = value(trial_card_motion_to_file(config.trial_steady_cards));
+    doc["trial_panes"] = value(trial_switch_to_file(config.trial_panes));
+    doc["trial_neon"] = value(trial_switch_to_file(config.trial_neon));
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -857,6 +965,10 @@ pub struct Config {
     pub trial_text: TrialText,
     /// The cards painted steady in motion, while the owner compares (v2.0.1).
     pub trial_steady_cards: bool,
+    /// The task column and the weather each one pane of glass (v2.0.1).
+    pub trial_panes: bool,
+    /// The cards lit from their edges in their own colour (v2.0.1).
+    pub trial_neon: bool,
 }
 
 #[cfg(feature = "desk")]
@@ -1924,6 +2036,8 @@ mod tests {
             trial_glow: TrialGlow::Off,
             trial_text: TrialText::Light,
             trial_steady_cards: false,
+            trial_panes: false,
+            trial_neon: false,
         }
     }
 
@@ -2110,8 +2224,17 @@ mod tests {
         assert_eq!(TrialFont::Lexend.next(), TrialFont::Atkinson);
         assert_eq!(TrialFont::Atkinson.next(), TrialFont::Mixed);
         assert_eq!(TrialFont::Mixed.next(), TrialFont::Plex);
-        assert_eq!(TrialFont::B612.next(), TrialFont::Current, "round to today's");
+        assert_eq!(TrialFont::B612.next(), TrialFont::ZillaSlab, "on to the second batch");
+        assert_eq!(TrialFont::SairaCondensed.next(), TrialFont::Current, "round to today's");
         assert_eq!(read("trial_font = \"space-grotesk\"\n"), TrialFont::SpaceGrotesk);
+        assert_eq!(read("trial_font = \"vt323\"\n"), TrialFont::Vt323);
+        for font in TrialFont::ALL {
+            assert_eq!(font.next().prev(), font, "Shift+F9 goes back: {font:?}");
+        }
+        let mut styles: Vec<&str> = TrialFont::ALL[10..].iter().map(|f| f.style()).collect();
+        styles.sort_unstable();
+        styles.dedup();
+        assert_eq!(styles.len(), 10, "the second batch is one face of each kind");
     }
 
     /// Asleep, the app draws one frame just after the screen next reads
@@ -2136,6 +2259,22 @@ mod tests {
         assert!(!read("trial_card_motion = \"wobbly\"\n"));
         for steady in [false, true] {
             assert_eq!(trial_card_motion_from(Some(trial_card_motion_to_file(steady))), steady);
+        }
+    }
+
+    #[test]
+    fn the_panes_and_the_neon_read_and_write() {
+        let read = |text: &str| {
+            let config = config_from(&parse_config_text(text));
+            (config.trial_panes, config.trial_neon)
+        };
+        assert_eq!(read(""), (false, false), "no key: both off");
+        assert_eq!(read("trial_panes = \"on\"\n"), (true, false));
+        assert_eq!(read("trial_neon = \"on\"\n"), (false, true));
+        assert_eq!(read("trial_panes = \"on\"\ntrial_neon = \"on\"\n"), (true, true));
+        assert_eq!(read("trial_panes = \"bright\"\ntrial_neon = \"off\"\n"), (false, false), "unknown: off");
+        for on in [false, true] {
+            assert_eq!(trial_switch_from(Some(trial_switch_to_file(on))), on);
         }
     }
 

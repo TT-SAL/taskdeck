@@ -127,6 +127,18 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   egui snaps text and rectangles to whole pixels and draws the cards' shapes where they fall, so
   in the slow end of a scroll or of the rows' animation the parts of a card moved apart by up to
   half a pixel; F7 paints each card from a whole pixel (§14.11). The pinned animation is untouched.
+  The owner then chose Michael's unified panes with "Next up"'s glass, and his neon cards made
+  "punchier ... deeper, darker, and more spread out", each on and off: F5, the task column and the
+  weather each one pane, every pane brought to "Next up"'s ground both ways (§14.12); F6, each card
+  dark glass lit from its edges in its own colour, the bent edge outlined and lit (§14.13). Found
+  on the way: the note's frame painted its shadow over its frost, so the note was darker than any
+  pane (16 against 24); fixed in every layout, with a test that failed before. On the faces ("all
+  of these fonts look extremely similar ... more different options, different styles"): a second
+  batch in F9, one face of each style, each scaled to Plex's x-height (§14.8); and type now comes
+  with each design direction. The owner asked for exploration ("We have usage, that's not a
+  problem ... we can try out extremely different designs"): Michael mocked up three original
+  retro skins in round 4 (Machined, Phosphor, Pixel Forge), and a second designer, Ines, three
+  radically different directions; mockups only, nothing built from them yet.
 - **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
   notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
   own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing

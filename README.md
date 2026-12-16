@@ -164,6 +164,16 @@ Fonts, used under the SIL Open Font License (OFL 1.1):
 - Mona Sans and Mona Sans SemiCondensed — Copyright © 2023 GitHub
 - Fira Sans and Fira Sans Condensed — Copyright © 2012-2015 The Mozilla Foundation and Telefonica S.A.
 - B612 — Copyright © 2012 The B612 Project Authors
+- Zilla Slab — Copyright © 2017, The Mozilla Foundation
+- PT Serif — Copyright © 2010, ParaType Ltd., with Reserved Font Names "PT Sans", "PT Serif" and "ParaType"
+- Varela Round — Copyright © 2023 The Varela Round Project Authors, with Reserved Font Names "Varela" and "Varela Round"
+- Poppins — Copyright © 2020 The Poppins Project Authors
+- Chakra Petch — Copyright © 2018 The Chakra Petch Project Authors
+- JetBrains Mono — Copyright © 2020 The JetBrains Mono Project Authors
+- VT323 — Copyright © 2011, The VT323 Project Authors
+- Courier Prime — Copyright © 2015 The Courier Prime Project Authors
+- Patrick Hand — Copyright © 2010-2012 Patrick Wagesreiter
+- Saira Condensed — Copyright © 2016 The Saira Project Authors, with Reserved Font Name "Saira"
 - Space Mono — Copyright © The Space Mono Project Authors
 
 The full license texts are in the `fonts/LICENSES` directory.

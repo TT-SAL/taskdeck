@@ -264,22 +264,30 @@ fn paint_tile_ground(ui: &Ui, rect: Rect, frost: egui::Shape) {
     ui.painter().rect_filled(rect, CornerRadius::same(15), Color32::from_black_alpha(TILE_WASH));
 }
 
-/// One two-hour slot of the forecast, painted at `rect`: the hour along the
-/// top, the sky filling the bottom, the temperature under the hour against
-/// the right edge. `now` is the slot the clock is in, drawn brighter.
-fn paint_weather_tile(ui: &Ui, rect: Rect, time: &str, temp: f64, wmo_code: i32, is_day: bool, now: bool) {
+/// One two-hour slot of the forecast, `(hour, temperature, WMO code, day)`,
+/// painted at `rect`: the hour along the top, the sky filling the bottom, the
+/// temperature under the hour against the right edge. `now` is the slot the
+/// clock is in, drawn brighter. `open`: on the weather pane (§14.12), the
+/// slot has no tile of its own, the now slot a lit one, and the sky a halo.
+fn paint_weather_tile(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now: bool, open: bool) {
+    let (time, temp, wmo_code, is_day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
     // The readings' halo is the frost's shade rather than black.
     let _ground = crate::glow::OnGround::new(TILE_GROUND);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(15),
-        if now {
-            Stroke::new(0.6, Color32::WHITE)
-        } else {
-            Stroke::new(0.5, Color32::from_white_alpha(150))
-        },
-        StrokeKind::Inside,
-    );
+    if !open {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(15),
+            if now {
+                Stroke::new(0.6, Color32::WHITE)
+            } else {
+                Stroke::new(0.5, Color32::from_white_alpha(150))
+            },
+            StrokeKind::Inside,
+        );
+    } else if now {
+        ui.painter().rect_filled(rect, CornerRadius::same(12), Color32::from_white_alpha(18));
+        ui.painter().rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, Color32::from_white_alpha(107)), StrokeKind::Inside);
+    }
 
     let ink = if now { Color32::WHITE } else { Color32::from_white_alpha(120) };
 
@@ -297,10 +305,17 @@ fn paint_weather_tile(ui: &Ui, rect: Rect, time: &str, temp: f64, wmo_code: i32,
     // floor of it. The readings are laid over its top corners, which have very
     // little sky in them — that overlap is the arrangement, not an accident of
     // it.
-    egui::Image::new(weather::icon_for_wmo(wmo_code, is_day)).paint_at(
-        ui,
-        Rect::from_center_size(pos2(rect.center().x, rect.bottom() - WEATHER_ICON * 0.5 - 2.0), Vec2::splat(WEATHER_ICON)),
-    );
+    let sky = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - WEATHER_ICON * 0.5 - 2.0), Vec2::splat(WEATHER_ICON));
+    if open {
+        // On the pane the sky has the text's halo, in its own shape: the
+        // frost square behind it was "kind of bad" (the owner).
+        for &(dx, dy, alpha) in crate::glow::stamps(crate::glow::level()) {
+            egui::Image::new(weather::icon_for_wmo(wmo_code, is_day))
+                .tint(Color32::from_black_alpha(alpha / 2))
+                .paint_at(ui, sky.translate(vec2(dx, dy)));
+        }
+    }
+    egui::Image::new(weather::icon_for_wmo(wmo_code, is_day)).paint_at(ui, sky);
 
     // The temperature under the hour and against the right edge: it is the
     // one thing in the cell whose width isn't known in advance, so it grows
@@ -525,12 +540,9 @@ fn settings_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
         .show(ui, contents);
 }
 
-/// A note beside a control: units, a range, what the setting costs. It wraps
-/// within the sheet: a calendar's status line, with every problem its feed had
-/// or its error, made the sheet as wide as the text (cutover finding 13).
 /// The top bar's line of trial keys, each with what it is on now.
 fn trial_keys_hint(
-    steady: bool,
+    (panes, neon, steady): (bool, bool, bool),
     layout: crate::initialization::TrialLayout,
     font: crate::initialization::TrialFont,
     glow: crate::initialization::TrialGlow,
@@ -538,7 +550,9 @@ fn trial_keys_hint(
 ) -> String {
     use crate::initialization as i;
     format!(
-        "F7 cards {} · F8 layout {} · F9 {} · F10 glow {} · F12 text {}",
+        "F5 panes {} · F6 neon {} · F7 cards {} · F8 layout {} · F9 {} · F10 glow {} · F12 text {}",
+        i::trial_switch_to_file(panes),
+        i::trial_switch_to_file(neon),
         i::trial_card_motion_to_file(steady),
         i::trial_layout_to_file(layout),
         font.label(),
@@ -611,6 +625,9 @@ fn notes_merge_box(ui: &mut Ui, id: &str, text: &mut dyn egui::TextBuffer, width
     });
 }
 
+/// A note beside a control: units, a range, what the setting costs. It wraps
+/// within the sheet: a calendar's status line, with every problem its feed had
+/// or its error, made the sheet as wide as the text (cutover finding 13).
 fn settings_note(ui: &mut Ui, text: impl Into<String>) {
     ui.add(
         Label::new(
@@ -1700,6 +1717,10 @@ pub struct TaskAppConfig {
     pub trial_text: crate::initialization::TrialText,
     /// The cards painted steady in motion, while the owner compares (v2.0.1).
     pub trial_steady_cards: bool,
+    /// The task column and the weather each one pane of glass (v2.0.1).
+    pub trial_panes: bool,
+    /// The cards lit from their edges in their own colour (v2.0.1).
+    pub trial_neon: bool,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -2006,9 +2027,17 @@ pub struct TaskApp {
     /// The cards painted from whole pixels in motion; F7 switches (§14.11).
     /// `glow` holds it for the card widgets.
     trial_steady_cards: bool,
+    /// The task column and the weather each one pane of "Next up"'s glass;
+    /// F5 switches (§14.12).
+    trial_panes: bool,
+    /// The cards lit from their edges in their own colour; F6 switches
+    /// (§14.13). `neon` holds it for the card widgets.
+    trial_neon: bool,
     /// The photograph again, smaller and much more blurred: the panels' ground
     /// while the glow is on (§14.9).
     background_frost: Option<TextureHandle>,
+    /// The frost's lightness, for the panes' wash (§14.12).
+    frost_levels: Option<FrostLevels>,
     /// Where the photograph was drawn this frame: the screen rect, its uv and
     /// its tint, for the frost to line up with it.
     backdrop: Option<(Rect, Rect, Color32)>,
@@ -2211,7 +2240,10 @@ impl TaskApp {
             trial_glow: config.trial_glow,
             trial_text: config.trial_text,
             trial_steady_cards: config.trial_steady_cards,
+            trial_panes: config.trial_panes,
+            trial_neon: config.trial_neon,
             background_frost: None,
+            frost_levels: None,
             backdrop: None,
             hovered_day: None,
             dock_day: None,
@@ -2282,6 +2314,7 @@ impl TaskApp {
         load_fonts(ctx, self.trial_font, self.trial_text);
         crate::glow::set(self.trial_glow);
         crate::glow::set_steady(self.trial_steady_cards);
+        crate::neon::set(self.trial_neon);
         set_styles(ctx);
         apply_text_rendering(ctx, self.trial_text);
 
@@ -2374,7 +2407,7 @@ impl TaskApp {
     /// reading `7`, the column grew to fit it, and the whole grid changed shape
     /// when the forecast did. A wall calendar that reflows because it got cold
     /// is not a wall calendar.
-    fn display_stuff(&self, thing: &Vec<(String, f64, i32, bool)>, ui: &mut Ui, grid_id: String, upper_day: bool, cell: Vec2) {
+    fn display_stuff(&self, thing: &[(String, f64, i32, bool)], ui: &mut Ui, grid_id: String, upper_day: bool, cell: Vec2, open: bool) {
         egui::Grid::new(grid_id)
             .spacing(Vec2::new(WEATHER_CELL_GAP, WEATHER_CELL_GAP))
             .min_col_width(cell.x)
@@ -2394,13 +2427,24 @@ impl TaskApp {
                     20..22 => 10,
                     _ => 11,
                 };
-                for (i, (time, temp, wmo_code, is_day)) in thing.iter().enumerate() {
+                let mut row_left = 0.0;
+                for (i, slot) in thing.iter().enumerate() {
                     let now = i == nth_cell_to_highlight && upper_day;
                     let (rect, _) = ui.allocate_exact_size(cell, egui::Sense::hover());
-                    paint_tile_ground(ui, rect, self.frost_shape(rect, 15));
-                    paint_weather_tile(ui, rect, time, *temp, *wmo_code, *is_day, now);
+                    if i % 4 == 0 {
+                        row_left = rect.left();
+                    }
+                    if !open {
+                        paint_tile_ground(ui, rect, self.frost_shape(rect, 15));
+                    }
+                    paint_weather_tile(ui, rect, slot, now, open);
 
                     if (i + 1) % 4 == 0 {
+                        // On the pane a hairline between the rows (§14.12).
+                        if open && i + 1 < thing.len() {
+                            let y = rect.bottom() + WEATHER_CELL_GAP / 2.0;
+                            ui.painter().hline(row_left + 8.0..=rect.right() - 8.0, y, Stroke::new(1.0, Color32::from_white_alpha(15)));
+                        }
                         ui.end_row();
                     }
                 }
@@ -2420,14 +2464,14 @@ impl TaskApp {
                 ui.add_space(WEATHER_LABEL_GAP);
 
                 let day_1 = &self.weather_data_cache[0];
-                self.display_stuff(day_1, ui, "firstweathergrid".to_string(), true, WEATHER_CELL);
+                self.display_stuff(day_1, ui, "firstweathergrid".to_string(), true, WEATHER_CELL, false);
 
                 ui.add_space(WEATHER_DAY_GAP);
                 weather_day_label(ui, &self.next_three_weekdays.1.clone());
                 ui.add_space(WEATHER_LABEL_GAP);
 
                 let day_2 = &self.weather_data_cache[1];
-                self.display_stuff(day_2, ui, "secondweathergrid".to_string(), false, WEATHER_CELL);
+                self.display_stuff(day_2, ui, "secondweathergrid".to_string(), false, WEATHER_CELL, false);
 
                 if self.three_day_weather {
                     ui.add_space(WEATHER_DAY_GAP);
@@ -2435,7 +2479,7 @@ impl TaskApp {
                     ui.add_space(WEATHER_LABEL_GAP);
 
                     let day_3 = &self.weather_data_cache[2];
-                    self.display_stuff(day_3, ui, "thirdweathergrid".to_string(), false, WEATHER_CELL);
+                    self.display_stuff(day_3, ui, "thirdweathergrid".to_string(), false, WEATHER_CELL, false);
                 }
             }
 
@@ -2474,12 +2518,7 @@ impl TaskApp {
 
         ui.horizontal(|ui| {
             let under = ui.painter().add(egui::Shape::Noop);
-            let card = egui::Frame::new()
-                .shadow(crate::glow::panel_shadow(self.trial_glow))
-                .stroke(Stroke::new(0.5, Color32::from_white_alpha(150)))
-                .corner_radius(CornerRadius::same(15))
-                .inner_margin(Margin::same(NOTEPAD_PADDING as i8))
-                .show(ui, |ui| {
+            let card = notepad_card().show(ui, |ui| {
                     ui.set_width(width);
 
                     // A `Frame` inherits the layout it is placed in, and this
@@ -2585,7 +2624,7 @@ impl TaskApp {
                         });
                     });
                 });
-            ui.painter().set(under, self.frost_shape(card.response.rect, 15));
+            ui.painter().set(under, egui::Shape::Vec(self.glass_under(card.response.rect, 15)));
         });
     }
 
@@ -7745,9 +7784,10 @@ impl TaskApp {
     fn set_background_blur(&mut self, ctx: &Context) {
         self.background_blur_percent = self.background_blur_percent.min(100);
         if let Some(name) = self.background_options.get(self.selected_background_index).cloned() {
-            let (picture, frost) = set_background(ctx, &self.dirs, name, self.background_blur_percent);
+            let (picture, frost, levels) = set_background(ctx, &self.dirs, name, self.background_blur_percent);
             self.background_image_texture = Some(picture);
             self.background_frost = Some(frost);
+            self.frost_levels = Some(levels);
         }
         self.persist_config_value("background_blur_percent", self.background_blur_percent as i64);
     }
@@ -7798,9 +7838,10 @@ impl TaskApp {
 
                     if previous_index != self.selected_background_index || reload.clicked() {
                         let name = self.background_options[self.selected_background_index].clone();
-                        let (picture, frost) = set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent);
+                        let (picture, frost, levels) = set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent);
                         self.background_image_texture = Some(picture);
                         self.background_frost = Some(frost);
+                        self.frost_levels = Some(levels);
                         self.persist_config_value("background", name);
                     }
                 }
@@ -8060,11 +8101,12 @@ impl TaskApp {
             settings_row(ui, "Font (trial)", |ui| {
                 use crate::initialization::TrialFont;
                 let mut chosen = self.trial_font;
+                let named = |font: TrialFont| format!("{} · {}", font.label(), font.style());
                 ComboBox::from_id_salt("trial_font")
-                    .selected_text(RichText::new(chosen.label()).size(SETTINGS_LABEL_SIZE))
+                    .selected_text(RichText::new(named(chosen)).size(SETTINGS_LABEL_SIZE))
                     .show_ui(ui, |ui| {
                         for font in TrialFont::ALL {
-                            ui.selectable_value(&mut chosen, font, RichText::new(font.label()).size(SETTINGS_LABEL_SIZE));
+                            ui.selectable_value(&mut chosen, font, RichText::new(named(font)).size(SETTINGS_LABEL_SIZE));
                         }
                     });
                 if chosen != self.trial_font {
@@ -8073,7 +8115,7 @@ impl TaskApp {
                 }
             });
             settings_row(ui, "", |ui| {
-                settings_note(ui, "F9 switches: the names and the cards' text; times stay in Space Mono, the rest in Fixedsys");
+                settings_note(ui, "F9 switches, Shift+F9 goes back: the names and the cards' text; times stay in Space Mono, the rest in Fixedsys");
             });
 
             // The glow trial (v2.0.1, §14.9).
@@ -8119,7 +8161,46 @@ impl TaskApp {
             settings_row(ui, "", |ui| {
                 settings_note(ui, "F7 switches: steady paints each card from a whole pixel, so its shape, text and halo move as one; the animation is the same");
             });
+
+            // The unified panes (v2.0.1, §14.12).
+            settings_row(ui, "Panes (trial)", |ui| {
+                let mut on = self.trial_panes;
+                ui.radio_value(&mut on, false, RichText::new("Off").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut on, true, RichText::new("On").size(SETTINGS_LABEL_SIZE));
+                if on != self.trial_panes {
+                    self.set_trial_panes(on);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F5 switches: in layouts A and B, the tasks and the weather each one pane of Next up's glass, the rows and hours open on it");
+            });
+
+            // The neon cards (v2.0.1, §14.13).
+            settings_row(ui, "Neon cards (trial)", |ui| {
+                let mut on = self.trial_neon;
+                ui.radio_value(&mut on, false, RichText::new("Off").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut on, true, RichText::new("On").size(SETTINGS_LABEL_SIZE));
+                if on != self.trial_neon {
+                    self.set_trial_neon(on);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F6 switches: each card dark glass lit from its edges in its own colour; the animation is the same");
+            });
         });
+    }
+
+    /// The unified panes (v2.0.1, §14.12), saved for this desktop.
+    fn set_trial_panes(&mut self, on: bool) {
+        self.trial_panes = on;
+        self.persist_config_value("trial_panes", crate::initialization::trial_switch_to_file(on));
+    }
+
+    /// The neon cards (v2.0.1, §14.13), saved for this desktop.
+    fn set_trial_neon(&mut self, on: bool) {
+        self.trial_neon = on;
+        crate::neon::set(on);
+        self.persist_config_value("trial_neon", crate::initialization::trial_switch_to_file(on));
     }
 
     /// The cards in motion (v2.0.1, §14.11): steady or as before, saved for
@@ -8167,11 +8248,38 @@ impl TaskApp {
             .into()
     }
 
+    /// The frost at `rect` once more, added to itself `gain` times (0 to 1):
+    /// a dark part of the photograph lifted to the panes' ground with its own
+    /// colours, not greyed (§14.12). Nothing while the glow is off.
+    fn frost_gain_shape(&self, rect: Rect, radius: u8, gain: f32) -> egui::Shape {
+        match self.frost_shape(rect, radius) {
+            egui::Shape::Rect(mut frost) => {
+                let lift = |c: u8| (f32::from(c) * gain.clamp(0.0, 1.0)).round() as u8;
+                let tint = frost.fill;
+                frost.fill = Color32::from_rgba_premultiplied(lift(tint.r()), lift(tint.g()), lift(tint.b()), 0);
+                frost.into()
+            }
+            other => other,
+        }
+    }
+
     /// The shadow and the frost under a panel at `rect`, painted now: for the
     /// panels painted by hand (the trial's), before their own fill.
     fn under_panel(&self, painter: &egui::Painter, rect: Rect, radius: u8) {
-        painter.add(crate::glow::panel_shadow(self.trial_glow).as_shape(rect, CornerRadius::same(radius)));
-        painter.add(self.frost_shape(rect, radius));
+        painter.extend(self.glass_under(rect, radius));
+    }
+
+    /// What `under_panel` paints: the shadow and the frost, and with the
+    /// panes on (§14.12) the wash that brings the frost to the panes' ground.
+    fn glass_under(&self, rect: Rect, radius: u8) -> Vec<egui::Shape> {
+        let mut glass = vec![
+            crate::glow::panel_shadow(self.trial_glow).as_shape(rect, CornerRadius::same(radius)).into(),
+            self.frost_shape(rect, radius),
+        ];
+        if self.trial_panes {
+            glass.push(self.pane_wash_shape(rect, radius));
+        }
+        glass
     }
 
     /// The names' and the cards' faces (v2.0.1, §14.8), saved for this desktop
@@ -8616,9 +8724,10 @@ impl TaskApp {
 
         if self.background_image_texture.is_none() {
             if let Some(name) = self.pending_initial_background.take() {
-                let (picture, frost) = set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent);
+                let (picture, frost, levels) = set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent);
                 self.background_image_texture = Some(picture);
                 self.background_frost = Some(frost);
+                self.frost_levels = Some(levels);
             }
         }
 
@@ -8641,9 +8750,11 @@ impl TaskApp {
         if ctx.input(|i| i.key_pressed(Key::F8)) {
             self.set_trial_layout(self.trial_layout.next());
         }
-        // F9: the next trial font (v2.0.1, §14.8), saved for this desktop.
+        // F9: the next trial font, Shift+F9 the one before (v2.0.1, §14.8),
+        // saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F9)) {
-            self.set_trial_font(ctx, self.trial_font.next());
+            let font = if ctx.input(|i| i.modifiers.shift) { self.trial_font.prev() } else { self.trial_font.next() };
+            self.set_trial_font(ctx, font);
         }
         // F10: the next glow (v2.0.1, §14.9), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F10)) {
@@ -8652,6 +8763,14 @@ impl TaskApp {
         // F7: the cards in motion, as before or steady (v2.0.1, §14.11), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F7)) {
             self.set_trial_card_motion(!self.trial_steady_cards);
+        }
+        // F5: the unified panes on or off (v2.0.1, §14.12), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F5)) {
+            self.set_trial_panes(!self.trial_panes);
+        }
+        // F6: the neon cards on or off (v2.0.1, §14.13), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F6)) {
+            self.set_trial_neon(!self.trial_neon);
         }
         // F12: the next way of drawing text (v2.0.1, §14.10), saved for this desktop.
         if ctx.input(|i| i.key_pressed(Key::F12)) {
@@ -8733,7 +8852,7 @@ impl TaskApp {
                 // text somewhere that says what the trial keys are").
                 ui.add_space(24.0);
                 ui.label(
-                    RichText::new(trial_keys_hint(self.trial_steady_cards, self.trial_layout, self.trial_font, self.trial_glow, self.trial_text))
+                    RichText::new(trial_keys_hint((self.trial_panes, self.trial_neon, self.trial_steady_cards), self.trial_layout, self.trial_font, self.trial_glow, self.trial_text))
                         .text_style(egui::TextStyle::Small)
                         .color(Color32::from_white_alpha(120)),
                 )
@@ -9878,31 +9997,57 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
         crate::initialization::TrialFont::Mona => ("mona", "monasc"),
         crate::initialization::TrialFont::Fira => ("fira", "firac"),
         crate::initialization::TrialFont::B612 => ("b612", "b612"),
+        crate::initialization::TrialFont::ZillaSlab => ("zillaslab", "zillaslab"),
+        crate::initialization::TrialFont::PtSerif => ("ptserif", "ptserif"),
+        crate::initialization::TrialFont::VarelaRound => ("varelaround", "varelaround"),
+        crate::initialization::TrialFont::Poppins => ("poppins", "poppins"),
+        crate::initialization::TrialFont::ChakraPetch => ("chakrapetch", "chakrapetch"),
+        crate::initialization::TrialFont::JetBrainsMono => ("jetbrainsmono", "jetbrainsmono"),
+        crate::initialization::TrialFont::Vt323 => ("vt323", "vt323"),
+        crate::initialization::TrialFont::CourierPrime => ("courierprime", "courierprime"),
+        crate::initialization::TrialFont::PatrickHand => ("patrickhand", "patrickhand"),
+        crate::initialization::TrialFont::SairaCondensed => ("sairacondensed", "sairacondensed"),
     };
-    // Michael's shortlist (§14.8): only the pair chosen is loaded.
-    let shortlist: &[(&str, &'static [u8])] = match trial {
-        crate::initialization::TrialFont::Plex => &[
-            ("plex", include_bytes!(r#"../fonts/IBMPlexSans-Regular.ttf"#)),
-            ("plexc", include_bytes!(r#"../fonts/IBMPlexSansCondensed-Regular.ttf"#)),
+    // Michael's shortlist and the second batch (§14.8): only the faces
+    // chosen are loaded. The second batch's are each scaled so that their
+    // lowercase stands as tall as IBM Plex Sans' at the same size (x-height
+    // 0.516 of the size): their own run from 0.40 (VT323) to 0.55, and at
+    // one size a short face looked small rather than different.
+    use crate::initialization::TrialFont as F;
+    let shortlist: &[(&str, &'static [u8], f32)] = match trial {
+        F::Plex => &[
+            ("plex", include_bytes!(r#"../fonts/IBMPlexSans-Regular.ttf"#), 1.0),
+            ("plexc", include_bytes!(r#"../fonts/IBMPlexSansCondensed-Regular.ttf"#), 1.0),
         ],
-        crate::initialization::TrialFont::Barlow => &[
-            ("barlow", include_bytes!(r#"../fonts/Barlow-Regular.ttf"#)),
-            ("barlowsc", include_bytes!(r#"../fonts/BarlowSemiCondensed-Regular.ttf"#)),
+        F::Barlow => &[
+            ("barlow", include_bytes!(r#"../fonts/Barlow-Regular.ttf"#), 1.0),
+            ("barlowsc", include_bytes!(r#"../fonts/BarlowSemiCondensed-Regular.ttf"#), 1.0),
         ],
-        crate::initialization::TrialFont::SpaceGrotesk => &[("spacegrotesk", include_bytes!(r#"../fonts/SpaceGrotesk-Regular.ttf"#))],
-        crate::initialization::TrialFont::Mona => &[
-            ("mona", include_bytes!(r#"../fonts/MonaSans-Regular.ttf"#)),
-            ("monasc", include_bytes!(r#"../fonts/MonaSansSemiCondensed-Regular.ttf"#)),
+        F::SpaceGrotesk => &[("spacegrotesk", include_bytes!(r#"../fonts/SpaceGrotesk-Regular.ttf"#), 1.0)],
+        F::Mona => &[
+            ("mona", include_bytes!(r#"../fonts/MonaSans-Regular.ttf"#), 1.0),
+            ("monasc", include_bytes!(r#"../fonts/MonaSansSemiCondensed-Regular.ttf"#), 1.0),
         ],
-        crate::initialization::TrialFont::Fira => &[
-            ("fira", include_bytes!(r#"../fonts/FiraSans-Regular.ttf"#)),
-            ("firac", include_bytes!(r#"../fonts/FiraSansCondensed-Regular.ttf"#)),
+        F::Fira => &[
+            ("fira", include_bytes!(r#"../fonts/FiraSans-Regular.ttf"#), 1.0),
+            ("firac", include_bytes!(r#"../fonts/FiraSansCondensed-Regular.ttf"#), 1.0),
         ],
-        crate::initialization::TrialFont::B612 => &[("b612", include_bytes!(r#"../fonts/B612-Regular.ttf"#))],
+        F::B612 => &[("b612", include_bytes!(r#"../fonts/B612-Regular.ttf"#), 1.0)],
+        F::ZillaSlab => &[("zillaslab", include_bytes!(r#"../fonts/ZillaSlab-Regular.ttf"#), 1.16)],
+        F::PtSerif => &[("ptserif", include_bytes!(r#"../fonts/PT_Serif-Web-Regular.ttf"#), 1.03)],
+        F::VarelaRound => &[("varelaround", include_bytes!(r#"../fonts/VarelaRound-Regular.ttf"#), 1.01)],
+        F::Poppins => &[("poppins", include_bytes!(r#"../fonts/Poppins-Regular.ttf"#), 0.94)],
+        F::ChakraPetch => &[("chakrapetch", include_bytes!(r#"../fonts/ChakraPetch-Regular.ttf"#), 1.04)],
+        F::JetBrainsMono => &[("jetbrainsmono", include_bytes!(r#"../fonts/JetBrainsMono-Regular.ttf"#), 0.94)],
+        F::Vt323 => &[("vt323", include_bytes!(r#"../fonts/VT323-Regular.ttf"#), 1.29)],
+        F::CourierPrime => &[("courierprime", include_bytes!(r#"../fonts/CourierPrime-Regular.ttf"#), 1.14)],
+        F::PatrickHand => &[("patrickhand", include_bytes!(r#"../fonts/PatrickHand-Regular.ttf"#), 1.10)],
+        F::SairaCondensed => &[("sairacondensed", include_bytes!(r#"../fonts/SairaCondensed-Regular.ttf"#), 1.01)],
         _ => &[],
     };
-    for (name, bytes) in shortlist {
-        fonts.font_data.insert((*name).to_owned(), Arc::new(FontData::from_static(bytes)));
+    for (name, bytes, scale) in shortlist {
+        let tweak = egui::epaint::text::FontTweak { scale: *scale, ..Default::default() };
+        fonts.font_data.insert((*name).to_owned(), Arc::new(FontData::from_static(bytes).tweak(tweak)));
     }
     fonts.families.insert(FontFamily::Name("reading".into()), vec![reading.to_owned(), "dejavu".to_owned()]);
     fonts.families.insert(FontFamily::Name("cards".into()), vec![cards.to_owned(), "dejavu".to_owned()]);
@@ -9916,7 +10061,7 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
     for (name, data) in fonts.font_data.iter_mut() {
         if name != "fixedsys" {
             let mut outline = (**data).clone();
-            outline.tweak = tweak.clone();
+            outline.tweak = egui::epaint::text::FontTweak { scale: outline.tweak.scale, ..tweak.clone() };
             *data = Arc::new(outline);
         }
     }
@@ -9957,7 +10102,56 @@ const BACKDROP_MAX_SIDE: u32 = 4608;
 /// The photograph as the window's ground, and its frost (§14.9): the same
 /// picture a quarter wide and much more blurred, for the panels' ground while
 /// the glow is on. Made once a picture, so it costs nothing a frame.
-fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32) -> (TextureHandle, TextureHandle) {
+/// The frost's lightness, pixel by pixel (luma, 0 to 255): how light the
+/// photograph is under each pane, for the panes' wash (§14.12).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FrostLevels {
+    width: usize,
+    height: usize,
+    luma: Vec<u8>,
+}
+
+impl FrostLevels {
+    /// From the frost's pixels, `width` by `height`, RGBA.
+    fn new(width: usize, height: usize, rgba: &[u8]) -> FrostLevels {
+        let luma = rgba
+            .chunks_exact(4)
+            .map(|p| (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])).round() as u8)
+            .collect();
+        FrostLevels { width, height, luma }
+    }
+
+    /// The mean lightness over `uv`, in the frost's own coordinates (0 to 1);
+    /// none over nothing.
+    pub(crate) fn mean(&self, uv: Rect) -> Option<f32> {
+        let span = |lo: f32, hi: f32, n: usize| {
+            let a = (lo.clamp(0.0, 1.0) * n as f32).floor() as usize;
+            let b = ((hi.clamp(0.0, 1.0) * n as f32).ceil() as usize).min(n);
+            (a, b)
+        };
+        let (x0, x1) = span(uv.min.x, uv.max.x, self.width);
+        let (y0, y1) = span(uv.min.y, uv.max.y, self.height);
+        if x1 <= x0 || y1 <= y0 || self.luma.len() < self.width * self.height {
+            return None;
+        }
+        let sum: u64 = (y0..y1).map(|y| self.luma[y * self.width + x0..y * self.width + x1].iter().map(|&l| u64::from(l)).sum::<u64>()).sum();
+        Some(sum as f32 / ((x1 - x0) * (y1 - y0)) as f32)
+    }
+}
+
+/// The notepad's card: its hairline and corners, and no shadow of its own.
+/// The shadow goes under the frost, with it (`glass_under`): a frame paints
+/// its shadow over whatever was laid under it, so the frame's own shadow
+/// covered the frost and darkened the whole note (the owner: "the tasks and
+/// the notepad with their very dark background stick out too much").
+fn notepad_card() -> egui::Frame {
+    egui::Frame::new()
+        .stroke(Stroke::new(0.5, Color32::from_white_alpha(150)))
+        .corner_radius(CornerRadius::same(15))
+        .inner_margin(Margin::same(NOTEPAD_PADDING as i8))
+}
+
+fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32) -> (TextureHandle, TextureHandle, FrostLevels) {
     // Fall back to the embedded default photograph if the name is unusable or
     // the file can't be loaded. `image_path` keeps this confined to `images/`.
     let image = dirs.image_path(&name)
@@ -10008,8 +10202,10 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
         let small = image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
         let small = image::imageops::blur(&small, 7.0);
         let size = [small.width() as usize, small.height() as usize];
-        ctx.load_texture("background_frost", ColorImage::from_rgba_unmultiplied(size, small.as_flat_samples().as_slice()), Default::default())
+        let levels = FrostLevels::new(size[0], size[1], small.as_flat_samples().as_slice());
+        (ctx.load_texture("background_frost", ColorImage::from_rgba_unmultiplied(size, small.as_flat_samples().as_slice()), Default::default()), levels)
     };
+    let (frost, levels) = frost;
 
     let sigma = blur_sigma(image.width(), blur_percent);
     let image = if sigma >= 0.1 { image::imageops::blur(&image, sigma) } else { image };
@@ -10018,7 +10214,7 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
 
     let texture = ColorImage::from_rgba_unmultiplied(size, image.as_flat_samples().as_slice());
 
-    (ctx.load_texture("background", texture, Default::default()), frost)
+    (ctx.load_texture("background", texture, Default::default()), frost, levels)
 }
 
 /// The blur's radius (the Gaussian's sigma) in the picture's own pixels for a
@@ -10379,8 +10575,34 @@ mod tests {
     #[test]
     fn the_trial_keys_are_named_with_what_they_are_on() {
         use crate::initialization::{TrialFont, TrialGlow, TrialLayout, TrialText};
-        let hint = super::trial_keys_hint(true, TrialLayout::A, TrialFont::Plex, TrialGlow::Strong, TrialText::Soft);
-        assert_eq!(hint, "F7 cards steady · F8 layout a · F9 IBM Plex Sans · F10 glow strong · F12 text soft");
+        let hint = super::trial_keys_hint((true, false, true), TrialLayout::A, TrialFont::Plex, TrialGlow::Strong, TrialText::Soft);
+        assert_eq!(hint, "F5 panes on · F6 neon off · F7 cards steady · F8 layout a · F9 IBM Plex Sans · F10 glow strong · F12 text soft");
+        let hint = super::trial_keys_hint((false, true, false), TrialLayout::Current, TrialFont::Current, TrialGlow::Off, TrialText::Light);
+        assert!(hint.starts_with("F5 panes off · F6 neon on · F7 cards before · F8 layout current"), "{hint}");
+    }
+
+    /// The notepad's frame paints no shadow of its own: one painted over the
+    /// frost laid under it darkened the whole note, to about half of "Next
+    /// up"'s ground (16 against 24 on the default photograph). The shadow is
+    /// laid under the frost instead (`glass_under`).
+    #[test]
+    fn the_notepads_frame_casts_no_shadow_over_its_frost() {
+        assert_eq!(super::notepad_card().shadow, egui::Shadow::NONE);
+    }
+
+    /// The frost's lightness over a part of it, in its own coordinates.
+    #[test]
+    fn the_frosts_lightness_is_read_over_a_part_of_it() {
+        use egui::{Rect, pos2};
+        // Two by two: black and white on top, grey 100 twice under.
+        let rgba = [0, 0, 0, 255, 255, 255, 255, 255, 100, 100, 100, 255, 100, 100, 100, 255];
+        let levels = super::FrostLevels::new(2, 2, &rgba);
+        let near = |got: Option<f32>, want: f32| got.is_some_and(|g| (g - want).abs() < 0.6);
+        assert!(near(levels.mean(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))), (255.0 + 200.0) / 4.0));
+        assert!(near(levels.mean(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5))), 127.5));
+        assert!(near(levels.mean(Rect::from_min_max(pos2(0.0, 0.5), pos2(1.0, 1.0))), 100.0));
+        assert!(near(levels.mean(Rect::from_min_max(pos2(0.6, 0.0), pos2(0.9, 0.4))), 255.0), "a part inside one pixel reads that pixel");
+        assert_eq!(levels.mean(Rect::from_min_max(pos2(0.5, 0.5), pos2(0.5, 0.9))), None, "nothing over nothing");
     }
 
     /// The merged text starts as this device's version and follows it while

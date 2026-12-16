@@ -1360,6 +1360,18 @@ note) and Anton's numbers do not change. A switch loads the fonts again at once
 (`fonts/LICENSES/lexend.txt`, `fonts/LICENSES/atkinsonhyperlegiblenext.txt`); the glyph test
 checks every family as each choice builds it.
 
+The owner, after in-app pictures of those ten: "all of these fonts look extremely similar ...
+maybe we could try going with more options, more different options, different styles". They are
+all sans faces of one kind, so a second batch follows, one face of each style, each the project's
+static Regular under the OFL 1.1 (`fonts/LICENSES/`), for the names and the cards alike: Zilla
+Slab, a slab serif (`zilla-slab`); PT Serif (`pt-serif`); Varela Round, rounded (`varela-round`);
+Poppins, geometric (`poppins`); Chakra Petch, squared (`chakra-petch`); JetBrains Mono, a
+monospace (`jetbrains-mono`); VT323, an old terminal's (`vt323`); Courier Prime, a typewriter's
+(`courier-prime`); Patrick Hand, handwriting (`patrick-hand`); Saira Condensed (`saira-condensed`).
+Their lowercase stands from 0.40 (VT323) to 0.55 of the size, so each is scaled (`FontTweak`'s
+`scale`, kept through the hinting tweak) to Plex's 0.516: at one size a short face looked small
+rather than different. Settings lists each face with its style; **Shift+F9** goes back a face.
+
 ### 14.9 The glow trial (v2.0.1)
 
 The owner asked for "the gaussation trick with the text and components to make them pop better",
@@ -1378,7 +1390,11 @@ lighter, and a shadow nearly as deep.
   black (`glow::OnGround`; the owner: "the black behind the text on the cards looks too intensely
   black on strong"); on the weather tiles, a shade of the frost.
 - **A shadow behind panels**: egui's own soft shadow (`glow::panel_shadow`) under today's task
-  cards, the trial's task rows, the note's card, the day list and "Next up". The weather tiles
+  cards, the trial's task rows, the note's card, the day list and "Next up". The note's shadow is
+  laid with its frost (`glass_under`), not as its frame's own: a frame paints its shadow over
+  whatever lies under it, so it covered the frost and darkened the whole note, to 16 against
+  "Next up"'s 24 on the default photograph (the owner: "the tasks and the notepad with their very
+  dark background stick out too much"; `the_notepads_frame_casts_no_shadow_over_its_frost`). The weather tiles
   have none: their open middle showed it as a dark smudge around the sky (the owner: "doesn't
   look as clean as the other glow effects"); they stand on frost and a dark wash instead
   (`paint_tile_ground`).
@@ -1426,6 +1442,60 @@ the shape, the text and the halo move as one, a whole pixel at a time. Nothing i
 card-animation code changes, nor its numbers; the pinned tests pass as they are.
 `a_steady_card_paints_on_whole_pixels` moves a card a quarter of a pixel and checks that a
 steady one does not move.
+
+### 14.12 The panes (v2.0.1)
+
+The owner, after Michael's round 3: "I like the panel design where it's like one whole thing in
+the tasks and the weather, but his design wasn't necessarily my favorite. Right now, the next up
+section, the glass style in that is more along the lines of what I really like." **F5** switches
+the panes on and off (Settings, Window, "Panes (trial)"; `trial_panes`: `off`, the default, or
+`on`), in layouts A and B:
+
+- **One glass**: "Next up"'s (its shadow, the frost, a 0.5-point hairline), for every pane. The
+  photograph runs from very light (top right) to very dark (bottom left), so each pane is brought
+  to "Next up"'s ground, 24 on the default photograph (`PANE_GROUND`): a lighter frost under a
+  black wash, a darker one lifted by laying the frost over itself once more, which keeps its own
+  colours (at most twice its light; `pane_level`). The frost's lightness is read from a copy of it
+  made with it (`FrostLevels`), as drawn: at the photograph's tint it lies over the panel's
+  shadow over the photograph (`frost_ground`). Measured on the default photograph, the panes went
+  from 16 to 35 to between 24 and 32.
+- **The task column** is one pane, painted behind its rows once they are laid out, to the bottom.
+  The rows have no fill and no edge of their own: a hairline between them, and a faint band under
+  the pointer (`RowGround::Pane`); a row is the size it was.
+- **The weather** is one pane for both days. The slots are open: no tile, no wash; the slot of now
+  is lit (a faint fill and a hairline, radius 12); a hairline between the rows; and the sky has
+  the text's halo in its own shape, not the frost square the owner found "kind of bad".
+- **The note, "Next up", the popup and B's day list** keep their places and take the pane's
+  ground; B's day list loses its extra black.
+
+The calendar is today's: its cells are painted inside the pinned card-animation code, whose fill
+moves with the animation.
+
+### 14.13 The neon cards (v2.0.1)
+
+The owner on Michael's edge-lit cards (round 3, option C): "I think the neon style looks really
+good ... But the neon needs to be maybe punchier, or like deeper, darker, and more spread out than
+in his example." **F6** switches them on and off (Settings, Window, "Neon cards (trial)";
+`trial_neon`: `off`, the default, or `on`). Each card is dark glass lit from its edges in its own
+colour, and its light spills onto the board (`neon.rs`):
+
+- **The body** is near black with 7 % of the card's colour, at 236 of 255 (Michael's: 16 %, 204).
+- **The light is added, not laid over**: a premultiplied colour with alpha 0 adds itself to what
+  is under it, as light does, so the glow brightens the body and the board without greying them.
+  The colour is taken at full strength (its brightest channel 255).
+- **The glow**: six strokes along the outline inside the card, widest and faintest first, adding
+  up toward a 1.6-point edge 35 % toward white (Michael's: three strokes, which showed as bands);
+  around the card, egui's soft shadow in the card's light, blur 40 and spread 4 (his: a 4.5 blur);
+  and the day numbers glow in it under their halo.
+- **The bent edge stays and is lit**: the card's path has a notch for its number, and the plain
+  card fills it as a convex polygon, which covers the notch's far half: the diagonal from the
+  notch's foot to its top is the bent edge. Neon outlines the card as it shows, that diagonal
+  included (the path without the notch's inner corner, `outline_and_fold`), and lights the fold.
+- **The name** is white at 240, its halo a shade of the dark glass.
+
+Only what each card's paint calls draw changes, in the widgets (`calendarwidgets.rs`); the cards'
+sizes, places, rows and motion are the pinned code's, which is untouched. Like the glow, the
+switch is the process's (`neon::set`), read by the widgets.
 
 ---
 

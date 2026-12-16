@@ -17,6 +17,9 @@ pub mod calendarwidgets;
 // The glow trial (v2.0.1): halos behind text, shadows behind panels.
 #[cfg(feature = "desk")]
 pub mod glow;
+// The neon cards trial (v2.0.1): each card dark glass lit from its edges.
+#[cfg(feature = "desk")]
+pub mod neon;
 pub mod initialization;
 pub mod color;
 pub mod paths;
