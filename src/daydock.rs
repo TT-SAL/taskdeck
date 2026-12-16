@@ -11,7 +11,7 @@
 //! only contains one thing"). Routines are kept apart: they fall on most days,
 //! and listed with the rest they would be most of every day's list.
 
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate, Timelike};
 
 use crate::planner::{self, Placement};
 use crate::subscriptions::{FeedFilters, Overlay, Subscription};
@@ -52,6 +52,10 @@ pub struct Row {
     pub continues: bool,
     /// The board item, for a click.
     pub item: Option<u64>,
+    /// A third line for the larger day list (Michael's option 2), from fields
+    /// that exist: a feed's calendar and description, how much of a task its
+    /// blocks plan, or that a due task has no time planned.
+    pub third: Option<String>,
 }
 
 /// A routine on the day, for the list's one dim line.
@@ -101,6 +105,7 @@ pub fn build(
                 continue;
             }
             let name = if placed.continued { format!("↳ {}", item.name) } else { item.name.clone() };
+            let mut third = None;
             let (start, end, kind, detail) = match placed.placement {
                 Placement::Block { start, minutes } if item.is_event => {
                     // An event's real length, also when this piece is cut at
@@ -109,11 +114,15 @@ pub fn build(
                     (start, Some(start + minutes as i32), Kind::Event, format!("event · {}", planner::format_duration(length)))
                 }
                 Placement::Block { start, minutes } => {
+                    third = planned_share(item, date, start);
                     (start, Some(start + minutes as i32), Kind::Planned, format!("planned · {}", planner::format_duration(minutes)))
                 }
                 Placement::Marker { at, due: true } => {
                     let when = item.deadline.map(|deadline| planner::relative_due(deadline, now)).unwrap_or_default();
                     let detail = if when == "overdue" { "due · overdue".to_string() } else { format!("due · in {when}") };
+                    if item.sessions.is_empty() {
+                        third = Some("no time planned for it yet".to_string());
+                    }
                     (at, None, Kind::Due, detail)
                 }
                 Placement::Marker { at, due: false } => (at, None, Kind::Event, "event".to_string()),
@@ -129,6 +138,7 @@ pub fn build(
                 continued: placed.continued,
                 continues: placed.continues,
                 item: Some(item.id),
+                third,
             });
         }
     }
@@ -158,6 +168,7 @@ pub fn build(
             continued: false,
             continues: false,
             item: None,
+            third: Some(feed_third(&subscription.name, &event.description)),
         });
     }
 
@@ -173,6 +184,36 @@ pub fn build(
     });
     routines.sort_by(|a, b| (a.start, &a.name).cmp(&(b.start, &b.name)));
     Day { date, all_day, rows, routines }
+}
+
+/// A planned block's third line: which of the task's blocks it is, and how
+/// much of the task's length they plan ("block 2 of 3 · all of ~4h planned",
+/// "block 1 of 2 · 1h 30m of ~4h planned"; "block 1 of 1" without a length).
+fn planned_share(item: &Active, date: NaiveDate, start: i32) -> Option<String> {
+    let mut sessions: Vec<_> = item.sessions.iter().collect();
+    sessions.sort_by_key(|s| s.start);
+    let index = sessions.iter().position(|s| {
+        let local = s.start.naive_local();
+        local.date() == date && (local.hour() * 60 + local.minute()) as i32 == start
+    })?;
+    let place = format!("block {} of {}", index + 1, sessions.len());
+    let Some(length) = item.duration_minutes else { return Some(place) };
+    let planned: u32 = sessions.iter().map(|s| s.minutes).sum();
+    let share = if planned >= length {
+        format!("all of ~{} planned", planner::format_duration(length))
+    } else {
+        format!("{} of ~{} planned", planner::format_duration(planned), planner::format_duration(length))
+    };
+    Some(format!("{place} · {share}"))
+}
+
+/// A feed event's third line: its calendar, and the first line of its
+/// description when it has one (no list showed the description before).
+fn feed_third(calendar: &str, description: &str) -> String {
+    match description.lines().map(str::trim).find(|line| !line.is_empty()) {
+        Some(line) => format!("{calendar} · {line}"),
+        None => calendar.to_string(),
+    }
 }
 
 /// What comes next from `now`, for the list's headline.
@@ -268,6 +309,35 @@ mod tests {
 
     fn subscription(id: u64, enabled: bool) -> Subscription {
         Subscription { id, name: format!("feed {id}"), url: String::new(), color: [200, 120, 40, 255], enabled }
+    }
+
+    /// Michael's option 2: a third line from fields that exist. A feed's
+    /// calendar and description; which block of a task this is and how much
+    /// of its length the blocks plan; a due task with nothing planned says so.
+    #[test]
+    fn each_thing_has_a_third_line_from_what_the_board_knows() {
+        let mut halves = item(1, "write the report");
+        halves.duration_minutes = Some(240);
+        halves.sessions = vec![Session { start: at(17, 9, 0), minutes: 60 }, Session { start: at(16, 14, 0), minutes: 30 }];
+        let mut whole = item(2, "tidy the shed");
+        whole.duration_minutes = Some(60);
+        whole.sessions = vec![Session { start: at(16, 10, 0), minutes: 60 }];
+        let mut due = item(3, "renew the permit");
+        due.deadline = Some(at(16, 17, 0));
+        let overlay = Overlay {
+            events: vec![
+                OverlayEvent { description: "\n  Bring the slides.\nSecond line".into(), ..feed_event(31, 600, 660, "stand-up") },
+                feed_event(31, 720, 780, "lunch talk"),
+            ],
+            ..Overlay::default()
+        };
+        let day = build(&[halves, whole, due], &overlay, &[subscription(31, true)], &FeedFilters::default(), wednesday(), at(16, 8, 0));
+        let third = |name: &str| day.rows.iter().find(|r| r.name.contains(name)).and_then(|r| r.third.clone());
+        assert_eq!(third("write the report").as_deref(), Some("block 1 of 2 · 1h 30m of ~4h planned"), "the earlier of two, 90 of 240 minutes");
+        assert_eq!(third("tidy the shed").as_deref(), Some("block 1 of 1 · all of ~1h planned"));
+        assert_eq!(third("renew the permit").as_deref(), Some("no time planned for it yet"));
+        assert_eq!(third("stand-up").as_deref(), Some("feed 31 · Bring the slides."), "the description's first line");
+        assert_eq!(third("lunch talk").as_deref(), Some("feed 31"), "no description: the calendar alone");
     }
 
     /// The owner's case: a day cell showing three things, its tip two. The list

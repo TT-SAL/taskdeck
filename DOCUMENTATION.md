@@ -1296,9 +1296,32 @@ Window, "Layout (trial)". The choice is this desktop's (`trial_layout` in `userc
 - **The hovered day** shows while the pointer is on a day, and across the gaps between two days
   (`shown_day`: inside the cells' area, `days_area`); off the days it goes at once (the owner:
   "vanish immediately after no longer hovering on a day"; it stayed 0.3 s in A and 1.5 s in B).
-- **Concept A**: two days of weather, as today's but across the wider column (the third day is
-  not shown); while a day is hovered, the whole day is laid over them, in the same place for every
-  day; "Next up" below (the headline and the next three things); the note's card at most 220 px.
+- **Concept A**, as Michael's option 2 has it (the owner's choice, 2026-12-16): two days of
+  weather, as today's but across the wider column (the third day is not shown); the note under
+  them; "Next up" at the bottom (the headline and the next three things). While a day is hovered,
+  the whole day is laid over the weather and the note, from the weather's top to 12 px above "Next
+  up", which is never covered; over the weather only while the note has the keyboard. It is
+  painted last, after the note and "Next up" (`paint_popup`), on the frost of "Next up" a shade
+  darker (a shadow, an opaque black ground, the frost; with the glow off, the near-black
+  `PANEL_FILL`). The larger list (`paint_day_list` with a `Ui`) has the day's weather strip under
+  its summary (`paint_day_strip`: twelve two-hour slots, the hour, the sky and the temperature,
+  when the forecast covers the day; under them a ribbon of the day's 24 hours, the time spoken for
+  in its colours, a feed's spans of 12 hours or more faint under them, a tick at each deadline;
+  today's past slots dimmed and a coral now-line; without a forecast the ribbon alone under "00 06
+  12 18"), a third line under each of the day's rows (`daydock::Row::third`: a feed's calendar and
+  the first line of its description, which nothing showed before; which block of a task this is
+  and how much of its length the blocks plan; "no time planned for it yet"), its routines in up to
+  two rows, and its text with the glow's halo. A following day's heading is drawn only when its
+  first row fits under it.
+- **The trial's clock is kept to the minute**, asleep too ("Next up"'s date and clock, its "Free
+  for 11 h 31 min", the now-lines). The app sleeps after ten seconds without the focus, the
+  pointer or input, and then drew a frame only for what the background threads bring, so these
+  lagged by up to ten minutes with the relay off. Asleep, it now arms one timer for the start of
+  the next minute (`next_change` → `next_minute`; `change_wake`, 50 ms after it) and draws one
+  frame then: about a millisecond or two of work a minute, and never a step out of the sleep (the
+  owner: "a singular redraw is essentially free ... a clock that is synced up to the minute"). In
+  today's layout, which has no clock, no timer is armed. Measured under Xvfb with the frame log:
+  asleep, one frame a minute and none besides.
 - **Concept B**: the same two days of weather (`show_two_days_of_weather`; its rolling next 24
   hours felt "kind of bad and weird" to the owner); the day list always in the column, today from
   now at rest (what is over folded into one line above a coral now-line) and the hovered day while

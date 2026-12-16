@@ -531,6 +531,19 @@ pub fn leave_redraw_to_pacing(macos: bool, redraw_at: Option<std::time::Instant>
 /// evenly, not each a period after the last one happened to finish), and a
 /// beat started again from `now` when the frame ran past its slot, rather than
 /// a burst to catch up.
+/// When an asleep app draws its next frame for the screen's sake: just after
+/// `change`, the next moment the screen reads differently (the start of a
+/// minute, for the trial's clock), so that the frame sees it; none without
+/// one, or when it is not ahead.
+pub fn change_wake(change: Option<chrono::DateTime<chrono::Local>>, wall: chrono::DateTime<chrono::Local>, now: std::time::Instant) -> Option<std::time::Instant> {
+    let wait = (change? - wall).to_std().ok()?;
+    Some(now + wait + CHANGE_MARGIN)
+}
+
+/// How long after a change its frame comes: enough for the clock to have
+/// turned, little enough to read as on the minute.
+const CHANGE_MARGIN: std::time::Duration = std::time::Duration::from_millis(50);
+
 pub fn next_frame_due(previous: Option<std::time::Instant>, now: std::time::Instant, fps: u32) -> Option<std::time::Instant> {
     if fps == FRAME_CAP_UNCAPPED {
         return None;
@@ -988,6 +1001,9 @@ pub struct App<'a> {
     /// When the next frame is due under a frame cap, if one is set and the
     /// loop is waiting for it. See `schedule_next_frame`.
     redraw_at: Option<Instant>,
+    /// Asleep: when the screen next reads differently (`change_wake`), for the
+    /// one frame it needs then.
+    sleep_wake_at: Option<Instant>,
     /// The beat: when the last frame was due (`next_frame_due`).
     last_due: Option<Instant>,
     /// The window is hidden (`WindowEvent::Occluded`): no frames until shown.
@@ -1229,6 +1245,7 @@ impl<'a> App<'a> {
             last_active: Some(std::time::Instant::now()),
             in_sleep: false,
             redraw_at: None,
+            sleep_wake_at: None,
             auto_frame_cap: FRAME_CAP_UNKNOWN_DISPLAY,
             window_size_startup,
             selected_monitor_name,
@@ -1283,6 +1300,18 @@ impl<'a> App<'a> {
                 window.request_redraw();
             }
         }
+    }
+
+    /// Asleep after a frame: the one wake the next change on the screen needs
+    /// (the trial's clock: the start of the next minute), and no timer
+    /// besides. The owner: "a clock that is synced up to the minute", at one
+    /// frame a minute, without leaving the sleep.
+    fn arm_change_wake(&mut self, event_loop: &ActiveEventLoop) {
+        self.sleep_wake_at = change_wake(self.task_app.next_change(), chrono::Local::now(), Instant::now());
+        event_loop.set_control_flow(match self.sleep_wake_at {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
     }
 
     /// Reads the auto cap again from the display the window is on now.
@@ -1716,7 +1745,10 @@ impl ApplicationHandler for App<'_> {
                 self.handle_redraw(event_loop);
 
                 if !self.in_sleep && !self.occluded {
+                    self.sleep_wake_at = None;
                     self.schedule_next_frame(event_loop);
+                } else if self.in_sleep && !self.occluded {
+                    self.arm_change_wake(event_loop);
                 }
             }
             WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } => {
@@ -1759,6 +1791,18 @@ impl ApplicationHandler for App<'_> {
                     self.redraw_cause = "timer";
                     window.request_redraw();
                 }
+            }
+        }
+        // Asleep, and the screen reads differently now: one frame, then the
+        // sleep goes on (the frame arms the next change).
+        if self.in_sleep && self.sleep_wake_at.is_some_and(|at| Instant::now() >= at) {
+            self.sleep_wake_at = None;
+            event_loop.set_control_flow(ControlFlow::Wait);
+            if !self.occluded
+                && let Some(window) = self.window.as_ref()
+            {
+                self.redraw_cause = "change";
+                window.request_redraw();
             }
         }
     }
@@ -2004,6 +2048,19 @@ mod tests {
         assert_eq!(TrialFont::Lexend.next(), TrialFont::Atkinson);
         assert_eq!(TrialFont::Atkinson.next(), TrialFont::Mixed);
         assert_eq!(TrialFont::Mixed.next(), TrialFont::Current);
+    }
+
+    /// Asleep, the app draws one frame just after the screen next reads
+    /// differently, and none when nothing is coming.
+    #[test]
+    fn an_asleep_app_wakes_once_for_the_next_change() {
+        use chrono::TimeZone;
+        let wall = chrono::Local.with_ymd_and_hms(2026, 12, 16, 9, 30, 0).single().unwrap();
+        let now = std::time::Instant::now();
+        let at_ten = wall + chrono::Duration::minutes(30);
+        assert_eq!(change_wake(Some(at_ten), wall, now), Some(now + std::time::Duration::from_secs(30 * 60) + CHANGE_MARGIN));
+        assert_eq!(change_wake(None, wall, now), None, "nothing coming: no timer");
+        assert_eq!(change_wake(Some(wall - chrono::Duration::minutes(1)), wall, now), None, "past: no timer");
     }
 
     #[test]

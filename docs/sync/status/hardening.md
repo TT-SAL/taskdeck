@@ -116,8 +116,14 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   goes at once off the days; B has the fixed two days of weather again; a Medium glow near Strong;
   the cards' halo a shade of the card and lighter; the weather tiles on frost instead of a shadow;
   text drawn with light hinting (F12, §14.10: egui's normal hinting narrowed the faces and made
-  them "crunchy"); and "Atkinson + Lexend" in F9. Michael is asked about a larger popup over the
-  note.
+  them "crunchy"); and "Atkinson + Lexend" in F9. Michael was asked about a larger popup over the
+  note and proposed three options; the owner chose option 2 ("I like option 2"): in A the note
+  moves under the weather and "Next up" to the bottom, and the hovered day covers the weather and
+  the note with the day's weather strip, a third line a row and both routines (§14.7). The
+  trial's clock is kept to the minute: asleep, the app draws one frame at the start of each
+  minute and none besides (the owner: "a singular redraw is essentially free ... a clock that is
+  synced up to the minute"; measured here with the frame log, which is buffered and is read after
+  the app quits).
 - **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
   notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
   own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing
