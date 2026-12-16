@@ -193,7 +193,11 @@ fn notes_written_in_two_sittings_while_the_relay_is_off_arrive_when_it_is_back()
     assert_eq!(draft(&mut desk)["text"], json!("monday tuesday"), "the newest text is the one on disk");
 
     standby.restart();
-    settle(&mut desk, 30_000, "the relay is back", |s, b| synced(s, None) && holds(b, "monday tuesday"));
+    // Small steps, as `transport.rs` takes after an outage: while the device
+    // reconnects, each step moves its clock on, and in 30 s steps it ran more
+    // than an hour ahead of the relay on CI, where the engine composes nothing
+    // (`engine.md` §27.2: the old save landed, the new one was held back).
+    settle(&mut desk, 2_000, "the relay is back", |s, b| synced(s, None) && holds(b, "monday tuesday"));
     assert!(merge(&mut desk).is_null(), "no merge: {}", merge(&mut desk));
     assert!(draft(&mut desk).is_null(), "the draft ends once its text is on the board");
     assert_eq!(desk.shutdown(), 0);
