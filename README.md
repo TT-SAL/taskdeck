@@ -151,6 +151,7 @@ License: https://creativecommons.org/licenses/by/4.0/
 Images:
 - Background photo by Francesco Ungaro (Pexels) — `pexels-francesco-ungaro-1525041.jpg`
 - Blue Marble 2002 by NASA (public domain)
+- The BEVEL DELUXE skin's pictures (`skins/bevel-deluxe`) — original work made for TaskDeck
 
 Fonts, used under the SIL Open Font License (OFL 1.1):
 - Faculty Glyphic — Copyright © The Faculty Glyphic Project Authors
@@ -176,6 +177,8 @@ Fonts, used under the SIL Open Font License (OFL 1.1):
 - Saira Condensed — Copyright © 2016 The Saira Project Authors, with Reserved Font Name "Saira"
 - Instrument Serif — Copyright © 2022 The Instrument Serif Project Authors
 - Source Serif 4 — Copyright © 2014-2023 Adobe, with Reserved Font Name "Source"
+- Silkscreen — Copyright © 2001 The Silkscreen Project Authors
+- Andika — Copyright © 2004-2022 SIL International, with Reserved Font Names "Andika" and "SIL"
 - Space Mono — Copyright © The Space Mono Project Authors
 
 The full license texts are in the `fonts/LICENSES` directory.

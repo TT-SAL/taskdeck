@@ -276,6 +276,7 @@ fn paint_tile_ground(ui: &Ui, rect: Rect, frost: egui::Shape) {
 fn paint_weather_tile(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now: bool, open: bool) {
     match crate::skin::current().weather {
         crate::skin::Weather::Pictograms => return paint_weather_slot_passe(ui, rect, slot, now),
+        crate::skin::Weather::Sprites(sprites) => return paint_weather_slot_sprites(ui, rect, slot, now, sprites),
         crate::skin::Weather::Icons => {}
     }
     let (time, temp, wmo_code, is_day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
@@ -353,6 +354,35 @@ fn paint_weather_slot_passe(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool)
     crate::skin::paint_sky(painter, Rect::from_min_size(pos2(rect.left() + 56.0, rect.top() + 32.0), Vec2::splat(36.0)), crate::skin::sky(wmo), day, IVORY, 1.7);
 }
 
+/// A forecast slot from a skin's sprite sheets (BEVEL DELUXE's, §14.17): one
+/// centred column, the hour over the sky over the temperature; the slot of
+/// now a sunken well. A sky the sheets lack is the app's own icon.
+fn paint_weather_slot_sprites(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now: bool, sprites: &crate::skin::Sprites) {
+    let (time, temp, wmo, day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
+    let painter = ui.painter();
+    let images = crate::skin::images::current();
+    if now && let Some(images) = &images {
+        painter.add(images.nine(&sprites.now, rect, Color32::WHITE));
+    }
+    let soft = match crate::skin::current().panels {
+        crate::skin::Panels::Windows(chrome) => chrome.soft,
+        crate::skin::Panels::Glass | crate::skin::Panels::Mat => Color32::from_white_alpha(170),
+    };
+    let x = rect.center().x.round();
+    crate::glow::text(painter, pos2(x, rect.top() + 3.0), egui::Align2::CENTER_TOP, time, FontId::new(11.0, FontFamily::Name("space".into())), if now { Color32::WHITE } else { soft });
+    let found = crate::skin::Sprites::find(sprites.large, weather::sky_symbol(wmo, day));
+    let cell = Vec2::from(found.map_or([38.0, 38.0], |(sheet, _)| sheet.cell));
+    let sky = Rect::from_min_size(pos2(x - cell.x / 2.0, rect.top() + 15.0), cell);
+    match (&images, found) {
+        (Some(images), Some((sheet, at))) => {
+            painter.add(images.sprite(&sheet, at, 0, sky, Color32::WHITE));
+        }
+        _ => egui::Image::new(weather::icon_for_wmo(wmo, day)).paint_at(ui, sky.shrink(3.0)),
+    }
+    let (face, size) = sprites.temperature;
+    crate::glow::text(painter, pos2(x, rect.bottom() - 2.0), egui::Align2::CENTER_BOTTOM, format!("{temp:.0}°"), FontId::new(size, FontFamily::Name(face.into())), Color32::WHITE);
+}
+
 /// A label centred over a column `width` wide (today's: the forecast grid's).
 fn weather_label_over(ui: &mut Ui, text: &str, width: f32) {
     ui.scope(|ui| {
@@ -371,6 +401,9 @@ fn weather_label_over(ui: &mut Ui, text: &str, width: f32) {
 
 /// Padding between the card's edge and the writing area.
 const NOTEPAD_PADDING: f32 = 10.0;
+
+/// The room inside a skin's window round the notes (§14.17).
+const NOTE_WINDOW_PAD: f32 = 6.0;
 /// Width of the writing area: the forecast grid's width, less the card's own
 /// margins and its stroke, so the card ends exactly where the cells above it
 /// do. It used to be a round number that happened to be wider, and the card
@@ -566,12 +599,23 @@ fn settings_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 /// A key of the top bar (the owner: "I want sort of a buttony design, for
 /// the things at the top"): raised, with a gloss on its upper half and a drop
 /// under it; pressed, it sinks. `active`, the view it opens is open: lit.
-/// In PASSE-PARTOUT a matte key of the mat with an ivory hairline (§14.14).
+/// In PASSE-PARTOUT a matte key of the mat with an ivory hairline (§14.14);
+/// in BEVEL DELUXE its pictures (§14.17).
 fn top_button(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
+    top_key(ui, text, active, false)
+}
+
+/// Quit's key: in a skin drawn from pictures, its own face.
+fn top_quit(ui: &mut Ui) -> egui::Response {
+    top_key(ui, "Quit", false, true)
+}
+
+fn top_key(ui: &mut Ui, text: &str, active: bool, quit: bool) -> egui::Response {
     // The skin's keys (§14.16).
     let mat = match crate::skin::current().top_bar {
         crate::skin::TopBar::Mat => true,
         crate::skin::TopBar::Raised => false,
+        crate::skin::TopBar::Images(bar) => return picture_key(ui, bar, text, active, quit),
     };
     let font = egui::TextStyle::Button.resolve(ui.style());
     let ink = match (mat, active) {
@@ -617,6 +661,33 @@ fn top_button(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
     }
     let at = rect.center() - galley.size() / 2.0 + vec2(0.0, if pressed { 1.0 } else { 0.0 });
     painter.galley(at, galley, ink);
+    response
+}
+
+/// A key drawn from a skin's pictures: its face by its state (hovered,
+/// pressed, active: its view open), the label in Fixedsys, a point lower when
+/// sunken.
+fn picture_key(ui: &mut Ui, bar: &crate::skin::Bar, text: &str, active: bool, quit: bool) -> egui::Response {
+    let ink = if quit { bar.quit_ink } else { bar.ink };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::new(16.0, FontFamily::Monospace), ink);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 2.0 * bar.pad, bar.height), egui::Sense::click());
+    let pressed = response.is_pointer_button_down_on();
+    let hovered = response.hovered();
+    let face = match (quit, pressed, active, hovered) {
+        (true, true, _, _) => &bar.quit[2],
+        (true, false, _, true) => &bar.quit[1],
+        (true, false, _, false) => &bar.quit[0],
+        (false, true, _, _) => &bar.key[2],
+        (false, false, true, _) => &bar.key[3],
+        (false, false, false, true) => &bar.key[1],
+        (false, false, false, false) => &bar.key[0],
+    };
+    if let Some(images) = crate::skin::images::current() {
+        ui.painter().add(images.nine(face, rect, Color32::WHITE));
+    }
+    let sunk = if pressed || active { 1.0 } else { 0.0 };
+    let at = (rect.center() - galley.size() / 2.0 + vec2(0.0, sunk)).round();
+    ui.painter().galley(at, galley, ink);
     response
 }
 
@@ -2418,6 +2489,7 @@ impl TaskApp {
 
     pub fn init_with_context(&mut self, ctx: &Context) {
         crate::skin::set(self.trial_skin);
+        load_skin_pictures(ctx);
         load_fonts(ctx, self.trial_font, self.trial_text);
         crate::glow::set(self.glow());
         crate::glow::set_steady(self.trial_steady_cards);
@@ -2515,8 +2587,13 @@ impl TaskApp {
     /// when the forecast did. A wall calendar that reflows because it got cold
     /// is not a wall calendar.
     fn display_stuff(&self, thing: &[(String, f64, i32, bool)], ui: &mut Ui, grid_id: String, upper_day: bool, cell: Vec2, open: bool) {
+        // Sprites' columns stand close under each other (§14.17).
+        let rows_apart = match crate::skin::current().weather {
+            crate::skin::Weather::Sprites(_) => 2.0,
+            crate::skin::Weather::Icons | crate::skin::Weather::Pictograms => WEATHER_CELL_GAP,
+        };
         egui::Grid::new(grid_id)
-            .spacing(Vec2::new(WEATHER_CELL_GAP, WEATHER_CELL_GAP))
+            .spacing(Vec2::new(WEATHER_CELL_GAP, rows_apart))
             .min_col_width(cell.x)
             .max_col_width(cell.x)
             .show(ui, |ui| {
@@ -2548,12 +2625,14 @@ impl TaskApp {
 
                     if (i + 1) % 4 == 0 {
                         // On the pane a hairline between the rows (§14.12).
-                        if open && i + 1 < thing.len() {
+                        let hairline = match crate::skin::current().weather {
+                            crate::skin::Weather::Pictograms => Some(20),
+                            crate::skin::Weather::Icons => Some(15),
+                            crate::skin::Weather::Sprites(_) => None,
+                        };
+                        if open && i + 1 < thing.len() && let Some(alpha) = hairline {
                             let y = rect.bottom() + WEATHER_CELL_GAP / 2.0;
-                            ui.painter().hline(row_left + 8.0..=rect.right() - 8.0, y, Stroke::new(1.0, crate::skin::ink(match crate::skin::current().weather {
-                                crate::skin::Weather::Pictograms => 20,
-                                crate::skin::Weather::Icons => 15,
-                            })));
+                            ui.painter().hline(row_left + 8.0..=rect.right() - 8.0, y, Stroke::new(1.0, crate::skin::ink(alpha)));
                         }
                         ui.end_row();
                     }
@@ -2630,10 +2709,12 @@ impl TaskApp {
             let under = ui.painter().add(egui::Shape::Noop);
             // The notes as the skin's panels have them (§14.16): PASSE-PARTOUT's
             // a wall label, the glass's a hairline card.
+            // In BEVEL DELUXE a window (§14.17), its title NOTES.
             let panels = self.skin().panels;
-            let label = match panels {
-                crate::skin::Panels::Mat => true,
-                crate::skin::Panels::Glass => false,
+            let (label, window) = match panels {
+                crate::skin::Panels::Mat => (true, None),
+                crate::skin::Panels::Glass => (false, None),
+                crate::skin::Panels::Windows(chrome) => (false, Some(chrome)),
             };
             let card = notepad_card(panels).show(ui, |ui| {
                     ui.set_width(width);
@@ -2647,38 +2728,61 @@ impl TaskApp {
                     if label {
                         ui.visuals_mut().text_cursor.stroke.color = crate::skin::UMBER;
                     }
-                    ui.horizontal(|ui| {
-                        ui.label(if label {
-                            RichText::new("Notes").font(FontId::new(21.0, FontFamily::Name("display-italic".into()))).color(crate::skin::LABEL_INK)
-                        } else {
-                            RichText::new("NOTES")
-                                .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
-                                .color(Color32::from_white_alpha(120))
-                        });
-                        // Quiet reassurance rather than a status bar: the draft
-                        // is saved 30 s after the first change and when the
-                        // notepad loses focus (`device.md` §17.6), so there is
-                        // a while where a keystroke is only here, and this is
-                        // that while made visible. A notes merge stops the
-                        // saving until it is resolved: then it says where.
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let heading = |text: &str| {
-                                RichText::new(text)
-                                    .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
-                                    .color(if label { crate::skin::LABEL_INK.gamma_multiply(0.7) } else { Color32::from_white_alpha(85) })
-                            };
-                            if self.board.notes_merge_open() {
-                                let link = ui
-                                    .add(egui::Label::new(heading("not saved · Settings")).sense(egui::Sense::click()))
-                                    .on_hover_text("The notes changed on another device: choose in Settings → SYNC");
-                                if link.clicked() {
-                                    self.settings_flag = true;
-                                }
-                            } else if self.board.notes_unsaved() {
-                                ui.label(heading("unsaved"));
+                    if let Some(chrome) = window {
+                        ui.visuals_mut().text_cursor.stroke = Stroke::new(3.0, chrome.accent);
+                    }
+                    if let Some(chrome) = window {
+                        // In a window the title strip names the notes, and the
+                        // saving's word stands in it, left of the controls.
+                        let top = ui.max_rect().top() - NOTE_WINDOW_PAD - chrome.title;
+                        let strip = Rect::from_min_max(pos2(ui.max_rect().left(), top), pos2(ui.max_rect().right() - 3.0 * chrome.controls.cell[0] - 10.0, top + chrome.title));
+                        let word = |text: &str| RichText::new(text).font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into()))).color(Color32::WHITE);
+                        // In a child of its own: placed, not laid out in the note.
+                        let mut in_strip = ui.new_child(egui::UiBuilder::new().max_rect(strip).layout(Layout::right_to_left(Align::Center)));
+                        if self.board.notes_merge_open() {
+                            let link = in_strip
+                                .add(egui::Label::new(word("not saved · Settings")).sense(egui::Sense::click()))
+                                .on_hover_text("The notes changed on another device: choose in Settings → SYNC");
+                            if link.clicked() {
+                                self.settings_flag = true;
                             }
+                        } else if self.board.notes_unsaved() {
+                            in_strip.add(egui::Label::new(word("unsaved")));
+                        }
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.label(if label {
+                                RichText::new("Notes").font(FontId::new(21.0, FontFamily::Name("display-italic".into()))).color(crate::skin::LABEL_INK)
+                            } else {
+                                RichText::new("NOTES")
+                                    .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
+                                    .color(Color32::from_white_alpha(120))
+                            });
+                            // Quiet reassurance rather than a status bar: the draft
+                            // is saved 30 s after the first change and when the
+                            // notepad loses focus (`device.md` §17.6), so there is
+                            // a while where a keystroke is only here, and this is
+                            // that while made visible. A notes merge stops the
+                            // saving until it is resolved: then it says where.
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let heading = |text: &str| {
+                                    RichText::new(text)
+                                        .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
+                                        .color(if label { crate::skin::LABEL_INK.gamma_multiply(0.7) } else { Color32::from_white_alpha(85) })
+                                };
+                                if self.board.notes_merge_open() {
+                                    let link = ui
+                                        .add(egui::Label::new(heading("not saved · Settings")).sense(egui::Sense::click()))
+                                        .on_hover_text("The notes changed on another device: choose in Settings → SYNC");
+                                    if link.clicked() {
+                                        self.settings_flag = true;
+                                    }
+                                } else if self.board.notes_unsaved() {
+                                    ui.label(heading("unsaved"));
+                                }
+                            });
                         });
-                    });
+                    }
                     if label {
                         let at = ui.cursor().top() + 3.0;
                         ui.painter().hline(ui.max_rect().x_range(), at, Stroke::new(1.0, Color32::from_rgba_unmultiplied(43, 36, 31, 64)));
@@ -2698,7 +2802,9 @@ impl TaskApp {
                     // guessed line spacing, so the caret starts at the top of
                     // the card and an empty note is the same rectangle as a full
                     // one.
-                    let text_height = card_height - NOTEPAD_CHROME_HEIGHT;
+                    // A window's frame and title strip take more than the card's padding.
+                    let chrome_height = window.map_or(NOTEPAD_CHROME_HEIGHT, |chrome| 2.0 * chrome.band + chrome.title + 2.0 * NOTE_WINDOW_PAD + 8.0);
+                    let text_height = card_height - chrome_height;
                     let font = FontId::new(text_size, FontFamily::Monospace);
                     let row_height = ui
                         .ctx()
@@ -2719,12 +2825,15 @@ impl TaskApp {
                                     // inside it is just a box in a box.
                                     .frame(egui::Frame::NONE)
                                     .margin(Margin::ZERO)
-                                    .hint_text(RichText::new("anything worth keeping in front of you").color(if label {
-                                        crate::skin::LABEL_INK.gamma_multiply(0.6)
-                                    } else {
-                                        ui.visuals().weak_text_color()
+                                    .hint_text(RichText::new("anything worth keeping in front of you").color(match window {
+                                        Some(chrome) => chrome.soft,
+                                        None if label => crate::skin::LABEL_INK.gamma_multiply(0.6),
+                                        None => ui.visuals().weak_text_color(),
                                     }))
-                                    .text_color_opt(label.then_some(crate::skin::UMBER))
+                                    .text_color_opt(match window {
+                                        Some(_) => Some(Color32::WHITE),
+                                        None => label.then_some(crate::skin::UMBER),
+                                    })
                                     // The card's width, less room for the
                                     // scrollbar to sit beside the text rather
                                     // than over the ends of the lines.
@@ -2756,7 +2865,14 @@ impl TaskApp {
                         });
                     });
                 });
-            ui.painter().set(under, egui::Shape::Vec(self.glass_under(card.response.rect, 15)));
+            let under_card = match window {
+                Some(chrome) => {
+                    let images = crate::skin::images::current();
+                    crate::skin::window_shapes(ui.painter(), chrome, images.as_deref(), card.response.rect, crate::skin::WindowIcon::Notes, "Notes", true)
+                }
+                None => self.glass_under(card.response.rect, 15),
+            };
+            ui.painter().set(under, egui::Shape::Vec(under_card));
         });
     }
 
@@ -2996,7 +3112,7 @@ impl TaskApp {
 
                                 // The cell's frame is the skin's (§14.16); the
                                 // alpha it comes in with is the animation's.
-                                crate::skin::paint_cell(row_ui.painter(), rect, fill, self.hovered_calendar_cell == Some(idx));
+                                crate::skin::paint_cell(row_ui.painter(), rect, fill, self.hovered_calendar_cell == Some(idx), self.calendar_elements[idx].is_today);
 
                                 let eps = 1e-11;
                                 let inner_margin_f = if (t - 1.0).abs() < eps {
@@ -3107,7 +3223,7 @@ impl TaskApp {
                                     // owner, v2.0.1: "that popup only contains
                                     // one thing"). One build of one hovered day
                                     // costs nothing.
-                                    let (lines, hidden) = if self.trial_layout == crate::initialization::TrialLayout::Current {
+                                    let (lines, hidden) = if self.layout() == crate::initialization::TrialLayout::Current {
                                         let day = crate::daydock::build(
                                             &self.board.items,
                                             self.board.overlay(),
@@ -8336,15 +8452,38 @@ impl TaskApp {
     /// in ivory (§14.14).
     fn top_clock(&self, ui: &mut Ui) {
         let (date, time) = top_clock_texts(self.date);
-        let clock = self.skin().clock;
-        let (time_font, time_ink, date_ink) = (FontId::new(clock.size, FontFamily::Name(clock.face.into())), clock.ink, clock.date);
+        // On a plate (BEVEL DELUXE's) it hangs under the bar (`paint_clock_plate`).
+        let crate::skin::Clock::InBar { face, size, ink, date: date_ink, nudge } = self.skin().clock else { return };
+        let (time_font, time_ink) = (FontId::new(size, FontFamily::Name(face.into())), ink);
         let time = ui.painter().layout_no_wrap(time, time_font, time_ink);
         let date = ui.painter().layout_no_wrap(date, FontId::new(13.0, FontFamily::Name("space".into())), date_ink);
         let (rect, _) = ui.allocate_exact_size(vec2(date.size().x + 12.0 + time.size().x, TOP_KEY_HEIGHT), egui::Sense::hover());
         let date_at = pos2(rect.left(), rect.center().y - date.size().y / 2.0 + 1.0);
-        let time_at = pos2(rect.right() - time.size().x, rect.center().y - time.size().y / 2.0 + clock.nudge);
+        let time_at = pos2(rect.right() - time.size().x, rect.center().y - time.size().y / 2.0 + nudge);
         crate::glow::galley(ui.painter(), date_at, date, date_ink);
         crate::glow::galley(ui.painter(), time_at, time, time_ink);
+    }
+
+    /// The clock on its plate, hanging from the top bar at the right of
+    /// `screen` (BEVEL DELUXE's, §14.17): the time large and embossed, the
+    /// weekday and the date beside it.
+    fn paint_clock_plate(&self, painter: &egui::Painter, screen: Rect) {
+        let crate::skin::Clock::Plate(plate) = self.skin().clock else { return };
+        let Some(images) = crate::skin::images::current() else { return };
+        let rect = Rect::from_min_size(pos2(screen.right() - plate.right - plate.size[0], screen.top()), vec2(plate.size[0], plate.size[1]));
+        painter.add(images.nine(&plate.plate, rect, Color32::WHITE));
+        let (_, time) = top_clock_texts(self.date);
+        let font = |(face, size): (&str, f32)| FontId::new(size, FontFamily::Name(face.into()));
+        let time = painter.layout_no_wrap(time, font(plate.time), plate.time_ink);
+        let at = (rect.min + vec2(plate.time_at[0], plate.time_at[1])).round();
+        painter.add(egui::Shape::galley_with_override_text_color(at + vec2(1.0, 1.0), time.clone(), plate.emboss));
+        let right = at.x + time.size().x + plate.gap;
+        painter.galley(at, time, plate.time_ink);
+        let day = painter.layout_no_wrap(self.date.format("%A").to_string().to_uppercase(), font(plate.day), plate.time_ink);
+        let day_height = day.size().y;
+        painter.galley(pos2(right, at.y + 2.0), day, plate.time_ink);
+        let date = painter.layout_no_wrap(self.date.format("%-d %B %Y").to_string(), font(plate.date), plate.date_ink);
+        painter.galley(pos2(right, at.y + 2.0 + day_height + 2.0), date, plate.date_ink);
     }
 
     /// The skin's description (§14.16).
@@ -8363,8 +8502,13 @@ impl TaskApp {
         self.trial_panes
             && match self.skin().panels {
                 crate::skin::Panels::Glass => true,
-                crate::skin::Panels::Mat => false,
+                crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) => false,
             }
+    }
+
+    /// The layout: the skin's when it is drawn for one, else F8's (§14.16).
+    pub(crate) fn layout(&self) -> crate::initialization::TrialLayout {
+        self.skin().layout.unwrap_or(self.trial_layout)
     }
 
     /// The skin (v2.0.1, §14.14, §14.16), saved for this desktop: its faces
@@ -8373,6 +8517,7 @@ impl TaskApp {
     fn set_trial_skin(&mut self, ctx: &Context, skin: crate::initialization::TrialSkin) {
         self.trial_skin = skin;
         crate::skin::set(skin);
+        load_skin_pictures(ctx);
         load_fonts(ctx, self.trial_font, self.trial_text);
         crate::glow::set(self.glow());
         let windows = self.skin().backdrop.windows();
@@ -8442,9 +8587,9 @@ impl TaskApp {
         let (Some(frost), Some((screen, uv, tint))) = (self.background_frost.as_ref(), self.backdrop) else {
             return egui::Shape::Noop;
         };
-        // The mat's panels have no glass (§14.14).
+        // The mat's panels have no glass (§14.14), nor have windows (§14.17).
         match self.skin().panels {
-            crate::skin::Panels::Mat => return egui::Shape::Noop,
+            crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) => return egui::Shape::Noop,
             crate::skin::Panels::Glass => {}
         }
         if self.glow() == crate::initialization::TrialGlow::Off || screen.width() <= 0.0 || screen.height() <= 0.0 {
@@ -8510,9 +8655,10 @@ impl TaskApp {
     /// What `under_panel` paints: the shadow and the frost, and with the
     /// panes on (§14.12) the wash that brings the frost to the panes' ground.
     fn glass_under(&self, rect: Rect, radius: u8) -> Vec<egui::Shape> {
-        // PASSE-PARTOUT has no glass: its panels are the mat's (§14.14).
+        // PASSE-PARTOUT has no glass: its panels are the mat's (§14.14); a
+        // window paints its own body (§14.17).
         match self.skin().panels {
-            crate::skin::Panels::Mat => return Vec::new(),
+            crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) => return Vec::new(),
             crate::skin::Panels::Glass => {}
         }
         let mut glass = vec![
@@ -9041,23 +9187,38 @@ impl TaskApp {
         self.take_background_changes();
 
         // In PASSE-PARTOUT the top bar is the mat a shade deeper (§14.14).
+        // In BEVEL DELUXE the bar is its strip, drawn under it once its size
+        // is known; the keys start after the strip's grip, close together.
+        let bar = match self.skin().top_bar {
+            crate::skin::TopBar::Images(bar) => Some(bar),
+            crate::skin::TopBar::Raised | crate::skin::TopBar::Mat => None,
+        };
         let top_fill = match self.skin().top_bar {
             crate::skin::TopBar::Mat => Color32::from_rgb(25, 21, 18),
             crate::skin::TopBar::Raised => ui.style().visuals.panel_fill,
+            crate::skin::TopBar::Images(_) => Color32::TRANSPARENT,
         };
-        let top_frame = egui::Frame::side_top_panel(ui.style()).fill(top_fill);
-        egui::Panel::top("menu_bar").frame(top_frame).show(ui, |ui| {
+        let mut top_frame = egui::Frame::side_top_panel(ui.style()).fill(top_fill);
+        if let Some(bar) = bar {
+            top_frame = top_frame.inner_margin(Margin { left: bar.lead as i8, right: 8, top: 2, bottom: 2 }).stroke(Stroke::NONE);
+        }
+        let key_gap = bar.map_or(12.0, |bar| bar.gap);
+        let strip = bar.map(|_| ui.painter().add(egui::Shape::Noop));
+        let top = egui::Panel::top("menu_bar").frame(top_frame).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
+                if bar.is_some() {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                }
                 if top_button(ui, "New Task", false).on_hover_text("New task  (T)").clicked() {
                     self.new_task_flag = true;
                     self.dialog_wants_focus = true;
                 }
-                ui.add_space(12.0);
+                ui.add_space(key_gap);
                 if top_button(ui, "New Event", false).on_hover_text("New event  (E)").clicked() {
                     self.new_event_flag = true;
                     self.dialog_wants_focus = true;
                 }
-                ui.add_space(12.0);
+                ui.add_space(key_gap);
 
                 // Opens on **the day it was last left**, not on today.
                 //
@@ -9076,7 +9237,7 @@ impl TaskApp {
                         self.open_planner(self.planner_day);
                     }
                 }
-                ui.add_space(12.0);
+                ui.add_space(key_gap);
 
                 if self.archive_view.open {
                     if top_button(ui, "Archive", true).on_hover_text("Close the archive  (A, Esc)").clicked() {
@@ -9088,7 +9249,7 @@ impl TaskApp {
                     }
                 }
 
-                ui.add_space(12.0);
+                ui.add_space(key_gap);
 
                 if self.settings_flag {
                     if top_button(ui, "Settings", true).on_hover_text("Close settings  (S, Esc)").clicked() {
@@ -9104,7 +9265,7 @@ impl TaskApp {
                 // text somewhere that says what the trial keys are").
                 ui.add_space(24.0);
                 ui.label(
-                    RichText::new(trial_keys_hint((self.trial_skin, self.trial_panes, self.trial_neon, self.trial_steady_cards), self.trial_layout, self.trial_font, self.trial_glow, self.trial_text))
+                    RichText::new(trial_keys_hint((self.trial_skin, self.trial_panes, self.trial_neon, self.trial_steady_cards), self.layout(), self.trial_font, self.trial_glow, self.trial_text))
                         .text_style(egui::TextStyle::Small)
                         .color(Color32::from_white_alpha(120)),
                 )
@@ -9112,7 +9273,12 @@ impl TaskApp {
 
                 // Push a right-aligned layout for the Quit button
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if top_button(ui, "Quit", false).clicked() {
+                    // A clock plate hangs at the bar's right end: Quit stands
+                    // left of it (§14.17).
+                    if let crate::skin::Clock::Plate(plate) = self.skin().clock {
+                        ui.add_space(plate.size[0] + plate.right - 8.0 + 6.0);
+                    }
+                    if top_quit(ui).clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     self.sync_indicator(ui);
@@ -9130,6 +9296,9 @@ impl TaskApp {
                 });
             });
         });
+        if let (Some(slot), Some(bar), Some(images)) = (strip, bar, crate::skin::images::current()) {
+            ui.painter().set(slot, images.nine(&bar.strip, top.response.rect, Color32::WHITE));
+        }
 
         //PUT THE BACKGROUND COLOR INSIDE THE DEFAULT IN A FRAME
         //THIS IS WHERE YOU CONTROL THE OVERALL PANEL VISUALS
@@ -9171,7 +9340,7 @@ impl TaskApp {
 
                 ui.add_space(5.0);
 
-                match self.trial_layout {
+                match self.layout() {
                     crate::initialization::TrialLayout::Current => self.show_tasks(ui),
                     _ => self.show_tasks_compact(ui),
                 }
@@ -9180,7 +9349,19 @@ impl TaskApp {
                 // (§14.14): a place kept before it, filled once they are laid out.
                 self.window_cells.clear();
                 let windows = self.skin().backdrop.windows().then(|| ui.painter().add(egui::Shape::Noop));
-                self.show_calendar(ui);
+                // A skin's windows set the weekday headings in their title
+                // face (§14.17); the headings are the animation's code's.
+                match self.skin().panels {
+                    crate::skin::Panels::Windows(chrome) => {
+                        ui.scope(|ui| {
+                            let (face, size) = chrome.title_face;
+                            ui.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::new(size, FontFamily::Name(face.into())));
+                            ui.visuals_mut().override_text_color = Some(Color32::from_rgb(232, 226, 245));
+                            self.show_calendar(ui);
+                        });
+                    }
+                    crate::skin::Panels::Glass | crate::skin::Panels::Mat => self.show_calendar(ui),
+                }
                 if let (Some(slot), Some(&(_, clip))) = (windows, self.window_cells.first()) {
                     let shapes: Vec<egui::Shape> = self.window_cells.iter().flat_map(|(rect, _)| self.photo_window(*rect, 14)).collect();
                     ui.painter().with_clip_rect(clip).set(slot, egui::Shape::Vec(shapes));
@@ -9188,13 +9369,15 @@ impl TaskApp {
 
                 ui.add_space(-20.0);
 
-                match self.trial_layout {
+                match self.layout() {
                     crate::initialization::TrialLayout::Current => self.show_weather_forecast(ui),
                     crate::initialization::TrialLayout::A => self.show_right_column_a(ui),
                     crate::initialization::TrialLayout::B => self.show_right_column_b(ui),
                 }
             });
         });
+        // BEVEL DELUXE's clock plate, over the photograph under the bar (§14.17).
+        self.paint_clock_plate(ui.painter(), ui.max_rect());
 
         if self.user_wants_to_complete_task_flag {
             if let Some(id) = self.confirm_complete_task {
@@ -10270,12 +10453,23 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
     fonts.font_data.insert("instrumentit".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/InstrumentSerif-Italic.ttf"#))));
     fonts.families.insert(FontFamily::Name("display".into()), vec!["instrument".to_owned(), "dejavu".to_owned()]);
     fonts.families.insert(FontFamily::Name("display-italic".into()), vec!["instrumentit".to_owned(), "dejavu".to_owned()]);
-    // The skin's faces (§14.16): PASSE-PARTOUT's whatever F9 says.
-    let gallery = match crate::skin::current().faces {
+    // The skin's faces (§14.16): PASSE-PARTOUT's and BEVEL DELUXE's whatever F9 says.
+    let faces = crate::skin::current().faces;
+    let gallery = match faces {
         crate::skin::Faces::Gallery => true,
-        crate::skin::Faces::Trial => false,
+        crate::skin::Faces::Trial | crate::skin::Faces::Set(_) => false,
     };
-    let (reading, cards) = if gallery { ("sourceserif", "sourceserifsm") } else { match trial {
+    let own = match faces {
+        crate::skin::Faces::Set(set) => Some(set),
+        crate::skin::Faces::Trial | crate::skin::Faces::Gallery => None,
+    };
+    // BEVEL DELUXE's titles and the bold of its readings (§14.17): there
+    // always, so that a family named anywhere exists.
+    fonts.font_data.insert("silkscreen".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/Silkscreen-Bold.ttf"#))));
+    fonts.font_data.insert("andikab".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/Andika-Bold.ttf"#))));
+    fonts.families.insert(FontFamily::Name("title".into()), vec!["silkscreen".to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("heavy".into()), vec!["andikab".to_owned(), "dejavu".to_owned()]);
+    let (reading, cards) = if let Some(set) = own { (set.reading.0, set.cards.0) } else if gallery { ("sourceserif", "sourceserifsm") } else { match trial {
         crate::initialization::TrialFont::Current => ("bungee", "space"),
         crate::initialization::TrialFont::Lexend => ("lexend", "lexend"),
         crate::initialization::TrialFont::Atkinson => ("atkinson", "atkinson"),
@@ -10310,7 +10504,8 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
         ("sourceserif", include_bytes!(r#"../fonts/SourceSerif4-Regular.ttf"#), 1.10),
         ("sourceserifsm", include_bytes!(r#"../fonts/SourceSerif4SmText-Regular.ttf"#), 1.14),
     ];
-    let shortlist: &[(&str, &'static [u8], f32)] = if gallery { gallery_faces } else { match trial {
+    let own_faces = own.map(|set| [set.reading, set.cards]);
+    let shortlist: &[(&str, &'static [u8], f32)] = if let Some(own) = &own_faces { own } else if gallery { gallery_faces } else { match trial {
         F::Plex => &[
             ("plex", include_bytes!(r#"../fonts/IBMPlexSans-Regular.ttf"#), 1.0),
             ("plexc", include_bytes!(r#"../fonts/IBMPlexSansCondensed-Regular.ttf"#), 1.0),
@@ -10454,7 +10649,23 @@ fn notepad_card(panels: crate::skin::Panels) -> egui::Frame {
             .stroke(Stroke::new(0.5, Color32::from_white_alpha(150)))
             .corner_radius(CornerRadius::same(15))
             .inner_margin(Margin::same(NOTEPAD_PADDING as i8)),
+        // BEVEL DELUXE (§14.17): room for the window's frame and title strip,
+        // which are painted under it (`window_shapes`).
+        crate::skin::Panels::Windows(chrome) => egui::Frame::new().inner_margin(Margin {
+            left: (chrome.band + NOTE_WINDOW_PAD) as i8,
+            right: (chrome.band + NOTE_WINDOW_PAD) as i8,
+            top: (chrome.band + chrome.title + NOTE_WINDOW_PAD) as i8,
+            bottom: (chrome.band + NOTE_WINDOW_PAD) as i8,
+        }),
     }
+}
+
+/// The skin's pictures (§14.17), loaded as textures when it is chosen and
+/// let go when another is: nothing for a skin without any.
+fn load_skin_pictures(ctx: &Context) {
+    let files = crate::skin::current().files;
+    let images = (!files.is_empty()).then(|| Arc::new(crate::skin::images::Images::load(ctx, files)));
+    crate::skin::images::set(images);
 }
 
 fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32, crisp: bool) -> (TextureHandle, TextureHandle, FrostLevels, Option<TextureHandle>) {
@@ -11371,8 +11582,9 @@ mod tests {
     /// The card animation's code, comments and spacing aside: FNV-1a over the
     /// marked regions (`card_animation_code`). Worked out from v2.0.0's
     /// source, where the same code has no marks (0xe70d_4f4d_c7fb_7a7c), then
-    /// again when the cells' frames went to the skin on the owner's word.
-    const CARD_ANIMATION_CODE_FNV: u64 = 0x8a91_86a8_8788_eb01;
+    /// again when the cells' frames went to the skin on the owner's word, and
+    /// when the skin was told which cell is today's (BEVEL DELUXE's rim).
+    const CARD_ANIMATION_CODE_FNV: u64 = 0x9b2f_2ec8_fe72_98d0;
 
     /// The text of each region between the card animation's marks, in order,
     /// one line at a time: this file without its tests, line ends as on Linux.

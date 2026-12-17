@@ -29,7 +29,12 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use egui::epaint::CornerRadius;
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, vec2};
 
-use crate::initialization::{TrialGlow, TrialSkin};
+use crate::initialization::{TrialGlow, TrialLayout, TrialSkin};
+
+pub mod bevel;
+pub mod images;
+
+use images::{File, Sheet, Slice};
 
 /// A skin: how each part of the screen is drawn (§14.16).
 #[derive(Debug, PartialEq)]
@@ -59,6 +64,10 @@ pub struct Skin {
     pub faces: Faces,
     /// The glow when the skin sets it; `None`, F10's.
     pub glow: Option<TrialGlow>,
+    /// The layout when the skin is drawn for one; `None`, F8's.
+    pub layout: Option<TrialLayout>,
+    /// The skin's pictures (`images`), loaded when it is chosen.
+    pub files: &'static [File],
 }
 
 /// The ink of text and rules.
@@ -101,71 +110,230 @@ impl Backdrop {
 }
 
 /// The top bar and its keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TopBar {
     /// Raised keys with a gloss and a drop, on the panel's fill (§14.15).
     Raised,
     /// Matte keys of the mat with an ivory hairline, on the mat (§14.14).
     Mat,
+    /// Drawn from pictures: a strip, the keys' faces (§14.17).
+    Images(&'static Bar),
+}
+
+/// A top bar drawn from pictures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    /// The bar itself, the whole width.
+    pub strip: Slice,
+    /// A key's face: normal, hovered, pressed, and active (its view open).
+    pub key: [Slice; 4],
+    /// Quit's: normal, hovered, pressed.
+    pub quit: [Slice; 3],
+    /// The keys' labels, and Quit's.
+    pub ink: Color32,
+    pub quit_ink: Color32,
+    /// A key's height, its padding on a side, the gap between keys, and
+    /// where the first key starts (after a grip).
+    pub height: f32,
+    pub pad: f32,
+    pub gap: f32,
+    pub lead: f32,
 }
 
 /// The clock and the date at the top right.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Clock {
-    /// The time's face (a family's name) and size.
-    pub face: &'static str,
-    pub size: f32,
-    /// The time's ink and the date's.
-    pub ink: Color32,
-    pub date: Color32,
-    /// How far down the time sits from the middle of the bar, in points.
-    pub nudge: f32,
+pub enum Clock {
+    /// In the top bar at its right end (§14.15).
+    InBar {
+        /// The time's face (a family's name) and size.
+        face: &'static str,
+        size: f32,
+        /// The time's ink and the date's.
+        ink: Color32,
+        date: Color32,
+        /// How far down the time sits from the middle of the bar, in points.
+        nudge: f32,
+    },
+    /// On a plate hanging from the top bar at the right (§14.17).
+    Plate(&'static Plate),
+}
+
+/// A clock plate hanging from the top bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Plate {
+    pub plate: Slice,
+    /// Its size, and its gap from the screen's right edge.
+    pub size: [f32; 2],
+    pub right: f32,
+    /// The time: its face, size and ink, its emboss (drawn a point down and
+    /// right, under it), and where it sits in the plate.
+    pub time: (&'static str, f32),
+    pub time_ink: Color32,
+    pub emboss: Color32,
+    pub time_at: [f32; 2],
+    /// The weekday's face and size, and the date's face, size and ink, both
+    /// `gap` right of the time.
+    pub day: (&'static str, f32),
+    pub date: (&'static str, f32),
+    pub date_ink: Color32,
+    pub gap: f32,
+    /// Where the right column starts, from the top of the screen.
+    pub column_top: f32,
 }
 
 /// The panels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Panels {
     /// Frosted glass over the photograph, with a shadow; F5's panes apply.
     Glass,
     /// The mat itself: nothing laid under the panels, captions in italic
     /// over rules, the notes a wall label, the popup a deeper mat.
     Mat,
+    /// Windows: a frame, a title strip with an icon and controls, and a
+    /// tinted body the photograph shows through (§14.17).
+    Windows(&'static Chrome),
+}
+
+/// The windows' chrome, drawn from pictures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chrome {
+    /// The frame, its centre empty; the title strip, active and not.
+    pub frame: Slice,
+    pub title_active: Slice,
+    pub title_inactive: Slice,
+    /// The controls (fold, pin, close; normal, hovered, pressed) and the
+    /// windows' icons (`WindowIcon`).
+    pub controls: Sheet,
+    pub icons: Sheet,
+    /// The frame's band and the title strip's height.
+    pub band: f32,
+    pub title: f32,
+    /// The title's face, size, ink and shadow.
+    pub title_face: (&'static str, f32),
+    pub title_ink: Color32,
+    pub title_shadow: Color32,
+    /// The body's tint, and its sunken edge: dark at the top and left,
+    /// light at the bottom and right.
+    pub body: Color32,
+    pub body_dark: Color32,
+    pub body_light: Color32,
+    /// The window's drop shadow.
+    pub shadow: egui::Shadow,
+    /// Small type and the accent (rings, cursors, the now slot's rim).
+    pub soft: Color32,
+    pub accent: Color32,
+    /// An etched rule: a dark line over a light one.
+    pub etch_dark: Color32,
+    pub etch_light: Color32,
+    /// A task's due chip, the overdue one, and their ink.
+    pub chip: Slice,
+    pub chip_overdue: Slice,
+    pub chip_ink: Color32,
+}
+
+/// The icons of a window's title strip, as `Chrome::icons` holds them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowIcon {
+    Tasks,
+    Weather,
+    Notes,
+    NextUp,
+    Day,
 }
 
 /// The cards.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cards {
     /// The colour schemes' colours as they are; F6's neon applies.
     Plain,
     /// Flat gouache with a folded corner (`card_look`), whatever F6 says.
     Gouache,
+    /// Muted, a dark edge and an inner highlight, the fold the paper's
+    /// back, whatever F6 says (§14.17).
+    Bevel(&'static BevelCards),
+}
+
+/// BEVEL DELUXE's cards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BevelCards {
+    /// The hour tag and its ink.
+    pub tag: Slice,
+    pub tag_ink: Color32,
+    /// The edge, the inner highlight, and the ink on a light card.
+    pub edge: Color32,
+    pub highlight: Color32,
+    pub dark_ink: Color32,
 }
 
 /// The calendar's cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cells {
     /// v2.0.0's frames: corners rounded 14, a black wash that comes in with
     /// the row, a white edge; hovered, a white wash (`cell_shapes`).
     Frames,
+    /// Pictures: a well, a hovered cell and today's, faded in with the row.
+    Images(&'static CellImages),
+}
+
+/// The cells' pictures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellImages {
+    pub cell: Slice,
+    pub hover: Slice,
+    pub today: Slice,
 }
 
 /// The forecast's slots.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Weather {
     /// The icons, the hour at the top, the temperature at the right.
     Icons,
     /// Line pictograms (`paint_sky`), the temperature large in Instrument Serif.
     Pictograms,
+    /// Sprites, each slot one centred column: the hour, the sky, the
+    /// temperature (§14.17).
+    Sprites(&'static Sprites),
+}
+
+/// A forecast drawn from sprite sheets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sprites {
+    /// The skies, large and small: sheets, each with the skies it holds in
+    /// the order of its cells (`weather::sky_symbol`'s names).
+    pub large: &'static [(Sheet, &'static [&'static str])],
+    pub small: &'static [(Sheet, &'static [&'static str])],
+    /// The slot of now.
+    pub now: Slice,
+    /// The temperature's face and size.
+    pub temperature: (&'static str, f32),
+}
+
+impl Sprites {
+    /// The sheet and the cell of the sky `symbol` among `sheets`, if one
+    /// holds it.
+    pub fn find(sheets: &[(Sheet, &[&str])], symbol: &str) -> Option<(Sheet, usize)> {
+        sheets.iter().find_map(|(sheet, symbols)| symbols.iter().position(|s| *s == symbol).map(|at| (*sheet, at)))
+    }
 }
 
 /// The faces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Faces {
     /// F9's choice, at today's sizes.
     Trial,
     /// PASSE-PARTOUT's: Source Serif 4 for reading, Instrument Serif for
     /// the large words, whatever F9 says.
     Gallery,
+    /// The skin's own, whatever F9 says (§14.17).
+    Set(&'static FaceSet),
+}
+
+/// A skin's own faces: for the names and for the cards, each a name, its
+/// file and the scale that brings it to the size the designer set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceSet {
+    pub reading: (&'static str, &'static [u8], f32),
+    pub cards: (&'static str, &'static [u8], f32),
 }
 
 /// Today's glass.
@@ -175,7 +343,7 @@ pub static GLASS: Skin = Skin {
     paint: Paint::AsIs,
     backdrop: Backdrop::Photo,
     top_bar: TopBar::Raised,
-    clock: Clock {
+    clock: Clock::InBar {
         face: "space",
         size: 24.0,
         ink: Color32::from_rgba_premultiplied(240, 240, 240, 240),
@@ -188,6 +356,8 @@ pub static GLASS: Skin = Skin {
     weather: Weather::Icons,
     faces: Faces::Trial,
     glow: None,
+    layout: None,
+    files: &[],
 };
 
 /// Ines's PASSE-PARTOUT (§14.14).
@@ -197,13 +367,15 @@ pub static PASSE_PARTOUT: Skin = Skin {
     paint: Paint::Gouache,
     backdrop: Backdrop::Mat,
     top_bar: TopBar::Mat,
-    clock: Clock { face: "display", size: 32.0, ink: IVORY, date: Color32::from_rgba_unmultiplied_const(241, 232, 216, 190), nudge: 1.0 },
+    clock: Clock::InBar { face: "display", size: 32.0, ink: IVORY, date: Color32::from_rgba_unmultiplied_const(241, 232, 216, 190), nudge: 1.0 },
     panels: Panels::Mat,
     cards: Cards::Gouache,
     cells: Cells::Frames,
     weather: Weather::Pictograms,
     faces: Faces::Gallery,
     glow: None,
+    layout: None,
+    files: &[],
 };
 
 /// The description of `skin`.
@@ -211,6 +383,7 @@ pub fn of(skin: TrialSkin) -> &'static Skin {
     match skin {
         TrialSkin::Glass => &GLASS,
         TrialSkin::PassePartout => &PASSE_PARTOUT,
+        TrialSkin::BevelDeluxe => &bevel::BEVEL_DELUXE,
     }
 }
 
@@ -288,6 +461,7 @@ impl Skin {
     pub fn card_paint(&self, card: Color32, neon: bool) -> CardPaint {
         match self.cards {
             Cards::Gouache => CardPaint::Gouache(card_look(card)),
+            Cards::Bevel(bevel) => CardPaint::Bevel(bevel_look(card, bevel)),
             Cards::Plain if neon => CardPaint::Neon(crate::neon::neon(card)),
             Cards::Plain => CardPaint::Plain,
         }
@@ -387,6 +561,85 @@ pub enum CardPaint {
     Neon(crate::neon::Neon),
     /// Gouache with its fold.
     Gouache(CardLook),
+    /// BEVEL DELUXE's: muted, a dark edge and an inner highlight.
+    Bevel(BevelLook),
+}
+
+/// What a card paints in BEVEL DELUXE, from its colour (§14.17).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BevelLook {
+    /// The card's colour muted, at alpha 0.92.
+    pub fill: Color32,
+    /// The fold: the paper's back, the hue × 0.68.
+    pub fold: Color32,
+    /// The dark edge, and the highlight a little inside it.
+    pub edge: Stroke,
+    pub highlight: Stroke,
+    /// The name's ink, and the ground of its halo (none under dark ink).
+    pub text: Color32,
+    pub ground: Color32,
+}
+
+/// A card's look in BEVEL DELUXE: its colour a sixth of the way toward a
+/// cool grey (Ines: "the slot colour at α 0.92, muted"), white ink, or a
+/// deep plum on a light card.
+pub fn bevel_look(card: Color32, bevel: &BevelCards) -> BevelLook {
+    let muted = mix(card, Color32::from_rgb(96, 92, 108), 0.16);
+    let light = luminance(muted) > 150.0;
+    let back = |c: u8| (f32::from(c) * 0.68).round() as u8;
+    BevelLook {
+        fill: Color32::from_rgba_unmultiplied(muted.r(), muted.g(), muted.b(), 235),
+        fold: Color32::from_rgba_unmultiplied(back(muted.r()), back(muted.g()), back(muted.b()), 235),
+        edge: Stroke::new(1.0, bevel.edge),
+        highlight: Stroke::new(2.0, bevel.highlight),
+        text: if light { bevel.dark_ink } else { Color32::WHITE },
+        ground: if light { Color32::TRANSPARENT } else { muted },
+    }
+}
+
+/// `outline`, a convex outline, moved `by` points inward along its edges'
+/// normals: the inner highlight's path.
+fn inset(outline: &[Pos2], by: f32) -> Vec<Pos2> {
+    let n = outline.len();
+    if n < 3 {
+        return outline.to_vec();
+    }
+    // Which way is inward: the outline's winding.
+    let area: f32 = (0..n).map(|i| outline[i].x * outline[(i + 1) % n].y - outline[(i + 1) % n].x * outline[i].y).sum();
+    let side = if area >= 0.0 { 1.0 } else { -1.0 };
+    let normal = |a: Pos2, b: Pos2| {
+        let d = (b - a).normalized();
+        vec2(-d.y, d.x) * side
+    };
+    (0..n)
+        .map(|i| {
+            let (prev, here, next) = (outline[(i + n - 1) % n], outline[i], outline[(i + 1) % n]);
+            let (n1, n2) = (normal(prev, here), normal(here, next));
+            let bisector = (n1 + n2).normalized();
+            let cos = bisector.dot(n1).max(0.3);
+            here + bisector * (by / cos)
+        })
+        .collect()
+}
+
+/// Paints a numbered card in BEVEL DELUXE: its outline as it shows
+/// (`neon::outline_and_fold`), the fold the paper's back, the highlight just
+/// inside the edge, then the edge.
+pub fn paint_bevel_card(card: &Painter, path: &[Pos2], look: &BevelLook) {
+    let (outline, fold) = crate::neon::outline_and_fold(path);
+    card.add(Shape::convex_polygon(outline.clone(), look.fill, Stroke::NONE));
+    if let Some(fold) = fold {
+        card.add(Shape::convex_polygon(fold.to_vec(), look.fold, Stroke::NONE));
+    }
+    card.add(Shape::closed_line(inset(&outline, 1.5), look.highlight));
+    card.add(Shape::closed_line(outline, look.edge));
+}
+
+/// `paint_bevel_card` for the rounded rectangle of a card with no number.
+pub fn paint_bevel_rect_card(card: &Painter, rect: Rect, radius: CornerRadius, look: &BevelLook) {
+    card.rect_filled(rect, radius, look.fill);
+    card.rect_stroke(rect.shrink(1.5), radius, look.highlight, StrokeKind::Middle);
+    card.rect_stroke(rect, radius, look.edge, StrokeKind::Inside);
 }
 
 /// How a card of colour `card` paints now (`Skin::card_paint`).
@@ -402,6 +655,7 @@ impl CardPaint {
             CardPaint::Plain => card,
             CardPaint::Neon(neon) => neon.body,
             CardPaint::Gouache(look) => look.ground,
+            CardPaint::Bevel(look) => look.ground,
         }
     }
 
@@ -411,6 +665,7 @@ impl CardPaint {
             CardPaint::Plain => Color32::from_gray(150),
             CardPaint::Neon(neon) => neon.text,
             CardPaint::Gouache(look) => look.text,
+            CardPaint::Bevel(look) => look.text,
         }
     }
 }
@@ -427,6 +682,11 @@ pub fn paint_tag(painter: &Painter, rect: Rect) {
             painter.rect_filled(rect, CornerRadius::same(2), DEEP);
             painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(0.8, ivory(115)), StrokeKind::Inside);
         }
+        Cards::Bevel(bevel) => {
+            if let Some(images) = images::current() {
+                painter.add(images.nine(&bevel.tag, rect, Color32::WHITE));
+            }
+        }
     }
 }
 
@@ -435,26 +695,30 @@ pub fn tag_ink() -> Color32 {
     match current().cards {
         Cards::Plain => Color32::from_white_alpha(150),
         Cards::Gouache => ivory(217),
+        Cards::Bevel(bevel) => bevel.tag_ink,
     }
 }
 
 /// A day number's ink: on gouache today's ivory, the others a little
-/// dimmer; else `fallback`, the style's.
+/// dimmer; on BEVEL DELUXE's cards white; else `fallback`, the style's.
 pub fn number_ink(today: bool, fallback: Color32) -> Color32 {
     match current().cards {
         Cards::Plain => fallback,
         Cards::Gouache if today => IVORY,
         Cards::Gouache => ivory(215),
+        Cards::Bevel(_) => Color32::WHITE,
     }
 }
 
 /// A calendar cell's frame at `rect`, as the skin draws it: `fill` is the
 /// alpha the card animation gives the cell as its row comes in (5 to 60,
-/// `show_calendar`), `hovered` whether the pointer is on it. The frames used
-/// to be drawn in the animation's own code; the owner, v2.0.1: "you can stop
-/// treating the animation as a holy grail. If a skin messes up the
-/// rectangles then I simply won't use it."
-pub fn cell_shapes(cells: Cells, rect: Rect, fill: u8, hovered: bool) -> [Shape; 2] {
+/// `show_calendar`), `hovered` whether the pointer is on it, `today` whether
+/// it is today. The frames used to be drawn in the animation's own code; the
+/// owner, v2.0.1: "you can stop treating the animation as a holy grail. If a
+/// skin messes up the rectangles then I simply won't use it." Pictures fade
+/// in with the row as the frames' wash does, from nothing at 5 to whole at
+/// 60; without them loaded they draw nothing.
+pub fn cell_shapes(cells: Cells, images: Option<&images::Images>, rect: Rect, fill: u8, hovered: bool, today: bool) -> Vec<Shape> {
     use egui::epaint::RectShape;
     match cells {
         Cells::Frames => {
@@ -464,17 +728,74 @@ pub fn cell_shapes(cells: Cells, rect: Rect, fill: u8, hovered: bool) -> [Shape;
             } else {
                 (Color32::from_black_alpha(fill), Color32::from_white_alpha(fill - 5))
             };
-            [
+            vec![
                 RectShape::filled(rect, corner, wash).into(),
                 RectShape::stroke(rect, corner, Stroke::new(1.5, edge), StrokeKind::Outside).into(),
             ]
+        }
+        Cells::Images(pictures) => {
+            let Some(images) = images else { return Vec::new() };
+            let slice = if hovered {
+                &pictures.hover
+            } else if today {
+                &pictures.today
+            } else {
+                &pictures.cell
+            };
+            let faded = ((f32::from(fill.saturating_sub(5)) / 55.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+            vec![images.nine(slice, rect, Color32::from_white_alpha(faded))]
         }
     }
 }
 
 /// `cell_shapes` of the skin, painted.
-pub fn paint_cell(painter: &Painter, rect: Rect, fill: u8, hovered: bool) {
-    painter.extend(cell_shapes(current().cells, rect, fill, hovered));
+pub fn paint_cell(painter: &Painter, rect: Rect, fill: u8, hovered: bool, today: bool) {
+    let images = images::current();
+    painter.extend(cell_shapes(current().cells, images.as_deref(), rect, fill, hovered, today));
+}
+
+/// A window's chrome around `rect`, its outer edge (§14.17): the drop
+/// shadow, the body's tint and its sunken edge, the frame, the title strip
+/// with `icon` and `title`, and the controls. As shapes, for a place kept
+/// before the window's content (`Painter::set`), so that they lie under it.
+pub fn window_shapes(painter: &Painter, chrome: &Chrome, images: Option<&images::Images>, rect: Rect, icon: WindowIcon, title: &str, active: bool) -> Vec<Shape> {
+    let rect = Rect::from_min_max(rect.min.round(), rect.max.round());
+    let inner = rect.shrink(chrome.band);
+    let strip = Rect::from_min_max(inner.min, egui::pos2(inner.right(), inner.top() + chrome.title));
+    let body = Rect::from_min_max(egui::pos2(inner.left(), strip.bottom()), inner.max);
+    let mut shapes: Vec<Shape> = vec![chrome.shadow.as_shape(rect, CornerRadius::ZERO).into()];
+    shapes.push(Shape::rect_filled(body, CornerRadius::ZERO, chrome.body));
+    let (dark, light) = (Stroke::new(1.0, chrome.body_dark), Stroke::new(1.0, chrome.body_light));
+    shapes.push(Shape::line_segment([body.left_top() + vec2(0.5, 0.5), body.right_top() + vec2(-0.5, 0.5)], dark));
+    shapes.push(Shape::line_segment([body.left_top() + vec2(0.5, 0.5), body.left_bottom() + vec2(0.5, -0.5)], dark));
+    shapes.push(Shape::line_segment([body.left_bottom() + vec2(0.5, -0.5), body.right_bottom() + vec2(-0.5, -0.5)], light));
+    shapes.push(Shape::line_segment([body.right_top() + vec2(-0.5, 0.5), body.right_bottom() + vec2(-0.5, -0.5)], light));
+    let Some(images) = images else { return shapes };
+    shapes.push(images.nine(&chrome.frame, rect, Color32::WHITE));
+    shapes.push(images.nine(if active { &chrome.title_active } else { &chrome.title_inactive }, strip, Color32::WHITE));
+    let icon_at = Rect::from_min_size(egui::pos2(strip.left() + 3.0, strip.center().y - chrome.icons.cell[1] / 2.0), Vec2::from(chrome.icons.cell));
+    shapes.push(images.sprite(&chrome.icons, icon as usize, 0, icon_at, Color32::WHITE));
+    let font = egui::FontId::new(chrome.title_face.1, egui::FontFamily::Name(chrome.title_face.0.into()));
+    let galley = painter.layout_no_wrap(title.to_uppercase(), font, chrome.title_ink);
+    let at = egui::pos2(strip.left() + 22.0, (strip.center().y - galley.size().y / 2.0).round());
+    shapes.push(Shape::galley_with_override_text_color(at + vec2(1.0, 1.0), galley.clone(), chrome.title_shadow));
+    shapes.push(Shape::galley(at, galley, chrome.title_ink));
+    let cell = Vec2::from(chrome.controls.cell);
+    for k in 0..3 {
+        let x = strip.right() - 2.0 - (3 - k) as f32 * cell.x - (2 - k) as f32 * 2.0;
+        let at = Rect::from_min_size(egui::pos2(x, strip.center().y - cell.y / 2.0), cell);
+        shapes.push(images.sprite(&chrome.controls, k, 0, at, Color32::WHITE));
+    }
+    shapes
+}
+
+/// Where a window's content goes inside `rect`, its outer edge: inside the
+/// frame and under the title strip, with `pad` points of room.
+pub fn window_content(chrome: &Chrome, rect: Rect, pad: f32) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(rect.left() + chrome.band + pad, rect.top() + chrome.band + chrome.title + pad),
+        egui::pos2(rect.right() - chrome.band - pad, rect.bottom() - chrome.band - pad),
+    )
 }
 
 /// The mat's board fibre, a tile of `MAT_TILE` pixels, made once: umber with
@@ -681,9 +1002,17 @@ mod tests {
             assert_eq!(of(skin).id, skin);
         }
         assert_ne!(GLASS, PASSE_PARTOUT);
-        assert_eq!((GLASS.clock.face, GLASS.clock.size, GLASS.clock.ink), ("space", 24.0, Color32::from_white_alpha(240)));
-        assert_eq!(PASSE_PARTOUT.clock.date, ivory(190));
-        assert_eq!((PASSE_PARTOUT.clock.face, PASSE_PARTOUT.clock.size, PASSE_PARTOUT.clock.nudge), ("display", 32.0, 1.0));
+        let Clock::InBar { face, size, ink, .. } = GLASS.clock else { panic!("the glass's clock is in the bar") };
+        assert_eq!((face, size, ink), ("space", 24.0, Color32::from_white_alpha(240)));
+        let Clock::InBar { face, size, date, nudge, .. } = PASSE_PARTOUT.clock else { panic!("PASSE-PARTOUT's clock is in the bar") };
+        assert_eq!((face, size, date, nudge), ("display", 32.0, ivory(190), 1.0));
+        // BEVEL DELUXE is drawn for layout A, its clock on a plate, its
+        // pictures loaded with it; the two before it have none.
+        assert_eq!(bevel::BEVEL_DELUXE.layout, Some(TrialLayout::A));
+        assert!(matches!(bevel::BEVEL_DELUXE.clock, Clock::Plate(_)));
+        assert!(!bevel::BEVEL_DELUXE.files.is_empty());
+        assert!(GLASS.files.is_empty() && PASSE_PARTOUT.files.is_empty());
+        assert_eq!((GLASS.layout, PASSE_PARTOUT.layout), (None, None), "they follow F8");
     }
 
     /// A card paints by its skin: on plain cards F6's neon applies, gouache
@@ -706,7 +1035,7 @@ mod tests {
         use egui::epaint::RectShape;
         let rect = Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(160.0, 215.0));
         let corner = CornerRadius::same(14);
-        let at = |fill: u8, hovered: bool| cell_shapes(Cells::Frames, rect, fill, hovered);
+        let at = |fill: u8, hovered: bool| cell_shapes(Cells::Frames, None, rect, fill, hovered, false);
         assert_eq!(
             at(60, false),
             [
@@ -721,9 +1050,61 @@ mod tests {
                 Shape::from(RectShape::stroke(rect, corner, Stroke::new(1.5, Color32::from_white_alpha(100)), StrokeKind::Outside)),
             ]
         );
+        assert_eq!(cell_shapes(Cells::Frames, None, rect, 60, false, true), at(60, false), "today is no different");
         assert_eq!(at(5, false)[1], Shape::from(RectShape::stroke(rect, corner, Stroke::new(1.5, Color32::TRANSPARENT), StrokeKind::Outside)), "a row coming in: no edge yet");
         assert_eq!(GLASS.cells, Cells::Frames);
         assert_eq!(PASSE_PARTOUT.cells, Cells::Frames);
+    }
+
+    /// BEVEL DELUXE's cells are its pictures, faded in with the row as the
+    /// frames' wash is (from nothing at 5 to whole at 60), the hovered and
+    /// today's their own; without the pictures loaded, nothing.
+    #[test]
+    fn picture_cells_fade_in_with_the_row() {
+        let ctx = egui::Context::default();
+        let images = images::Images::load(&ctx, bevel::FILES);
+        let Cells::Images(pictures) = bevel::BEVEL_DELUXE.cells else { panic!("BEVEL DELUXE's cells are pictures") };
+        let rect = Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(160.0, 215.0));
+        let tint = |fill: u8| match cell_shapes(Cells::Images(pictures), Some(&images), rect, fill, false, false).as_slice() {
+            [Shape::Mesh(mesh)] => mesh.vertices[0].color,
+            other => panic!("one mesh, not {other:?}"),
+        };
+        assert_eq!(tint(5), Color32::TRANSPARENT, "a row coming in");
+        assert_eq!(tint(60), Color32::WHITE, "a row in");
+        assert!(tint(33).a() > 100 && tint(33).a() < 160, "half way: {:?}", tint(33));
+        let texture = |hovered: bool, today: bool| match cell_shapes(Cells::Images(pictures), Some(&images), rect, 60, hovered, today).as_slice() {
+            [Shape::Mesh(mesh)] => mesh.texture_id,
+            other => panic!("one mesh, not {other:?}"),
+        };
+        assert_ne!(texture(false, false), texture(false, true), "today has its own");
+        assert_ne!(texture(false, false), texture(true, false), "so has the hovered cell");
+        assert_eq!(texture(true, true), texture(true, false), "hovered wins over today");
+        assert!(cell_shapes(Cells::Images(pictures), None, rect, 60, false, false).is_empty());
+    }
+
+    /// A BEVEL DELUXE card is its colour muted, nearly opaque; its fold the
+    /// paper's back, darker; a dark edge with a light highlight inside it;
+    /// white ink, or a deep plum on a light card with no halo under it.
+    #[test]
+    fn a_bevel_card_is_muted_with_an_edge_and_a_highlight() {
+        let Cards::Bevel(cards) = bevel::BEVEL_DELUXE.cards else { panic!("BEVEL DELUXE's cards") };
+        let red = bevel_look(Color32::from_rgb(200, 60, 60), cards);
+        assert_eq!(red.fill.a(), 235);
+        assert!(red.fill.r() > red.fill.g() + 50, "still red: {:?}", red.fill);
+        assert!(red.fill.r() < 200, "muted: {:?}", red.fill);
+        assert!(luminance(red.fold) < luminance(red.fill), "the fold is darker");
+        assert_eq!((red.edge.width, red.highlight.width), (1.0, 2.0));
+        assert_eq!(red.text, Color32::WHITE);
+        let yellow = bevel_look(Color32::from_rgb(245, 225, 90), cards);
+        assert_eq!(yellow.text, cards.dark_ink);
+        assert_eq!(yellow.ground, Color32::TRANSPARENT);
+        assert!(matches!(bevel::BEVEL_DELUXE.card_paint(Color32::RED, true), CardPaint::Bevel(_)), "whatever F6 says");
+        // The highlight runs just inside the edge.
+        let square = [egui::pos2(0.0, 0.0), egui::pos2(10.0, 0.0), egui::pos2(10.0, 10.0), egui::pos2(0.0, 10.0)];
+        let inner = inset(&square, 1.5);
+        for (p, q) in inner.iter().zip(square) {
+            assert!((p.x - q.x).abs() <= 1.51 && (p.y - q.y).abs() <= 1.51 && (p.x - 5.0).abs() < (q.x - 5.0).abs(), "{p:?} inside {q:?}");
+        }
     }
 
     /// Gouache is opaque and keeps the hue; a light card takes dark ink and

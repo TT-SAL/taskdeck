@@ -340,6 +340,7 @@ impl<'a> egui::Widget for DayHeader<'a> {
 
         match &paint {
             crate::skin::CardPaint::Gouache(look) => crate::skin::paint_card(&painter, &path, look),
+            crate::skin::CardPaint::Bevel(look) => crate::skin::paint_bevel_card(&painter, &path, look),
             crate::skin::CardPaint::Neon(neon) => crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon),
             crate::skin::CardPaint::Plain => {
                 // Background fill
@@ -466,6 +467,7 @@ impl<'a> egui::Widget for MiddleHeader<'a> {
         let rounding = CornerRadius::same(6);
         match &paint {
             crate::skin::CardPaint::Gouache(look) => crate::skin::paint_rect_card(&painter, rect, rounding, look),
+            crate::skin::CardPaint::Bevel(look) => crate::skin::paint_bevel_rect_card(&painter, rect, rounding, look),
             crate::skin::CardPaint::Neon(neon) => crate::neon::paint_rect_card(ui.painter(), &painter, rect, rounding, neon),
             crate::skin::CardPaint::Plain => {
                 painter.rect(rect, rounding, bg_color, stroke, StrokeKind::Inside);
@@ -676,6 +678,7 @@ impl<'a> egui::Widget for BottomHeaderRotated<'a> {
 
         match &paint {
             crate::skin::CardPaint::Gouache(look) => crate::skin::paint_card(&painter, &path, look),
+            crate::skin::CardPaint::Bevel(look) => crate::skin::paint_bevel_card(&painter, &path, look),
             crate::skin::CardPaint::Neon(neon) => crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon),
             crate::skin::CardPaint::Plain => {
                 // Background fill
@@ -896,6 +899,7 @@ impl<'a> egui::Widget for ButtonHeaderRotated<'a> {
 
         match &paint {
             crate::skin::CardPaint::Gouache(look) => crate::skin::paint_card(&painter, &path, look),
+            crate::skin::CardPaint::Bevel(look) => crate::skin::paint_bevel_card(&painter, &path, look),
             crate::skin::CardPaint::Neon(neon) => crate::neon::paint_card(ui.painter(), &painter, rect, &path, neon),
             crate::skin::CardPaint::Plain => {
                 // Background fill

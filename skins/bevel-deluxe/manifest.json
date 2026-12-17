@@ -1,0 +1,474 @@
+{
+ "skin": "bevel",
+ "insets_order": "top, right, bottom, left (px)",
+ "parts": [
+  {
+   "name": "frame",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    6,
+    16,
+    16,
+    6
+   ],
+   "grid": null,
+   "note": "window frame, 5 px; centre transparent; a resize grip baked into the bottom-right corner"
+  },
+  {
+   "name": "title_active",
+   "w": 64,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    0,
+    8,
+    0,
+    8
+   ],
+   "grid": null,
+   "note": "title strip, active window (plum to orchid)"
+  },
+  {
+   "name": "title_inactive",
+   "w": 64,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    0,
+    8,
+    0,
+    8
+   ],
+   "grid": null,
+   "note": "title strip, inactive window (greyed)"
+  },
+  {
+   "name": "controls",
+   "w": 54,
+   "h": 48,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    18,
+    16
+   ],
+   "note": "columns: fold, pin, close; rows: normal, hover, pressed"
+  },
+  {
+   "name": "winicons",
+   "w": 80,
+   "h": 16,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    16,
+    16
+   ],
+   "note": "title-bar icons: tasks, weather, notes, next up, day"
+  },
+  {
+   "name": "button_normal",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "top-bar button, normal"
+  },
+  {
+   "name": "button_hover",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "top-bar button, hover"
+  },
+  {
+   "name": "button_pressed",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "top-bar button, pressed"
+  },
+  {
+   "name": "button_active",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "top-bar button, active"
+  },
+  {
+   "name": "quit_normal",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "Quit, normal"
+  },
+  {
+   "name": "quit_hover",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "Quit, hover"
+  },
+  {
+   "name": "quit_pressed",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "Quit, pressed"
+  },
+  {
+   "name": "strip",
+   "w": 40,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    14
+   ],
+   "grid": null,
+   "note": "top bar; a toolbar grip baked into the left inset"
+  },
+  {
+   "name": "clockplate",
+   "w": 120,
+   "h": 64,
+   "kind": "9slice",
+   "insets": [
+    8,
+    10,
+    10,
+    10
+   ],
+   "grid": null,
+   "note": "the clock plate, hanging from the top bar; an etched label frame 5 px in"
+  },
+  {
+   "name": "cell",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "a day cell: a sunken well, square"
+  },
+  {
+   "name": "cell_hover",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "the hovered cell: raised, lighter"
+  },
+  {
+   "name": "cell_today",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    5,
+    5,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "today: the well with an orchid rim"
+  },
+  {
+   "name": "tag",
+   "w": 20,
+   "h": 15,
+   "kind": "9slice",
+   "insets": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "grid": null,
+   "note": "the hour tag on a card"
+  },
+  {
+   "name": "chip",
+   "w": 24,
+   "h": 19,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "a task's due chip"
+  },
+  {
+   "name": "chip_overdue",
+   "w": 24,
+   "h": 19,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "the overdue chip"
+  },
+  {
+   "name": "nowslot",
+   "w": 32,
+   "h": 32,
+   "kind": "9slice",
+   "insets": [
+    6,
+    6,
+    6,
+    6
+   ],
+   "grid": null,
+   "note": "the weather's now slot, a sunken well"
+  },
+  {
+   "name": "wx38",
+   "w": 304,
+   "h": 38,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    38,
+    38
+   ],
+   "note": "weather pictograms at 38 px: 01d, 01n, 02d, 02n, 03d, 04, 46, 03n",
+   "order": [
+    "01d",
+    "01n",
+    "02d",
+    "02n",
+    "03d",
+    "04",
+    "46",
+    "03n"
+   ]
+  },
+  {
+   "name": "wx26",
+   "w": 208,
+   "h": 26,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    26,
+    26
+   ],
+   "note": "weather pictograms at 26 px: 01d, 01n, 02d, 02n, 03d, 04, 46, 03n",
+   "order": [
+    "01d",
+    "01n",
+    "02d",
+    "02n",
+    "03d",
+    "04",
+    "46",
+    "03n"
+   ]
+  },
+  {
+   "name": "wx38-more",
+   "w": 760,
+   "h": 38,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    38,
+    38
+   ],
+   "order": [
+    "15",
+    "09",
+    "10",
+    "47",
+    "48",
+    "49",
+    "13",
+    "50",
+    "40d",
+    "40n",
+    "05d",
+    "05n",
+    "41d",
+    "41n",
+    "44d",
+    "44n",
+    "45d",
+    "45n",
+    "22",
+    "11"
+   ],
+   "note": "the other 20 yr symbols at 38 px, one row, in the order listed (light: white cloud, short marks; normal: longer marks; heavy: dark cloud, thick marks)"
+  },
+  {
+   "name": "wx26-more",
+   "w": 520,
+   "h": 26,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    26,
+    26
+   ],
+   "order": [
+    "15",
+    "09",
+    "10",
+    "47",
+    "48",
+    "49",
+    "13",
+    "50",
+    "40d",
+    "40n",
+    "05d",
+    "05n",
+    "41d",
+    "41n",
+    "44d",
+    "44n",
+    "45d",
+    "45n",
+    "22",
+    "11"
+   ],
+   "note": "the other 20 yr symbols at 26 px, one row, in the order listed (light: white cloud, short marks; normal: longer marks; heavy: dark cloud, thick marks)"
+  }
+ ],
+ "order": {
+  "wx38": [
+   "01d",
+   "01n",
+   "02d",
+   "02n",
+   "03d",
+   "04",
+   "46",
+   "03n"
+  ],
+  "wx26": [
+   "01d",
+   "01n",
+   "02d",
+   "02n",
+   "03d",
+   "04",
+   "46",
+   "03n"
+  ],
+  "wx38-more": [
+   "15",
+   "09",
+   "10",
+   "47",
+   "48",
+   "49",
+   "13",
+   "50",
+   "40d",
+   "40n",
+   "05d",
+   "05n",
+   "41d",
+   "41n",
+   "44d",
+   "44n",
+   "45d",
+   "45n",
+   "22",
+   "11"
+  ],
+  "wx26-more": [
+   "15",
+   "09",
+   "10",
+   "47",
+   "48",
+   "49",
+   "13",
+   "50",
+   "40d",
+   "40n",
+   "05d",
+   "05n",
+   "41d",
+   "41n",
+   "44d",
+   "44n",
+   "45d",
+   "45n",
+   "22",
+   "11"
+  ]
+ }
+}

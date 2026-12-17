@@ -1589,9 +1589,53 @@ painter reads it, in place of the branches that asked "is PASSE-PARTOUT on?".
   values (`every_skin_has_a_description_of_its_own`, `each_skin_inks_and_paints_as_before`,
   `the_gouache_wins_over_the_neon`, `the_frames_are_v2_0_0s`).
 
-What the next skins need that the parts do not have yet (the designers' notes): window chrome with
-title bars drawn from nine-slice images, a clock plate, sprite digits and weather icons, cells as
-wells, and a layout with the clock plate at the top right.
+BEVEL DELUXE (§14.17) brought what the windowed skins of the designers' rounds share: pictures
+(nine-slices and sprite sheets, `skin::images`), window chrome, a clock plate, cells drawn from
+pictures, sprite skies and a skin's own faces. What later skins may still need (the designers'
+notes): sprite digits, corners cut at 45°, tiled textures, glows on lines, and ornaments of a
+fixed size on a frame.
+
+### 14.17 BEVEL DELUXE (v2.0.1)
+
+Ines's third round, grown from her BEVEL, the owner's favourite of the windows ("very well put
+together ... the visual language, everything, it fits together nicely"); the owner chose it as the
+first skin to build on the skin system. F4 goes Glass → PASSE-PARTOUT → BEVEL DELUXE
+(`trial_skin`: `bevel-deluxe`). Every panel is a window: a lilac-silver bevel frame with a resize
+grip, a plum-to-orchid title strip with an icon, a pixel title and controls, and a body tinted at
+20 % that the photograph shows through. Everything is boxy and crisp, nothing shiny.
+
+- **Its pictures** are Ines's, exported for the app (`skins/bevel-deluxe`, with her
+  `manifest.json`: each part's size and its nine-slice insets or sprite grid). They are loaded as
+  textures when the skin is chosen and let go when another is (`load_skin_pictures`,
+  `skin::images`), and drawn 1:1 at whole pixels. A nine-slice keeps its corners, stretches its
+  edges along themselves and its middle both ways (`nine_quads`). `every_picture_is_the_manifests`
+  and `every_part_has_the_manifests_insets` hold the code to her manifest.
+- **The layout** is A, whatever F8 says (`Skin::layout`): the skin is drawn for it.
+- **The top bar** is her strip, a toolbar grip at its left, and her keys: Fixedsys on raised
+  bevel faces, sunken when pressed or while their view is open, Quit's its own (`picture_key`).
+- **The clock** hangs from the bar at the right on an etched plate: the time in Silkscreen 40,
+  embossed, the weekday and the date beside it (`paint_clock_plate`). The right column starts
+  under it, at 72.
+- **The windows** (`skin::window_shapes`): the tasks (titled with their count), the weather, the
+  notes (their saving's word in the title strip) and Next up. While a day is held, the day's own
+  window is laid in place of the weather and the note rather than over them: see-through windows
+  cannot lie one over another, so those two are laid out but not drawn meanwhile.
+- **The cells** are sunken wells, the hovered one raised and today's with an orchid rim, faded
+  in with their row as the frames' wash is (`picture_cells_fade_in_with_the_row`). The weekday
+  headings are set in Silkscreen.
+- **The cards** are their colour muted, nearly opaque, with a dark edge and a 2-point highlight
+  just inside it; the fold is the paper's back, the hue darker; white ink, or a deep plum on a
+  light card. The hour tags are her tags. F6's neon does not apply.
+- **The weather** is one centred column a slot: the hour, her pixel sky (28 of them: the first
+  eight with the mockups, the other twenty drawn after, `every_sky_has_its_sprite`), the
+  temperature in Andika Bold; the slot of now a sunken well. The day list's strip has her small
+  skies.
+- **Type**: Silkscreen Bold for titles and the clock (at multiples of its 8-point grid), Andika for
+  reading and Andika Bold for headlines, whatever F9 says; Fixedsys, Space Mono and Anton as
+  before. Under the OFL 1.1 (`fonts/LICENSES/silkscreen.txt`, `andika.txt`).
+
+Not yet: the designers' dialogs and Settings (still egui's own), today's weekday heading on a
+title strip, and the controls and the resize grip, which are drawn but do nothing.
 
 ---
 

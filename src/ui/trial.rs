@@ -25,6 +25,9 @@ const COMPACT_TASKS_WIDTH: f32 = 252.0;
 /// Their right column: four weather tiles of `TRIAL_WEATHER_CELL` and three gaps.
 const TRIAL_COLUMN_WIDTH: f32 = 422.0;
 const TRIAL_WEATHER_CELL: Vec2 = Vec2::new(98.0, 78.0);
+/// A forecast slot in a skin's weather window (§14.17): narrower, for the
+/// frame, and taller, one centred column.
+const WINDOW_WEATHER_CELL: Vec2 = Vec2::new(93.0, 70.0);
 /// "Next up" in A.
 const NEXT_UP_HEIGHT: f32 = 222.0;
 /// The note's card at most: A, B.
@@ -110,12 +113,14 @@ fn pane_level(mean: f32) -> PaneLevel {
 
 /// How a compact task row is grounded: a tile of its own (as before), or
 /// open on the task pane (§14.12), a hairline over it unless it is the first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum RowGround {
     Tile,
     Pane { first: bool },
     /// PASSE-PARTOUT (§14.14): on the mat, an ivory hairline between rows.
     Mat { first: bool },
+    /// BEVEL DELUXE (§14.17): on a window's body, an etched rule between rows.
+    Window { first: bool, chrome: &'static crate::skin::Chrome },
 }
 const AMBER: Color32 = Color32::from_rgb(232, 178, 62);
 const CORAL: Color32 = Color32::from_rgb(240, 112, 92);
@@ -206,12 +211,28 @@ fn compact_task_row(
     under: &dyn Fn(&egui::Painter, Rect),
     ground: RowGround,
 ) -> Option<RowAction> {
+    compact_task_row_at(ui, name, bar, chip, under, ground, COMPACT_TASKS_WIDTH - 8.0)
+}
+
+/// `compact_task_row`, `width` wide: inside a window, narrower.
+fn compact_task_row_at(
+    ui: &mut Ui,
+    name: &str,
+    bar: Color32,
+    chip: Option<(String, Color32)>,
+    under: &dyn Fn(&egui::Painter, Rect),
+    ground: RowGround,
+    width: f32,
+) -> Option<RowAction> {
     // Painted at a width of its own rather than laid out: a label in this row
     // takes the row's whole width and does not wrap, and the column grew to
     // the longest name.
-    let width = COMPACT_TASKS_WIDTH - 8.0;
     let name_width = width - 18.0 - 40.0;
-    let ink = if matches!(ground, RowGround::Mat { .. }) { crate::skin::ivory(240) } else { Color32::from_white_alpha(220) };
+    let ink = match ground {
+        RowGround::Mat { .. } => crate::skin::ivory(240),
+        RowGround::Window { .. } => Color32::WHITE,
+        RowGround::Tile | RowGround::Pane { .. } => Color32::from_white_alpha(220),
+    };
     let name = ui.painter().layout_job(job(name, reading(15.0), ink, name_width, 2, 0.0));
     let height = name.size().y.max(18.0) + 12.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
@@ -238,20 +259,42 @@ fn compact_task_row(
                 painter.rect_filled(rect, CornerRadius::same(2), crate::skin::ivory(14));
             }
         }
+        RowGround::Window { first, chrome } => {
+            if !first {
+                painter.hline(rect.left() + 2.0..=rect.right() - 2.0, rect.top() - 1.0, Stroke::new(1.0, chrome.etch_dark));
+                painter.hline(rect.left() + 2.0..=rect.right() - 2.0, rect.top(), Stroke::new(1.0, chrome.etch_light));
+            }
+            if ui.rect_contains_pointer(rect) {
+                painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(14));
+            }
+        }
     }
-    if matches!(ground, RowGround::Mat { .. }) {
-        // A gouache bar, square and a point wider (Ines).
-        painter.rect_filled(
-            Rect::from_min_size(pos2(rect.left() + 4.0, rect.top() + 6.0), vec2(4.0, rect.height() - 12.0)),
-            CornerRadius::ZERO,
-            crate::skin::gouache(bar),
-        );
-    } else {
-        painter.rect_filled(
-            Rect::from_min_size(pos2(rect.left() + 5.0, rect.top() + 6.0), vec2(3.0, rect.height() - 12.0)),
-            CornerRadius::same(2),
-            bar,
-        );
+    match ground {
+        RowGround::Mat { .. } => {
+            // A gouache bar, square and a point wider (Ines).
+            painter.rect_filled(
+                Rect::from_min_size(pos2(rect.left() + 4.0, rect.top() + 6.0), vec2(4.0, rect.height() - 12.0)),
+                CornerRadius::ZERO,
+                crate::skin::gouache(bar),
+            );
+        }
+        RowGround::Window { chrome, .. } => {
+            // A raised bar in the task's colour: light at its top and left,
+            // dark at its bottom and right (Ines).
+            let at = Rect::from_min_size(pos2(rect.left() + 3.0, rect.top() + 5.0), vec2(7.0, rect.height() - 10.0));
+            painter.rect_filled(at, CornerRadius::ZERO, bar);
+            painter.vline(at.left() + 0.5, at.y_range(), Stroke::new(1.0, Color32::from_white_alpha(110)));
+            painter.hline(at.x_range(), at.top() + 0.5, Stroke::new(1.0, Color32::from_white_alpha(110)));
+            painter.vline(at.right() - 0.5, at.y_range(), Stroke::new(1.0, chrome.etch_dark));
+            painter.hline(at.x_range(), at.bottom() - 0.5, Stroke::new(1.0, chrome.etch_dark));
+        }
+        RowGround::Tile | RowGround::Pane { .. } => {
+            painter.rect_filled(
+                Rect::from_min_size(pos2(rect.left() + 5.0, rect.top() + 6.0), vec2(3.0, rect.height() - 12.0)),
+                CornerRadius::same(2),
+                bar,
+            );
+        }
     }
     // The pointer over the row, the buttons included: egui gives the hover to
     // the button under the pointer, so the row's own `hovered()` went false on
@@ -284,7 +327,24 @@ fn compact_task_row(
             action = Some(RowAction::Delete);
         }
     } else if let Some((chip, color)) = chip {
-        ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, chip, space(12.0), color);
+        match ground {
+            // On a window a due chip is a raised plate, overdue a red one
+            // with white type; an estimate stays bare (Ines).
+            RowGround::Window { chrome, .. } if !chip.starts_with('~') => {
+                let overdue = chip == "overdue";
+                let galley = ui.painter().layout_no_wrap(chip, space(12.0), if overdue { Color32::WHITE } else { chrome.chip_ink });
+                let size = galley.size() + vec2(10.0, 4.0);
+                let at = pos2(rect.right() - 6.0 - size.x, rect.center().y - size.y / 2.0).round();
+                let plate = Rect::from_min_size(at, size.round());
+                if let Some(images) = crate::skin::images::current() {
+                    ui.painter().add(images.nine(if overdue { &chrome.chip_overdue } else { &chrome.chip }, plate, Color32::WHITE));
+                }
+                ui.painter().galley(plate.min + vec2(5.0, 2.0), galley, Color32::WHITE);
+            }
+            _ => {
+                ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, chip, space(12.0), color);
+            }
+        }
     }
     action
 }
@@ -346,6 +406,17 @@ impl TaskApp {
     /// when it is due or how long it takes. Hovered, the chip gives way to ✓
     /// and ✕, as today's cards do.
     pub(super) fn show_tasks_compact(&mut self, ui: &mut egui::Ui) {
+        // A window (§14.17) lays its title strip above the rows: in a column
+        // of its own, as the main row lays things side by side.
+        match self.skin().panels {
+            crate::skin::Panels::Windows(_) => {
+                ui.vertical(|ui| self.compact_tasks(ui));
+            }
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat => self.compact_tasks(ui),
+        }
+    }
+
+    fn compact_tasks(&mut self, ui: &mut egui::Ui) {
         let now = self.date;
         let palette = self.active_colorscheme;
         let mut complete = None;
@@ -356,15 +427,26 @@ impl TaskApp {
         // the rows on the mat itself.
         let mat = match self.skin().panels {
             crate::skin::Panels::Mat => true,
-            crate::skin::Panels::Glass => false,
+            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) => false,
+        };
+        // BEVEL DELUXE (§14.17): the column is a window to the bottom, its
+        // title the count, the rows on its body.
+        let window = match self.skin().panels {
+            crate::skin::Panels::Windows(chrome) => Some(chrome),
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat => None,
         };
         let pane = self.panes().then(|| ui.painter().add(egui::Shape::Noop));
+        let window_slot = window.map(|_| ui.painter().add(egui::Shape::Noop));
+        let window_top = ui.cursor().top();
+        if let Some(chrome) = window {
+            ui.add_space(chrome.band + chrome.title + 4.0);
+        }
         let _ground = mat.then(|| crate::glow::OnGround::new(crate::skin::UMBER));
         let shown = egui::ScrollArea::vertical()
             .id_salt("compact_tasks")
             .scroll_source(egui::scroll_area::ScrollSource::ALL)
             .wheel_scroll_multiplier(vec2(1.0, 1.5))
-            .auto_shrink([true, !self.trial_panes])
+            .auto_shrink([true, !(self.trial_panes || window.is_some())])
             .show(ui, |ui| {
                 ui.set_width(COMPACT_TASKS_WIDTH);
                 // The column is placed in the main screen's row: without this
@@ -378,7 +460,7 @@ impl TaskApp {
                     ui.painter().text(pos2(row.right() - 6.0, row.top() + 8.0), Align2::RIGHT_TOP, self.list_tasks.len().to_string(), space(12.0), crate::skin::ivory(140));
                     ui.painter().hline(row.left() + 4.0..=row.right() - 2.0, row.bottom() - 2.0, Stroke::new(1.0, crate::skin::ivory(56)));
                     ui.add_space(4.0);
-                } else {
+                } else if window.is_none() {
                 ui.horizontal(|ui| {
                     ui.add_space(4.0);
                     ui.label(RichText::new("TASKS").font(space(11.0)).color(Color32::from_white_alpha(120)));
@@ -400,17 +482,32 @@ impl TaskApp {
                             (true, _) => crate::skin::ivory(209),
                             (false, _) => Color32::from_white_alpha(150),
                         };
+                        // On a window an estimate is lilac.
+                        let color = window.map_or(color, |chrome| chrome.soft);
                         (chip, color)
                     });
                     let bar = hue(palette[task.calendar_item_color().min(5)], 235);
                     let ground = if mat {
                         RowGround::Mat { first: n == 0 }
+                    } else if let Some(chrome) = window {
+                        RowGround::Window { first: n == 0, chrome }
                     } else if self.trial_panes {
                         RowGround::Pane { first: n == 0 }
                     } else {
                         RowGround::Tile
                     };
-                    match compact_task_row(ui, &task.name, bar, chip, &under, ground) {
+                    let action = match window {
+                        Some(chrome) => {
+                            let inset = chrome.band + 2.0;
+                            ui.horizontal(|ui| {
+                                ui.add_space(inset);
+                                compact_task_row_at(ui, &task.name, bar, chip, &under, ground, COMPACT_TASKS_WIDTH - 2.0 * inset)
+                            })
+                            .inner
+                        }
+                        None => compact_task_row(ui, &task.name, bar, chip, &under, ground),
+                    };
+                    match action {
                         Some(RowAction::Complete) => complete = Some(task.id),
                         Some(RowAction::Delete) => delete = Some(task.id),
                         None => {}
@@ -423,6 +520,14 @@ impl TaskApp {
             let area = shown.inner_rect;
             let rect = Rect::from_min_max(pos2(area.left() - 4.0, area.top() - 4.0), pos2(area.left() + COMPACT_TASKS_WIDTH, area.bottom()));
             ui.painter().set(slot, egui::Shape::Vec(self.pane_glass(rect)));
+        }
+        if let (Some(slot), Some(chrome)) = (window_slot, window) {
+            let area = shown.inner_rect;
+            let rect = Rect::from_min_max(pos2(area.left() - 1.0, window_top), pos2(area.left() + COMPACT_TASKS_WIDTH + 1.0, area.bottom()));
+            let images = crate::skin::images::current();
+            let title = format!("Tasks {}", self.list_tasks.len());
+            let shapes = crate::skin::window_shapes(ui.painter(), chrome, images.as_deref(), rect, crate::skin::WindowIcon::Tasks, &title, true);
+            ui.painter().set(slot, egui::Shape::Vec(shapes));
         }
         if let Some(id) = complete {
             self.user_wants_to_complete_task_flag = true;
@@ -465,13 +570,43 @@ impl TaskApp {
     /// into unseen. "Next up" is never covered.
     pub(super) fn show_right_column_a(&mut self, ui: &mut Ui) {
         let held = self.held_day(&ui.ctx().clone());
+        // A skin's windows (BEVEL DELUXE, §14.17) are see-through and cannot
+        // lie one over another: the day is laid in place of the weather and
+        // the note, which are laid out but not drawn while it is up.
+        let windows = match self.skin().panels {
+            crate::skin::Panels::Windows(_) => true,
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat => false,
+        };
         ui.vertical(|ui| {
             ui.set_width(TRIAL_COLUMN_WIDTH);
-            let weather = self.show_two_days_of_weather(ui);
+            // A clock plate hangs over the column's top (§14.17).
+            if let crate::skin::Clock::Plate(plate) = self.skin().clock {
+                let gap = plate.column_top - ui.cursor().top();
+                if gap > 0.0 {
+                    ui.add_space(gap);
+                }
+            }
+            let instead = windows && held.is_some();
+            let weather = if instead {
+                ui.scope(|ui| {
+                    ui.set_invisible();
+                    self.show_two_days_of_weather(ui)
+                })
+                .inner
+            } else {
+                self.show_two_days_of_weather(ui)
+            };
             // The note takes what "Next up" leaves: `show_notepad` puts 12 above
             // itself, and 12 go between the two.
             let notes = (ui.available_height() - 12.0 - 12.0 - NEXT_UP_HEIGHT - NOTEPAD_BOTTOM_MARGIN).min(NOTES_HEIGHT_A);
-            self.show_notepad(ui, TRIAL_COLUMN_WIDTH - 2.0 * NOTEPAD_PADDING - 3.0, notes, TRIAL_NOTES_TEXT);
+            if instead && !self.notes_focused {
+                ui.scope(|ui| {
+                    ui.set_invisible();
+                    self.show_notepad(ui, TRIAL_COLUMN_WIDTH - 2.0 * NOTEPAD_PADDING - 3.0, notes, TRIAL_NOTES_TEXT);
+                });
+            } else {
+                self.show_notepad(ui, TRIAL_COLUMN_WIDTH - 2.0 * NOTEPAD_PADDING - 3.0, notes, TRIAL_NOTES_TEXT);
+            }
             ui.add_space(12.0);
             let next_up = self.show_next_up(ui);
             if let Some(day) = held {
@@ -488,8 +623,16 @@ impl TaskApp {
         let painter = ui.painter_at(rect.expand(24.0));
         let mat = match self.skin().panels {
             crate::skin::Panels::Mat => true,
-            crate::skin::Panels::Glass => false,
+            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) => false,
         };
+        // BEVEL DELUXE (§14.17): the day in a window of its own.
+        if let crate::skin::Panels::Windows(chrome) = self.skin().panels {
+            let images = crate::skin::images::current();
+            let title = day.format("%A %-d").to_string();
+            painter.extend(crate::skin::window_shapes(&painter, chrome, images.as_deref(), rect, crate::skin::WindowIcon::Day, &title, true));
+            self.paint_day_list(&painter, crate::skin::window_content(chrome, rect, 0.0), day, false, Some(ui));
+            return;
+        }
         if mat {
             // PASSE-PARTOUT (§14.14): a second, deeper mat laid in, with its
             // own bevel, and the deep shadow under it.
@@ -567,9 +710,19 @@ impl TaskApp {
         // On the panes (§14.12) the weather is one pane, its slots open on it.
         let mat = match self.skin().panels {
             crate::skin::Panels::Mat => true,
-            crate::skin::Panels::Glass => false,
+            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) => false,
+        };
+        // BEVEL DELUXE (§14.17): a window, each day under a heading in the
+        // title face, the slots one centred column each.
+        let window = match self.skin().panels {
+            crate::skin::Panels::Windows(chrome) => Some(chrome),
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat => None,
         };
         let pane = self.panes().then(|| ui.painter().add(egui::Shape::Noop));
+        let window_slot = window.map(|_| ui.painter().add(egui::Shape::Noop));
+        if let Some(chrome) = window {
+            ui.add_space(chrome.band + chrome.title + 4.0);
+        }
         let _ground = mat.then(|| crate::glow::OnGround::new(crate::skin::UMBER));
         if self.weather_is_broken_flag {
             ui.add_space(WEATHER_DAY_GAP);
@@ -584,18 +737,44 @@ impl TaskApp {
                     let (row, _) = ui.allocate_exact_size(vec2(TRIAL_COLUMN_WIDTH, 26.0), egui::Sense::hover());
                     let caption = crate::glow::text(ui.painter(), pos2(row.left() + 6.0, row.top()), Align2::LEFT_TOP, title_case(label), display_italic(22.0), crate::skin::IVORY);
                     ui.painter().hline(caption.right() + 16.0..=row.right() - 8.0, row.top() + 16.0, Stroke::new(1.0, crate::skin::ivory(51)));
+                } else if let Some(chrome) = window {
+                    let (row, _) = ui.allocate_exact_size(vec2(TRIAL_COLUMN_WIDTH, 24.0), egui::Sense::hover());
+                    let (face, size) = chrome.title_face;
+                    crate::glow::text(ui.painter(), pos2(row.left() + 12.0, row.top() + 2.0), Align2::LEFT_TOP, label.to_uppercase(), FontId::new(size, FontFamily::Name(face.into())), Color32::WHITE);
+                    ui.painter().text(pos2(row.right() - 12.0, row.top() + 2.0), Align2::RIGHT_TOP, if n == 0 { "today" } else { "tomorrow" }, reading(13.0), chrome.soft);
+                    ui.painter().hline(row.left() + 10.0..=row.right() - 10.0, row.bottom() - 2.0, Stroke::new(1.0, chrome.etch_dark));
+                    ui.painter().hline(row.left() + 10.0..=row.right() - 10.0, row.bottom() - 1.0, Stroke::new(1.0, chrome.etch_light));
                 } else {
                     weather_label_over(ui, label, TRIAL_COLUMN_WIDTH);
                 }
                 ui.add_space(WEATHER_LABEL_GAP);
                 if let Some(day) = self.weather_data_cache.get(n) {
-                    self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, TRIAL_WEATHER_CELL, self.trial_panes || mat);
+                    if window.is_some() {
+                        let inset = ((TRIAL_COLUMN_WIDTH - (4.0 * WINDOW_WEATHER_CELL.x + 3.0 * WEATHER_CELL_GAP)) / 2.0).floor();
+                        ui.horizontal(|ui| {
+                            ui.add_space(inset);
+                            self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, WINDOW_WEATHER_CELL, true);
+                        });
+                    } else {
+                        self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, TRIAL_WEATHER_CELL, self.trial_panes || mat);
+                    }
                 }
             }
         }
-        let area = Rect::from_min_max(top, pos2(top.x + TRIAL_COLUMN_WIDTH, ui.cursor().min.y.max(top.y + 560.0)));
+        let area = match window {
+            Some(chrome) => {
+                ui.add_space(chrome.band + 6.0);
+                Rect::from_min_max(top, pos2(top.x + TRIAL_COLUMN_WIDTH, ui.cursor().min.y))
+            }
+            None => Rect::from_min_max(top, pos2(top.x + TRIAL_COLUMN_WIDTH, ui.cursor().min.y.max(top.y + 560.0))),
+        };
         if let Some(slot) = pane {
             ui.painter().set(slot, egui::Shape::Vec(self.pane_glass(area.expand2(vec2(0.0, 4.0)))));
+        }
+        if let (Some(slot), Some(chrome)) = (window_slot, window) {
+            let images = crate::skin::images::current();
+            let shapes = crate::skin::window_shapes(ui.painter(), chrome, images.as_deref(), area, crate::skin::WindowIcon::Weather, "Weather", true);
+            ui.painter().set(slot, egui::Shape::Vec(shapes));
         }
         area
     }
@@ -664,11 +843,16 @@ impl TaskApp {
         let free = !matches!(daydock::next(&days, now), Next::Busy { .. });
         let mat = match self.skin().panels {
             crate::skin::Panels::Mat => true,
-            crate::skin::Panels::Glass => false,
+            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) => false,
         };
         let window = free && self.skin().backdrop.windows();
         let _ground = (mat && !window).then(|| crate::glow::OnGround::new(crate::skin::UMBER));
-        if mat {
+        if let crate::skin::Panels::Windows(chrome) = self.skin().panels {
+            // BEVEL DELUXE (§14.17): a window, its title NEXT UP.
+            let images = crate::skin::images::current();
+            painter.extend(crate::skin::window_shapes(&painter, chrome, images.as_deref(), rect, crate::skin::WindowIcon::NextUp, "Next up", true));
+            y = rect.top() + chrome.band + chrome.title + 8.0 - 24.0;
+        } else if mat {
             if window {
                 painter.extend(self.photo_window(rect, 2));
                 let mut scrim = egui::Mesh::default();
@@ -726,12 +910,28 @@ impl TaskApp {
     fn paint_headline(&self, painter: &egui::Painter, rect: Rect, y: f32, days: &[Day], now: DateTime<Local>) -> f32 {
         let (title, under) = headline_texts(&daydock::next(days, now), now);
         // PASSE-PARTOUT's faces (§14.14): the headline in Instrument Serif.
-        let gallery = match crate::skin::current().faces {
+        let faces = crate::skin::current().faces;
+        let gallery = match faces {
             crate::skin::Faces::Gallery => true,
-            crate::skin::Faces::Trial => false,
+            crate::skin::Faces::Trial | crate::skin::Faces::Set(_) => false,
         };
-        let (mark, title_font, under_font) =
-            if gallery { (crate::skin::IVORY, display(38.0), small_text(14.0)) } else { (AMBER, reading(21.0), space(12.0)) };
+        // A skin's own faces (BEVEL DELUXE, §14.17): Andika Bold, the ring and
+        // the line under in the window's accent and lilac.
+        let own = match faces {
+            crate::skin::Faces::Set(_) => true,
+            crate::skin::Faces::Trial | crate::skin::Faces::Gallery => false,
+        };
+        let (accent, soft) = match crate::skin::current().panels {
+            crate::skin::Panels::Windows(chrome) => (chrome.accent, chrome.soft),
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat => (AMBER, crate::skin::ink(170)),
+        };
+        let (mark, title_font, under_font) = if own {
+            (accent, FontId::new(28.0, FontFamily::Name("heavy".into())), reading(13.0))
+        } else if gallery {
+            (crate::skin::IVORY, display(38.0), small_text(14.0))
+        } else {
+            (AMBER, reading(21.0), space(12.0))
+        };
         let title_y = if gallery { y - 4.0 } else { y };
         painter.circle_stroke(pos2(rect.left() + PAD + 6.0, y + 14.0), 5.5, Stroke::new(2.0, mark));
         let title = painter.layout_job(job(&title, title_font, crate::skin::ink(240), rect.width() - 2.0 * PAD - 22.0, 1, 0.0));
@@ -741,7 +941,8 @@ impl TaskApp {
         } else {
             painter.galley(pos2(rect.left() + PAD + 22.0, title_y), title, Color32::WHITE);
         }
-        let under = painter.layout_job(job(&under, under_font, crate::skin::ink(if gallery { 219 } else { 170 }), rect.width() - 2.0 * PAD - 22.0, 2, 0.0));
+        let under_ink = if own { soft } else { crate::skin::ink(if gallery { 219 } else { 170 }) };
+        let under = painter.layout_job(job(&under, under_font, under_ink, rect.width() - 2.0 * PAD - 22.0, 2, 0.0));
         let under_height = under.size().y;
         painter.galley(pos2(rect.left() + PAD + 22.0, y + height + 2.0), under, Color32::WHITE);
         y + height + under_height + 8.0
@@ -769,14 +970,30 @@ impl TaskApp {
         // The heading: the day's number large, its name and month beside it.
         // PASSE-PARTOUT (§14.14): Instrument Serif, the name in italic, the
         // tag in vermilion italic rather than a pill.
-        let gallery = match crate::skin::current().faces {
+        let faces = crate::skin::current().faces;
+        let gallery = match faces {
             crate::skin::Faces::Gallery => true,
-            crate::skin::Faces::Trial => false,
+            crate::skin::Faces::Trial | crate::skin::Faces::Set(_) => false,
         };
-        let (number_font, number_dy, weekday_font, weekday_dy) =
-            if gallery { (display(86.0), -22.0, display_italic(38.0), 2.0) } else { (anton(56.0), -4.0, reading(25.0), 8.0) };
+        // A skin's own faces (BEVEL DELUXE, §14.17): the date in the title
+        // face with an offset shadow in the accent, the weekday in Andika
+        // Bold, the tag on a title strip.
+        let own = match (faces, crate::skin::current().panels) {
+            (crate::skin::Faces::Set(_), crate::skin::Panels::Windows(chrome)) => Some(chrome),
+            _ => None,
+        };
+        let (number_font, number_dy, weekday_font, weekday_dy) = if own.is_some() {
+            (FontId::new(56.0, FontFamily::Name("title".into())), -6.0, FontId::new(27.0, FontFamily::Name("heavy".into())), 2.0)
+        } else if gallery {
+            (display(86.0), -22.0, display_italic(38.0), 2.0)
+        } else {
+            (anton(56.0), -4.0, reading(25.0), 8.0)
+        };
         let number = painter.layout_no_wrap(first.format("%-d").to_string(), number_font, crate::skin::ink(245));
         let number_width = number.size().x;
+        if let Some(chrome) = own {
+            painter.add(egui::Shape::galley_with_override_text_color(pos2(left + PAD + 3.0, y + number_dy + 3.0), number.clone(), chrome.accent));
+        }
         halo_galley(painter, pos2(left + PAD, y + number_dy), number, Color32::WHITE);
         halo_text(painter, pos2(left + PAD + number_width + 12.0, y + weekday_dy), Align2::LEFT_TOP, first.format("%A").to_string(), weekday_font, crate::skin::ink(235));
         halo_text(painter, pos2(left + PAD + number_width + 13.0, y + 44.0), Align2::LEFT_TOP, first.format("%B %Y").to_string(), space(12.0), crate::skin::ink(160));
@@ -785,7 +1002,19 @@ impl TaskApp {
             let tag = title_case(&tag);
             halo_text(painter, pos2(rect.right() - PAD, y + 2.0), Align2::RIGHT_TOP, tag, display_italic(20.0), crate::skin::VERMILION_LIGHT);
         }
-        let tag = if gallery { String::new() } else { tag };
+        if let Some(chrome) = own
+            && !tag.is_empty()
+        {
+            let (face, size) = chrome.title_face;
+            let galley = painter.layout_no_wrap(tag.to_uppercase(), FontId::new(size, FontFamily::Name(face.into())), Color32::WHITE);
+            let at = pos2(rect.right() - PAD - galley.size().x - 16.0, y + 4.0).round();
+            let plate = Rect::from_min_size(at, vec2(galley.size().x + 16.0, chrome.title).round());
+            if let Some(images) = crate::skin::images::current() {
+                painter.add(images.nine(&chrome.title_active, plate, Color32::WHITE));
+            }
+            painter.galley(pos2(plate.left() + 8.0, (plate.center().y - galley.size().y / 2.0).round()), galley, Color32::WHITE);
+        }
+        let tag = if gallery || own.is_some() { String::new() } else { tag };
         let tag_galley = painter.layout_no_wrap(tag.clone(), space(11.0), if first == today { Color32::from_rgb(20, 20, 20) } else { crate::skin::ink(170) });
         let tag_galley = if tag.is_empty() { None } else { Some(tag_galley) };
         if let Some(tag_galley) = tag_galley {
@@ -858,7 +1087,11 @@ impl TaskApp {
                     return;
                 }
                 y += 6.0;
-                let galley = if gallery {
+                let galley = if let Some(chrome) = own {
+                    let heading = day.date.format("%A %-d %b").to_string().to_uppercase();
+                    let (face, size) = chrome.title_face;
+                    painter.layout_job(job(&heading, FontId::new(size, FontFamily::Name(face.into())), Color32::WHITE, width - 2.0 * PAD - 30.0, 1, 0.0))
+                } else if gallery {
                     let heading = day.date.format("%A, %-d %b").to_string();
                     painter.layout_job(job(&heading, display_italic(21.0), crate::skin::IVORY, width - 2.0 * PAD - 30.0, 1, 0.0))
                 } else {
@@ -938,7 +1171,15 @@ impl TaskApp {
                     halo_text(painter, pos2(left + TIME_X + 8.0, y + 21.0), Align2::LEFT_TOP, small, space(12.0), crate::skin::ink(125));
                 }
                 // The line, and this thing's station on it.
-                let line = if gallery { Stroke::new(1.5, crate::skin::ivory(107)) } else { Stroke::new(2.0, crate::skin::ink(45)) };
+                let line = match own {
+                    // A sunken groove (Ines): dark, its light edge drawn beside it.
+                    Some(chrome) => {
+                        painter.vline(left + LINE_X + 2.0, y - ROW_GAP + 2.0..=y + height + 2.0, Stroke::new(1.0, chrome.etch_light));
+                        Stroke::new(3.0, chrome.body_dark)
+                    }
+                    None if gallery => Stroke::new(1.5, crate::skin::ivory(107)),
+                    None => Stroke::new(2.0, crate::skin::ink(45)),
+                };
                 painter.vline(left + LINE_X, y - ROW_GAP + 2.0..=y + height + 2.0, line);
                 paint_station(painter, pos2(left + LINE_X, y + 10.0), row.kind, color);
                 let mut at = y;
@@ -1011,13 +1252,24 @@ impl TaskApp {
                     let hour: String = time.chars().take(2).collect();
                     halo_text(painter, pos2(x, top), Align2::CENTER_TOP, hour, space(10.0), crate::skin::ink(alpha(125)));
                     let sky = Rect::from_min_size(pos2(x - 13.0, top + 15.0), Vec2::splat(26.0));
-                    let pictograms = match crate::skin::current().weather {
+                    let weather_look = crate::skin::current().weather;
+                    let pictograms = match weather_look {
                         crate::skin::Weather::Pictograms => true,
-                        crate::skin::Weather::Icons => false,
+                        crate::skin::Weather::Icons | crate::skin::Weather::Sprites(_) => false,
                     };
                     if pictograms {
                         crate::skin::paint_sky(painter, sky, crate::skin::sky(*wmo), *is_day, crate::skin::ivory(alpha(255)), 1.6);
                         halo_text(painter, pos2(x, top + 40.0), Align2::CENTER_TOP, format!("{temp:.0}°"), display(17.0), crate::skin::ivory(alpha(240)));
+                    } else if let crate::skin::Weather::Sprites(sprites) = weather_look {
+                        // BEVEL DELUXE's small skies (§14.17).
+                        let found = crate::skin::Sprites::find(sprites.small, weather::sky_symbol(*wmo, *is_day));
+                        match (crate::skin::images::current(), found) {
+                            (Some(images), Some((sheet, at))) => {
+                                painter.add(images.sprite(&sheet, at, 0, sky, Color32::from_white_alpha(alpha(255))));
+                            }
+                            _ => egui::Image::new(weather::icon_for_wmo(*wmo, *is_day)).paint_at(ui, sky),
+                        }
+                        halo_text(painter, pos2(x, top + 41.0), Align2::CENTER_TOP, format!("{temp:.0}°"), FontId::new(15.0, FontFamily::Name("heavy".into())), crate::skin::ink(alpha(235)));
                     } else {
                         egui::Image::new(weather::icon_for_wmo(*wmo, *is_day)).tint(crate::skin::ink(alpha(255))).paint_at(ui, sky);
                         halo_text(painter, pos2(x, top + 41.0), Align2::CENTER_TOP, format!("{temp:.0}°"), space(12.0), crate::skin::ink(alpha(225)));

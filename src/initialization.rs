@@ -493,21 +493,23 @@ pub fn trial_card_motion_to_file(steady: bool) -> &'static str {
     if steady { "steady" } else { "before" }
 }
 
-/// The skin (v2.0.1, DOCUMENTATION.md §14.14, §14.16): today's glass, or
+/// The skin (v2.0.1, DOCUMENTATION.md §14.14, §14.16, §14.17): today's glass,
 /// Ines's PASSE-PARTOUT (the owner: "I like it so much that I'd like to see
-/// it implemented ... I want to sort of get a feel for it in the app").
-/// `trial_skin` in the file: `"glass"`, the default, or `"passe-partout"`;
-/// F4 goes through them, Shift+F4 back, and so does Settings, Window. What
-/// each draws is its description, `skin::Skin`.
+/// it implemented ... I want to sort of get a feel for it in the app"), or
+/// her BEVEL DELUXE (the owner's favourite of the windows, grown).
+/// `trial_skin` in the file: `"glass"`, the default, `"passe-partout"` or
+/// `"bevel-deluxe"`; F4 goes through them, Shift+F4 back, and so does
+/// Settings, Window. What each draws is its description, `skin::Skin`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrialSkin {
     Glass,
     PassePartout,
+    BevelDeluxe,
 }
 
 impl TrialSkin {
     /// Every skin, in the order F4 goes through them.
-    pub const ALL: [TrialSkin; 2] = [TrialSkin::Glass, TrialSkin::PassePartout];
+    pub const ALL: [TrialSkin; 3] = [TrialSkin::Glass, TrialSkin::PassePartout, TrialSkin::BevelDeluxe];
 
     /// The one F4 switches to: the next in `ALL`, the first after the last.
     pub fn next(self) -> Self {
@@ -526,6 +528,7 @@ impl TrialSkin {
         match self {
             Self::Glass => "Glass (today's)",
             Self::PassePartout => "PASSE-PARTOUT",
+            Self::BevelDeluxe => "BEVEL DELUXE",
         }
     }
 }
@@ -534,6 +537,7 @@ impl TrialSkin {
 pub fn trial_skin_from(text: Option<&str>) -> TrialSkin {
     match text.map(str::trim) {
         Some("passe-partout") => TrialSkin::PassePartout,
+        Some("bevel-deluxe") => TrialSkin::BevelDeluxe,
         _ => TrialSkin::Glass,
     }
 }
@@ -543,6 +547,7 @@ pub fn trial_skin_to_file(skin: TrialSkin) -> &'static str {
     match skin {
         TrialSkin::Glass => "glass",
         TrialSkin::PassePartout => "passe-partout",
+        TrialSkin::BevelDeluxe => "bevel-deluxe",
     }
 }
 
@@ -2325,6 +2330,7 @@ mod tests {
         let read = |text: &str| config_from(&parse_config_text(text)).trial_skin;
         assert_eq!(read(""), TrialSkin::Glass, "no key: today's glass");
         assert_eq!(read("trial_skin = \"passe-partout\"\n"), TrialSkin::PassePartout);
+        assert_eq!(read("trial_skin = \"bevel-deluxe\"\n"), TrialSkin::BevelDeluxe);
         assert_eq!(read("trial_skin = \"velvet\"\n"), TrialSkin::Glass, "unknown: glass");
         for skin in TrialSkin::ALL {
             assert_eq!(trial_skin_from(Some(trial_skin_to_file(skin))), skin);

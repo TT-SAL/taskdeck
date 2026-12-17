@@ -155,6 +155,14 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   The owner also loosened the card animation's pin: "you can stop treating the animation as a
   holy grail. If a skin messes up the rectangles then I simply won't use it", so the cells'
   frames are the skin's now (§14.3); the motion stays pinned.
+- **BEVEL DELUXE (2026-12-17, the owner's pick of the round to build first, §14.17).** The first
+  skin built on the system: Ines's exported pictures (25 nine-slices and sprite sheets, with the
+  20 weather skies she drew after so that every sky the app shows has one), window chrome, a
+  clock plate hanging from the bar, cells as wells, its own faces (Silkscreen, Andika; OFL 1.1),
+  drawn for layout A. The glass and PASSE-PARTOUT still draw what they drew before, to the pixel
+  (the fifteen screenshots again). The owner's references for a "bunker mainframe" console went to
+  both designers meanwhile: Michael's round 7 (TEAL CONSOLE, AMBER CONSOLE, RACK) and Ines's round
+  4 (BEZEL, CONSOLE DESK, HUD), mockups only.
 - **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
   notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
   own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing
