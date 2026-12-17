@@ -1180,9 +1180,12 @@ skin messes up the rectangles then I simply won't use it. Also improving upon th
 completely out of the picture." On that word the cells' frames (their corner, colours and edge)
 left the marked code for the skin (`skin::cell_shapes`, §14.16): the marked code still works out
 the alpha a cell comes in with as its row grows in and hands it to the skin, and the glass's frames
-are v2.0.0's to the colour (`the_frames_are_v2_0_0s`). The motion stays pinned (95 numbers now,
+are v2.0.0's to the colour (`the_frames_are_v2_0_0s`). The motion stays pinned (95 numbers then,
 and the code's new hash), so that nothing changes it by accident; a better motion would come as a
-trial beside it.
+trial beside it. With LEADLIGHT (§14.18) the cells' size and gaps left the marked code for the skin
+too (`Skin::grid`): the glass, PASSE-PARTOUT and BEVEL DELUXE keep v2.0.0's 160 by 215, 14 across
+and 10 down, held by `the_glass_keeps_the_owners_grid`; the motion's 91 numbers and the code's
+hash are pinned as before.
 
 (The separate, lower-stakes note about *static side-panel/dialog* spacers not adapting to non-100%
 DPI or arbitrary window sizes is tracked in `CODE_REVIEW.md`. It is largely moot while the app runs
@@ -1580,8 +1583,9 @@ painter reads it, in place of the branches that asked "is PASSE-PARTOUT on?".
 - **Choosing.** F4 goes through the skins in `TrialSkin::ALL`, Shift+F4 back; Settings, Window,
   lists them all. The choice is saved as before (`trial_skin`).
 - **The cells.** The skin draws the calendar's cell frames (`skin::cell_shapes`), on the owner's
-  word (§14.3): the size, the gaps and the motion are the animation's; the frame's corner, wash,
-  edge and hover are the skin's. Today's skins both keep v2.0.0's frames.
+  word (§14.3): the motion is the animation's; the frame's corner, wash, edge and hover are the
+  skin's, and since LEADLIGHT so are the cells' size and gaps (`Skin::grid`). The glass and
+  PASSE-PARTOUT keep v2.0.0's frames and grid.
 - **Proof that nothing moved.** The two skins draw what they drew before, to the pixel: fifteen
   screenshots of the app at 1920×1080 under a frozen clock (both skins; all three layouts; the
   panes and the neon on and off; the glow off; another face; a popup over a full day and over an
@@ -1591,9 +1595,10 @@ painter reads it, in place of the branches that asked "is PASSE-PARTOUT on?".
 
 BEVEL DELUXE (§14.17) brought what the windowed skins of the designers' rounds share: pictures
 (nine-slices and sprite sheets, `skin::images`), window chrome, a clock plate, cells drawn from
-pictures, sprite skies and a skin's own faces. What later skins may still need (the designers'
-notes): sprite digits, corners cut at 45°, tiled textures, glows on lines, and ornaments of a
-fixed size on a frame.
+pictures, sprite skies and a skin's own faces. LEADLIGHT (§14.18) brought tiles anchored to the
+screen, a skin's own card colours (`Skin::palette`) and cells (`Skin::grid`), and a board a skin
+lays out itself. What later skins may still need (the designers' notes): sprite digits, corners
+cut at 45°, glows on lines, and ornaments of a fixed size on a frame.
 
 ### 14.17 BEVEL DELUXE (v2.0.1)
 
@@ -1636,6 +1641,70 @@ grip, a plum-to-orchid title strip with an icon, a pixel title and controls, and
 
 Not yet: the designers' dialogs and Settings (still egui's own), today's weekday heading on a
 title strip, and the controls and the resize grip, which are drawn but do nothing.
+
+### 14.18 LEADLIGHT (v2.0.1)
+
+Kai's design from the bold round (Kai joined Michael and Ines for it), which the owner asked to
+see built: "I actually kind of like leadlight. I want to see it implemented." F4 goes Glass →
+PASSE-PARTOUT → BEVEL DELUXE → LEADLIGHT (`trial_skin`: `leadlight`). The app is one leaded-glass
+window over the photograph: free time is clear glass, each planned thing a piece of coloured glass
+held in brass came, and the panels, keys and clock are cut from the same glass; gold is the
+present, and only the present.
+
+- **Its numbers** are Kai's build spec's, for 1920 by 1080 points (`leadlight::Regions`): the
+  transom of keys, the clock's light, and three sashes (the task list, the calendar, the right
+  light), measured from the screen's edges, the calendar centred between the other two. LEADLIGHT
+  lays its board out itself (`show_leaded`) rather than through F8's layouts.
+- **Its parts** are Kai's: 25 pictures in `images/skins/leadlight` with his manifest (the keys,
+  the day jewels, the chips, the "+ n more" plaque, the clock's frame, the roundel, the popup's
+  stations, solder joints, the opal's core and edge, the 28 leaded skies at 28 and 24 points, and
+  four tiles of glass texture). `every_part_is_the_manifests` and
+  `every_part_has_the_manifests_measures` hold the code to it. A tile repeats anchored to the
+  screen, so neighbouring pieces continue one sheet (`Images::tile`,
+  `a_tile_continues_across_pieces`).
+- **The glass** (`leadlight::Kit`) is Kai's recipes with his tints, piece by piece: clear, smoked,
+  opal (the photograph's frost under the colour, a lighter core, hammered and wisped textures, the
+  edge darkening toward the came), reeded (a feed's name), the jewels, and the hovered day's lit
+  glass. The came is painted as his profiles across it, brass, gilt for today and lit for the
+  hovered day (`a_came_is_lit_along_its_middle`); verticals first, horizontals over them, the
+  joints last, the lettering over everything.
+- **The photograph** lies under the whole window, the transom of keys too, which is glass; the
+  panel's fill is under it as under the other skins' photographs, so it is as dark as theirs.
+- **The calendar** has the weather as a frieze across its head: today's and tomorrow's twelve
+  two-hour lights, the hour now on gold glass, the hours gone darker, Kai's leaded skies. Under it
+  the weekday band (today's light gold), then the days. A day is a jewel with its number, a band
+  beside it (TODAY in gold, the month's name on its first day, "+ n more" on a plaque), and up to
+  three cards in fixed slots, so that their lines run level across the week: a time piece and a
+  name piece, opal in the slot's colour, a feed's name on reeded glass. The came between the days
+  is drawn once they are all laid, the month's edge in heavier came, today's gilt box and the
+  hovered day's lit one last (`leadlight::grid_shapes`).
+- **The cells** are 168 by 180 on a 172 by 184 pitch (`Skin::grid`; the owner: "If a skin messes
+  up the rectangles then I simply won't use it"). The animation's code steps a cell's width and
+  the gap less 4 (a day's inner margin, 12, given back less egui's item spacing, 8), so Kai's
+  4-point came across is a gap of 8 (`the_panels_are_where_the_spec_puts_them`). The motion is
+  the animation's, as in every skin.
+- **The cards' colours** are LEADLIGHT's own six slot glasses (smoke, sage, moss, amber, gold-ruby,
+  cobalt; `Skin::palette`, `the_glass_ramps_from_calm_to_pressing`); the feeds keep their own.
+- **The task list**: TASKS and the count over rows of 56 points of glass, each an opal band in
+  the task's colour, the name on smoke in up to two lines, and the chip's cell: a due time on
+  cream glass, overdue on ruby, an estimate (≈ 4h) on smoke. Sixteen rows fill it.
+- **The right light**: Next up (the headline large, what follows under it, three rows of time, a
+  jewel strip in the thing's colour and the name) and the notes under it. While a day is held,
+  Kai's popup is laid in place of both: the day's number on a jewel, a line of what it holds, its
+  sky, the day as a strip of glass, and the list, each thing's station (plan, feed, due, event)
+  on a stem, the following days under their heads.
+- **The keys** are honey glass, Quit ruby, their labels in tracked capitals; a came after each,
+  and clear lights to Quit standing on the calendar's day lines. **The clock** is Kai's frame with
+  its gold jewels, the time right-aligned so that the date stays put.
+- **Type**: Della Respira for the inscriptions (the clock, the numbers, tracked capitals) and News
+  Cycle for reading, both under the OFL 1.1 (`fonts/LICENSES/dellarespira.txt`, `newscycle.txt`);
+  Courier Prime for the notes. The halos are Kai's, the strong ring, whatever F10 says.
+- **Brightness**, mean luma on the photograph against Kai's reference: the whole screen 55.9 at
+  rest (56.0), the calendar 58.0 (58.3), the task list 57.3 (57.5), the right light 41.0 (40.2);
+  with the popup 57.1 (57.2).
+
+Not yet: the designers' dialogs and Settings (egui's own), the hovered task's ✓ and ✕ (egui's
+buttons), and the planner and the archive, which are drawn as in the other skins.
 
 ---
 

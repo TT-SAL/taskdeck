@@ -152,6 +152,7 @@ Images:
 - Background photo by Francesco Ungaro (Pexels) — `pexels-francesco-ungaro-1525041.jpg`
 - Blue Marble 2002 by NASA (public domain)
 - The BEVEL DELUXE skin's pictures (`images/skins/bevel-deluxe`) — original work made for TaskDeck
+- The LEADLIGHT skin's pictures (`images/skins/leadlight`) — original work made for TaskDeck
 
 Fonts, used under the SIL Open Font License (OFL 1.1):
 - Faculty Glyphic — Copyright © The Faculty Glyphic Project Authors
@@ -180,5 +181,7 @@ Fonts, used under the SIL Open Font License (OFL 1.1):
 - Silkscreen — Copyright © 2001 The Silkscreen Project Authors
 - Andika — Copyright © 2004-2022 SIL International, with Reserved Font Names "Andika" and "SIL"
 - Space Mono — Copyright © The Space Mono Project Authors
+- Della Respira — Copyright © 2011-2012 Nathan Willis, with Reserved Font Name "Della Respira"
+- News Cycle — Copyright © 2010-2011 Nathan Willis, with Reserved Font Name "News Cycle"
 
 The full license texts are in the `fonts/LICENSES` directory.

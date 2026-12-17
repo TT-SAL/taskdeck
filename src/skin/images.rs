@@ -17,6 +17,10 @@ use egui::{Color32, Mesh, Rect, Shape, TextureHandle, TextureId, Vec2, pos2, vec
 /// A picture of a skin: its name and its PNG.
 pub type File = (&'static str, &'static [u8]);
 
+/// A picture whose name starts so is a tile: it repeats, anchored to the
+/// screen (LEADLIGHT's glass, §14.18).
+pub const TILE: &str = "tile_";
+
 /// A nine-slice of the picture `image`: `insets` are its top, right, bottom
 /// and left, in pixels, as the designers' manifests give them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,7 +52,8 @@ impl Images {
                 let picture = image::load_from_memory(bytes).ok()?.to_rgba8();
                 let size = [picture.width() as usize, picture.height() as usize];
                 let pixels = egui::ColorImage::from_rgba_unmultiplied(size, picture.as_flat_samples().as_slice());
-                Some((*name, ctx.load_texture(format!("skin {name}"), pixels, egui::TextureOptions::LINEAR)))
+                let options = if name.starts_with(TILE) { egui::TextureOptions::LINEAR_REPEAT } else { egui::TextureOptions::LINEAR };
+                Some((*name, ctx.load_texture(format!("skin {name}"), pixels, options)))
             })
             .collect();
         Images { textures }
@@ -70,6 +75,16 @@ impl Images {
         Shape::mesh(mesh)
     }
 
+    /// The tile `image` under `rect`, anchored to the screen: the picture's
+    /// pixel at a point is the same whatever piece of glass shows it, so
+    /// neighbouring pieces continue one sheet. `offset` shifts it.
+    pub fn tile(&self, image: &str, rect: Rect, offset: Vec2, tint: Color32) -> Shape {
+        let Some((texture, size)) = self.texture(image) else { return Shape::Noop };
+        let mut mesh = Mesh::with_texture(texture);
+        mesh.add_rect_with_uv(rect, tile_uv(size, rect, offset), tint);
+        Shape::mesh(mesh)
+    }
+
     /// The cell at `column`, `row` of `sheet`, drawn over `rect`.
     pub fn sprite(&self, sheet: &Sheet, column: usize, row: usize, rect: Rect, tint: Color32) -> Shape {
         let Some((texture, size)) = self.texture(sheet.image) else { return Shape::Noop };
@@ -83,6 +98,11 @@ impl Images {
 /// positions").
 fn snap(rect: Rect) -> Rect {
     Rect::from_min_max(rect.min.round(), rect.max.round())
+}
+
+/// The UV rectangle of a tile `size` big under `rect`, shifted by `offset`.
+pub fn tile_uv(size: Vec2, rect: Rect, offset: Vec2) -> Rect {
+    Rect::from_min_max(pos2((rect.left() + offset.x) / size.x, (rect.top() + offset.y) / size.y), pos2((rect.right() + offset.x) / size.x, (rect.bottom() + offset.y) / size.y))
 }
 
 /// The UV rectangle of a sprite sheet's cell.
@@ -136,6 +156,19 @@ pub fn current() -> Option<Arc<Images>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tile is anchored to the screen: two pieces side by side continue
+    /// one sheet, and it repeats past its edge.
+    #[test]
+    fn a_tile_continues_across_pieces() {
+        let size = vec2(256.0, 256.0);
+        let a = tile_uv(size, Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 50.0)), Vec2::ZERO);
+        let b = tile_uv(size, Rect::from_min_max(pos2(100.0, 0.0), pos2(300.0, 50.0)), Vec2::ZERO);
+        assert_eq!(a.right(), b.left(), "the second piece starts where the first ends");
+        assert!(b.right() > 1.0, "and runs on past the picture's edge, repeating");
+        let shifted = tile_uv(size, Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 50.0)), vec2(128.0, 0.0));
+        assert_eq!(shifted.left(), 0.5);
+    }
 
     /// A nine-slice keeps its corners 1:1, stretches its edges along
     /// themselves only, and reads its middle from the picture's middle.

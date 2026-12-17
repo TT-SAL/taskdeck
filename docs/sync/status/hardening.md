@@ -163,6 +163,17 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   (the fifteen screenshots again). The owner's references for a "bunker mainframe" console went to
   both designers meanwhile: Michael's round 7 (TEAL CONSOLE, AMBER CONSOLE, RACK) and Ines's round
   4 (BEZEL, CONSOLE DESK, HUD), mockups only.
+- **LEADLIGHT (2026-12-17, the owner: "I actually kind of like leadlight. I want to see it
+  implemented", §14.18).** From the bold round, where the owner found the designs not "grounded"
+  enough (Michael's PLATFORM, Ines's PROOF, and Kai's LEADLIGHT, Kai a third designer): the app as
+  one leaded-glass window. Built to Kai's build spec with his 25 exported parts (keys, jewels,
+  chips, the clock's frame, 28 leaded skies, glass tiles anchored to the screen), its own card
+  colours and its own cells (168 by 180, the skin's grid; the glass keeps v2.0.0's, now pinned by
+  a test of its own), its photograph under the whole window, and its own board, popup and Next up.
+  Its brightness is Kai's reference's to within a point of luma. The glass, PASSE-PARTOUT and
+  BEVEL DELUXE draw what they drew before, to the pixel. Ines's round 6 (four tighter calendars for
+  BEVEL DELUXE) and Michael's round 9 (PLATFORM's layout in a Starfield-like console look) went to
+  the owner as mockups.
 - **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
   notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
   own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing

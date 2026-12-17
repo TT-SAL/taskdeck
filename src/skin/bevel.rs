@@ -159,6 +159,8 @@ pub static BEVEL_DELUXE: Skin = Skin {
     glow: None,
     layout: Some(TrialLayout::A),
     files: FILES,
+    grid: super::V2_GRID,
+    palette: None,
 };
 
 #[cfg(test)]

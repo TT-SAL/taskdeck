@@ -27,12 +27,13 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use egui::epaint::CornerRadius;
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, vec2};
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 use crate::initialization::{TrialGlow, TrialLayout, TrialSkin};
 
 pub mod bevel;
 pub mod images;
+pub mod leadlight;
 
 use images::{File, Sheet, Slice};
 
@@ -68,7 +69,25 @@ pub struct Skin {
     pub layout: Option<TrialLayout>,
     /// The skin's pictures (`images`), loaded when it is chosen.
     pub files: &'static [File],
+    /// The calendar's cells: their size and the gaps between them (§14.18).
+    pub grid: Grid,
+    /// The cards' colours for the app's six colour slots (importance 0 to 4,
+    /// events), when the skin brings its own; `None`, the owner's colour
+    /// scheme's.
+    pub palette: Option<[Color32; 6]>,
 }
+
+/// The calendar's cells: their size, and the gaps between them across and
+/// down. The owner, v2.0.1: "If a skin messes up the rectangles then I
+/// simply won't use it."
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid {
+    pub cell: [f32; 2],
+    pub gap: [f32; 2],
+}
+
+/// v2.0.0's cells: 160 by 215, 14 apart across and 10 down.
+pub const V2_GRID: Grid = Grid { cell: [160.0, 215.0], gap: [14.0, 10.0] };
 
 /// The ink of text and rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +137,8 @@ pub enum TopBar {
     Mat,
     /// Drawn from pictures: a strip, the keys' faces (§14.17).
     Images(&'static Bar),
+    /// LEADLIGHT's transom: keys of bevelled honey glass in brass (§14.18).
+    Leaded(&'static leadlight::Lead),
 }
 
 /// A top bar drawn from pictures.
@@ -156,6 +177,30 @@ pub enum Clock {
     },
     /// On a plate hanging from the top bar at the right (§14.17).
     Plate(&'static Plate),
+    /// LEADLIGHT's: a light of its own at the top right, its border band
+    /// jewelled at the corners (§14.18).
+    Leaded(&'static leadlight::Lead),
+}
+
+impl Clock {
+    /// Where the right column starts when the clock hangs under the bar.
+    pub fn column_top(self) -> Option<f32> {
+        match self {
+            Clock::InBar { .. } => None,
+            Clock::Plate(plate) => Some(plate.column_top),
+            Clock::Leaded(_) => None,
+        }
+    }
+
+    /// The room the clock takes at the bar's right end, when it hangs there.
+    pub fn bar_room(self) -> Option<f32> {
+        match self {
+            Clock::InBar { .. } => None,
+            Clock::Plate(plate) => Some(plate.size[0] + plate.right - 8.0 + 6.0),
+            // LEADLIGHT places its panels itself (`leadlight::Regions`).
+            Clock::Leaded(_) => None,
+        }
+    }
 }
 
 /// A clock plate hanging from the top bar.
@@ -192,6 +237,9 @@ pub enum Panels {
     /// Windows: a frame, a title strip with an icon and controls, and a
     /// tinted body the photograph shows through (§14.17).
     Windows(&'static Chrome),
+    /// LEADLIGHT's sashes: clear glass in a brass frame with a heavy bottom
+    /// rail, its title in tracked capitals (§14.18).
+    Sashes(&'static leadlight::Lead),
 }
 
 /// The windows' chrome, drawn from pictures.
@@ -231,6 +279,150 @@ pub struct Chrome {
     pub chip_ink: Color32,
 }
 
+/// A panel in a frame with a title: BEVEL DELUXE's windows (§14.17), or
+/// LEADLIGHT's sashes (§14.18). The tasks, the notes, Next up and the popup
+/// are laid out the same in both: room for the frame and the title above
+/// the content, the frame's shapes laid under it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Framed {
+    Window(&'static Chrome),
+    /// LEADLIGHT's task list: a sash with a head (§14.18).
+    Sash(&'static leadlight::Lead),
+    /// LEADLIGHT's notes: a light with a head, inside the right light's sash.
+    Light(&'static leadlight::Lead),
+}
+
+impl Panels {
+    /// The frame the skin's panels are drawn in, if they are framed.
+    pub fn framed(self) -> Option<Framed> {
+        match self {
+            Panels::Windows(chrome) => Some(Framed::Window(chrome)),
+            Panels::Sashes(lead) => Some(Framed::Sash(lead)),
+            Panels::Glass | Panels::Mat => None,
+        }
+    }
+
+    /// The frame of the notes: the panels' own, but LEADLIGHT's notes are a
+    /// light inside the right light's sash (§14.18).
+    pub fn notes_framed(self) -> Option<Framed> {
+        match self {
+            Panels::Sashes(lead) => Some(Framed::Light(lead)),
+            other => other.framed(),
+        }
+    }
+}
+
+impl Framed {
+    /// The room the frame takes above the content (with the title), at its
+    /// sides, and below it.
+    pub fn margins(self) -> [f32; 3] {
+        match self {
+            Framed::Window(c) => [c.band + c.title, c.band, c.band],
+            Framed::Sash(l) => [l.frame + l.head + l.line, l.frame, l.rail],
+            Framed::Light(l) => [leadlight::NOTES_HEAD + l.line + 1.0, 8.0, 0.0],
+        }
+    }
+
+    /// The room between the title and the first row of a list.
+    pub fn gap(self) -> f32 {
+        match self {
+            Framed::Window(_) => 4.0,
+            Framed::Sash(_) | Framed::Light(_) => 0.0,
+        }
+    }
+
+    /// A list row's inset within the frame's side.
+    pub fn inset(self) -> f32 {
+        match self {
+            Framed::Window(_) => 2.0,
+            Framed::Sash(_) | Framed::Light(_) => 0.0,
+        }
+    }
+
+    /// The room between a list's rows: a sash's rows carry their came.
+    pub fn row_gap(self) -> f32 {
+        match self {
+            Framed::Window(_) => 1.0,
+            Framed::Sash(_) | Framed::Light(_) => 0.0,
+        }
+    }
+
+    /// The title's height, within the top margin.
+    pub fn title(self) -> f32 {
+        match self {
+            Framed::Window(c) => c.title,
+            Framed::Sash(l) => l.head,
+            Framed::Light(_) => leadlight::NOTES_HEAD,
+        }
+    }
+
+    /// Where the title strip starts below the frame's top edge.
+    pub fn title_top(self) -> f32 {
+        match self {
+            Framed::Window(c) => c.band,
+            Framed::Sash(l) => l.frame,
+            Framed::Light(_) => 0.0,
+        }
+    }
+
+    /// Room kept at the title's right end: a window's controls.
+    pub fn title_end(self) -> f32 {
+        match self {
+            Framed::Window(c) => 3.0 * c.controls.cell[0] + 10.0,
+            Framed::Sash(_) | Framed::Light(_) => 10.0,
+        }
+    }
+
+    /// Small type, and the accent (rings, the cursor).
+    pub fn soft(self) -> Color32 {
+        match self {
+            Framed::Window(c) => c.soft,
+            Framed::Sash(_) | Framed::Light(_) => Color32::from_rgba_unmultiplied_const(0xF4, 0xEA, 0xD3, 190),
+        }
+    }
+
+    /// The writing's ink in the frame (the notes').
+    pub fn ink(self) -> Color32 {
+        match self {
+            Framed::Window(_) => Color32::WHITE,
+            Framed::Sash(_) | Framed::Light(_) => leadlight::CREAM,
+        }
+    }
+
+    pub fn accent(self) -> Color32 {
+        match self {
+            Framed::Window(c) => c.accent,
+            Framed::Sash(_) | Framed::Light(_) => leadlight::GOLD,
+        }
+    }
+
+    /// The frame's shapes around `rect`, its outer edge: for a place kept
+    /// before the content.
+    pub fn shapes(self, painter: &Painter, rect: Rect, icon: WindowIcon, title: &str, active: bool) -> Vec<Shape> {
+        match self {
+            Framed::Window(c) => {
+                let images = images::current();
+                window_shapes(painter, c, images.as_deref(), rect, icon, title, active)
+            }
+            // LEADLIGHT's sashes and lights are painted by what they hold,
+            // around it (§14.18): the task list's head and frame once its
+            // rows are laid, the right light's whole.
+            Framed::Sash(_) | Framed::Light(_) => Vec::new(),
+        }
+    }
+
+    /// Where the content goes inside `rect`, with `pad` points of room.
+    pub fn content(self, rect: Rect, pad: f32) -> Rect {
+        match self {
+            Framed::Window(c) => window_content(c, rect, pad),
+            Framed::Sash(_) | Framed::Light(_) => {
+                let [top, side, bottom] = self.margins();
+                Rect::from_min_max(pos2(rect.left() + side + pad, rect.top() + top + pad), pos2(rect.right() - side - pad, rect.bottom() - bottom - pad))
+            }
+        }
+    }
+}
+
 /// The icons of a window's title strip, as `Chrome::icons` holds them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowIcon {
@@ -251,6 +443,9 @@ pub enum Cards {
     /// Muted, a dark edge and an inner highlight, the fold the paper's
     /// back, whatever F6 says (§14.17).
     Bevel(&'static BevelCards),
+    /// LEADLIGHT's day: a jewel and its band, then cards of two pieces in
+    /// fixed slots (`leadlight::paint_day`), whatever F6 says (§14.18).
+    Leaded(&'static leadlight::Lead),
 }
 
 /// BEVEL DELUXE's cards.
@@ -273,6 +468,9 @@ pub enum Cells {
     Frames,
     /// Pictures: a well, a hovered cell and today's, faded in with the row.
     Images(&'static CellImages),
+    /// LEADLIGHT's panes: clear glass sharing brass came with its
+    /// neighbours, today's gilded (`leadlight::pane_shapes`).
+    Leaded(&'static leadlight::Lead),
 }
 
 /// The cells' pictures.
@@ -293,6 +491,9 @@ pub enum Weather {
     /// Sprites, each slot one centred column: the hour, the sky, the
     /// temperature (§14.17).
     Sprites(&'static Sprites),
+    /// LEADLIGHT's frieze: 24 small lights across the calendar's head, the
+    /// sky above the days (§14.18).
+    Frieze(&'static leadlight::Lead),
 }
 
 /// A forecast drawn from sprite sheets.
@@ -358,6 +559,8 @@ pub static GLASS: Skin = Skin {
     glow: None,
     layout: None,
     files: &[],
+    grid: V2_GRID,
+    palette: None,
 };
 
 /// Ines's PASSE-PARTOUT (§14.14).
@@ -376,6 +579,8 @@ pub static PASSE_PARTOUT: Skin = Skin {
     glow: None,
     layout: None,
     files: &[],
+    grid: V2_GRID,
+    palette: None,
 };
 
 /// The description of `skin`.
@@ -384,6 +589,7 @@ pub fn of(skin: TrialSkin) -> &'static Skin {
         TrialSkin::Glass => &GLASS,
         TrialSkin::PassePartout => &PASSE_PARTOUT,
         TrialSkin::BevelDeluxe => &bevel::BEVEL_DELUXE,
+        TrialSkin::Leadlight => &leadlight::LEADLIGHT,
     }
 }
 
@@ -462,6 +668,9 @@ impl Skin {
         match self.cards {
             Cards::Gouache => CardPaint::Gouache(card_look(card)),
             Cards::Bevel(bevel) => CardPaint::Bevel(bevel_look(card, bevel)),
+            // LEADLIGHT draws its days whole (`leadlight::paint_day`): the
+            // card widgets are not used.
+            Cards::Leaded(_) => CardPaint::Plain,
             Cards::Plain if neon => CardPaint::Neon(crate::neon::neon(card)),
             Cards::Plain => CardPaint::Plain,
         }
@@ -687,6 +896,7 @@ pub fn paint_tag(painter: &Painter, rect: Rect) {
                 painter.add(images.nine(&bevel.tag, rect, Color32::WHITE));
             }
         }
+        Cards::Leaded(_) => {}
     }
 }
 
@@ -696,6 +906,7 @@ pub fn tag_ink() -> Color32 {
         Cards::Plain => Color32::from_white_alpha(150),
         Cards::Gouache => ivory(217),
         Cards::Bevel(bevel) => bevel.tag_ink,
+        Cards::Leaded(_) => leadlight::CREAM,
     }
 }
 
@@ -707,6 +918,7 @@ pub fn number_ink(today: bool, fallback: Color32) -> Color32 {
         Cards::Gouache if today => IVORY,
         Cards::Gouache => ivory(215),
         Cards::Bevel(_) => Color32::WHITE,
+        Cards::Leaded(_) => leadlight::CREAM,
     }
 }
 
@@ -745,6 +957,9 @@ pub fn cell_shapes(cells: Cells, images: Option<&images::Images>, rect: Rect, fi
             let faded = ((f32::from(fill.saturating_sub(5)) / 55.0).clamp(0.0, 1.0) * 255.0).round() as u8;
             vec![images.nine(slice, rect, Color32::from_white_alpha(faded))]
         }
+        // LEADLIGHT's panes are its days', drawn whole (`leadlight::paint_day`),
+        // and its came once all are laid (`leadlight::grid_shapes`).
+        Cells::Leaded(_) => Vec::new(),
     }
 }
 
@@ -972,6 +1187,22 @@ pub fn paint_sky(painter: &Painter, rect: Rect, sky: Sky, day: bool, color: Colo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The calendar's cells were the card animation's numbers until LEADLIGHT
+    /// brought cells of its own (§14.18): the glass, PASSE-PARTOUT and BEVEL
+    /// DELUXE keep v2.0.0's, as the owner tuned them, and only LEADLIGHT has
+    /// others. Change these only on the owner's word.
+    #[test]
+    fn the_glass_keeps_the_owners_grid() {
+        assert_eq!(V2_GRID, Grid { cell: [160.0, 215.0], gap: [14.0, 10.0] });
+        for skin in TrialSkin::ALL {
+            let grid = of(skin).grid;
+            match skin {
+                TrialSkin::Leadlight => assert_ne!(grid, V2_GRID, "LEADLIGHT's panes are its own"),
+                TrialSkin::Glass | TrialSkin::PassePartout | TrialSkin::BevelDeluxe => assert_eq!(grid, V2_GRID, "{skin:?}"),
+            }
+        }
+    }
 
     /// The glass's helpers give its colours unchanged; PASSE-PARTOUT's, ivory
     /// and gouache, exactly as they did before skins were descriptions.

@@ -121,6 +121,9 @@ enum RowGround {
     Mat { first: bool },
     /// BEVEL DELUXE (§14.17): on a window's body, an etched rule between rows.
     Window { first: bool, chrome: &'static crate::skin::Chrome },
+    /// LEADLIGHT (§14.18): a light of the list, drawn whole by
+    /// `leaded_task_row`.
+    Lead,
 }
 const AMBER: Color32 = Color32::from_rgb(232, 178, 62);
 const CORAL: Color32 = Color32::from_rgb(240, 112, 92);
@@ -197,6 +200,39 @@ enum RowAction {
     Delete,
 }
 
+/// A task on LEADLIGHT's list (§14.18, Kai's build spec §8): 56 points of
+/// glass and a came under it. An opal band in the task's colour, the name on
+/// smoked glass in at most two lines, and the chip's cell: a due time on gold
+/// glass, overdue on ruby, an estimate on smoke. Hovered, ✓ and ✕ stand in
+/// the chip's cell and over the name's end.
+fn leaded_task_row(ui: &mut Ui, name: &str, bar: Color32, chip: Option<(String, Color32)>, width: f32) -> Option<RowAction> {
+    use crate::skin::leadlight as lead;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, lead::TASK_ROW), egui::Sense::hover());
+    let hovered = ui.rect_contains_pointer(rect);
+    let images = crate::skin::images::current();
+    let kit = lead::Kit::new(images.as_deref(), &lead::no_frost);
+    let parts = lead::task_row(&kit, ui.painter(), rect, name, bar, chip.as_ref().map(|(chip, _)| chip.as_str()), hovered);
+    let mut action = None;
+    if hovered {
+        let size = Vec2::new(26.0, 26.0);
+        let tick = Rect::from_min_size(pos2(parts.right() - 58.0, parts.center().y - 13.0), size);
+        let cross = Rect::from_min_size(pos2(parts.right() - 29.0, parts.center().y - 13.0), size);
+        let mut button = |at: Rect, text: &str| {
+            let layout = Layout::centered_and_justified(egui::Direction::TopDown);
+            ui.new_child(egui::UiBuilder::new().max_rect(at).layout(layout))
+                .add(Button::new(text).corner_radius(CornerRadius::ZERO))
+                .clicked()
+        };
+        if button(tick, "✓") {
+            action = Some(RowAction::Complete);
+        }
+        if button(cross, "x") {
+            action = Some(RowAction::Delete);
+        }
+    }
+    action
+}
+
 /// One row of the trial task column: the name in at most two lines of 15 px,
 /// an urgency bar, and the chip; hovered, ✓ and ✕ over the row's end. The
 /// row is laid out the same hovered or not: the name made room for the
@@ -227,10 +263,13 @@ fn compact_task_row_at(
     // Painted at a width of its own rather than laid out: a label in this row
     // takes the row's whole width and does not wrap, and the column grew to
     // the longest name.
+    if let RowGround::Lead = ground {
+        return leaded_task_row(ui, name, bar, chip, width);
+    }
     let name_width = width - 18.0 - 40.0;
     let ink = match ground {
         RowGround::Mat { .. } => crate::skin::ivory(240),
-        RowGround::Window { .. } => Color32::WHITE,
+        RowGround::Window { .. } | RowGround::Lead => Color32::WHITE,
         RowGround::Tile | RowGround::Pane { .. } => Color32::from_white_alpha(220),
     };
     let name = ui.painter().layout_job(job(name, reading(15.0), ink, name_width, 2, 0.0));
@@ -268,6 +307,7 @@ fn compact_task_row_at(
                 painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(14));
             }
         }
+        RowGround::Lead => {}
     }
     match ground {
         RowGround::Mat { .. } => {
@@ -295,6 +335,7 @@ fn compact_task_row_at(
                 bar,
             );
         }
+        RowGround::Lead => {}
     }
     // The pointer over the row, the buttons included: egui gives the hover to
     // the button under the pointer, so the row's own `hovered()` went false on
@@ -409,16 +450,25 @@ impl TaskApp {
         // A window (§14.17) lays its title strip above the rows: in a column
         // of its own, as the main row lays things side by side.
         match self.skin().panels {
-            crate::skin::Panels::Windows(_) => {
+            crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => {
                 ui.vertical(|ui| self.compact_tasks(ui));
             }
             crate::skin::Panels::Glass | crate::skin::Panels::Mat => self.compact_tasks(ui),
         }
     }
 
+    /// The task column's width: LEADLIGHT's list is its sash (§14.18).
+    fn compact_width(&self) -> f32 {
+        match self.skin().panels {
+            crate::skin::Panels::Sashes(_) => crate::skin::leadlight::TASKS_WIDTH,
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) => COMPACT_TASKS_WIDTH,
+        }
+    }
+
     fn compact_tasks(&mut self, ui: &mut egui::Ui) {
         let now = self.date;
-        let palette = self.active_colorscheme;
+        let width = self.compact_width();
+        let palette = self.palette();
         let mut complete = None;
         let mut delete = None;
         // On the panes (§14.12) the column is one pane, painted behind the
@@ -427,31 +477,36 @@ impl TaskApp {
         // the rows on the mat itself.
         let mat = match self.skin().panels {
             crate::skin::Panels::Mat => true,
-            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) => false,
+            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => false,
         };
         // BEVEL DELUXE (§14.17): the column is a window to the bottom, its
-        // title the count, the rows on its body.
-        let window = match self.skin().panels {
-            crate::skin::Panels::Windows(chrome) => Some(chrome),
-            crate::skin::Panels::Glass | crate::skin::Panels::Mat => None,
-        };
+        // title the count, the rows on its body; LEADLIGHT's a sash (§14.18).
+        let window = self.skin().panels.framed();
         let pane = self.panes().then(|| ui.painter().add(egui::Shape::Noop));
         let window_slot = window.map(|_| ui.painter().add(egui::Shape::Noop));
         let window_top = ui.cursor().top();
-        if let Some(chrome) = window {
-            ui.add_space(chrome.band + chrome.title + 4.0);
+        if let Some(frame) = window {
+            ui.add_space(frame.margins()[0] + frame.gap());
         }
         let _ground = mat.then(|| crate::glow::OnGround::new(crate::skin::UMBER));
-        let shown = egui::ScrollArea::vertical()
+        let mut list = egui::ScrollArea::vertical()
             .id_salt("compact_tasks")
             .scroll_source(egui::scroll_area::ScrollSource::ALL)
             .wheel_scroll_multiplier(vec2(1.0, 1.5))
-            .auto_shrink([true, !(self.trial_panes || window.is_some())])
-            .show(ui, |ui| {
-                ui.set_width(COMPACT_TASKS_WIDTH);
+            .auto_shrink([true, !(self.trial_panes || window.is_some())]);
+        // A sash's rows stop at its bottom rail (§14.18).
+        if let Some(crate::skin::Framed::Sash(lead)) = window {
+            list = list.max_height((ui.available_height() - lead.rail).max(0.0));
+        }
+        let shown = list.show(ui, |ui| {
+                ui.set_width(width);
                 // The column is placed in the main screen's row: without this
                 // its rows were laid out side by side across the top.
                 ui.vertical(|ui| {
+                if let Some(crate::skin::Framed::Sash(_)) = window {
+                    // A sash's rows meet at their came (§14.18).
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                }
                 if mat {
                     // PASSE-PARTOUT: an italic caption over a rule (§14.14).
                     let _ground = crate::glow::OnGround::new(crate::skin::UMBER);
@@ -483,25 +538,28 @@ impl TaskApp {
                             (false, _) => Color32::from_white_alpha(150),
                         };
                         // On a window an estimate is lilac.
-                        let color = window.map_or(color, |chrome| chrome.soft);
+                        let color = window.map_or(color, |frame| frame.soft());
                         (chip, color)
                     });
                     let bar = hue(palette[task.calendar_item_color().min(5)], 235);
                     let ground = if mat {
                         RowGround::Mat { first: n == 0 }
-                    } else if let Some(chrome) = window {
-                        RowGround::Window { first: n == 0, chrome }
+                    } else if let Some(frame) = window {
+                        match frame {
+                            crate::skin::Framed::Window(chrome) => RowGround::Window { first: n == 0, chrome },
+                            crate::skin::Framed::Sash(_) | crate::skin::Framed::Light(_) => RowGround::Lead,
+                        }
                     } else if self.trial_panes {
                         RowGround::Pane { first: n == 0 }
                     } else {
                         RowGround::Tile
                     };
                     let action = match window {
-                        Some(chrome) => {
-                            let inset = chrome.band + 2.0;
+                        Some(frame) => {
+                            let inset = frame.margins()[1] + frame.inset();
                             ui.horizontal(|ui| {
                                 ui.add_space(inset);
-                                compact_task_row_at(ui, &task.name, bar, chip, &under, ground, COMPACT_TASKS_WIDTH - 2.0 * inset)
+                                compact_task_row_at(ui, &task.name, bar, chip, &under, ground, width - 2.0 * inset)
                             })
                             .inner
                         }
@@ -512,22 +570,32 @@ impl TaskApp {
                         Some(RowAction::Delete) => delete = Some(task.id),
                         None => {}
                     }
-                    ui.add_space(1.0);
+                    ui.add_space(window.map_or(1.0, |frame| frame.row_gap()));
                 }
                 });
             });
         if let Some(slot) = pane {
             let area = shown.inner_rect;
-            let rect = Rect::from_min_max(pos2(area.left() - 4.0, area.top() - 4.0), pos2(area.left() + COMPACT_TASKS_WIDTH, area.bottom()));
+            let rect = Rect::from_min_max(pos2(area.left() - 4.0, area.top() - 4.0), pos2(area.left() + width, area.bottom()));
             ui.painter().set(slot, egui::Shape::Vec(self.pane_glass(rect)));
         }
-        if let (Some(slot), Some(chrome)) = (window_slot, window) {
+        if let (Some(slot), Some(frame)) = (window_slot, window) {
             let area = shown.inner_rect;
-            let rect = Rect::from_min_max(pos2(area.left() - 1.0, window_top), pos2(area.left() + COMPACT_TASKS_WIDTH + 1.0, area.bottom()));
-            let images = crate::skin::images::current();
+            let rect = Rect::from_min_max(pos2(area.left() - 1.0, window_top), pos2(area.left() + width + 1.0, area.bottom()));
             let title = format!("Tasks {}", self.list_tasks.len());
-            let shapes = crate::skin::window_shapes(ui.painter(), chrome, images.as_deref(), rect, crate::skin::WindowIcon::Tasks, &title, true);
+            let shapes = frame.shapes(ui.painter(), rect, crate::skin::WindowIcon::Tasks, &title, true);
             ui.painter().set(slot, egui::Shape::Vec(shapes));
+        }
+        // LEADLIGHT's list (§14.18): its head and frame round the rows, clear
+        // glass under the last; none of it lies under a row, so it is painted
+        // after them.
+        if let Some(crate::skin::Framed::Sash(lead)) = window {
+            let area = shown.inner_rect;
+            let outer = Rect::from_min_max(pos2(area.left(), window_top), pos2(area.left() + width, area.bottom() + lead.rail));
+            let rows_bottom = (area.top() + shown.content_size.y - shown.state.offset.y).min(area.bottom());
+            let images = crate::skin::images::current();
+            let kit = crate::skin::leadlight::Kit::new(images.as_deref(), &crate::skin::leadlight::no_frost);
+            crate::skin::leadlight::list_shapes(&kit, ui.painter(), outer, self.list_tasks.len(), rows_bottom);
         }
         if let Some(id) = complete {
             self.user_wants_to_complete_task_flag = true;
@@ -541,7 +609,7 @@ impl TaskApp {
 
     /// The day the day list shows this frame (`shown_day`); none while a
     /// dialog is open.
-    fn held_day(&mut self, ctx: &Context) -> Option<NaiveDate> {
+    pub(super) fn held_day(&mut self, ctx: &Context) -> Option<NaiveDate> {
         let day = if self.any_modal_open() {
             None
         } else {
@@ -570,18 +638,20 @@ impl TaskApp {
     /// into unseen. "Next up" is never covered.
     pub(super) fn show_right_column_a(&mut self, ui: &mut Ui) {
         let held = self.held_day(&ui.ctx().clone());
+        // LEADLIGHT (§14.18): the weather is the calendar's frieze; the
+        // column is Next up over the notes, the day laid in place of both.
+        if let crate::skin::Weather::Frieze(_) = self.skin().weather {
+            return self.show_right_column_leaded(ui, held);
+        }
         // A skin's windows (BEVEL DELUXE, §14.17) are see-through and cannot
         // lie one over another: the day is laid in place of the weather and
         // the note, which are laid out but not drawn while it is up.
-        let windows = match self.skin().panels {
-            crate::skin::Panels::Windows(_) => true,
-            crate::skin::Panels::Glass | crate::skin::Panels::Mat => false,
-        };
+        let windows = self.skin().panels.framed().is_some();
         ui.vertical(|ui| {
             ui.set_width(TRIAL_COLUMN_WIDTH);
             // A clock plate hangs over the column's top (§14.17).
-            if let crate::skin::Clock::Plate(plate) = self.skin().clock {
-                let gap = plate.column_top - ui.cursor().top();
+            if let Some(top) = self.skin().clock.column_top() {
+                let gap = top - ui.cursor().top();
                 if gap > 0.0 {
                     ui.add_space(gap);
                 }
@@ -616,6 +686,204 @@ impl TaskApp {
         });
     }
 
+    /// LEADLIGHT's right light (§14.18), inside its sash: Next up, a came,
+    /// the notes to the bottom. While a day is held it is laid in place of
+    /// both, which are laid out but not drawn; while the notes have the
+    /// keyboard they stay, and the day takes Next up's place only.
+    pub(super) fn show_right_column_leaded(&mut self, ui: &mut Ui, held: Option<NaiveDate>) {
+        use crate::skin::leadlight as lead;
+        let inside = ui.max_rect();
+        let next = Rect::from_min_size(inside.min, vec2(inside.width(), lead::NEXT_UP));
+        let notes_top = next.bottom() + lead::BETWEEN;
+        let covered = held.is_some() && !self.notes_focused;
+        {
+            let images = crate::skin::images::current();
+            let frost = |r: Rect| self.frost_shape(r, 0);
+            let kit = lead::Kit::new(images.as_deref(), &frost);
+            let painter = ui.painter();
+            if held.is_none() {
+                self.paint_next_up_leaded(&kit, painter, next);
+            }
+            if !covered {
+                painter.add(lead::between(&kit, inside, next.bottom()));
+                lead::notes_shapes(&kit, painter, Rect::from_min_size(pos2(inside.left(), notes_top), vec2(inside.width(), lead::NOTES_HEAD)), inside.bottom());
+            }
+        }
+        // The notes in their light: `show_notepad` keeps 12 over itself and
+        // its bottom margin under.
+        let area = Rect::from_min_max(pos2(inside.left(), notes_top - 12.0), pos2(inside.right(), inside.bottom() + NOTEPAD_BOTTOM_MARGIN));
+        let [_, side, _] = crate::skin::Framed::Light(&lead::LEAD).margins();
+        let width = inside.width() - 2.0 * (side + NOTE_WINDOW_PAD);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            if covered {
+                ui.set_invisible();
+            }
+            self.show_notepad(ui, width, 4000.0, TRIAL_NOTES_TEXT);
+        });
+        if let Some(day) = held {
+            let bottom = if self.notes_focused { next.bottom() } else { inside.bottom() };
+            self.paint_popup_leaded(ui, Rect::from_min_max(inside.min, pos2(inside.right(), bottom)), day);
+        }
+    }
+
+    /// A thing's glass colour in LEADLIGHT: its slot's, or its feed's own.
+    fn leaded_colour(&self, row: &Row) -> Color32 {
+        match row.kind {
+            Kind::Subscribed([r, g, b, _]) => Color32::from_rgb(r, g, b),
+            Kind::Event | Kind::Due | Kind::Planned => self.palette()[row.color_id.min(5)],
+        }
+    }
+
+    /// LEADLIGHT's Next up at `rect`: what now is spent on, or how long it is
+    /// free and what follows, and the next three things, as `show_next_up`.
+    fn paint_next_up_leaded(&self, kit: &crate::skin::leadlight::Kit, painter: &egui::Painter, rect: Rect) {
+        use crate::skin::leadlight as lead;
+        let now = self.date;
+        let days = self.days_from(now.date_naive(), 7);
+        let (title, under) = headline_texts(&daydock::next(&days, now), now);
+        let mut rows: Vec<(String, String, Option<String>, Color32, bool)> = Vec::new();
+        'days: for day in &days {
+            for row in day.rows.iter().filter(|row| row.busy || row.kind == Kind::Due) {
+                let Some(start) = planner::resolve_on_day(day.date, row.start) else { continue };
+                let end = row.end.and_then(|end| planner::resolve_on_day(day.date, end.min(planner::DAY_MINUTES - 1)));
+                if start < now && end.is_none_or(|end| end <= now) {
+                    continue;
+                }
+                if rows.len() == 3 {
+                    break 'days;
+                }
+                let when = (day.date != now.date_naive()).then(|| day_words(start, now));
+                let name = row.name.strip_prefix("◇ ").unwrap_or(&row.name).to_string();
+                rows.push((planner::format_minutes(row.start), name, when, self.leaded_colour(row), matches!(row.kind, Kind::Subscribed(_))));
+            }
+        }
+        let rows: Vec<lead::NextRow> = rows
+            .iter()
+            .map(|(time, name, when, colour, feed)| lead::NextRow { time, name, when: when.as_deref(), colour: *colour, feed: *feed })
+            .collect();
+        let stamp = now.format("%a %-d %b · %H:%M").to_string();
+        lead::next_up(kit, painter, rect, &stamp, &title.replace("◇ ", ""), &under.replace("◇ ", ""), &rows);
+    }
+
+    /// LEADLIGHT's popup at `rect` (Kai's build spec §10): the day's number
+    /// on a jewel, its weekday, month and tag; what it holds in a line; its
+    /// sky when the forecast covers it; the day as a strip of glass; then the
+    /// list: each thing's start over its end, its station on the stem, its
+    /// name, its detail in its colour, on the held day its note; the routines;
+    /// the following days under their heads, to the last row that fits.
+    fn paint_popup_leaded(&self, ui: &Ui, rect: Rect, first: NaiveDate) {
+        use crate::skin::leadlight as lead;
+        let painter = ui.painter_at(rect);
+        let images = crate::skin::images::current();
+        let frost = |r: Rect| self.frost_shape(r, 0);
+        let kit = lead::Kit::new(images.as_deref(), &frost);
+        let now = self.date;
+        let today = now.date_naive();
+        let days = self.days_from(first, 8);
+        let Some(day) = days.first() else { return };
+        let timed: Vec<&Row> = day.rows.iter().filter(|row| row.kind != Kind::Due).collect();
+        let mut parts = vec![match day.rows.len() + day.all_day.len() {
+            0 => "nothing planned".to_string(),
+            1 => "1 thing".to_string(),
+            n => format!("{n} things"),
+        }];
+        if let (Some(a), Some(b)) = (timed.first(), timed.iter().filter_map(|row| row.end.or(Some(row.start))).max()) {
+            parts.push(format!("{} → {}", planner::format_minutes(a.start), planner::format_minutes(b)));
+        }
+        let due = day.rows.iter().filter(|row| row.kind == Kind::Due).count();
+        if due > 0 {
+            parts.push(format!("{due} due"));
+        }
+        let feeds = day.rows.iter().filter(|row| matches!(row.kind, Kind::Subscribed(_))).count() + day.all_day.len();
+        if feeds > 0 {
+            parts.push(format!("{feeds} from feeds"));
+        }
+        let (number, weekday, month, tag) = (first.format("%-d").to_string(), first.format("%A").to_string(), first.format("%B %Y").to_string(), day_tag(first, today));
+        let status = parts.join("   ·   ");
+        let heading = lead::PopupDay { number: &number, weekday: &weekday, month: &month, tag: &tag, today: first == today, status: &status };
+        let mut y = lead::popup_heading(&kit, &painter, rect, &heading);
+        let forecast = usize::try_from((first - today).num_days()).ok().and_then(|n| self.weather_data_cache.get(n)).filter(|slots| slots.len() >= STRIP_SLOTS);
+        if let Some(slots) = forecast {
+            let past = if first == today { (now.hour() / 2) as usize } else { 0 };
+            y = lead::popup_sky(&kit, &painter, rect, y, slots, past);
+        }
+        let mut spans = Vec::new();
+        for row in &day.rows {
+            match (row.kind, row.end) {
+                (Kind::Due, _) => spans.push(lead::Span::Due(row.start)),
+                (Kind::Subscribed(_), Some(end)) if !row.busy && end - row.start >= 720 => spans.push(lead::Span::Long(row.start, end, self.leaded_colour(row))),
+                (_, Some(end)) if row.busy => spans.push(lead::Span::Busy(row.start, end, self.leaded_colour(row))),
+                _ => {}
+            }
+        }
+        y = lead::day_strip(&kit, &painter, rect, y, &spans);
+        lead::list_ground(&kit, &painter, rect, y);
+        let bottom = rect.bottom() - 6.0;
+        let mut y = y + 18.0;
+        for (n, day) in days.iter().enumerate() {
+            // Each thing: its start (or "until"), its end, its name, detail
+            // and note, its colour and its station.
+            type Line = (String, Option<String>, String, String, Option<String>, Color32, lead::Station);
+            let mut lines: Vec<Line> = day
+                .all_day
+                .iter()
+                .map(|(name, [r, g, b, _])| (String::new(), None, name.clone(), "all day".to_string(), None, Color32::from_rgb(*r, *g, *b), lead::Station::Feed))
+                .collect();
+            for row in &day.rows {
+                let start = if row.continued { "until".to_string() } else { planner::format_minutes(row.start) };
+                let station = match row.kind {
+                    Kind::Planned => lead::Station::Plan,
+                    Kind::Subscribed(_) => lead::Station::Feed,
+                    Kind::Due => lead::Station::Due,
+                    Kind::Event => lead::Station::Event,
+                };
+                let name = row.name.strip_prefix("◇ ").unwrap_or(&row.name).to_string();
+                let note = row.third.clone().filter(|_| n == 0);
+                lines.push((start, row.end.map(planner::format_minutes), name, row.detail.clone(), note, self.leaded_colour(row), station));
+            }
+            let list: Vec<lead::ListRow> = lines
+                .iter()
+                .map(|(start, end, name, detail, note, colour, station)| lead::ListRow {
+                    start,
+                    end: end.as_deref(),
+                    name,
+                    detail,
+                    note: note.as_deref(),
+                    colour: *colour,
+                    station: *station,
+                })
+                .collect();
+            if n > 0 {
+                // The next day's head only with its first row under it.
+                let first_row = list.first().map_or(0.0, |row| lead::list_row_height(&painter, rect, row) + 11.0);
+                if y + 33.0 + first_row > bottom {
+                    return;
+                }
+                let count = match list.len() {
+                    0 => "free".to_string(),
+                    1 => "1 thing".to_string(),
+                    k => format!("{k} things"),
+                };
+                y += lead::following_head(&kit, &painter, rect, y - 8.0, &day.date.format("%A %-d").to_string(), &count) + 6.0;
+            }
+            for row in &list {
+                let height = lead::list_row_height(&painter, rect, row);
+                if y + height > bottom {
+                    return;
+                }
+                lead::list_row(&kit, &painter, rect, y, row);
+                y += height + if n == 0 { 13.0 } else { 11.0 };
+            }
+            if !day.routines.is_empty() {
+                let text = day.routines.iter().map(|routine| format!("{} {}", routine.name, planner::format_span(routine.start, routine.minutes))).collect::<Vec<_>>().join("  ·  ");
+                if y + 30.0 > bottom {
+                    return;
+                }
+                y += lead::routines(&painter, rect, y, &text);
+            }
+        }
+    }
+
     /// A's popup over `rect`: the frost of "Next up", a shade darker (a
     /// shadow, an opaque black ground, the frost over it); with the glow off,
     /// today's near-black. Then the day, large.
@@ -623,14 +891,14 @@ impl TaskApp {
         let painter = ui.painter_at(rect.expand(24.0));
         let mat = match self.skin().panels {
             crate::skin::Panels::Mat => true,
-            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) => false,
+            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => false,
         };
-        // BEVEL DELUXE (§14.17): the day in a window of its own.
-        if let crate::skin::Panels::Windows(chrome) = self.skin().panels {
-            let images = crate::skin::images::current();
+        // BEVEL DELUXE (§14.17): the day in a window of its own; LEADLIGHT's
+        // in a sash (§14.18).
+        if let Some(frame) = self.skin().panels.framed() {
             let title = day.format("%A %-d").to_string();
-            painter.extend(crate::skin::window_shapes(&painter, chrome, images.as_deref(), rect, crate::skin::WindowIcon::Day, &title, true));
-            self.paint_day_list(&painter, crate::skin::window_content(chrome, rect, 0.0), day, false, Some(ui));
+            painter.extend(frame.shapes(&painter, rect, crate::skin::WindowIcon::Day, &title, true));
+            self.paint_day_list(&painter, frame.content(rect, 0.0), day, false, Some(ui));
             return;
         }
         if mat {
@@ -710,13 +978,14 @@ impl TaskApp {
         // On the panes (§14.12) the weather is one pane, its slots open on it.
         let mat = match self.skin().panels {
             crate::skin::Panels::Mat => true,
-            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) => false,
+            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => false,
         };
         // BEVEL DELUXE (§14.17): a window, each day under a heading in the
-        // title face, the slots one centred column each.
+        // title face, the slots one centred column each. (LEADLIGHT's
+        // weather is the calendar's frieze, §14.18.)
         let window = match self.skin().panels {
             crate::skin::Panels::Windows(chrome) => Some(chrome),
-            crate::skin::Panels::Glass | crate::skin::Panels::Mat => None,
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat | crate::skin::Panels::Sashes(_) => None,
         };
         let pane = self.panes().then(|| ui.painter().add(egui::Shape::Noop));
         let window_slot = window.map(|_| ui.painter().add(egui::Shape::Noop));
@@ -843,15 +1112,15 @@ impl TaskApp {
         let free = !matches!(daydock::next(&days, now), Next::Busy { .. });
         let mat = match self.skin().panels {
             crate::skin::Panels::Mat => true,
-            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) => false,
+            crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => false,
         };
         let window = free && self.skin().backdrop.windows();
         let _ground = (mat && !window).then(|| crate::glow::OnGround::new(crate::skin::UMBER));
-        if let crate::skin::Panels::Windows(chrome) = self.skin().panels {
-            // BEVEL DELUXE (§14.17): a window, its title NEXT UP.
-            let images = crate::skin::images::current();
-            painter.extend(crate::skin::window_shapes(&painter, chrome, images.as_deref(), rect, crate::skin::WindowIcon::NextUp, "Next up", true));
-            y = rect.top() + chrome.band + chrome.title + 8.0 - 24.0;
+        if let Some(frame) = self.skin().panels.framed() {
+            // BEVEL DELUXE (§14.17): a window, its title NEXT UP; LEADLIGHT's
+            // a sash (§14.18).
+            painter.extend(frame.shapes(&painter, rect, crate::skin::WindowIcon::NextUp, "Next up", true));
+            y = rect.top() + frame.margins()[0] + 8.0 - 24.0;
         } else if mat {
             if window {
                 painter.extend(self.photo_window(rect, 2));
@@ -888,7 +1157,7 @@ impl TaskApp {
                 if y + 22.0 > rect.bottom() - 8.0 || shown == 3 {
                     break 'days;
                 }
-                let color = crate::skin::tint(row_hue(&self.active_colorscheme, row, 235));
+                let color = crate::skin::tint(row_hue(&self.palette(), row, 235));
                 painter.text(pos2(rect.left() + PAD, y), Align2::LEFT_TOP, planner::format_minutes(row.start), space(15.0), crate::skin::ink(220));
                 paint_station(&painter, pos2(rect.left() + 78.0, y + 9.0), row.kind, color);
                 // Which day, when it is not today's.
@@ -921,9 +1190,9 @@ impl TaskApp {
             crate::skin::Faces::Set(_) => true,
             crate::skin::Faces::Trial | crate::skin::Faces::Gallery => false,
         };
-        let (accent, soft) = match crate::skin::current().panels {
-            crate::skin::Panels::Windows(chrome) => (chrome.accent, chrome.soft),
-            crate::skin::Panels::Glass | crate::skin::Panels::Mat => (AMBER, crate::skin::ink(170)),
+        let (accent, soft) = match crate::skin::current().panels.framed() {
+            Some(frame) => (frame.accent(), frame.soft()),
+            None => (AMBER, crate::skin::ink(170)),
         };
         let (mark, title_font, under_font) = if own {
             (accent, FontId::new(28.0, FontFamily::Name("heavy".into())), reading(13.0))
@@ -1255,7 +1524,7 @@ impl TaskApp {
                     let weather_look = crate::skin::current().weather;
                     let pictograms = match weather_look {
                         crate::skin::Weather::Pictograms => true,
-                        crate::skin::Weather::Icons | crate::skin::Weather::Sprites(_) => false,
+                        crate::skin::Weather::Icons | crate::skin::Weather::Sprites(_) | crate::skin::Weather::Frieze(_) => false,
                     };
                     if pictograms {
                         crate::skin::paint_sky(painter, sky, crate::skin::sky(*wmo), *is_day, crate::skin::ivory(alpha(255)), 1.6);

@@ -277,7 +277,7 @@ fn paint_weather_tile(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now:
     match crate::skin::current().weather {
         crate::skin::Weather::Pictograms => return paint_weather_slot_passe(ui, rect, slot, now),
         crate::skin::Weather::Sprites(sprites) => return paint_weather_slot_sprites(ui, rect, slot, now, sprites),
-        crate::skin::Weather::Icons => {}
+        crate::skin::Weather::Icons | crate::skin::Weather::Frieze(_) => {}
     }
     let (time, temp, wmo_code, is_day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
     // The readings' halo is the frost's shade rather than black.
@@ -364,9 +364,9 @@ fn paint_weather_slot_sprites(ui: &Ui, rect: Rect, slot: &(String, f64, i32, boo
     if now && let Some(images) = &images {
         painter.add(images.nine(&sprites.now, rect, Color32::WHITE));
     }
-    let soft = match crate::skin::current().panels {
-        crate::skin::Panels::Windows(chrome) => chrome.soft,
-        crate::skin::Panels::Glass | crate::skin::Panels::Mat => Color32::from_white_alpha(170),
+    let soft = match crate::skin::current().panels.framed() {
+        Some(frame) => frame.soft(),
+        None => Color32::from_white_alpha(170),
     };
     let x = rect.center().x.round();
     crate::glow::text(painter, pos2(x, rect.top() + 3.0), egui::Align2::CENTER_TOP, time, FontId::new(11.0, FontFamily::Name("space".into())), if now { Color32::WHITE } else { soft });
@@ -616,6 +616,7 @@ fn top_key(ui: &mut Ui, text: &str, active: bool, quit: bool) -> egui::Response 
         crate::skin::TopBar::Mat => true,
         crate::skin::TopBar::Raised => false,
         crate::skin::TopBar::Images(bar) => return picture_key(ui, bar, text, active, quit),
+        crate::skin::TopBar::Leaded(_) => return leaded_key(ui, text, active, quit),
     };
     let font = egui::TextStyle::Button.resolve(ui.style());
     let ink = match (mat, active) {
@@ -661,6 +662,20 @@ fn top_key(ui: &mut Ui, text: &str, active: bool, quit: bool) -> egui::Response 
     }
     let at = rect.center() - galley.size() / 2.0 + vec2(0.0, if pressed { 1.0 } else { 0.0 });
     painter.galley(at, galley, ink);
+    response
+}
+
+/// A key of LEADLIGHT's transom (§14.18): bevelled honey glass, Quit's ruby,
+/// its label in tracked capitals, sized to it.
+fn leaded_key(ui: &mut Ui, text: &str, active: bool, quit: bool) -> egui::Response {
+    use crate::skin::leadlight as lead;
+    let width = lead::key_width(ui.painter(), text);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, lead::KEY_HEIGHT), egui::Sense::click());
+    let pressed = response.is_pointer_button_down_on();
+    let images = crate::skin::images::current();
+    let kit = lead::Kit::new(images.as_deref(), &lead::no_frost);
+    ui.painter().extend(lead::key_shapes(&kit, rect, quit, response.hovered(), pressed, active));
+    lead::key_label(ui.painter(), rect, text, pressed);
     response
 }
 
@@ -2206,6 +2221,10 @@ pub struct TaskApp {
     /// This frame's free days in the calendar, each cell's rect and the
     /// calendar's clip: PASSE-PARTOUT's windows (§14.14).
     window_cells: Vec<(Rect, Rect)>,
+    /// LEADLIGHT's days as laid this frame, and the calendar's view of them:
+    /// its came is drawn once they all are (§14.18).
+    leaded_panes: Vec<crate::skin::leadlight::PaneAt>,
+    leaded_clip: Option<Rect>,
     /// The photograph again, smaller and much more blurred: the panels' ground
     /// while the glow is on (§14.9).
     background_frost: Option<TextureHandle>,
@@ -2419,6 +2438,8 @@ impl TaskApp {
             mat_texture: None,
             crisp_photo: None,
             window_cells: Vec::new(),
+            leaded_panes: Vec::new(),
+            leaded_clip: None,
             background_frost: None,
             frost_levels: None,
             backdrop: None,
@@ -2590,7 +2611,7 @@ impl TaskApp {
         // Sprites' columns stand close under each other (§14.17).
         let rows_apart = match crate::skin::current().weather {
             crate::skin::Weather::Sprites(_) => 2.0,
-            crate::skin::Weather::Icons | crate::skin::Weather::Pictograms => WEATHER_CELL_GAP,
+            crate::skin::Weather::Icons | crate::skin::Weather::Pictograms | crate::skin::Weather::Frieze(_) => WEATHER_CELL_GAP,
         };
         egui::Grid::new(grid_id)
             .spacing(Vec2::new(WEATHER_CELL_GAP, rows_apart))
@@ -2627,7 +2648,7 @@ impl TaskApp {
                         // On the pane a hairline between the rows (§14.12).
                         let hairline = match crate::skin::current().weather {
                             crate::skin::Weather::Pictograms => Some(20),
-                            crate::skin::Weather::Icons => Some(15),
+                            crate::skin::Weather::Icons | crate::skin::Weather::Frieze(_) => Some(15),
                             crate::skin::Weather::Sprites(_) => None,
                         };
                         if open && i + 1 < thing.len() && let Some(alpha) = hairline {
@@ -2711,11 +2732,11 @@ impl TaskApp {
             // a wall label, the glass's a hairline card.
             // In BEVEL DELUXE a window (§14.17), its title NOTES.
             let panels = self.skin().panels;
-            let (label, window) = match panels {
-                crate::skin::Panels::Mat => (true, None),
-                crate::skin::Panels::Glass => (false, None),
-                crate::skin::Panels::Windows(chrome) => (false, Some(chrome)),
+            let label = match panels {
+                crate::skin::Panels::Mat => true,
+                crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => false,
             };
+            let window = panels.notes_framed();
             let card = notepad_card(panels).show(ui, |ui| {
                     ui.set_width(width);
 
@@ -2728,14 +2749,14 @@ impl TaskApp {
                     if label {
                         ui.visuals_mut().text_cursor.stroke.color = crate::skin::UMBER;
                     }
-                    if let Some(chrome) = window {
-                        ui.visuals_mut().text_cursor.stroke = Stroke::new(3.0, chrome.accent);
+                    if let Some(frame) = window {
+                        ui.visuals_mut().text_cursor.stroke = Stroke::new(3.0, frame.accent());
                     }
-                    if let Some(chrome) = window {
+                    if let Some(frame) = window {
                         // In a window the title strip names the notes, and the
                         // saving's word stands in it, left of the controls.
-                        let top = ui.max_rect().top() - NOTE_WINDOW_PAD - chrome.title;
-                        let strip = Rect::from_min_max(pos2(ui.max_rect().left(), top), pos2(ui.max_rect().right() - 3.0 * chrome.controls.cell[0] - 10.0, top + chrome.title));
+                        let top = ui.max_rect().top() - NOTE_WINDOW_PAD - frame.margins()[0] + frame.title_top();
+                        let strip = Rect::from_min_max(pos2(ui.max_rect().left(), top), pos2(ui.max_rect().right() - frame.title_end(), top + frame.title()));
                         let word = |text: &str| RichText::new(text).font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into()))).color(Color32::WHITE);
                         // In a child of its own: placed, not laid out in the note.
                         let mut in_strip = ui.new_child(egui::UiBuilder::new().max_rect(strip).layout(Layout::right_to_left(Align::Center)));
@@ -2803,7 +2824,10 @@ impl TaskApp {
                     // the card and an empty note is the same rectangle as a full
                     // one.
                     // A window's frame and title strip take more than the card's padding.
-                    let chrome_height = window.map_or(NOTEPAD_CHROME_HEIGHT, |chrome| 2.0 * chrome.band + chrome.title + 2.0 * NOTE_WINDOW_PAD + 8.0);
+                    let chrome_height = window.map_or(NOTEPAD_CHROME_HEIGHT, |frame| {
+                        let [top, _, bottom] = frame.margins();
+                        top + bottom + 2.0 * NOTE_WINDOW_PAD + 8.0
+                    });
                     let text_height = card_height - chrome_height;
                     let font = FontId::new(text_size, FontFamily::Monospace);
                     let row_height = ui
@@ -2826,12 +2850,12 @@ impl TaskApp {
                                     .frame(egui::Frame::NONE)
                                     .margin(Margin::ZERO)
                                     .hint_text(RichText::new("anything worth keeping in front of you").color(match window {
-                                        Some(chrome) => chrome.soft,
+                                        Some(frame) => frame.soft(),
                                         None if label => crate::skin::LABEL_INK.gamma_multiply(0.6),
                                         None => ui.visuals().weak_text_color(),
                                     }))
                                     .text_color_opt(match window {
-                                        Some(_) => Some(Color32::WHITE),
+                                        Some(frame) => Some(frame.ink()),
                                         None => label.then_some(crate::skin::UMBER),
                                     })
                                     // The card's width, less room for the
@@ -2866,14 +2890,89 @@ impl TaskApp {
                     });
                 });
             let under_card = match window {
-                Some(chrome) => {
-                    let images = crate::skin::images::current();
-                    crate::skin::window_shapes(ui.painter(), chrome, images.as_deref(), card.response.rect, crate::skin::WindowIcon::Notes, "Notes", true)
-                }
+                Some(frame) => frame.shapes(ui.painter(), card.response.rect, crate::skin::WindowIcon::Notes, "Notes", true),
                 None => self.glass_under(card.response.rect, 15),
             };
             ui.painter().set(under, egui::Shape::Vec(under_card));
         });
+    }
+
+    /// The calendar, its weekday headings in the skin's title face when it
+    /// has one (§14.17, §14.18); the headings are the animation's code's.
+    fn show_calendar_in_skin(&mut self, ui: &mut egui::Ui) {
+        let heading = match self.skin().panels {
+            crate::skin::Panels::Windows(chrome) => Some((chrome.title_face, Color32::from_rgb(232, 226, 245))),
+            crate::skin::Panels::Sashes(_) => return self.show_calendar_leaded(ui),
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat => None,
+        };
+        match heading {
+            Some(((face, size), ink)) => {
+                ui.scope(|ui| {
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::new(size, FontFamily::Name(face.into())));
+                    ui.visuals_mut().override_text_color = Some(ink);
+                    self.show_calendar(ui);
+                });
+            }
+            None => self.show_calendar(ui),
+        }
+    }
+
+    /// LEADLIGHT's board (§14.18): the task list, the calendar and the
+    /// right light, each a sash where `leadlight::Regions` puts it.
+    fn show_leaded(&mut self, ui: &mut egui::Ui) {
+        use crate::skin::leadlight as lead;
+        let regions = lead::Regions::of(ui.ctx().content_rect());
+        ui.scope_builder(egui::UiBuilder::new().max_rect(regions.tasks), |ui| self.show_tasks_compact(ui));
+        // The calendar's view is 20 wider than its sash's inside, for the
+        // scroll bar, as the calendar asks (`show_calendar`).
+        let inside = lead::interior(regions.calendar);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(inside.min, pos2(inside.right() + 10.0, inside.bottom()))), |ui| {
+            self.show_calendar_in_skin(ui);
+        });
+        // The day held, once the calendar has said which is hovered.
+        let held = self.held_day(&ui.ctx().clone());
+        ui.scope_builder(egui::UiBuilder::new().max_rect(lead::interior(regions.right)), |ui| self.show_right_column_leaded(ui, held));
+        let images = crate::skin::images::current();
+        let kit = lead::Kit::new(images.as_deref(), &lead::no_frost);
+        ui.painter().extend(lead::sash_frame(&kit, regions.calendar));
+        ui.painter().extend(lead::sash_frame(&kit, regions.right));
+    }
+
+    /// LEADLIGHT's calendar (§14.18): the weather frieze across its head,
+    /// the weekday band, the days, and the came between them once they are
+    /// all laid. The weekday headings of the animation's code keep their
+    /// room, unseen; the band is painted in it.
+    fn show_calendar_leaded(&mut self, ui: &mut egui::Ui) {
+        use crate::skin::leadlight as lead;
+        let width = 7.0 * lead::CELL[0] + 6.0 * lead::LEAD.line;
+        let (frieze, _) = ui.allocate_exact_size(vec2(width, lead::FRIEZE), egui::Sense::hover());
+        {
+            let images = crate::skin::images::current();
+            let frost = |r: Rect| self.frost_shape(r, 0);
+            let kit = lead::Kit::new(images.as_deref(), &frost);
+            let none = Vec::new();
+            let days = [
+                lead::FriezeDay { weekday: &self.next_three_weekdays.0, word: "today", slots: self.weather_data_cache.first().unwrap_or(&none) },
+                lead::FriezeDay { weekday: &self.next_three_weekdays.1, word: "tomorrow", slots: self.weather_data_cache.get(1).unwrap_or(&none) },
+            ];
+            let broken = self.weather_is_broken_flag || self.weather_data_cache.len() < 2;
+            lead::frieze(&kit, ui.painter(), frieze, &days, Some((self.date.hour() / 2) as usize), broken);
+        }
+        self.leaded_panes.clear();
+        self.leaded_clip = None;
+        ui.scope(|ui| {
+            ui.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::new(11.0, FontFamily::Name("della".into())));
+            ui.visuals_mut().override_text_color = Some(Color32::TRANSPARENT);
+            ui.visuals_mut().widgets.active.fg_stroke.color = Color32::TRANSPARENT;
+            self.show_calendar(ui);
+        });
+        let Some(clip) = self.leaded_clip else { return };
+        let images = crate::skin::images::current();
+        let kit = lead::Kit::new(images.as_deref(), &lead::no_frost);
+        let today = self.calendar_elements.iter().position(|cell| cell.is_today).map(|i| i % 7);
+        lead::weekday_band(&kit, ui.painter(), frieze.left(), frieze.bottom(), clip.top(), today);
+        let painter = ui.painter().with_clip_rect(Rect::from_min_max(pos2(clip.left() - lead::LEAD.line, clip.top() - lead::LEAD.line), clip.max));
+        painter.extend(lead::grid_shapes(&kit, &self.leaded_panes));
     }
 
     fn show_calendar(&mut self, ui: &mut egui::Ui) {
@@ -2938,9 +3037,11 @@ impl TaskApp {
         let pointer_pos = ui.input(|i| i.pointer.latest_pos());
 
         // CONFIG
-        let cell_size = Vec2::new(160.0, 215.0);
-        let spacing_x = 14.0_f32;
-        let spacing_y = 10.0_f32;
+        // The cells' size and gaps are the skin's (§14.18; the owner: "If a
+        // skin messes up the rectangles then I simply won't use it"); the
+        // glass's are v2.0.0's (`skin::V2_GRID`).
+        let crate::skin::Grid { cell: [cell_w, cell_h], gap: [spacing_x, spacing_y] } = crate::skin::current().grid;
+        let cell_size = Vec2::new(cell_w, cell_h);
         let base_inner_margin = 12.0_f32;
         let max_inner_margin = 22.0_f32;
         let main_animation_decay_speed = 4.0_f32; //3.0
@@ -3146,6 +3247,32 @@ impl TaskApp {
                                 row_ui.scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
                                     ui.set_min_size(inner_rect.size());
                                     let cell = &self.calendar_elements[idx];
+                                    // LEADLIGHT draws its days whole (§14.18):
+                                    // a jewel and its band, then cards of two
+                                    // pieces in fixed slots, on the whole pane.
+                                    if let crate::skin::Cards::Leaded(_) = self.skin().cards {
+                                        use crate::skin::leadlight as lead;
+                                        let palette = self.palette();
+                                        let items = cell
+                                            .preview
+                                            .iter()
+                                            .map(|item| lead::DayItem {
+                                                name: &item.name,
+                                                time: &item.time,
+                                                colour: match item.subscribed {
+                                                    Some([r, g, b, _]) => Color32::from_rgb(r, g, b),
+                                                    None => palette[item.color_id.min(5)],
+                                                },
+                                                feed: item.subscribed.is_some(),
+                                            })
+                                            .collect();
+                                        let view = lead::DayView { label: &cell.label, date: cell.date, today: self.date.date_naive(), items, count: cell.item_count, hovered };
+                                        let images = crate::skin::images::current();
+                                        let frost = |r: Rect| self.frost_shape(r, 0);
+                                        let kit = lead::Kit::new(images.as_deref(), &frost).faded((f32::from(fill.saturating_sub(5)) / 55.0).clamp(0.0, 1.0));
+                                        lead::paint_day(&kit, ui.painter(), rect, &view);
+                                        return;
+                                    }
                                     let preview = &cell.preview;
                                     let is_strong = cell.is_today;
                                     let day_label = &cell.label;
@@ -3158,32 +3285,32 @@ impl TaskApp {
                                             });
                                         } else if num == 1 {
                                             let first = &preview[0];
-                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.active_colorscheme, first)));
+                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.palette(), first)));
                                             ui.with_layout(Layout::bottom_up(Align::RIGHT), |ui| {
                                                 ui.add(calendarwidgets::RotatedNumberOnly::new(day_label, is_strong));
                                             });
                                         } else if num == 2 {
                                             let first = &preview[0];
-                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.active_colorscheme, first)));
+                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.palette(), first)));
                                             let second = &preview[1];
-                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, Some(&second.time), preview_color(&self.active_colorscheme, second)));
+                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, Some(&second.time), preview_color(&self.palette(), second)));
                                             ui.with_layout(Layout::bottom_up(Align::RIGHT), |ui| {
                                                 ui.add(calendarwidgets::RotatedNumberOnly::new(day_label, is_strong));
                                             });
                                         } else if num == 3 {
                                             let first = &preview[0];
-                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.active_colorscheme, first)));
+                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.palette(), first)));
                                             let second = &preview[1];
-                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, None, preview_color(&self.active_colorscheme, second)));
+                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, None, preview_color(&self.palette(), second)));
                                             let third = &preview[2];
-                                            ui.add(calendarwidgets::BottomHeaderRotated::new(day_label, &third.name, is_strong, &third.time, Some(&second.time), preview_color(&self.active_colorscheme, third)));
+                                            ui.add(calendarwidgets::BottomHeaderRotated::new(day_label, &third.name, is_strong, &third.time, Some(&second.time), preview_color(&self.palette(), third)));
                                         } else {
                                             let first = &preview[0];
-                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.active_colorscheme, first)));
+                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.palette(), first)));
                                             let second = &preview[1];
-                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, None, preview_color(&self.active_colorscheme, second)));
+                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, None, preview_color(&self.palette(), second)));
                                             let third = &preview[2];
-                                            ui.add(calendarwidgets::ButtonHeaderRotated::new(day_label, &third.name, is_strong, &third.time, Some(&second.time), preview_color(&self.active_colorscheme, third)));
+                                            ui.add(calendarwidgets::ButtonHeaderRotated::new(day_label, &third.name, is_strong, &third.time, Some(&second.time), preview_color(&self.palette(), third)));
                                         }
                                     });
                                 });
@@ -3297,11 +3424,25 @@ impl TaskApp {
                                         self.hovered_calendar_cell = None;
                                     }
                                 }
+                                // LEADLIGHT's came is drawn once all its days are laid (§14.18).
+                                if let crate::skin::Cells::Leaded(_) = self.skin().cells {
+                                    self.leaded_panes.push(crate::skin::leadlight::PaneAt {
+                                        rect,
+                                        date: self.calendar_elements[idx].date,
+                                        fade: (f32::from(fill.saturating_sub(5)) / 55.0).clamp(0.0, 1.0),
+                                        today: self.calendar_elements[idx].is_today,
+                                        hovered: hovered && !self.planner_flag,
+                                        last_column: col + 1 == cols_per_row,
+                                    });
+                                    self.leaded_clip = Some(row_ui.clip_rect());
+                                }
 
                                 row_ui.add_space(spacing_x as f32);
                             } // cols
 
-                            if let Some(Some((this, next))) = self.row_contains_month_switch.get(row) {
+                            // LEADLIGHT marks the month's edge in came instead (§14.18).
+                            let month_label = !matches!(self.skin().cells, crate::skin::Cells::Leaded(_));
+                            if let Some(Some((this, next))) = self.row_contains_month_switch.get(row).filter(|_| month_label) {
                                 row_ui.vertical(|ui| {
                                     let font_id = FontId {
                                         size: 12.0,
@@ -8468,6 +8609,16 @@ impl TaskApp {
     /// `screen` (BEVEL DELUXE's, §14.17): the time large and embossed, the
     /// weekday and the date beside it.
     fn paint_clock_plate(&self, painter: &egui::Painter, screen: Rect) {
+        // LEADLIGHT's clock is a light of its own (§14.18).
+        if let crate::skin::Clock::Leaded(_) = self.skin().clock {
+            use crate::skin::leadlight as lead;
+            let images = crate::skin::images::current();
+            let frost = |r: Rect| self.frost_shape(r, 0);
+            let kit = lead::Kit::new(images.as_deref(), &frost);
+            let (_, time) = top_clock_texts(self.date);
+            lead::paint_clock(&kit, painter, lead::Regions::of(screen).clock, &time, &self.date.format("%A").to_string(), &self.date.format("%-d %B %Y").to_string());
+            return;
+        }
         let crate::skin::Clock::Plate(plate) = self.skin().clock else { return };
         let Some(images) = crate::skin::images::current() else { return };
         let rect = Rect::from_min_size(pos2(screen.right() - plate.right - plate.size[0], screen.top()), vec2(plate.size[0], plate.size[1]));
@@ -8502,8 +8653,14 @@ impl TaskApp {
         self.trial_panes
             && match self.skin().panels {
                 crate::skin::Panels::Glass => true,
-                crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) => false,
+                crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => false,
             }
+    }
+
+    /// The cards' colours for the six colour slots: the skin's when it brings
+    /// its own (§14.18), else the owner's colour scheme's.
+    pub(crate) fn palette(&self) -> [Color32; 6] {
+        self.skin().palette.unwrap_or(self.active_colorscheme)
     }
 
     /// The layout: the skin's when it is drawn for one, else F8's (§14.16).
@@ -8587,10 +8744,11 @@ impl TaskApp {
         let (Some(frost), Some((screen, uv, tint))) = (self.background_frost.as_ref(), self.backdrop) else {
             return egui::Shape::Noop;
         };
-        // The mat's panels have no glass (§14.14), nor have windows (§14.17).
+        // The mat's panels have no glass (§14.14), nor have windows (§14.17);
+        // LEADLIGHT's coloured glass lies over it (§14.18).
         match self.skin().panels {
             crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) => return egui::Shape::Noop,
-            crate::skin::Panels::Glass => {}
+            crate::skin::Panels::Glass | crate::skin::Panels::Sashes(_) => {}
         }
         if self.glow() == crate::initialization::TrialGlow::Off || screen.width() <= 0.0 || screen.height() <= 0.0 {
             return egui::Shape::Noop;
@@ -8658,7 +8816,7 @@ impl TaskApp {
         // PASSE-PARTOUT has no glass: its panels are the mat's (§14.14); a
         // window paints its own body (§14.17).
         match self.skin().panels {
-            crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) => return Vec::new(),
+            crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => return Vec::new(),
             crate::skin::Panels::Glass => {}
         }
         let mut glass = vec![
@@ -9175,6 +9333,10 @@ impl TaskApp {
             self.last_weather_version = current_weather;
         }
 
+        // LEADLIGHT's photograph lies under the whole window, the transom of
+        // keys too, which is glass (§14.18): its place is kept first.
+        let photo_under_all = matches!(self.skin().panels, crate::skin::Panels::Sashes(_)).then(|| ctx.layer_painter(egui::LayerId::background()).add(egui::Shape::Noop));
+
         let old_date = self.date;
         self.date = chrono::Local::now();
         if self.date.day() != old_date.day() {
@@ -9191,30 +9353,47 @@ impl TaskApp {
         // is known; the keys start after the strip's grip, close together.
         let bar = match self.skin().top_bar {
             crate::skin::TopBar::Images(bar) => Some(bar),
-            crate::skin::TopBar::Raised | crate::skin::TopBar::Mat => None,
+            crate::skin::TopBar::Raised | crate::skin::TopBar::Mat | crate::skin::TopBar::Leaded(_) => None,
+        };
+        // LEADLIGHT's transom (§14.18): clear glass in brass behind the keys.
+        let transom = match self.skin().top_bar {
+            crate::skin::TopBar::Leaded(lead) => Some(lead),
+            crate::skin::TopBar::Raised | crate::skin::TopBar::Mat | crate::skin::TopBar::Images(_) => None,
         };
         let top_fill = match self.skin().top_bar {
             crate::skin::TopBar::Mat => Color32::from_rgb(25, 21, 18),
             crate::skin::TopBar::Raised => ui.style().visuals.panel_fill,
-            crate::skin::TopBar::Images(_) => Color32::TRANSPARENT,
+            crate::skin::TopBar::Images(_) | crate::skin::TopBar::Leaded(_) => Color32::TRANSPARENT,
         };
         let mut top_frame = egui::Frame::side_top_panel(ui.style()).fill(top_fill);
         if let Some(bar) = bar {
             top_frame = top_frame.inner_margin(Margin { left: bar.lead as i8, right: 8, top: 2, bottom: 2 }).stroke(Stroke::NONE);
         }
-        let key_gap = bar.map_or(12.0, |bar| bar.gap);
-        let strip = bar.map(|_| ui.painter().add(egui::Shape::Noop));
+        if transom.is_some() {
+            // The keys stand in the transom's frame, 6 in from its edge
+            // (`leadlight::Regions`), and the sashes start under it at 50.
+            top_frame = top_frame.inner_margin(Margin { left: 14, right: 10, top: 10, bottom: 12 }).stroke(Stroke::NONE);
+        }
+        let key_gap = bar.map_or(if transom.is_some() { crate::skin::leadlight::KEY_CAME } else { 12.0 }, |bar| bar.gap);
+        let regions = crate::skin::leadlight::Regions::of(ui.ctx().content_rect());
+        let mut keys: Vec<Rect> = Vec::new();
+        let mut quit_key: Option<Rect> = None;
+        let strip = (bar.is_some() || transom.is_some()).then(|| ui.painter().add(egui::Shape::Noop));
         let top = egui::Panel::top("menu_bar").frame(top_frame).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                if bar.is_some() {
+                if bar.is_some() || transom.is_some() {
                     ui.spacing_mut().item_spacing.x = 0.0;
                 }
-                if top_button(ui, "New Task", false).on_hover_text("New task  (T)").clicked() {
+                let key = top_button(ui, "New Task", false).on_hover_text("New task  (T)");
+                keys.push(key.rect);
+                if key.clicked() {
                     self.new_task_flag = true;
                     self.dialog_wants_focus = true;
                 }
                 ui.add_space(key_gap);
-                if top_button(ui, "New Event", false).on_hover_text("New event  (E)").clicked() {
+                let key = top_button(ui, "New Event", false).on_hover_text("New event  (E)");
+                keys.push(key.rect);
+                if key.clicked() {
                     self.new_event_flag = true;
                     self.dialog_wants_focus = true;
                 }
@@ -9229,22 +9408,30 @@ impl TaskApp {
                 // calendar day still opens *that* day, which is the explicit
                 // gesture, and `Today` / `T` are one press away inside.
                 if self.planner_flag {
-                    if top_button(ui, "Planner", true).on_hover_text("Close the planner  (P, Esc)").clicked() {
+                    let key = top_button(ui, "Planner", true).on_hover_text("Close the planner  (P, Esc)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.close_planner();
                     }
                 } else {
-                    if top_button(ui, "Planner", false).on_hover_text("The day you were last on  (P)").clicked() {
+                    let key = top_button(ui, "Planner", false).on_hover_text("The day you were last on  (P)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.open_planner(self.planner_day);
                     }
                 }
                 ui.add_space(key_gap);
 
                 if self.archive_view.open {
-                    if top_button(ui, "Archive", true).on_hover_text("Close the archive  (A, Esc)").clicked() {
+                    let key = top_button(ui, "Archive", true).on_hover_text("Close the archive  (A, Esc)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.toggle_archive();
                     }
                 } else {
-                    if top_button(ui, "Archive", false).on_hover_text("What became of everything  (A)").clicked() {
+                    let key = top_button(ui, "Archive", false).on_hover_text("What became of everything  (A)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.toggle_archive();
                     }
                 }
@@ -9252,11 +9439,15 @@ impl TaskApp {
                 ui.add_space(key_gap);
 
                 if self.settings_flag {
-                    if top_button(ui, "Settings", true).on_hover_text("Close settings  (S, Esc)").clicked() {
+                    let key = top_button(ui, "Settings", true).on_hover_text("Close settings  (S, Esc)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.settings_flag = false;
                     }
                 } else {
-                    if top_button(ui, "Settings", false).on_hover_text("Settings  (S)").clicked() {
+                    let key = top_button(ui, "Settings", false).on_hover_text("Settings  (S)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.settings_flag = true;
                     }
                 }
@@ -9275,10 +9466,17 @@ impl TaskApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // A clock plate hangs at the bar's right end: Quit stands
                     // left of it (§14.17).
-                    if let crate::skin::Clock::Plate(plate) = self.skin().clock {
-                        ui.add_space(plate.size[0] + plate.right - 8.0 + 6.0);
+                    if let Some(room) = self.skin().clock.bar_room() {
+                        ui.add_space(room);
                     }
-                    if top_quit(ui).clicked() {
+                    // LEADLIGHT's Quit ends the transom, the clock's light
+                    // beyond it (§14.18).
+                    if transom.is_some() {
+                        ui.add_space((ui.max_rect().right() - (regions.transom.right() - crate::skin::leadlight::TRANSOM_FRAME)).max(0.0));
+                    }
+                    let quit = top_quit(ui);
+                    quit_key = Some(quit.rect);
+                    if quit.clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     self.sync_indicator(ui);
@@ -9299,6 +9497,12 @@ impl TaskApp {
         if let (Some(slot), Some(bar), Some(images)) = (strip, bar, crate::skin::images::current()) {
             ui.painter().set(slot, images.nine(&bar.strip, top.response.rect, Color32::WHITE));
         }
+        if let (Some(slot), Some(_)) = (strip, transom) {
+            let images = crate::skin::images::current();
+            let kit = crate::skin::leadlight::Kit::new(images.as_deref(), &crate::skin::leadlight::no_frost);
+            let shapes = crate::skin::leadlight::transom_shapes(&kit, regions.transom, &keys, quit_key, &regions.day_lines());
+            ui.painter().set(slot, egui::Shape::Vec(shapes));
+        }
 
         //PUT THE BACKGROUND COLOR INSIDE THE DEFAULT IN A FRAME
         //THIS IS WHERE YOU CONTROL THE OVERALL PANEL VISUALS
@@ -9306,7 +9510,12 @@ impl TaskApp {
         // reserved its space — is the central region: the exact value the removed
         // `ctx.available_rect()` returned (before the CentralPanel's own inner margin).
         let screen_rect = ui.available_rect_before_wrap();
-        egui::CentralPanel::default()
+        let mut central = egui::CentralPanel::default();
+        // LEADLIGHT's photograph is under the panel: no fill over it (§14.18).
+        if photo_under_all.is_some() {
+            central = central.frame(egui::Frame::NONE);
+        }
+        central
         .show(ui, |ui| {
 
             // Skip the background draw if the texture hasn't been initialized yet
@@ -9314,10 +9523,24 @@ impl TaskApp {
             // `pending_initial_background` at the top of `ui()`, but guarding here
             // removes the latent crash if that ever fails to run.
             if let Some(background_texture) = self.background_image_texture.as_ref() {
-                let uv = cover_uv(background_texture.size_vec2(), screen_rect.size());
                 let tint = egui::Color32::WHITE.gamma_multiply((self.background_image_tint_percent as f32 / 100.0).clamp(0.0, 1.0));
-                ctx.layer_painter(egui::LayerId::background()).image(background_texture.id(), screen_rect, uv, tint);
-                self.backdrop = Some((screen_rect, uv, tint));
+                match photo_under_all {
+                    Some(slot) => {
+                        let screen = ctx.content_rect();
+                        let uv = cover_uv(background_texture.size_vec2(), screen.size());
+                        // The panel's fill under it, as the other skins have it
+                        // under their photograph: its tint darkens it so.
+                        let ground = egui::Shape::rect_filled(screen, CornerRadius::ZERO, ui.style().visuals.panel_fill);
+                        let photo = egui::epaint::RectShape::filled(screen, CornerRadius::ZERO, tint).with_texture(background_texture.id(), uv);
+                        ctx.layer_painter(egui::LayerId::background()).set(slot, egui::Shape::Vec(vec![ground, photo.into()]));
+                        self.backdrop = Some((screen, uv, tint));
+                    }
+                    None => {
+                        let uv = cover_uv(background_texture.size_vec2(), screen_rect.size());
+                        ctx.layer_painter(egui::LayerId::background()).image(background_texture.id(), screen_rect, uv, tint);
+                        self.backdrop = Some((screen_rect, uv, tint));
+                    }
+                }
             }
             // PASSE-PARTOUT: the mat board laid over the photograph (§14.14).
             match self.skin().backdrop {
@@ -9336,6 +9559,12 @@ impl TaskApp {
             // The trial layouts (v2.0.1, §14.7): the task column and the right
             // column change; the calendar between them is the same in all three.
             self.hovered_day = None;
+            // LEADLIGHT is one window of three sashes, each where Kai's spec
+            // puts it (§14.18).
+            if let crate::skin::Panels::Sashes(_) = self.skin().panels {
+                self.show_leaded(ui);
+                return;
+            }
             ui.horizontal_top(|ui| {
 
                 ui.add_space(5.0);
@@ -9351,17 +9580,7 @@ impl TaskApp {
                 let windows = self.skin().backdrop.windows().then(|| ui.painter().add(egui::Shape::Noop));
                 // A skin's windows set the weekday headings in their title
                 // face (§14.17); the headings are the animation's code's.
-                match self.skin().panels {
-                    crate::skin::Panels::Windows(chrome) => {
-                        ui.scope(|ui| {
-                            let (face, size) = chrome.title_face;
-                            ui.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::new(size, FontFamily::Name(face.into())));
-                            ui.visuals_mut().override_text_color = Some(Color32::from_rgb(232, 226, 245));
-                            self.show_calendar(ui);
-                        });
-                    }
-                    crate::skin::Panels::Glass | crate::skin::Panels::Mat => self.show_calendar(ui),
-                }
+                self.show_calendar_in_skin(ui);
                 if let (Some(slot), Some(&(_, clip))) = (windows, self.window_cells.first()) {
                     let shapes: Vec<egui::Shape> = self.window_cells.iter().flat_map(|(rect, _)| self.photo_window(*rect, 14)).collect();
                     ui.painter().with_clip_rect(clip).set(slot, egui::Shape::Vec(shapes));
@@ -10469,6 +10688,13 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
     fonts.font_data.insert("andikab".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/Andika-Bold.ttf"#))));
     fonts.families.insert(FontFamily::Name("title".into()), vec!["silkscreen".to_owned(), "dejavu".to_owned()]);
     fonts.families.insert(FontFamily::Name("heavy".into()), vec!["andikab".to_owned(), "dejavu".to_owned()]);
+    // LEADLIGHT's inscriptions and its reading's bold (§14.18).
+    fonts.font_data.insert("dellarespira".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/DellaRespira-Regular.ttf"#))));
+    fonts.font_data.insert("newscycleb".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/NewsCycle-Bold.ttf"#))));
+    fonts.font_data.insert("newscycler".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/NewsCycle-Regular.ttf"#))));
+    fonts.families.insert(FontFamily::Name("news".into()), vec!["newscycler".to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("della".into()), vec!["dellarespira".to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("newsb".into()), vec!["newscycleb".to_owned(), "dejavu".to_owned()]);
     let (reading, cards) = if let Some(set) = own { (set.reading.0, set.cards.0) } else if gallery { ("sourceserif", "sourceserifsm") } else { match trial {
         crate::initialization::TrialFont::Current => ("bungee", "space"),
         crate::initialization::TrialFont::Lexend => ("lexend", "lexend"),
@@ -10651,12 +10877,15 @@ fn notepad_card(panels: crate::skin::Panels) -> egui::Frame {
             .inner_margin(Margin::same(NOTEPAD_PADDING as i8)),
         // BEVEL DELUXE (§14.17): room for the window's frame and title strip,
         // which are painted under it (`window_shapes`).
-        crate::skin::Panels::Windows(chrome) => egui::Frame::new().inner_margin(Margin {
-            left: (chrome.band + NOTE_WINDOW_PAD) as i8,
-            right: (chrome.band + NOTE_WINDOW_PAD) as i8,
-            top: (chrome.band + chrome.title + NOTE_WINDOW_PAD) as i8,
-            bottom: (chrome.band + NOTE_WINDOW_PAD) as i8,
-        }),
+        crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => {
+            let [top, side, bottom] = panels.notes_framed().map_or([0.0; 3], |frame| frame.margins());
+            egui::Frame::new().inner_margin(Margin {
+                left: (side + NOTE_WINDOW_PAD) as i8,
+                right: (side + NOTE_WINDOW_PAD) as i8,
+                top: (top + NOTE_WINDOW_PAD) as i8,
+                bottom: (bottom + NOTE_WINDOW_PAD) as i8,
+            })
+        }
     }
 }
 
@@ -11507,7 +11736,10 @@ mod tests {
     /// the cells: "you can stop treating the animation as a holy grail. If a
     /// skin messes up the rectangles then I simply won't use it". The frames'
     /// corner, colours and edge went to `skin::cell_shapes` (§14.16); the
-    /// motion's numbers stay here, so that none changes by accident.
+    /// motion's numbers stay here, so that none changes by accident. The
+    /// cells' size and gaps went to the skin with LEADLIGHT (§14.18): the
+    /// glass's are v2.0.0's 160 by 215, 14 and 10, held by
+    /// `skin::tests::the_glass_keeps_the_owners_grid`.
     const CARD_ANIMATION_NUMBERS: &[&str] = &[
         "0.0", // last_anim_time: 0.0,
         "0.0", // smoothed_scroll_velocity: 0.0,
@@ -11530,9 +11762,6 @@ mod tests {
         "3.0", "2.0", // let s = t1 * t1 * (3.0 - 2.0 * t1);
         "0.0", // if dt <= 0.0 { return prev; }
         "0.0", // if rate_per_s <= 0.0 { return target; }
-        "160.0", "215.0", // let cell_size = Vec2::new(160.0, 215.0);
-        "14.0_f32", // let spacing_x = 14.0_f32;
-        "10.0_f32", // let spacing_y = 10.0_f32;
         "12.0_f32", // let base_inner_margin = 12.0_f32;
         "22.0_f32", // let max_inner_margin = 22.0_f32;
         "4.0_f32", // let main_animation_decay_speed = 4.0_f32; //3.0
@@ -11582,9 +11811,10 @@ mod tests {
     /// The card animation's code, comments and spacing aside: FNV-1a over the
     /// marked regions (`card_animation_code`). Worked out from v2.0.0's
     /// source, where the same code has no marks (0xe70d_4f4d_c7fb_7a7c), then
-    /// again when the cells' frames went to the skin on the owner's word, and
-    /// when the skin was told which cell is today's (BEVEL DELUXE's rim).
-    const CARD_ANIMATION_CODE_FNV: u64 = 0x9b2f_2ec8_fe72_98d0;
+    /// again when the cells' frames went to the skin on the owner's word,
+    /// when the skin was told which cell is today's (BEVEL DELUXE's rim), and
+    /// when the cells' size and gaps became the skin's (LEADLIGHT, §14.18).
+    const CARD_ANIMATION_CODE_FNV: u64 = 0x7f9e_cb6e_4a6e_ef6c;
 
     /// The text of each region between the card animation's marks, in order,
     /// one line at a time: this file without its tests, line ends as on Linux.

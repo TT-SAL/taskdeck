@@ -1,0 +1,479 @@
+{
+  "skin": "leadlight",
+  "insets_order": "top, right, bottom, left (px)",
+  "kinds": {
+    "9slice": "nine quads, corners fixed, edges and centre stretched",
+    "sprite": "a sheet of equal cells (grid = cell w, h), one row, in \"order\"; a 1-cell sprite is stretched where build.md says",
+    "tile": "repeated (TextureWrapMode::Repeat), screen-anchored"
+  },
+  "order": {
+    "stations": [
+      "plan",
+      "feed",
+      "due",
+      "event"
+    ],
+    "wx28": [
+      "01d",
+      "01n",
+      "02d",
+      "02n",
+      "03d",
+      "03n",
+      "04",
+      "15",
+      "46",
+      "09",
+      "10",
+      "47",
+      "48",
+      "49",
+      "13",
+      "50",
+      "40d",
+      "40n",
+      "05d",
+      "05n",
+      "41d",
+      "41n",
+      "44d",
+      "44n",
+      "45d",
+      "45n",
+      "22",
+      "11"
+    ],
+    "wx24": [
+      "01d",
+      "01n",
+      "02d",
+      "02n",
+      "03d",
+      "03n",
+      "04",
+      "15",
+      "46",
+      "09",
+      "10",
+      "47",
+      "48",
+      "49",
+      "13",
+      "50",
+      "40d",
+      "40n",
+      "05d",
+      "05n",
+      "41d",
+      "41n",
+      "44d",
+      "44n",
+      "45d",
+      "45n",
+      "22",
+      "11"
+    ],
+    "joints": [
+      "brass",
+      "gilt",
+      "lit"
+    ]
+  },
+  "parts": [
+    {
+      "name": "key_normal",
+      "w": 48,
+      "h": 28,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "a top-bar key, normal: honey opal glass with a 3 px ground bevel. Lay the frost under it and the wisps tile over it.",
+      "grid": null
+    },
+    {
+      "name": "key_hover",
+      "w": 48,
+      "h": 28,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "a top-bar key, hover: honey opal glass with a 3 px ground bevel. Lay the frost under it and the wisps tile over it.",
+      "grid": null
+    },
+    {
+      "name": "key_pressed",
+      "w": 48,
+      "h": 28,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "a top-bar key, pressed: honey opal glass with a 3 px ground bevel, inverted. Lay the frost under it and the wisps tile over it.",
+      "grid": null
+    },
+    {
+      "name": "key_active",
+      "w": 48,
+      "h": 28,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "a top-bar key, active: honey opal glass with a 3 px ground bevel, and a gilded rim 5 px in (the mode that is on). Lay the frost under it and the wisps tile over it.",
+      "grid": null
+    },
+    {
+      "name": "quit_normal",
+      "w": 48,
+      "h": 28,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "Quit, normal: gold-ruby opal glass, the same bevel.",
+      "grid": null
+    },
+    {
+      "name": "quit_hover",
+      "w": 48,
+      "h": 28,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "Quit, hover: gold-ruby opal glass, the same bevel.",
+      "grid": null
+    },
+    {
+      "name": "quit_pressed",
+      "w": 48,
+      "h": 28,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "Quit, pressed: gold-ruby opal glass, the same bevel.",
+      "grid": null
+    },
+    {
+      "name": "jewel_cream",
+      "w": 30,
+      "h": 24,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "a day's jewel (this month), 30x24 at the pane's top-left; also the popup's date jewel, 94x92",
+      "grid": null
+    },
+    {
+      "name": "jewel_smoke",
+      "w": 30,
+      "h": 24,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "a day's jewel in the next month (and the overflow plaque's glass)",
+      "grid": null
+    },
+    {
+      "name": "jewel_gold",
+      "w": 30,
+      "h": 24,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "today's jewel; also today's weekday light (168x22) and the weather's now light (49x68)",
+      "grid": null
+    },
+    {
+      "name": "chip_due",
+      "w": 24,
+      "h": 24,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "a due chip: cream opal, the whole chip cell of a task row (50x56)",
+      "grid": null
+    },
+    {
+      "name": "chip_overdue",
+      "w": 24,
+      "h": 24,
+      "kind": "9slice",
+      "insets": [
+        6,
+        6,
+        6,
+        6
+      ],
+      "note": "the overdue chip: gold-ruby opal (50x56); lay the frost under it",
+      "grid": null
+    },
+    {
+      "name": "plaque_more",
+      "w": 28,
+      "h": 22,
+      "kind": "9slice",
+      "insets": [
+        6,
+        8,
+        6,
+        8
+      ],
+      "note": "\"+ n more\": drawn at the band's right end, 2 px came included (glass 18 px tall inside)",
+      "grid": null
+    },
+    {
+      "name": "clock_frame",
+      "w": 64,
+      "h": 64,
+      "kind": "9slice",
+      "insets": [
+        26,
+        26,
+        29,
+        26
+      ],
+      "note": "the clock: the sash (7 px, a 10 px bottom rail), a 9 px border band of clear glass, its 3 px lines, gold 13 px jewels where they cross, and the smoked centre (stretch it). Drawn at 1516,4 396x140.",
+      "grid": null
+    },
+    {
+      "name": "roundel",
+      "w": 20,
+      "h": 20,
+      "kind": "sprite",
+      "grid": [
+        20,
+        20
+      ],
+      "order": [
+        "roundel"
+      ],
+      "note": "Next up's free mark: an empty roundel ringed in gilded came",
+      "insets": null
+    },
+    {
+      "name": "stations",
+      "w": 80,
+      "h": 20,
+      "kind": "sprite",
+      "grid": [
+        20,
+        20
+      ],
+      "order": [
+        "plan",
+        "feed",
+        "due",
+        "event"
+      ],
+      "note": "the popup's stations: white glass in a dark came; draw with the tint = the thing's glass lifted 12 % (the tint multiplies, so the came stays dark)",
+      "insets": null
+    },
+    {
+      "name": "wx28",
+      "w": 784,
+      "h": 28,
+      "kind": "sprite",
+      "grid": [
+        28,
+        28
+      ],
+      "order": [
+        "01d",
+        "01n",
+        "02d",
+        "02n",
+        "03d",
+        "03n",
+        "04",
+        "15",
+        "46",
+        "09",
+        "10",
+        "47",
+        "48",
+        "49",
+        "13",
+        "50",
+        "40d",
+        "40n",
+        "05d",
+        "05n",
+        "41d",
+        "41n",
+        "44d",
+        "44n",
+        "45d",
+        "45n",
+        "22",
+        "11"
+      ],
+      "note": "the skies at 28 px (the frieze), one row in the order listed; light = pale cloud and 2 short marks, normal = grey cloud and 3, heavy = slate cloud and 4 long ones",
+      "insets": null
+    },
+    {
+      "name": "wx24",
+      "w": 672,
+      "h": 24,
+      "kind": "sprite",
+      "grid": [
+        24,
+        24
+      ],
+      "order": [
+        "01d",
+        "01n",
+        "02d",
+        "02n",
+        "03d",
+        "03n",
+        "04",
+        "15",
+        "46",
+        "09",
+        "10",
+        "47",
+        "48",
+        "49",
+        "13",
+        "50",
+        "40d",
+        "40n",
+        "05d",
+        "05n",
+        "41d",
+        "41n",
+        "44d",
+        "44n",
+        "45d",
+        "45n",
+        "22",
+        "11"
+      ],
+      "note": "the skies at 24 px (the popup's twelve lights), one row in the order listed; light = pale cloud and 2 short marks, normal = grey cloud and 3, heavy = slate cloud and 4 long ones",
+      "insets": null
+    },
+    {
+      "name": "joints",
+      "w": 36,
+      "h": 12,
+      "kind": "sprite",
+      "grid": [
+        12,
+        12
+      ],
+      "order": [
+        "brass",
+        "gilt",
+        "lit"
+      ],
+      "note": "solder joints where came lines cross: draw the cell centred on the crossing at 2r x 1.72r (r = 3.2 to 4.2, build.md)",
+      "insets": null
+    },
+    {
+      "name": "opal_core",
+      "w": 64,
+      "h": 64,
+      "kind": "sprite",
+      "grid": [
+        64,
+        64
+      ],
+      "order": [
+        "opal_core"
+      ],
+      "note": "an opal piece's lighter core: stretch over the whole piece, tint = the glass lifted toward white (k = 0.30 on cards)",
+      "insets": null
+    },
+    {
+      "name": "opal_edge",
+      "w": 24,
+      "h": 24,
+      "kind": "9slice",
+      "insets": [
+        10,
+        10,
+        10,
+        10
+      ],
+      "note": "an opal piece's darker edge toward its came: 9-slice over the piece, tint = 0.32 x the glass colour (alpha .7 at the edge, gone by 8 px)",
+      "grid": null
+    },
+    {
+      "name": "tile_drawn",
+      "w": 256,
+      "h": 256,
+      "kind": "tile",
+      "note": "drawn (antique) glass: faint vertical waves, white at alpha up to .05; repeat, screen-anchored, over every clear and smoked piece",
+      "insets": null,
+      "grid": null
+    },
+    {
+      "name": "tile_wisps",
+      "w": 256,
+      "h": 256,
+      "kind": "tile",
+      "note": "opal wisps: milky white streaks, alpha up to .3; repeat over every opal, cream, gold and smoke-opal piece (offset per piece, build.md)",
+      "insets": null,
+      "grid": null
+    },
+    {
+      "name": "tile_reed",
+      "w": 6,
+      "h": 8,
+      "kind": "tile",
+      "note": "reeded glass: 6 px ribs, a lit flank (white, alpha up to .14) and a shaded flank (black, up to .13); repeat over a feed's name piece",
+      "insets": null,
+      "grid": null
+    },
+    {
+      "name": "tile_hammer",
+      "w": 128,
+      "h": 128,
+      "kind": "tile",
+      "note": "hammered (cathedral) texture for coloured opal glass: shallow dimples lit from the upper left, alpha up to .18; repeat",
+      "insets": null,
+      "grid": null
+    }
+  ]
+}
