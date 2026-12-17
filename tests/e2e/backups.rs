@@ -16,7 +16,7 @@
 use crate::first_sync::{head, synced, text};
 use crate::harness::{Ctl, Sheet, Source, Standby, import_check, recover};
 use crate::operations::pair;
-use crate::wire::{align, drive, try_drive};
+use crate::wire::{align, caught_up, drive, try_drive};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -131,6 +131,7 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
     // time, the devices' manual ones do not (the engine's clock guard).
     crate::harness::recover_bin();
     let mut standby = Standby::start();
+    start_at_utc(&mut standby, 22, 0);
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("cloud-folder");
     let usb = dir.path().join("usb-stick");
@@ -309,23 +310,45 @@ fn nightly_files_segments_retention_and_the_restore_drill() {
     // The restore drill (§15.8 step 3 offline, plan §6.8): the desk's
     // newest nightly file and its segments into a new folder; import-check
     // opens it; the state hash is the desk's.
-    let mut found = None;
-    for _ in 0..3 {
-        pass_day(&mut standby, &mut [&mut desk, &mut laptop]);
-        desk.call_ok("backup_now", json!({}));
-        let mut tries = 0;
-        let sd = drive(&mut standby, &mut [&mut desk, &mut laptop], 1_000, Duration::from_secs(60), "the desk's newest nightly file", |_, s, _| {
-            tries += 1;
-            let h = head(&s[0]);
-            nightly(&own(&folder, &tag)).iter().any(|n| nightly_key(n).1 == h) || tries > 20
-        });
-        let h = head(&sd[0]);
-        if nightly(&own(&folder, &tag)).iter().any(|n| nightly_key(n).1 == h) {
-            found = Some(h);
-            break;
-        }
-    }
-    let h = found.expect("a nightly file at the desk's head");
+    //
+    // The drill needs a nightly file at the desk's head. The day's file is
+    // written at the first evaluation from 03:00 (§15.2), and each device's
+    // beat, due 24 hours after its last (`engine.md` §23.1), moves the head
+    // after it unless it comes first; a day's steps keep that order, so
+    // retrying a day at a time failed every time once it was wrong (#96 and
+    // #101, at the desk's beat at 22:31 and its file at 04:31). So the clocks
+    // pass, with no destination, to noon of a day the desk has written no
+    // file for; every device settles at the relay's head (each beat due by
+    // then composed and read back); then the Cloud folder is given back (the
+    // USB stick is gone), which evaluates the schedule, and the nightly file
+    // is written at that head.
+    desk.call_ok("set_destinations", json!({"destinations": []}));
+    let last_day = backup(&mut desk)["last_nightly_day"].as_str().expect("a nightly file was written").to_string();
+    let last_day = chrono::NaiveDate::parse_from_str(&last_day, "%Y-%m-%d").unwrap();
+    align(&mut standby, &mut [&mut desk, &mut laptop]);
+    let now = desk.clock_advance(0);
+    let noon = last_day.succ_opt().unwrap().and_hms_opt(12, 0, 0).unwrap().and_utc().timestamp_millis();
+    let span = u64::try_from(noon.max(now + 60_000) - now).unwrap();
+    let steps = span.div_ceil(DAY / 4);
+    let step = span.div_ceil(steps);
+    let mut n = 0;
+    drive(&mut standby, &mut [&mut desk, &mut laptop], step, Duration::from_secs(60), "noon of the next day", move |_, _, _| {
+        n += 1;
+        n > steps
+    });
+    let mut quiet = 0;
+    drive(&mut standby, &mut [&mut desk, &mut laptop], 1_000, Duration::from_secs(60), "every device at the relay's head", |r, s, _| {
+        quiet = if caught_up(r, s) { quiet + 1 } else { 0 };
+        quiet > 3
+    });
+    desk.call_ok("set_destinations", json!({"destinations": [{"path": folder, "kind": "folder", "label": "Cloud"}]}));
+    desk.call_ok("backup_now", json!({}));
+    let at = head(&desk.status());
+    let sd = drive(&mut standby, &mut [&mut desk, &mut laptop], 1_000, Duration::from_secs(60), "the desk's nightly file at its head", |_, s, _| {
+        nightly(&own(&folder, &tag)).iter().any(|n| nightly_key(n).1 == head(&s[0]))
+    });
+    let h = head(&sd[0]);
+    assert_eq!(h, at, "the head did not move while the file was written");
     let board = desk.board();
     let newest = nightly(&own(&folder, &tag)).into_iter().find(|n| nightly_key(n).1 == h).unwrap();
     let out = dir.path().join("restored");
@@ -405,6 +428,21 @@ fn submit_settled(standby: &mut Standby, desk: &mut Ctl, intent: Value) {
     }
     resettle(standby, &mut [&mut *desk]);
     desk.submit(intent);
+}
+
+/// Moves the standby's clock, before any device starts, to the next `hh:mm`
+/// UTC, the devices' zone (`CtlOptions::zone`): the nightly file is due from
+/// 03:00 local time and every beat 24 hours after the last, so the hour a run
+/// starts at decides which comes first in a day, and a test that started
+/// from the host's clock passed or failed by the hour CI ran it.
+fn start_at_utc(standby: &mut Standby, hh: i64, mm: i64) {
+    let day = DAY as i64;
+    let now = standby.now_ms();
+    let mut ahead = ((hh * 60 + mm) * 60_000 - now.rem_euclid(day)).rem_euclid(day);
+    if ahead < 60_000 {
+        ahead += day;
+    }
+    standby.advance_clock(ahead);
 }
 
 /// One day of clock for the relay and the devices, in steps of six hours.

@@ -34,6 +34,9 @@ interface PageHost {
 
     /** §9.8: the page's `<input type="file">` asks for a picture. */
     fun pickImage(callback: ValueCallback<Array<Uri>>): Boolean
+
+    /** §5: a page is shown in [view]; it is handed what it keeps clear of (the system bars). */
+    fun pageShown(view: WebView)
 }
 
 /**
@@ -125,6 +128,10 @@ object WebViewSetup {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             bridge.endLoad()
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            host.pageShown(view)
         }
 
         // onReceivedSslError is not overridden: WebViewClient's own answer is handler.cancel(), which

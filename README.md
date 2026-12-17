@@ -151,12 +151,37 @@ License: https://creativecommons.org/licenses/by/4.0/
 Images:
 - Background photo by Francesco Ungaro (Pexels) — `pexels-francesco-ungaro-1525041.jpg`
 - Blue Marble 2002 by NASA (public domain)
+- The BEVEL DELUXE skin's pictures (`images/skins/bevel-deluxe`) — original work made for TaskDeck
+- The LEADLIGHT skin's pictures (`images/skins/leadlight`) — original work made for TaskDeck
 
 Fonts, used under the SIL Open Font License (OFL 1.1):
 - Faculty Glyphic — Copyright © The Faculty Glyphic Project Authors
 - Anton — Copyright © The Anton Project Authors
 - DejaVu Sans — Copyright © DejaVu Fonts
-- Lexend Giga — Copyright © The Lexend Project Authors
+- Lexend and Lexend Giga — Copyright © The Lexend Project Authors
+- Atkinson Hyperlegible Next — Copyright © The Atkinson Hyperlegible Next Project Authors
+- IBM Plex Sans and IBM Plex Sans Condensed — Copyright © 2017 IBM Corp., with Reserved Font Name "Plex"
+- Barlow and Barlow Semi Condensed — Copyright © 2017 The Barlow Project Authors
+- Space Grotesk — Copyright © 2020 The Space Grotesk Project Authors
+- Mona Sans and Mona Sans SemiCondensed — Copyright © 2023 GitHub
+- Fira Sans and Fira Sans Condensed — Copyright © 2012-2015 The Mozilla Foundation and Telefonica S.A.
+- B612 — Copyright © 2012 The B612 Project Authors
+- Zilla Slab — Copyright © 2017, The Mozilla Foundation
+- PT Serif — Copyright © 2010, ParaType Ltd., with Reserved Font Names "PT Sans", "PT Serif" and "ParaType"
+- Varela Round — Copyright © 2023 The Varela Round Project Authors, with Reserved Font Names "Varela" and "Varela Round"
+- Poppins — Copyright © 2020 The Poppins Project Authors
+- Chakra Petch — Copyright © 2018 The Chakra Petch Project Authors
+- JetBrains Mono — Copyright © 2020 The JetBrains Mono Project Authors
+- VT323 — Copyright © 2011, The VT323 Project Authors
+- Courier Prime — Copyright © 2015 The Courier Prime Project Authors
+- Patrick Hand — Copyright © 2010-2012 Patrick Wagesreiter
+- Saira Condensed — Copyright © 2016 The Saira Project Authors, with Reserved Font Name "Saira"
+- Instrument Serif — Copyright © 2022 The Instrument Serif Project Authors
+- Source Serif 4 — Copyright © 2014-2023 Adobe, with Reserved Font Name "Source"
+- Silkscreen — Copyright © 2001 The Silkscreen Project Authors
+- Andika — Copyright © 2004-2022 SIL International, with Reserved Font Names "Andika" and "SIL"
 - Space Mono — Copyright © The Space Mono Project Authors
+- Della Respira — Copyright © 2011-2012 Nathan Willis, with Reserved Font Name "Della Respira"
+- News Cycle — Copyright © 2010-2011 Nathan Willis, with Reserved Font Name "News Cycle"
 
 The full license texts are in the `fonts/LICENSES` directory.

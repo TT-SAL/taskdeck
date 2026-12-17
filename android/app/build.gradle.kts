@@ -50,6 +50,17 @@ android {
                 keyPassword = rehearsalPassword
             }
         }
+        // The test kit's own key (v2.0.1, bridge.md §12.1): public on purpose, committed with its
+        // password, so that every build of the test app installs over the last one and keeps its
+        // test boards (the owner downloads it on the phone; no cable). Anyone can sign a
+        // "TaskDeck test" with it, which only ever holds test boards; it signs nothing else.
+        create("testkit") {
+            storeFile = file("testkit.p12")
+            storeType = "PKCS12"
+            storePassword = "taskdeck-test"
+            keyAlias = "testkit"
+            keyPassword = "taskdeck-test"
+        }
     }
 
     flavorDimensions += "backend"
@@ -74,6 +85,19 @@ android {
             manifestPlaceholders["appLabel"] = "TaskDeck rehearsal"
             matchingFallbacks += "release"
             signingConfig = signingConfigs.findByName("rehearsal")
+        }
+        // The testkit APK (v2.0.1, the owner: a phone build to try fully offline, bridge.md §12.1): the
+        // debug build, with test-trust, under app.taskdeck.phone.testkit so it never meets the owner's real
+        // app. It is signed with the debug key (CI's per-runner throwaway; the owner installs it with
+        // `adb install` and nothing else). Never for a real board: test-trust keeps keys in a file.
+        // Named `kit`: the Android Gradle plugin refuses a build type whose name begins with
+        // "test" (the first CI run: "BuildType names cannot start with 'test'").
+        create("kit") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".testkit"
+            manifestPlaceholders["appLabel"] = "TaskDeck test"
+            matchingFallbacks += "debug"
+            signingConfig = signingConfigs.getByName("testkit")
         }
     }
 
@@ -281,13 +305,18 @@ androidComponents {
         val cap = variant.name.replaceFirstChar { it.uppercase() }
         // fullRelease and the rehearsal APK share one Rust build: --release, no features.
         val isRelease = variant.buildType == "release" || variant.buildType == "rehearsal"
+        // The testkit APK has test-trust like fullDebug, but in the release profile so that it runs at a
+        // normal speed, and for arm64-v8a only: it is for a real phone, and a build for three ABIs would
+        // take three times as long for nothing. An explicit -Ptaskdeck.abis still narrows it further.
+        val isTestkit = variant.buildType == "kit"
         val rust = tasks.register<CargoNdkTask>("buildRust$cap") {
             group = "build"
             description = "cargo ndk build of libtaskdeck.so for ${variant.name}"
-            abis.set(packagedAbis)
-            release.set(isRelease)
+            abis.set(if (isTestkit) packagedAbis.filter { it == "arm64-v8a" }.ifEmpty { packagedAbis } else packagedAbis)
+            release.set(isRelease || isTestkit)
             // fullDebug alone carries the test-only trust (device.md §11, plan §3.4); fullRelease and
-            // the rehearsal APK pass no feature arguments (BRIDGE-GEN-011: never --no-default-features).
+            // the rehearsal APK pass no feature arguments (BRIDGE-GEN-011: never --no-default-features);
+            // the testkit APK passes test-trust, as fullDebug does.
             features.set(if (isRelease) emptyList() else listOf("test-trust"))
             ndkPath.set(androidComponents.sdkComponents.ndkDirectory.map { it.asFile.absolutePath })
             val root = rootProject.layout.projectDirectory.dir("..")

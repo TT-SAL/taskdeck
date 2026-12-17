@@ -119,7 +119,7 @@ fn all_converged(s: &[Value]) -> bool {
 
 /// Every device synced at the relay's own head (the device learns a head
 /// only from its reads: an acknowledged append is not yet read back).
-fn caught_up(r: &Standby, s: &[Value]) -> bool {
+pub(crate) fn caught_up(r: &Standby, s: &[Value]) -> bool {
     let top = r.query(None, "SELECT max(seq) AS m FROM log").remove(0)["m"].as_u64();
     all_converged(s) && s.iter().all(|x| Some(head(x)) == top)
 }

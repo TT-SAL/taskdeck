@@ -4,6 +4,7 @@
 //! so a test can show what the device sent and that a refused fetch never
 //! connected. One request per connection, `Connection: close`.
 
+use super::ports::Port;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -59,6 +60,8 @@ type Routes = Arc<Mutex<BTreeMap<String, Reply>>>;
 
 pub struct FeedServer {
     port: u16,
+    /// Held while this exists (`ports.rs`).
+    _held: Port,
     routes: Routes,
     seen: Arc<Mutex<Vec<Seen>>>,
     conns: Arc<AtomicUsize>,
@@ -121,8 +124,15 @@ fn answer(mut s: TcpStream, routes: &Routes, seen: &Mutex<Vec<Seen>>) {
 
 impl FeedServer {
     pub fn start() -> FeedServer {
-        let l = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-        let port = l.local_addr().unwrap().port();
+        // Never a port another server of the test process holds, such as a
+        // stopped relay's (`ports.rs`).
+        let (l, held) = loop {
+            let l = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+            if let Some(held) = Port::claim(l.local_addr().unwrap().port()) {
+                break (l, held);
+            }
+        };
+        let port = held.number();
         l.set_nonblocking(true).unwrap();
         let routes: Routes = Arc::new(Mutex::new(BTreeMap::new()));
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -144,7 +154,7 @@ impl FeedServer {
                 }
             })
         };
-        FeedServer { port, routes, seen, conns, stop, join: Some(join) }
+        FeedServer { port, _held: held, routes, seen, conns, stop, join: Some(join) }
     }
 
     pub fn port(&self) -> u16 {

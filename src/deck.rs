@@ -555,6 +555,12 @@ impl Deck {
         Ok(())
     }
 
+    /// Whether a notes merge waits (`device.md` §17.6): the notepad's own
+    /// text is not saved until it is resolved in Settings → SYNC.
+    pub fn notes_merge_open(&self) -> bool {
+        self.device.as_ref().is_some_and(|d| d.view().notes_merge_open())
+    }
+
     /// The notes merge to resolve (`device.md` §17.6), while there is one.
     pub fn notes_merge(&self) -> Option<taskdeck_device::NotesMerge> {
         self.device.as_ref().and_then(Device::notes_merge)

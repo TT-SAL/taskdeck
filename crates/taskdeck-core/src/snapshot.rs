@@ -194,6 +194,19 @@ pub struct EntrySnapshot {
     pub due: bool,
     pub column: usize,
     pub columns: usize,
+    /// The piece of an event that began the day before (§14.3 item 15).
+    /// Written only when true, so an entry of an event within its day reads
+    /// as before.
+    #[serde(skip_serializing_if = "is_false")]
+    pub continued: bool,
+    /// The piece of an event that runs on into the next day; only when true.
+    #[serde(skip_serializing_if = "is_false")]
+    pub continues: bool,
+}
+
+/// For `skip_serializing_if`: a flag that is off is not written.
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 /// An archived block on a day (core.md §14.3, §14.4).
@@ -385,6 +398,8 @@ pub fn build_day(
                 due,
                 column: lane.column,
                 columns: lane.columns,
+                continued: entry.placed.continued,
+                continues: entry.placed.continues,
             }
         })
         .collect();

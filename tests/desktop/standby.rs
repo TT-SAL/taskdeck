@@ -7,9 +7,10 @@
 
 #[path = "../e2e/harness/node.rs"]
 mod node;
+#[path = "../e2e/harness/ports.rs"]
+mod ports;
 
 use std::io::{BufRead, BufReader, Read};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -40,6 +41,9 @@ pub struct Standby {
     create_secret: String,
     token_key: String,
     log: PathBuf,
+    /// Held while this exists, stopped or not, so that no other relay of the
+    /// test process starts on it (`ports.rs`).
+    _port: ports::Port,
     _root: tempfile::TempDir,
 }
 
@@ -114,12 +118,13 @@ impl Standby {
         let (token_key, create_secret) = (random_hex(32), random_hex(32));
         let mut last = String::new();
         for _ in 0..5 {
-            // The origin names the port, so the port is reserved first.
-            let port = TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address").port();
-            let host = format!("127.0.0.1:{port}");
+            // The origin names the port, so the port is reserved first; it
+            // is held until this is dropped (`ports.rs`).
+            let port = ports::reserve();
+            let host = format!("127.0.0.1:{}", port.number());
             match launch(&host, &token_key, &create_secret, &data_dir, &log) {
                 Ok(child) => {
-                    return Standby { child: Some(child), url: format!("http://{host}"), create_secret, token_key, log, _root: root };
+                    return Standby { child: Some(child), url: format!("http://{host}"), create_secret, token_key, log, _port: port, _root: root };
                 }
                 Err(e) => last = e,
             }
@@ -128,7 +133,8 @@ impl Standby {
     }
 
     /// Stops the relay (a network that is down): requests to its address
-    /// are refused until [`Standby::start_again`].
+    /// are refused until [`Standby::start_again`], as no other relay of the
+    /// test process is given its port meanwhile.
     pub fn stop(&mut self) {
         if let Some(child) = self.child.take() {
             end(child);
