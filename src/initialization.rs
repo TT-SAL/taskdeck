@@ -493,11 +493,12 @@ pub fn trial_card_motion_to_file(steady: bool) -> &'static str {
     if steady { "steady" } else { "before" }
 }
 
-/// The skin while the owner tries them (v2.0.1, DOCUMENTATION.md §14.14):
-/// today's glass, or Ines's PASSE-PARTOUT (the owner: "I like it so much that
-/// I'd like to see it implemented ... I want to sort of get a feel for it in
-/// the app"). `trial_skin` in the file: `"glass"`, the default, or
-/// `"passe-partout"`; F4 switches it, and so does Settings, Window.
+/// The skin (v2.0.1, DOCUMENTATION.md §14.14, §14.16): today's glass, or
+/// Ines's PASSE-PARTOUT (the owner: "I like it so much that I'd like to see
+/// it implemented ... I want to sort of get a feel for it in the app").
+/// `trial_skin` in the file: `"glass"`, the default, or `"passe-partout"`;
+/// F4 goes through them, Shift+F4 back, and so does Settings, Window. What
+/// each draws is its description, `skin::Skin`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrialSkin {
     Glass,
@@ -505,12 +506,19 @@ pub enum TrialSkin {
 }
 
 impl TrialSkin {
-    /// The one F4 switches to.
+    /// Every skin, in the order F4 goes through them.
+    pub const ALL: [TrialSkin; 2] = [TrialSkin::Glass, TrialSkin::PassePartout];
+
+    /// The one F4 switches to: the next in `ALL`, the first after the last.
     pub fn next(self) -> Self {
-        match self {
-            Self::Glass => Self::PassePartout,
-            Self::PassePartout => Self::Glass,
-        }
+        let at = Self::ALL.iter().position(|skin| *skin == self).unwrap_or(0);
+        Self::ALL[(at + 1) % Self::ALL.len()]
+    }
+
+    /// The one Shift+F4 switches to: the one before in `ALL`.
+    pub fn prev(self) -> Self {
+        let at = Self::ALL.iter().position(|skin| *skin == self).unwrap_or(0);
+        Self::ALL[(at + Self::ALL.len() - 1) % Self::ALL.len()]
     }
 
     /// How Settings names it.
@@ -2318,10 +2326,18 @@ mod tests {
         assert_eq!(read(""), TrialSkin::Glass, "no key: today's glass");
         assert_eq!(read("trial_skin = \"passe-partout\"\n"), TrialSkin::PassePartout);
         assert_eq!(read("trial_skin = \"velvet\"\n"), TrialSkin::Glass, "unknown: glass");
-        for skin in [TrialSkin::Glass, TrialSkin::PassePartout] {
+        for skin in TrialSkin::ALL {
             assert_eq!(trial_skin_from(Some(trial_skin_to_file(skin))), skin);
-            assert_eq!(skin.next().next(), skin);
+            assert_eq!(skin.next().prev(), skin, "Shift+F4 undoes F4");
+            assert_eq!(TrialSkin::ALL.iter().filter(|s| **s == skin).count(), 1, "listed once");
         }
+        // F4 goes through every skin and comes back to the first.
+        let mut seen = vec![TrialSkin::Glass];
+        for _ in 1..TrialSkin::ALL.len() {
+            seen.push(seen[seen.len() - 1].next());
+        }
+        assert_eq!(seen, TrialSkin::ALL);
+        assert_eq!(seen[seen.len() - 1].next(), TrialSkin::Glass, "and back to the first");
         assert_eq!(TrialSkin::Glass.next(), TrialSkin::PassePartout);
     }
 

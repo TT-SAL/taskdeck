@@ -352,8 +352,14 @@ impl TaskApp {
         let mut delete = None;
         // On the panes (§14.12) the column is one pane, painted behind the
         // rows once they are laid out, and it runs to the bottom.
-        let pane = (self.trial_panes && !self.passe()).then(|| ui.painter().add(egui::Shape::Noop));
-        let _ground = self.passe().then(|| crate::glow::OnGround::new(crate::skin::UMBER));
+        // On the mat (PASSE-PARTOUT's panels, §14.14) an italic caption and
+        // the rows on the mat itself.
+        let mat = match self.skin().panels {
+            crate::skin::Panels::Mat => true,
+            crate::skin::Panels::Glass => false,
+        };
+        let pane = self.panes().then(|| ui.painter().add(egui::Shape::Noop));
+        let _ground = mat.then(|| crate::glow::OnGround::new(crate::skin::UMBER));
         let shown = egui::ScrollArea::vertical()
             .id_salt("compact_tasks")
             .scroll_source(egui::scroll_area::ScrollSource::ALL)
@@ -364,7 +370,7 @@ impl TaskApp {
                 // The column is placed in the main screen's row: without this
                 // its rows were laid out side by side across the top.
                 ui.vertical(|ui| {
-                if self.passe() {
+                if mat {
                     // PASSE-PARTOUT: an italic caption over a rule (§14.14).
                     let _ground = crate::glow::OnGround::new(crate::skin::UMBER);
                     let (row, _) = ui.allocate_exact_size(vec2(COMPACT_TASKS_WIDTH - 4.0, 30.0), egui::Sense::hover());
@@ -388,7 +394,7 @@ impl TaskApp {
                 let under = |painter: &egui::Painter, rect: Rect| self.under_panel(painter, rect, 8);
                 for (n, task) in self.list_tasks.iter().enumerate() {
                     let chip = task_chip(task, now).map(|chip| {
-                        let color = match (self.passe(), chip.as_str()) {
+                        let color = match (mat, chip.as_str()) {
                             (_, "overdue") => CORAL,
                             (true, c) if c.starts_with('~') => crate::skin::ivory(128),
                             (true, _) => crate::skin::ivory(209),
@@ -397,7 +403,7 @@ impl TaskApp {
                         (chip, color)
                     });
                     let bar = hue(palette[task.calendar_item_color().min(5)], 235);
-                    let ground = if self.passe() {
+                    let ground = if mat {
                         RowGround::Mat { first: n == 0 }
                     } else if self.trial_panes {
                         RowGround::Pane { first: n == 0 }
@@ -480,7 +486,11 @@ impl TaskApp {
     /// today's near-black. Then the day, large.
     fn paint_popup(&self, ui: &Ui, rect: Rect, day: NaiveDate) {
         let painter = ui.painter_at(rect.expand(24.0));
-        if self.passe() {
+        let mat = match self.skin().panels {
+            crate::skin::Panels::Mat => true,
+            crate::skin::Panels::Glass => false,
+        };
+        if mat {
             // PASSE-PARTOUT (§14.14): a second, deeper mat laid in, with its
             // own bevel, and the deep shadow under it.
             painter.add(egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(153) }.as_shape(rect, CornerRadius::same(2)));
@@ -501,8 +511,8 @@ impl TaskApp {
             self.paint_day_list(&painter, rect, day, false, Some(ui));
             return;
         }
-        painter.add(crate::glow::panel_shadow(self.trial_glow).as_shape(rect, CornerRadius::same(15)));
-        if self.trial_glow == crate::initialization::TrialGlow::Off {
+        painter.add(crate::glow::panel_shadow(self.glow()).as_shape(rect, CornerRadius::same(15)));
+        if self.glow() == crate::initialization::TrialGlow::Off {
             painter.rect_filled(rect, CornerRadius::same(15), PANEL_FILL);
         } else {
             painter.rect_filled(rect, CornerRadius::same(15), Color32::BLACK);
@@ -555,8 +565,12 @@ impl TaskApp {
     fn show_two_days_of_weather(&self, ui: &mut Ui) -> Rect {
         let top = ui.cursor().min;
         // On the panes (§14.12) the weather is one pane, its slots open on it.
-        let pane = (self.trial_panes && !self.passe()).then(|| ui.painter().add(egui::Shape::Noop));
-        let _ground = self.passe().then(|| crate::glow::OnGround::new(crate::skin::UMBER));
+        let mat = match self.skin().panels {
+            crate::skin::Panels::Mat => true,
+            crate::skin::Panels::Glass => false,
+        };
+        let pane = self.panes().then(|| ui.painter().add(egui::Shape::Noop));
+        let _ground = mat.then(|| crate::glow::OnGround::new(crate::skin::UMBER));
         if self.weather_is_broken_flag {
             ui.add_space(WEATHER_DAY_GAP);
             weather_label_over(ui, "WEATHER IS BROKEN", TRIAL_COLUMN_WIDTH);
@@ -565,7 +579,7 @@ impl TaskApp {
                 if n > 0 {
                     ui.add_space(WEATHER_DAY_GAP);
                 }
-                if self.passe() {
+                if mat {
                     // PASSE-PARTOUT: an italic caption with a rule (§14.14).
                     let (row, _) = ui.allocate_exact_size(vec2(TRIAL_COLUMN_WIDTH, 26.0), egui::Sense::hover());
                     let caption = crate::glow::text(ui.painter(), pos2(row.left() + 6.0, row.top()), Align2::LEFT_TOP, title_case(label), display_italic(22.0), crate::skin::IVORY);
@@ -575,7 +589,7 @@ impl TaskApp {
                 }
                 ui.add_space(WEATHER_LABEL_GAP);
                 if let Some(day) = self.weather_data_cache.get(n) {
-                    self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, TRIAL_WEATHER_CELL, self.trial_panes || self.passe());
+                    self.display_stuff(day, ui, format!("trial_weather_{n}"), n == 0, TRIAL_WEATHER_CELL, self.trial_panes || mat);
                 }
             }
         }
@@ -601,7 +615,7 @@ impl TaskApp {
                 uv.min.y + (p.y - screen.min.y) / screen.height() * uv.height(),
             )
         };
-        let shadow = f32::from(crate::glow::panel_shadow(self.trial_glow).color.a()) / 255.0;
+        let shadow = f32::from(crate::glow::panel_shadow(self.glow()).color.a()) / 255.0;
         let frost = levels.mean(Rect::from_min_max(at(rect.min), at(rect.max)))?;
         Some(frost_ground(frost, f32::from(tint.a()) / 255.0, shadow))
     }
@@ -610,7 +624,7 @@ impl TaskApp {
     /// (§14.12, `pane_level`); nothing while the glow, and with it the
     /// frost, is off.
     pub(super) fn pane_wash_shape(&self, rect: Rect, radius: u8) -> egui::Shape {
-        if self.trial_glow == crate::initialization::TrialGlow::Off {
+        if self.glow() == crate::initialization::TrialGlow::Off {
             return egui::Shape::Noop;
         }
         match self.frost_lightness(rect).map(pane_level) {
@@ -628,7 +642,7 @@ impl TaskApp {
     fn pane_glass(&self, rect: Rect) -> Vec<egui::Shape> {
         let radius = CornerRadius::same(PANE_RADIUS);
         let edge = egui::epaint::RectShape::stroke(rect, radius, Stroke::new(0.5, Color32::from_white_alpha(150)), StrokeKind::Inside);
-        let mut glass = if self.trial_glow == crate::initialization::TrialGlow::Off {
+        let mut glass = if self.glow() == crate::initialization::TrialGlow::Off {
             vec![egui::epaint::RectShape::filled(rect, radius, PANEL_FILL).into()]
         } else {
             self.glass_under(rect, PANE_RADIUS)
@@ -648,9 +662,14 @@ impl TaskApp {
         // PASSE-PARTOUT (§14.14): a window while you are free, its text on a
         // soft scrim with the full halo; the mat while something is on.
         let free = !matches!(daydock::next(&days, now), Next::Busy { .. });
-        let _ground = (self.passe() && !free).then(|| crate::glow::OnGround::new(crate::skin::UMBER));
-        if self.passe() {
-            if free {
+        let mat = match self.skin().panels {
+            crate::skin::Panels::Mat => true,
+            crate::skin::Panels::Glass => false,
+        };
+        let window = free && self.skin().backdrop.windows();
+        let _ground = (mat && !window).then(|| crate::glow::OnGround::new(crate::skin::UMBER));
+        if mat {
+            if window {
                 painter.extend(self.photo_window(rect, 2));
                 let mut scrim = egui::Mesh::default();
                 let (top, bottom) = (Color32::from_rgba_unmultiplied(10, 8, 6, 77), Color32::from_rgba_unmultiplied(10, 8, 6, 133));
@@ -706,19 +725,23 @@ impl TaskApp {
     /// The headline over its line under; where the next line goes.
     fn paint_headline(&self, painter: &egui::Painter, rect: Rect, y: f32, days: &[Day], now: DateTime<Local>) -> f32 {
         let (title, under) = headline_texts(&daydock::next(days, now), now);
-        let passe = crate::skin::is_passe();
+        // PASSE-PARTOUT's faces (§14.14): the headline in Instrument Serif.
+        let gallery = match crate::skin::current().faces {
+            crate::skin::Faces::Gallery => true,
+            crate::skin::Faces::Trial => false,
+        };
         let (mark, title_font, under_font) =
-            if passe { (crate::skin::IVORY, display(38.0), small_text(14.0)) } else { (AMBER, reading(21.0), space(12.0)) };
-        let title_y = if passe { y - 4.0 } else { y };
+            if gallery { (crate::skin::IVORY, display(38.0), small_text(14.0)) } else { (AMBER, reading(21.0), space(12.0)) };
+        let title_y = if gallery { y - 4.0 } else { y };
         painter.circle_stroke(pos2(rect.left() + PAD + 6.0, y + 14.0), 5.5, Stroke::new(2.0, mark));
         let title = painter.layout_job(job(&title, title_font, crate::skin::ink(240), rect.width() - 2.0 * PAD - 22.0, 1, 0.0));
         let height = title.size().y;
-        if passe {
+        if gallery {
             crate::glow::galley(painter, pos2(rect.left() + PAD + 22.0, title_y), title, Color32::WHITE);
         } else {
             painter.galley(pos2(rect.left() + PAD + 22.0, title_y), title, Color32::WHITE);
         }
-        let under = painter.layout_job(job(&under, under_font, crate::skin::ink(if passe { 219 } else { 170 }), rect.width() - 2.0 * PAD - 22.0, 2, 0.0));
+        let under = painter.layout_job(job(&under, under_font, crate::skin::ink(if gallery { 219 } else { 170 }), rect.width() - 2.0 * PAD - 22.0, 2, 0.0));
         let under_height = under.size().y;
         painter.galley(pos2(rect.left() + PAD + 22.0, y + height + 2.0), under, Color32::WHITE);
         y + height + under_height + 8.0
@@ -746,20 +769,23 @@ impl TaskApp {
         // The heading: the day's number large, its name and month beside it.
         // PASSE-PARTOUT (§14.14): Instrument Serif, the name in italic, the
         // tag in vermilion italic rather than a pill.
-        let passe = crate::skin::is_passe();
+        let gallery = match crate::skin::current().faces {
+            crate::skin::Faces::Gallery => true,
+            crate::skin::Faces::Trial => false,
+        };
         let (number_font, number_dy, weekday_font, weekday_dy) =
-            if passe { (display(86.0), -22.0, display_italic(38.0), 2.0) } else { (anton(56.0), -4.0, reading(25.0), 8.0) };
+            if gallery { (display(86.0), -22.0, display_italic(38.0), 2.0) } else { (anton(56.0), -4.0, reading(25.0), 8.0) };
         let number = painter.layout_no_wrap(first.format("%-d").to_string(), number_font, crate::skin::ink(245));
         let number_width = number.size().x;
         halo_galley(painter, pos2(left + PAD, y + number_dy), number, Color32::WHITE);
         halo_text(painter, pos2(left + PAD + number_width + 12.0, y + weekday_dy), Align2::LEFT_TOP, first.format("%A").to_string(), weekday_font, crate::skin::ink(235));
         halo_text(painter, pos2(left + PAD + number_width + 13.0, y + 44.0), Align2::LEFT_TOP, first.format("%B %Y").to_string(), space(12.0), crate::skin::ink(160));
         let tag = day_tag(first, today);
-        if passe {
+        if gallery {
             let tag = title_case(&tag);
             halo_text(painter, pos2(rect.right() - PAD, y + 2.0), Align2::RIGHT_TOP, tag, display_italic(20.0), crate::skin::VERMILION_LIGHT);
         }
-        let tag = if passe { String::new() } else { tag };
+        let tag = if gallery { String::new() } else { tag };
         let tag_galley = painter.layout_no_wrap(tag.clone(), space(11.0), if first == today { Color32::from_rgb(20, 20, 20) } else { crate::skin::ink(170) });
         let tag_galley = if tag.is_empty() { None } else { Some(tag_galley) };
         if let Some(tag_galley) = tag_galley {
@@ -832,14 +858,14 @@ impl TaskApp {
                     return;
                 }
                 y += 6.0;
-                let galley = if passe {
+                let galley = if gallery {
                     let heading = day.date.format("%A, %-d %b").to_string();
                     painter.layout_job(job(&heading, display_italic(21.0), crate::skin::IVORY, width - 2.0 * PAD - 30.0, 1, 0.0))
                 } else {
                     let heading = day.date.format("%A, %-d %b").to_string().to_uppercase();
                     painter.layout_job(job(&heading, space(12.0), crate::skin::ink(150), width - 2.0 * PAD - 30.0, 1, 1.5))
                 };
-                halo_galley(painter, pos2(left + NAME_X - 22.0, if passe { y - 6.0 } else { y }), galley, Color32::WHITE);
+                halo_galley(painter, pos2(left + NAME_X - 22.0, if gallery { y - 6.0 } else { y }), galley, Color32::WHITE);
                 let count = day.rows.len() + day.all_day.len();
                 halo_text(
                     painter,
@@ -912,7 +938,7 @@ impl TaskApp {
                     halo_text(painter, pos2(left + TIME_X + 8.0, y + 21.0), Align2::LEFT_TOP, small, space(12.0), crate::skin::ink(125));
                 }
                 // The line, and this thing's station on it.
-                let line = if passe { Stroke::new(1.5, crate::skin::ivory(107)) } else { Stroke::new(2.0, crate::skin::ink(45)) };
+                let line = if gallery { Stroke::new(1.5, crate::skin::ivory(107)) } else { Stroke::new(2.0, crate::skin::ink(45)) };
                 painter.vline(left + LINE_X, y - ROW_GAP + 2.0..=y + height + 2.0, line);
                 paint_station(painter, pos2(left + LINE_X, y + 10.0), row.kind, color);
                 let mut at = y;
@@ -985,7 +1011,11 @@ impl TaskApp {
                     let hour: String = time.chars().take(2).collect();
                     halo_text(painter, pos2(x, top), Align2::CENTER_TOP, hour, space(10.0), crate::skin::ink(alpha(125)));
                     let sky = Rect::from_min_size(pos2(x - 13.0, top + 15.0), Vec2::splat(26.0));
-                    if crate::skin::is_passe() {
+                    let pictograms = match crate::skin::current().weather {
+                        crate::skin::Weather::Pictograms => true,
+                        crate::skin::Weather::Icons => false,
+                    };
+                    if pictograms {
                         crate::skin::paint_sky(painter, sky, crate::skin::sky(*wmo), *is_day, crate::skin::ivory(alpha(255)), 1.6);
                         halo_text(painter, pos2(x, top + 40.0), Align2::CENTER_TOP, format!("{temp:.0}°"), display(17.0), crate::skin::ivory(alpha(240)));
                     } else {

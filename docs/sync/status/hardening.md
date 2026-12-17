@@ -143,6 +143,18 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   big clock at the top right (§14.15), and for two more mockups before anything is built: a
   "bunker mainframe terminal" (Michael, round 5) and the panels as retro desktop windows (Ines),
   both see-through: the owner's backdrop is illustrated art that the panels must not cover.
+- **The skin system (2026-12-17, the owner: "a system where I can easily rotate through all of
+  these ... like a Winamp type thing").** The owner liked the round of terminals and windows ("a
+  sort of uniform visual language"; Ines's BEVEL most) and asked for skins, and for more designs
+  "along the lines of extravagant Winamp skins": Michael's round 6 (HI-FI STACK, SPECTRUM, HUD
+  BEZEL) and Ines's round 3 (BEVEL DELUXE, CANDY, CARBON), each with a skin sheet of the same
+  twelve parts and app-ready nine-slice images; mockups only. The groundwork (§14.16): one
+  description a skin (`skin::Skin`), its parts the sheets' parts, each part's ways an enum
+  matched in full where it is drawn; the glass and PASSE-PARTOUT moved onto it and draw what
+  they drew before, to the pixel (fifteen screenshots under a frozen clock, before and after).
+  The owner also loosened the card animation's pin: "you can stop treating the animation as a
+  holy grail. If a skin messes up the rectangles then I simply won't use it", so the cells'
+  frames are the skin's now (§14.3); the motion stays pinned.
 - **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
   notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
   own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing

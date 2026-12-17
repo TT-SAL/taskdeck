@@ -1170,10 +1170,19 @@ negatively affect the animations on windows." Its code sits between `// card ani
 and `// card animation: end` marks in `ui.rs` (the animation fields' starting values in
 `TaskApp::new`, `sync_calendar_caches`, and `show_calendar` from its easing helpers to each cell's
 inner margin), word for word as v2.0.0 has it. `the_card_animation_keeps_the_owners_numbers` holds
-every number there (101 of them), `the_card_animation_keeps_the_owners_code` the code itself,
-comments and spacing aside, and `the_card_animation_pins_see_a_change` checks that the two see a
-change. Clippy's warnings inside the marks (casts it calls needless) are left as they are. A change
-there, and a new pinned list, needs the owner's word.
+every number there, `the_card_animation_keeps_the_owners_code` the code itself, comments and
+spacing aside, and `the_card_animation_pins_see_a_change` checks that the two see a change.
+Clippy's warnings inside the marks (casts it calls needless) are left as they are. A change there,
+and a new pinned list, needs the owner's word.
+
+Later in v2.0.1 the owner loosened it: "you can stop treating the animation as a holy grail. If a
+skin messes up the rectangles then I simply won't use it. Also improving upon the animation is not
+completely out of the picture." On that word the cells' frames (their corner, colours and edge)
+left the marked code for the skin (`skin::cell_shapes`, §14.16): the marked code still works out
+the alpha a cell comes in with as its row grows in and hands it to the skin, and the glass's frames
+are v2.0.0's to the colour (`the_frames_are_v2_0_0s`). The motion stays pinned (95 numbers now,
+and the code's new hash), so that nothing changes it by accident; a better motion would come as a
+trial beside it.
 
 (The separate, lower-stakes note about *static side-panel/dialog* spacers not adapting to non-100%
 DPI or arbitrary window sizes is tracked in `CODE_REVIEW.md`. It is largely moot while the app runs
@@ -1511,10 +1520,10 @@ crisp: the amount of landscape you see is how open the week is (`skin.rs`).
 - **Windows**: every empty day, and "Next up" while you are free. A window is the photograph
   unblurred (a copy made with the picture while the skin is on) where it lies on the screen,
   nearly at full light, the cut's shadow falling inward, a 2-point ivory bevel and a dark line
-  inside it (`photo_window`, `skin::window_frame`). The calendar's cells are painted inside the
-  pinned card-animation code, so the windows are laid behind them: a place kept before the
-  calendar, filled once its cells are laid out, with the cells' rects gathered after the pinned
-  block (`window_cells`). The cells' own fill and edge lie over them, as before.
+  inside it (`photo_window`, `skin::window_frame`). The windows are laid behind the calendar's
+  cells: a place kept before the calendar, filled once its cells are laid out, with the cells'
+  rects gathered after the pinned block (`window_cells`). The cells' own fill and edge lie over
+  them, as before.
 - **Cards**: flat gouache, opaque, the card's colour a fifth of the way toward a warm earth; ivory
   ink, or umber with no halo on a light card. The bent edge is the paper's core showing at the
   bend: the fold lighter, with the bend along its diagonal (`skin::paint_card`, on the outline as
@@ -1532,9 +1541,10 @@ crisp: the amount of landscape you see is how open the week is (`skin.rs`).
   label with umber ink; the popup a second, deeper mat with its own bevel and the deep shadow, its
   line a fine ivory rule and its stations gouache.
 
-Every colour helper (`skin::ink`, `skin::tint`) gives today's colour while the skin is off, so a
-painter that takes one draws today's look unchanged. Like the glow and the neon, the switch is the
-process's (`skin::set_passe`), read by the card widgets.
+Every colour helper (`skin::ink`, `skin::tint`) gives the glass its own colour unchanged, so a
+painter that takes one draws the glass as it was. Like the glow and the neon, the skin is the
+process's (`skin::set`), read by the card widgets. What each skin draws is its description
+(§14.16).
 
 ### 14.15 The top bar's keys and clock (v2.0.1)
 
@@ -1547,6 +1557,41 @@ matte keys of the mat with an ivory hairline. The date and the clock stand at th
 clock at 24 points in Space Mono (32 in Instrument Serif in PASSE-PARTOUT); "Next up" keeps only
 the date. The app draws one frame at the start of every minute while it sleeps, in every layout
 now (`next_change`).
+
+### 14.16 The skin system (v2.0.1)
+
+The owner, after the designers' rounds of windows and terminals: "How difficult would it be to
+build a system where I can easily rotate through all of these? ... like a Winamp type thing, like
+a sort of skin thing." The groundwork: every skin is one description, `skin::Skin`, and every
+painter reads it, in place of the branches that asked "is PASSE-PARTOUT on?".
+
+- **Parts.** A skin is a list of parts, the parts of the designers' skin sheets: what lies over
+  the photograph (`Backdrop`), the top bar and its keys (`TopBar`), the clock (`Clock`: its face,
+  size and inks), the panels (`Panels`: the windows of tasks, weather and notes, "Next up" and the
+  popup, and the rows on them), the cards (`Cards`), the calendar's cells (`Cells`), the forecast's
+  slots (`Weather`), the faces (`Faces`), and the ink and the paint they all use (`Ink`, `Paint`).
+  A skin may also set the glow (`glow`; `None` keeps F10's).
+- **Materials.** Each part drawn more than one way is an enum of its ways, matched in full where
+  it is drawn. A new skin's way of drawing a part is a new variant, and the compiler then lists
+  every place that has to say how it looks. Data where a value is all that differs (the clock).
+- **The switches the skin decides.** F5's panes apply on glass panels only (`TaskApp::panes`),
+  F6's neon on plain cards only (`Skin::card_paint`: gouache wins), F9's face unless the skin
+  brings its own (`Faces::Gallery`), F10's glow unless the skin sets one (`TaskApp::glow`).
+- **Choosing.** F4 goes through the skins in `TrialSkin::ALL`, Shift+F4 back; Settings, Window,
+  lists them all. The choice is saved as before (`trial_skin`).
+- **The cells.** The skin draws the calendar's cell frames (`skin::cell_shapes`), on the owner's
+  word (§14.3): the size, the gaps and the motion are the animation's; the frame's corner, wash,
+  edge and hover are the skin's. Today's skins both keep v2.0.0's frames.
+- **Proof that nothing moved.** The two skins draw what they drew before, to the pixel: fifteen
+  screenshots of the app at 1920×1080 under a frozen clock (both skins; all three layouts; the
+  panes and the neon on and off; the glow off; another face; a popup over a full day and over an
+  empty one), before and after, are identical. The unit tests hold the descriptions to the old
+  values (`every_skin_has_a_description_of_its_own`, `each_skin_inks_and_paints_as_before`,
+  `the_gouache_wins_over_the_neon`, `the_frames_are_v2_0_0s`).
+
+What the next skins need that the parts do not have yet (the designers' notes): window chrome with
+title bars drawn from nine-slice images, a clock plate, sprite digits and weather icons, cells as
+wells, and a layout with the clock plate at the top right.
 
 ---
 

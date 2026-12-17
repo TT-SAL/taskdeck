@@ -1,34 +1,231 @@
-//! The skins (v2.0.1, DOCUMENTATION.md §14.14): today's glass, or Ines's
-//! PASSE-PARTOUT. F4 switches. The owner: "I like it so much that I'd like
-//! to see it implemented ... I want to sort of get a feel for it in the app."
+//! The skins (v2.0.1, DOCUMENTATION.md §14.14, §14.16): how each part of the
+//! screen is drawn, one description a skin (`Skin`), F4 going through them.
+//! The owner: "a system where I can easily rotate through all of these ...
+//! like a Winamp type thing, like a sort of skin thing".
 //!
-//! PASSE-PARTOUT: the wall is a deep umber mat board laid over the
-//! photograph, and wherever time is free (an empty day, "Next up" while you
-//! are free) a window is cut, with a bevel, and the photograph shows through
-//! it crisp. The cards are flat gouache; the bent edge is the paper's core
-//! showing at the bend. Type: Instrument Serif for the large words, Source
-//! Serif 4 for reading.
+//! A skin is a list of parts, the parts of the designers' skin sheets: what
+//! lies over the photograph, the top bar, the clock, the panels, the cards,
+//! the calendar's cells, the weather, the faces, and the ink and the paint
+//! they all use. Each part that is drawn more than one way is a material, an
+//! enum of its ways, matched in full where it is drawn: a new skin's way of
+//! drawing a part is a new variant, and the compiler then lists every place
+//! that has to say how it looks.
 //!
-//! Like the glow and the neon, the switch is the process's (`glow.rs` says
-//! why): the card widgets read it. Every helper here gives today's colour
-//! when the skin is off, so a call site that takes one draws today's look
-//! unchanged.
+//! The skins so far: today's glass, and Ines's PASSE-PARTOUT. PASSE-PARTOUT:
+//! the wall is a deep umber mat board laid over the photograph, and
+//! wherever time is free (an empty day, "Next up" while you are free) a
+//! window is cut, with a bevel, and the photograph shows through it crisp.
+//! The cards are flat gouache; the bent edge is the paper's core showing at
+//! the bend. Type: Instrument Serif for the large words, Source Serif 4 for
+//! reading.
+//!
+//! Like the glow and the neon, the skin is the process's (`glow.rs` says
+//! why): the card widgets, built inside the card animation's code, read it.
+//! Every helper here gives the glass its own colour unchanged, so a call site
+//! that takes one draws the glass as it was.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use egui::epaint::CornerRadius;
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, vec2};
 
-static PASSE: AtomicBool = AtomicBool::new(false);
+use crate::initialization::{TrialGlow, TrialSkin};
 
-/// Sets whether PASSE-PARTOUT is on from now on.
-pub fn set_passe(on: bool) {
-    PASSE.store(on, Ordering::Relaxed);
+/// A skin: how each part of the screen is drawn (§14.16).
+#[derive(Debug, PartialEq)]
+pub struct Skin {
+    /// Which skin it is.
+    pub id: TrialSkin,
+    /// The ink of text and rules (`ink`).
+    pub ink: Ink,
+    /// How the board's own colours are laid on (`tint`, `lit`).
+    pub paint: Paint,
+    /// What lies over the photograph (the sheets' part 1).
+    pub backdrop: Backdrop,
+    /// The top bar and its keys (part 2).
+    pub top_bar: TopBar,
+    /// The clock and the date at the top right (part 3).
+    pub clock: Clock,
+    /// The panels: the windows of the tasks, the weather and the notes,
+    /// "Next up" and the popup, and the rows on them (parts 4, 5, 8 to 10).
+    pub panels: Panels,
+    /// The cards, their hour tags and their day numbers (part 6).
+    pub cards: Cards,
+    /// The calendar's cells (part 6).
+    pub cells: Cells,
+    /// The forecast's slots (part 7).
+    pub weather: Weather,
+    /// The faces (part 12).
+    pub faces: Faces,
+    /// The glow when the skin sets it; `None`, F10's.
+    pub glow: Option<TrialGlow>,
 }
 
-/// Whether PASSE-PARTOUT is on.
-pub fn is_passe() -> bool {
-    PASSE.load(Ordering::Relaxed)
+/// The ink of text and rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ink {
+    /// White at the alpha asked for.
+    White,
+    /// This colour at the alpha asked for.
+    Of(Color32),
+}
+
+/// How the board's own colours (the colour schemes') are laid on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paint {
+    /// As they are.
+    AsIs,
+    /// As gouache: opaque, a fifth of the way toward a warm earth (`gouache`).
+    Gouache,
+}
+
+/// What lies over the photograph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backdrop {
+    /// Nothing: the photograph at its tint.
+    Photo,
+    /// PASSE-PARTOUT's mat board, with a window cut onto the photograph,
+    /// unblurred, wherever time is free.
+    Mat,
+}
+
+impl Backdrop {
+    /// Whether free time is cut as a window onto the photograph, unblurred:
+    /// the free days and "Next up" while you are free.
+    pub fn windows(self) -> bool {
+        match self {
+            Backdrop::Photo => false,
+            Backdrop::Mat => true,
+        }
+    }
+}
+
+/// The top bar and its keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopBar {
+    /// Raised keys with a gloss and a drop, on the panel's fill (§14.15).
+    Raised,
+    /// Matte keys of the mat with an ivory hairline, on the mat (§14.14).
+    Mat,
+}
+
+/// The clock and the date at the top right.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    /// The time's face (a family's name) and size.
+    pub face: &'static str,
+    pub size: f32,
+    /// The time's ink and the date's.
+    pub ink: Color32,
+    pub date: Color32,
+    /// How far down the time sits from the middle of the bar, in points.
+    pub nudge: f32,
+}
+
+/// The panels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panels {
+    /// Frosted glass over the photograph, with a shadow; F5's panes apply.
+    Glass,
+    /// The mat itself: nothing laid under the panels, captions in italic
+    /// over rules, the notes a wall label, the popup a deeper mat.
+    Mat,
+}
+
+/// The cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cards {
+    /// The colour schemes' colours as they are; F6's neon applies.
+    Plain,
+    /// Flat gouache with a folded corner (`card_look`), whatever F6 says.
+    Gouache,
+}
+
+/// The calendar's cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cells {
+    /// v2.0.0's frames: corners rounded 14, a black wash that comes in with
+    /// the row, a white edge; hovered, a white wash (`cell_shapes`).
+    Frames,
+}
+
+/// The forecast's slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weather {
+    /// The icons, the hour at the top, the temperature at the right.
+    Icons,
+    /// Line pictograms (`paint_sky`), the temperature large in Instrument Serif.
+    Pictograms,
+}
+
+/// The faces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Faces {
+    /// F9's choice, at today's sizes.
+    Trial,
+    /// PASSE-PARTOUT's: Source Serif 4 for reading, Instrument Serif for
+    /// the large words, whatever F9 says.
+    Gallery,
+}
+
+/// Today's glass.
+pub static GLASS: Skin = Skin {
+    id: TrialSkin::Glass,
+    ink: Ink::White,
+    paint: Paint::AsIs,
+    backdrop: Backdrop::Photo,
+    top_bar: TopBar::Raised,
+    clock: Clock {
+        face: "space",
+        size: 24.0,
+        ink: Color32::from_rgba_premultiplied(240, 240, 240, 240),
+        date: Color32::from_rgb(232, 178, 62),
+        nudge: 0.0,
+    },
+    panels: Panels::Glass,
+    cards: Cards::Plain,
+    cells: Cells::Frames,
+    weather: Weather::Icons,
+    faces: Faces::Trial,
+    glow: None,
+};
+
+/// Ines's PASSE-PARTOUT (§14.14).
+pub static PASSE_PARTOUT: Skin = Skin {
+    id: TrialSkin::PassePartout,
+    ink: Ink::Of(IVORY),
+    paint: Paint::Gouache,
+    backdrop: Backdrop::Mat,
+    top_bar: TopBar::Mat,
+    clock: Clock { face: "display", size: 32.0, ink: IVORY, date: Color32::from_rgba_unmultiplied_const(241, 232, 216, 190), nudge: 1.0 },
+    panels: Panels::Mat,
+    cards: Cards::Gouache,
+    cells: Cells::Frames,
+    weather: Weather::Pictograms,
+    faces: Faces::Gallery,
+    glow: None,
+};
+
+/// The description of `skin`.
+pub fn of(skin: TrialSkin) -> &'static Skin {
+    match skin {
+        TrialSkin::Glass => &GLASS,
+        TrialSkin::PassePartout => &PASSE_PARTOUT,
+    }
+}
+
+/// The skin, as `TrialSkin::ALL`'s index.
+static CURRENT: AtomicU8 = AtomicU8::new(0);
+
+/// Sets the skin from now on.
+pub fn set(skin: TrialSkin) {
+    let at = TrialSkin::ALL.iter().position(|s| *s == skin).unwrap_or(0);
+    CURRENT.store(at as u8, Ordering::Relaxed);
+}
+
+/// The skin's description.
+pub fn current() -> &'static Skin {
+    of(TrialSkin::ALL[usize::from(CURRENT.load(Ordering::Relaxed)) % TrialSkin::ALL.len()])
 }
 
 /// The type, the bevels and the rules.
@@ -52,29 +249,64 @@ pub fn ivory(alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(241, 232, 216, alpha)
 }
 
-/// Text and rule ink at `alpha`: ivory in PASSE-PARTOUT, else exactly
-/// `Color32::from_white_alpha(alpha)`.
+impl Skin {
+    /// Text and rule ink at `alpha`: white is exactly
+    /// `Color32::from_white_alpha(alpha)`.
+    pub fn ink(&self, alpha: u8) -> Color32 {
+        match self.ink {
+            Ink::White => Color32::from_white_alpha(alpha),
+            Ink::Of(c) => Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha),
+        }
+    }
+
+    /// A thing's colour as the skin paints it, its alpha kept (a faint span
+    /// stays faint).
+    pub fn tint(&self, color: Color32) -> Color32 {
+        match self.paint {
+            Paint::AsIs => color,
+            Paint::Gouache => {
+                let g = gouache(color);
+                Color32::from_rgba_unmultiplied(g.r(), g.g(), g.b(), color.a())
+            }
+        }
+    }
+
+    /// A thing's colour lit toward ivory, for small type in its colour on
+    /// the mat; as it is where the skin paints colours as they are.
+    pub fn lit(&self, color: Color32) -> Color32 {
+        match self.paint {
+            Paint::AsIs => color,
+            Paint::Gouache => {
+                let g = mix(gouache(color), IVORY, 0.3);
+                Color32::from_rgba_unmultiplied(g.r(), g.g(), g.b(), color.a())
+            }
+        }
+    }
+
+    /// How a card of colour `card` paints in this skin, `neon` whether F6's
+    /// neon is on: the gouache wins over the neon.
+    pub fn card_paint(&self, card: Color32, neon: bool) -> CardPaint {
+        match self.cards {
+            Cards::Gouache => CardPaint::Gouache(card_look(card)),
+            Cards::Plain if neon => CardPaint::Neon(crate::neon::neon(card)),
+            Cards::Plain => CardPaint::Plain,
+        }
+    }
+}
+
+/// `Skin::ink` of the skin.
 pub fn ink(alpha: u8) -> Color32 {
-    if is_passe() { ivory(alpha) } else { Color32::from_white_alpha(alpha) }
+    current().ink(alpha)
 }
 
-/// A thing's colour as gouache in PASSE-PARTOUT, its alpha kept (a faint
-/// span stays faint), else as it is.
+/// `Skin::tint` of the skin.
 pub fn tint(color: Color32) -> Color32 {
-    if !is_passe() {
-        return color;
-    }
-    let g = gouache(color);
-    Color32::from_rgba_unmultiplied(g.r(), g.g(), g.b(), color.a())
+    current().tint(color)
 }
 
-/// A thing's colour lit toward ivory, for small type in its colour on the mat.
+/// `Skin::lit` of the skin.
 pub fn lit(color: Color32) -> Color32 {
-    if !is_passe() {
-        return color;
-    }
-    let g = mix(gouache(color), IVORY, 0.3);
-    Color32::from_rgba_unmultiplied(g.r(), g.g(), g.b(), color.a())
+    current().lit(color)
 }
 
 /// `color` as gouache: opaque, its hue kept, a fifth of the way toward a
@@ -145,27 +377,104 @@ pub fn paint_rect_card(card: &Painter, rect: Rect, radius: CornerRadius, look: &
     card.rect(rect, radius, look.fill, look.edge, StrokeKind::Inside);
 }
 
-/// A card's hour tag: a deep mat tag with an ivory hairline.
+/// How a card paints, by the skin's cards and on plain cards F6's neon
+/// (§14.13): the gouache wins over the neon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CardPaint {
+    /// Its colour as it is, with the style's outline.
+    Plain,
+    /// Dark glass lit from its edges in its colour.
+    Neon(crate::neon::Neon),
+    /// Gouache with its fold.
+    Gouache(CardLook),
+}
+
+/// How a card of colour `card` paints now (`Skin::card_paint`).
+pub fn card_paint(card: Color32) -> CardPaint {
+    current().card_paint(card, crate::neon::is_on())
+}
+
+impl CardPaint {
+    /// The ground of the card's text halo (§14.9): the card, its glass, or
+    /// none under dark ink.
+    pub fn ground(&self, card: Color32) -> Color32 {
+        match self {
+            CardPaint::Plain => card,
+            CardPaint::Neon(neon) => neon.body,
+            CardPaint::Gouache(look) => look.ground,
+        }
+    }
+
+    /// The ink of the card's name.
+    pub fn name_ink(&self) -> Color32 {
+        match self {
+            CardPaint::Plain => Color32::from_gray(150),
+            CardPaint::Neon(neon) => neon.text,
+            CardPaint::Gouache(look) => look.text,
+        }
+    }
+}
+
+/// A card's hour tag at `rect`: on plain cards a faint dark pill with a
+/// hairline, on gouache a deep mat tag with an ivory hairline.
 pub fn paint_tag(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, CornerRadius::same(2), DEEP);
-    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(0.8, ivory(115)), StrokeKind::Inside);
+    match current().cards {
+        Cards::Plain => {
+            painter.rect_filled(rect, 6.0, Color32::from_black_alpha(40));
+            painter.rect_stroke(rect, 6.0, Stroke::new(0.1, Color32::from_white_alpha(120)), StrokeKind::Middle);
+        }
+        Cards::Gouache => {
+            painter.rect_filled(rect, CornerRadius::same(2), DEEP);
+            painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(0.8, ivory(115)), StrokeKind::Inside);
+        }
+    }
 }
 
 /// The ink of a card's hour tag.
 pub fn tag_ink() -> Color32 {
-    if is_passe() { ivory(217) } else { Color32::from_white_alpha(150) }
+    match current().cards {
+        Cards::Plain => Color32::from_white_alpha(150),
+        Cards::Gouache => ivory(217),
+    }
 }
 
-/// A day number's ink: today's ivory, the others a little dimmer; else
-/// `fallback`, the style's.
+/// A day number's ink: on gouache today's ivory, the others a little
+/// dimmer; else `fallback`, the style's.
 pub fn number_ink(today: bool, fallback: Color32) -> Color32 {
-    if !is_passe() {
-        fallback
-    } else if today {
-        IVORY
-    } else {
-        ivory(215)
+    match current().cards {
+        Cards::Plain => fallback,
+        Cards::Gouache if today => IVORY,
+        Cards::Gouache => ivory(215),
     }
+}
+
+/// A calendar cell's frame at `rect`, as the skin draws it: `fill` is the
+/// alpha the card animation gives the cell as its row comes in (5 to 60,
+/// `show_calendar`), `hovered` whether the pointer is on it. The frames used
+/// to be drawn in the animation's own code; the owner, v2.0.1: "you can stop
+/// treating the animation as a holy grail. If a skin messes up the
+/// rectangles then I simply won't use it."
+pub fn cell_shapes(cells: Cells, rect: Rect, fill: u8, hovered: bool) -> [Shape; 2] {
+    use egui::epaint::RectShape;
+    match cells {
+        Cells::Frames => {
+            let corner = CornerRadius::same(14);
+            let (wash, edge) = if hovered {
+                (Color32::from_white_alpha(fill - 5), Color32::from_white_alpha(fill + 40))
+            } else {
+                (Color32::from_black_alpha(fill), Color32::from_white_alpha(fill - 5))
+            };
+            [
+                RectShape::filled(rect, corner, wash).into(),
+                RectShape::stroke(rect, corner, Stroke::new(1.5, edge), StrokeKind::Outside).into(),
+            ]
+        }
+    }
+}
+
+/// `cell_shapes` of the skin, painted.
+pub fn paint_cell(painter: &Painter, rect: Rect, fill: u8, hovered: bool) {
+    painter.extend(cell_shapes(current().cells, rect, fill, hovered));
 }
 
 /// The mat's board fibre, a tile of `MAT_TILE` pixels, made once: umber with
@@ -343,16 +652,78 @@ pub fn paint_sky(painter: &Painter, rect: Rect, sky: Sky, day: bool, color: Colo
 mod tests {
     use super::*;
 
-    /// Off, every helper gives today's colour; on, ivory and gouache.
+    /// The glass's helpers give its colours unchanged; PASSE-PARTOUT's, ivory
+    /// and gouache, exactly as they did before skins were descriptions.
     #[test]
-    fn off_the_helpers_give_todays_colours() {
-        // The switch is the process's: read here without setting it.
-        if !is_passe() {
+    fn each_skin_inks_and_paints_as_before() {
+        let red = Color32::from_rgba_unmultiplied(200, 60, 60, 110);
+        for alpha in 0..=255 {
+            assert_eq!(GLASS.ink(alpha), Color32::from_white_alpha(alpha));
+            assert_eq!(PASSE_PARTOUT.ink(alpha), ivory(alpha));
+        }
+        assert_eq!(GLASS.tint(red), red);
+        assert_eq!(GLASS.lit(red), red);
+        let g = gouache(red);
+        assert_eq!(PASSE_PARTOUT.tint(red), Color32::from_rgba_unmultiplied(g.r(), g.g(), g.b(), 110), "gouache, the alpha kept");
+        // The skin is the process's: read here without setting it.
+        if current().id == TrialSkin::Glass {
             assert_eq!(ink(150), Color32::from_white_alpha(150));
-            let red = Color32::from_rgba_unmultiplied(200, 60, 60, 110);
-            assert_eq!(tint(red), red);
             assert_eq!(number_ink(true, Color32::WHITE), Color32::WHITE);
         }
+    }
+
+    /// Every skin F4 goes through has its own description, and the two so
+    /// far hold what their code drew before: the glass's clock in Space Mono
+    /// 24, PASSE-PARTOUT's in Instrument Serif 32 with the date in ivory.
+    #[test]
+    fn every_skin_has_a_description_of_its_own() {
+        for skin in TrialSkin::ALL {
+            assert_eq!(of(skin).id, skin);
+        }
+        assert_ne!(GLASS, PASSE_PARTOUT);
+        assert_eq!((GLASS.clock.face, GLASS.clock.size, GLASS.clock.ink), ("space", 24.0, Color32::from_white_alpha(240)));
+        assert_eq!(PASSE_PARTOUT.clock.date, ivory(190));
+        assert_eq!((PASSE_PARTOUT.clock.face, PASSE_PARTOUT.clock.size, PASSE_PARTOUT.clock.nudge), ("display", 32.0, 1.0));
+    }
+
+    /// A card paints by its skin: on plain cards F6's neon applies, gouache
+    /// wins over it.
+    #[test]
+    fn the_gouache_wins_over_the_neon() {
+        let blue = Color32::from_rgba_unmultiplied(70, 110, 220, 140);
+        assert_eq!(GLASS.card_paint(blue, false), CardPaint::Plain);
+        assert!(matches!(GLASS.card_paint(blue, true), CardPaint::Neon(_)));
+        assert_eq!(PASSE_PARTOUT.card_paint(blue, true), CardPaint::Gouache(card_look(blue)));
+        assert_eq!(CardPaint::Plain.ground(blue), blue, "the plain card's halo is a shade of it");
+        assert_eq!(CardPaint::Plain.name_ink(), Color32::from_gray(150));
+    }
+
+    /// The cells are the skin's now, and the frames are v2.0.0's to the
+    /// colour: a black wash that comes in with the row (5 to 60) and a white
+    /// edge 1.5 wide outside it, corners rounded 14; hovered, a white wash.
+    #[test]
+    fn the_frames_are_v2_0_0s() {
+        use egui::epaint::RectShape;
+        let rect = Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(160.0, 215.0));
+        let corner = CornerRadius::same(14);
+        let at = |fill: u8, hovered: bool| cell_shapes(Cells::Frames, rect, fill, hovered);
+        assert_eq!(
+            at(60, false),
+            [
+                Shape::from(RectShape::filled(rect, corner, Color32::from_black_alpha(60))),
+                Shape::from(RectShape::stroke(rect, corner, Stroke::new(1.5, Color32::from_white_alpha(55)), StrokeKind::Outside)),
+            ]
+        );
+        assert_eq!(
+            at(60, true),
+            [
+                Shape::from(RectShape::filled(rect, corner, Color32::from_white_alpha(55))),
+                Shape::from(RectShape::stroke(rect, corner, Stroke::new(1.5, Color32::from_white_alpha(100)), StrokeKind::Outside)),
+            ]
+        );
+        assert_eq!(at(5, false)[1], Shape::from(RectShape::stroke(rect, corner, Stroke::new(1.5, Color32::TRANSPARENT), StrokeKind::Outside)), "a row coming in: no edge yet");
+        assert_eq!(GLASS.cells, Cells::Frames);
+        assert_eq!(PASSE_PARTOUT.cells, Cells::Frames);
     }
 
     /// Gouache is opaque and keeps the hue; a light card takes dark ink and
