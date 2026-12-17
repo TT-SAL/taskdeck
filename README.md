@@ -151,7 +151,7 @@ License: https://creativecommons.org/licenses/by/4.0/
 Images:
 - Background photo by Francesco Ungaro (Pexels) — `pexels-francesco-ungaro-1525041.jpg`
 - Blue Marble 2002 by NASA (public domain)
-- The BEVEL DELUXE skin's pictures (`skins/bevel-deluxe`) — original work made for TaskDeck
+- The BEVEL DELUXE skin's pictures (`images/skins/bevel-deluxe`) — original work made for TaskDeck
 
 Fonts, used under the SIL Open Font License (OFL 1.1):
 - Faculty Glyphic — Copyright © The Faculty Glyphic Project Authors

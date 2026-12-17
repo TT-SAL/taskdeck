@@ -1604,7 +1604,7 @@ first skin to build on the skin system. F4 goes Glass → PASSE-PARTOUT → BEVE
 grip, a plum-to-orchid title strip with an icon, a pixel title and controls, and a body tinted at
 20 % that the photograph shows through. Everything is boxy and crisp, nothing shiny.
 
-- **Its pictures** are Ines's, exported for the app (`skins/bevel-deluxe`, with her
+- **Its pictures** are Ines's, exported for the app (`images/skins/bevel-deluxe`, with her
   `manifest.json`: each part's size and its nine-slice insets or sprite grid). They are loaded as
   textures when the skin is chosen and let go when another is (`load_skin_pictures`,
   `skin::images`), and drawn 1:1 at whole pixels. A nine-slice keeps its corners, stretches its

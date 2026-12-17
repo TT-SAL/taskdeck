@@ -7,7 +7,7 @@
 //! language, everything, it fits together nicely".
 //!
 //! Its pictures are Ines's, exported for the app with their insets
-//! (`skins/bevel-deluxe/manifest.json`); its faces Silkscreen (titles, the
+//! (`images/skins/bevel-deluxe/manifest.json`); its faces Silkscreen (titles, the
 //! clock) and Andika (reading), both under the OFL 1.1.
 
 use egui::{Color32, Shadow};
@@ -18,31 +18,31 @@ use crate::initialization::{TrialLayout, TrialSkin};
 
 /// The pictures, as the manifest names them.
 pub static FILES: &[File] = &[
-    ("frame", include_bytes!("../../skins/bevel-deluxe/frame.png")),
-    ("title_active", include_bytes!("../../skins/bevel-deluxe/title_active.png")),
-    ("title_inactive", include_bytes!("../../skins/bevel-deluxe/title_inactive.png")),
-    ("controls", include_bytes!("../../skins/bevel-deluxe/controls.png")),
-    ("winicons", include_bytes!("../../skins/bevel-deluxe/winicons.png")),
-    ("button_normal", include_bytes!("../../skins/bevel-deluxe/button_normal.png")),
-    ("button_hover", include_bytes!("../../skins/bevel-deluxe/button_hover.png")),
-    ("button_pressed", include_bytes!("../../skins/bevel-deluxe/button_pressed.png")),
-    ("button_active", include_bytes!("../../skins/bevel-deluxe/button_active.png")),
-    ("quit_normal", include_bytes!("../../skins/bevel-deluxe/quit_normal.png")),
-    ("quit_hover", include_bytes!("../../skins/bevel-deluxe/quit_hover.png")),
-    ("quit_pressed", include_bytes!("../../skins/bevel-deluxe/quit_pressed.png")),
-    ("strip", include_bytes!("../../skins/bevel-deluxe/strip.png")),
-    ("clockplate", include_bytes!("../../skins/bevel-deluxe/clockplate.png")),
-    ("cell", include_bytes!("../../skins/bevel-deluxe/cell.png")),
-    ("cell_hover", include_bytes!("../../skins/bevel-deluxe/cell_hover.png")),
-    ("cell_today", include_bytes!("../../skins/bevel-deluxe/cell_today.png")),
-    ("tag", include_bytes!("../../skins/bevel-deluxe/tag.png")),
-    ("chip", include_bytes!("../../skins/bevel-deluxe/chip.png")),
-    ("chip_overdue", include_bytes!("../../skins/bevel-deluxe/chip_overdue.png")),
-    ("nowslot", include_bytes!("../../skins/bevel-deluxe/nowslot.png")),
-    ("wx38", include_bytes!("../../skins/bevel-deluxe/wx38.png")),
-    ("wx26", include_bytes!("../../skins/bevel-deluxe/wx26.png")),
-    ("wx38-more", include_bytes!("../../skins/bevel-deluxe/wx38-more.png")),
-    ("wx26-more", include_bytes!("../../skins/bevel-deluxe/wx26-more.png")),
+    ("frame", include_bytes!("../../images/skins/bevel-deluxe/frame.png")),
+    ("title_active", include_bytes!("../../images/skins/bevel-deluxe/title_active.png")),
+    ("title_inactive", include_bytes!("../../images/skins/bevel-deluxe/title_inactive.png")),
+    ("controls", include_bytes!("../../images/skins/bevel-deluxe/controls.png")),
+    ("winicons", include_bytes!("../../images/skins/bevel-deluxe/winicons.png")),
+    ("button_normal", include_bytes!("../../images/skins/bevel-deluxe/button_normal.png")),
+    ("button_hover", include_bytes!("../../images/skins/bevel-deluxe/button_hover.png")),
+    ("button_pressed", include_bytes!("../../images/skins/bevel-deluxe/button_pressed.png")),
+    ("button_active", include_bytes!("../../images/skins/bevel-deluxe/button_active.png")),
+    ("quit_normal", include_bytes!("../../images/skins/bevel-deluxe/quit_normal.png")),
+    ("quit_hover", include_bytes!("../../images/skins/bevel-deluxe/quit_hover.png")),
+    ("quit_pressed", include_bytes!("../../images/skins/bevel-deluxe/quit_pressed.png")),
+    ("strip", include_bytes!("../../images/skins/bevel-deluxe/strip.png")),
+    ("clockplate", include_bytes!("../../images/skins/bevel-deluxe/clockplate.png")),
+    ("cell", include_bytes!("../../images/skins/bevel-deluxe/cell.png")),
+    ("cell_hover", include_bytes!("../../images/skins/bevel-deluxe/cell_hover.png")),
+    ("cell_today", include_bytes!("../../images/skins/bevel-deluxe/cell_today.png")),
+    ("tag", include_bytes!("../../images/skins/bevel-deluxe/tag.png")),
+    ("chip", include_bytes!("../../images/skins/bevel-deluxe/chip.png")),
+    ("chip_overdue", include_bytes!("../../images/skins/bevel-deluxe/chip_overdue.png")),
+    ("nowslot", include_bytes!("../../images/skins/bevel-deluxe/nowslot.png")),
+    ("wx38", include_bytes!("../../images/skins/bevel-deluxe/wx38.png")),
+    ("wx26", include_bytes!("../../images/skins/bevel-deluxe/wx26.png")),
+    ("wx38-more", include_bytes!("../../images/skins/bevel-deluxe/wx38-more.png")),
+    ("wx26-more", include_bytes!("../../images/skins/bevel-deluxe/wx26-more.png")),
 ];
 
 /// The keys' labels, the clock's ink and the hour tags' ink: a deep plum.
@@ -167,7 +167,7 @@ mod tests {
 
     /// The manifest of the pictures, as Ines exported them.
     fn manifest() -> Vec<serde_json::Value> {
-        let manifest: serde_json::Value = serde_json::from_str(include_str!("../../skins/bevel-deluxe/manifest.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(include_str!("../../images/skins/bevel-deluxe/manifest.json")).unwrap();
         manifest["parts"].as_array().unwrap().clone()
     }
 
@@ -224,7 +224,7 @@ mod tests {
                 assert!(Sprites::find(SPRITES.small, symbol).is_some(), "{symbol} (code {code}) small");
             }
         }
-        let manifest: serde_json::Value = serde_json::from_str(include_str!("../../skins/bevel-deluxe/manifest.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(include_str!("../../images/skins/bevel-deluxe/manifest.json")).unwrap();
         for (sheet, symbols) in SPRITES.large.iter().chain(SPRITES.small) {
             let order: Vec<&str> = manifest["order"][sheet.image].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
             assert_eq!(order, *symbols, "{}", sheet.image);
