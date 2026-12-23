@@ -24,19 +24,14 @@ yanked = "deny"
 # scripts/supply-chain.sh passes -W notice, so there it is printed and does not
 # fail, as in cargo-audit (the lead's rulings for task baseline-1b, ruling 4).
 # An ignore that no longer matches is reported, so a stale one gets removed.
-# "warn" for one step only (2026-12-23), then "deny" again: the next pull request
-# moves pin-project-lite to 0.2.19 and removes its yanked entry below, and is also
-# judged by this file as it stands here (scripts/ci/supply-chain-base.sh), where
-# that entry then matches nothing.
-unused-ignored-advisory = "warn"
+unused-ignored-advisory = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained. Reviewed: the design keeps chrono for now and plans a move to jiff later (SYNC.md sections 8 and 11). The notice is informational, not a vulnerability. Remove this ignore when chrono leaves the tree." },
     # The four below have no fixed release (the lead's rulings for task baseline-1b, ruling 2).
     { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained. Reviewed: a build-time macro under rav1e, which the image crate's avif feature pulls in; no runtime code. Stage desktop removes the AVIF encoder with the phone server (SYNC.md section 2.1); remove this ignore then." },
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is unmaintained. Reviewed: used only by structopt, the command-line helper that kmeans_colors enables by default; the app never calls it. Stage desktop turns that default feature off when it reworks the root package's dependencies; remove this ignore then." },
     { id = "RUSTSEC-2022-0104", reason = "structopt is unmaintained. Reviewed: the command-line helper that kmeans_colors enables by default; the app never calls it. Stage desktop turns that default feature off when it reworks the root package's dependencies; remove this ignore then." },
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained. Reviewed: used for Wayland title-bar fonts on the Linux desktop only, read from local font files, under the pinned winit. Remove this ignore when the pinned winit no longer pulls it in." },    # The one yanked version kept (the owner's decision H29, 2026-12-03): every pin-project-lite before 0.2.19 was yanked on 2026-12-02 for parsing bugs that let a crate using the macro write unsound code; 0.2.19 only rejects more, and the tree builds the same under it, so no crate here writes that code. Keep 0.2.17 until 0.2.19 passes the 7-day rule (2026-12-09), then update and remove this entry (an unused ignore fails).
-    { crate = "pin-project-lite@0.2.17", reason = "Yanked 2026-12-02 for macro parsing bugs (unsound code accepted, not emitted); reviewed and kept until 0.2.19 passes the cooldown on 2026-12-09 (decision H29). Remove with the update." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained. Reviewed: used for Wayland title-bar fonts on the Linux desktop only, read from local font files, under the pinned winit. Remove this ignore when the pinned winit no longer pulls it in." },
 ]
 
 [bans]
