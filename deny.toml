@@ -24,7 +24,11 @@ yanked = "deny"
 # scripts/supply-chain.sh passes -W notice, so there it is printed and does not
 # fail, as in cargo-audit (the lead's rulings for task baseline-1b, ruling 4).
 # An ignore that no longer matches is reported, so a stale one gets removed.
-unused-ignored-advisory = "deny"
+# "warn" for one step only (2026-12-23), then "deny" again: the next pull request
+# moves pin-project-lite to 0.2.19 and removes its yanked entry below, and is also
+# judged by this file as it stands here (scripts/ci/supply-chain-base.sh), where
+# that entry then matches nothing.
+unused-ignored-advisory = "warn"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained. Reviewed: the design keeps chrono for now and plans a move to jiff later (SYNC.md sections 8 and 11). The notice is informational, not a vulnerability. Remove this ignore when chrono leaves the tree." },
     # The four below have no fixed release (the lead's rulings for task baseline-1b, ruling 2).
