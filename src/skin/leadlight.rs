@@ -23,8 +23,8 @@
 //! are Kai's, under `images/skins/leadlight/` with their manifest.
 //!
 //! Faces: Della Respira (the inscriptions: the clock, the numbers, tracked
-//! capitals) and News Cycle (reading), both under the OFL 1.1; Courier Prime
-//! for the notes, as everywhere.
+//! capitals) and News Cycle (reading), both under the OFL 1.1; the notes stay
+//! in Fixedsys, as in every skin (Kai drew them in Courier Prime).
 
 use std::sync::Arc;
 

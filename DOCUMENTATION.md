@@ -1698,7 +1698,7 @@ present, and only the present.
   its gold jewels, the time right-aligned so that the date stays put.
 - **Type**: Della Respira for the inscriptions (the clock, the numbers, tracked capitals) and News
   Cycle for reading, both under the OFL 1.1 (`fonts/LICENSES/dellarespira.txt`, `newscycle.txt`);
-  Courier Prime for the notes. The halos are Kai's, the strong ring, whatever F10 says.
+  the notes stay in Fixedsys (Kai drew them in Courier Prime). The halos are Kai's, the strong ring, whatever F10 says.
 - **Brightness**, mean luma on the photograph against Kai's reference: the whole screen 55.9 at
   rest (56.0), the calendar 58.0 (58.3), the task list 57.3 (57.5), the right light 41.0 (40.2);
   with the popup 57.1 (57.2).

@@ -208,9 +208,17 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   ports until dropped (`tests/e2e/harness/ports.rs`, in the desktop's and the device's harnesses),
   with a test that fails without it. The phone job failed on Maven Central answering 429 (too
   many requests) to Gradle and its retries; the push run of the same commit built the app.
-- **Left:** the supply pull request on or after 2026-12-14 (serde_json, pin-project-lite 0.2.19,
-  H29 undone, version 2.0.1; its base-commit gate fails by design on H29's unused entry, so it
-  merges on the owner's word); seed 13982742149086140467 (F) not diagnosed; on the owner's
+- **The supply update (2026-12-23, #105 and #104).** serde_json 1.0.157 and owned_ttf_parser 0.25.3
+  went first in #105, a pull request of their own, with `deny.toml`'s `unused-ignored-advisory` at
+  "warn" for that one step: the base commit's gate judges #104 by the rules on `day-planner`, where
+  H29's entry matches nothing once pin-project-lite moves. #104 takes pin-project-lite 0.2.19,
+  removes H29's entry, sets "deny" again and puts `"yanked"` back into `.cargo/audit.toml`: H29 is
+  undone. #104 also takes back the CI trim (7f5bd62, 32de735) and is version 2.0.1 (Android
+  `versionCode` 2).
+- **The designs and the next main screen.** `docs/design/designbook.pdf` holds all 43 designs of
+  the round. A new main screen comes next, in a session of its own; `docs/design/main-screen.md`
+  is what that session should know.
+- **Left:** seed 13982742149086140467 (F) not diagnosed; on the owner's
   devices: the Presentation setting by feel on 60 and 144 Hz screens, and the frame log on the
   Mac if the slowness stays. Asked of the owner: the Mac's cap at 63 again with the gate; the
   cards' slower slide-in on the Mac (likely macOS's wheel acceleration feeding the scroll speed the
@@ -616,8 +624,7 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   devices' edits confirmed before a Reset trust's `Fence` stay on the old board.
 - **H24's limits**: an old relay's acknowledgement above `L` at a follow, and one below the chain
   floor, keep the old behaviour.
-- **pin-project-lite** (H29): after 2026-12-09 update it to 0.2.19 or later and undo H29's two
-  config lines.
+- **pin-project-lite** (H29): undone on 2026-12-23 (#104).
 - **Seed 13982742149086140467** (invariants 1 and 2: devices' B at 318 while the reference head is
   225; two entries acknowledged at 197 and 198 accepted nowhere): found by #101's default seeds; fails
   the same at b21778e (before #100) and dc85003, so older than H24. Not diagnosed: the oracle losing
