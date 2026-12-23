@@ -209,6 +209,7 @@ The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
   with a test that fails without it. The phone job failed on Maven Central answering 429 (too
   many requests) to Gradle and its retries; the push run of the same commit built the app.
 - **The supply update (2026-12-23, #105 and #104).** serde_json 1.0.157 and owned_ttf_parser 0.25.3
+  (with ab_glyph 0.2.33, without which the Linux desktop does not compile against it)
   went first in #105, a pull request of their own, with `deny.toml`'s `unused-ignored-advisory` at
   "warn" for that one step: the base commit's gate judges #104 by the rules on `day-planner`, where
   H29's entry matches nothing once pin-project-lite moves. #104 takes pin-project-lite 0.2.19,
