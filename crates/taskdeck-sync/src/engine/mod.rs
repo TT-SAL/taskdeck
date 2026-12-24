@@ -81,6 +81,10 @@ pub(crate) mod lim {
     pub const FRAME_MAX: usize = 262_144;
     pub const STRIDE: u64 = 64;
     pub const SKIP_WINDOW: u64 = 16_384;
+    /// What a follow by address reads of the candidate relay before it gives up (§28.3 step 4):
+    /// twice the tail a move seeds.
+    pub const FOLLOW_ENTRIES: usize = 32_768;
+    pub const FOLLOW_BYTES: usize = 67_108_864;
     pub const HOUR: i64 = 3_600_000;
     pub const DAY: i64 = 86_400_000;
     pub const WEEK: i64 = 604_800_000;
@@ -639,7 +643,11 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         }
         let id = self.meta.alarms.iter().map(|a| a.id).max().unwrap_or(0) + 1;
         if self.meta.alarms.len() >= lim::ALARMS {
-            let at = self.meta.alarms.iter().position(|a| a.resolved).unwrap_or(0);
+            // A resolved one first; never one a stop names, whose repair could not find it.
+            let named = |id: u64| self.meta.stops.iter().any(|s| s.alarm == Some(id));
+            let alarms = &self.meta.alarms;
+            let at = alarms.iter().position(|a| a.resolved && !named(a.id));
+            let at = at.or_else(|| alarms.iter().position(|a| !named(a.id))).unwrap_or(0);
             self.meta.alarms.remove(at);
         }
         self.meta.alarms.push(AlarmRecord {

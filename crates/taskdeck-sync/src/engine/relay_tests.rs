@@ -1121,6 +1121,101 @@ fn a_follow_whose_candidate_drops_the_session_connects_the_candidate_again() {
     assert_eq!(a.board_bytes(), b.board_bytes());
 }
 
+/// `a` follows nothing; `b` was away for a purge and then a move, so that the new relay starts
+/// above its log. The move code and the new relay's door.
+fn purged_and_moved_while_away(seed: u64, new: &str) -> (super::rkit_tests::Net, Node, Node, String, [u8; 5]) {
+    let (mut net, mut a) = board(seed);
+    let mut b = pair(&mut net, &mut a, seed + 1, "Laptop", 1);
+    net.settle(&mut [&mut a, &mut b]);
+    for k in 0..70u64 {
+        a.set(k, (k % 50) as u8, k as i64);
+        net.settle(&mut [&mut a]);
+    }
+    for _ in 0..3 {
+        a.advance(86_400_000);
+        net.settle(&mut [&mut a]);
+    }
+    a.feed(Event::Op { ticket: 4, op: Operation::Purge });
+    net.settle(&mut [&mut a]);
+    net.add_relay(new);
+    a.feed(Event::Op { ticket: 9, op: Operation::Move { host: new.to_owned() } });
+    net.settle(&mut [&mut a]);
+    assert_eq!((op_result(&a, 4), op_result(&a, 9)), (Some(Ok(())), Some(Ok(()))));
+    let first = *net.relays[new].log().keys().next().expect("a log");
+    assert!(first > b.e.status().head.seq + 1, "the new relay starts above b's log");
+    let code = notes_of(&a, |x| match x {
+        crate::Notification::MoveCode { text } => Some(text.clone()),
+        _ => None,
+    })
+    .pop()
+    .expect("the move code");
+    let door = net.relays[new].door();
+    (net, a, b, code, door)
+}
+
+/// It asked for the entries after its own last one, got others, and asked again, as fast as the
+/// relay answered and for the thirty days an operation may take: the relay's daily allowance of
+/// requests would have gone with it. It ends now, and says why.
+// spec: ENG-MOVE-015
+#[test]
+fn a_follow_whose_relay_starts_above_the_log_ends() {
+    const NEW: &str = "relay2.test";
+    let old = super::kit_tests::relay().host;
+    let (mut net, _a, mut b, code, door) = purged_and_moved_while_away(281, NEW);
+    let head = b.e.status().head;
+    b.feed(Event::Op { ticket: 30, op: Operation::FollowAddress { host: NEW.into(), door, code } });
+    let mut reads = 0;
+    for _ in 0..400 {
+        let Some(fx) = b.fx.pop_front() else { break };
+        if matches!(fx, Effect::Read { .. }) {
+            reads += 1;
+        }
+        if reads > 1 {
+            break;
+        }
+        net.answer(&mut b, fx);
+        if op_result(&b, 30).is_some() {
+            break;
+        }
+    }
+    assert_eq!((op_result(&b, 30), reads), (Some(Err("engine/move_behind")), 1));
+    // Nothing was taken, and the target is the old relay again.
+    assert_eq!((b.e.status().relay_host, b.e.status().head), (old.clone(), head));
+    net.settle(&mut [&mut b]);
+    assert_eq!(net.at[&b.dev()], old);
+}
+
+/// A candidate that names entry after entry and never a head: what is read of it has an end.
+// spec: ENG-MOVE-015
+#[test]
+fn a_follow_reads_no_more_than_its_limit() {
+    const NEW: &str = "relay2.test";
+    let (mut net, _a, mut b, code, _old, door) = moved_while_away(291, NEW);
+    let l = b.e.status().head.seq;
+    b.feed(Event::Op { ticket: 30, op: Operation::FollowAddress { host: NEW.into(), door, code } });
+    let frame = vec![0x5a; super::lim::FRAME_MAX];
+    let (mut reads, mut bytes) = (0usize, 0usize);
+    while op_result(&b, 30).is_none() {
+        let fx = b.fx.pop_front().expect("the follow goes on or ends");
+        let Effect::Read { req, after, .. } = fx else {
+            net.answer(&mut b, fx);
+            continue;
+        };
+        reads += 1;
+        assert!(reads < 200, "{bytes} bytes read");
+        // 4 frames of 262,144 bytes: a page of 1 MiB that no key of the board signed.
+        let mut page = net.relays[NEW].read(b.wall, &net.cred(NEW, &b.dev()), l, 1).result.expect("a page");
+        page.entries = (1..=4).map(|i| crate::PageEntry { seq: after + i, frame: frame.clone(), ..page.entries[0].clone() }).collect();
+        page.head.seq = after + 1_000;
+        page.more = true;
+        bytes += 4 * frame.len();
+        b.feed(Event::Page { req: Some(req), page });
+    }
+    assert_eq!(op_result(&b, 30), Some(Err("engine/move_behind")));
+    assert!(bytes <= super::lim::FOLLOW_BYTES + super::lim::PAGE_BYTES, "{bytes}");
+    assert_eq!(b.e.status().head.seq, l);
+}
+
 // spec: ENG-MOVE-004 (fit f7-3: a follow that ends sends the device back to the old relay)
 #[test]
 fn a_follow_that_ends_connects_the_old_relay_again() {

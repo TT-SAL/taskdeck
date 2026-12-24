@@ -121,11 +121,11 @@ TaskDeck is written in Rust, with egui and wgpu doing the drawing. With a curren
 cargo build --release
 ```
 
-Two executables are written to `target/release`: `TaskDeck`, the app, and `taskdeck-server`, the board with no window for an always-on machine (see [`SERVER.md`](SERVER.md); `cargo build --release --bin taskdeck-server` builds it alone). No system libraries are needed beyond a working graphics driver for the app; the server needs none at all.
+One executable is written to `target/release`: `TaskDeck`, the app. No system libraries are needed beyond a working graphics driver.
 
 ## Settings
 
-Almost everything is adjustable from the in-app Settings panel: the background image and how strongly it is tinted, which monitor the window opens on, fullscreen on or off, how many weeks the calendar covers, the UI scale, your weather location, the two or three day forecast toggle, an optional frame-rate readout, an optional frame-rate *cap* for laptops on battery (off by default — the calendar is meant to run as fast as it can), the phone view (on or off, its port, the link and the calendar feed), and the server this copy is a client of, if any. Your choices are saved to `taskdeck_data/userconfig.toml`.
+Almost everything is adjustable from the in-app Settings panel: the background image and how strongly it is tinted, which monitor the window opens on, fullscreen on or off, how many weeks the calendar covers, the UI scale, your weather location, the two or three day forecast toggle, an optional frame-rate readout, and an optional frame-rate *cap* for laptops on battery (off by default — the calendar is meant to run as fast as it can). Your choices are saved to `taskdeck_data/userconfig.toml`.
 
 The layout wants about 1920 points of width, which is what a 1920×1080 monitor gives you at 100% display scaling. On a display that offers less — a HiDPI Mac screen, or Windows at 125% or 150% scaling — the UI scale setting shrinks everything to fit rather than letting the weather column fall off the edge. Left at `0` it works this out for itself; set it to a percentage to pin it.
 

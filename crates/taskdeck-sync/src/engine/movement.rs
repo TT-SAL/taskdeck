@@ -277,22 +277,26 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if self.opx.mv.follow.is_none() {
             return false;
         }
-        let mut next = self.l + 1;
-        if let Some(f) = self.opx.mv.follow.as_mut() {
-            next += f.entries.len() as u64;
-            for e in &page.entries {
-                if e.seq == next {
-                    f.entries.push((e.seq, e.frame.clone()));
-                    next += 1;
-                }
+        let l = self.l;
+        let Some(f) = self.opx.mv.follow.as_mut() else { return true };
+        let had = f.entries.len();
+        let mut next = l + 1 + had as u64;
+        for e in &page.entries {
+            if e.seq == next {
+                f.entries.push((e.seq, e.frame.clone()));
+                next += 1;
             }
         }
-        let (entries, host, door, code) = match self.opx.mv.follow.as_ref() {
-            Some(f) => (f.entries.clone(), f.host.clone(), f.door, f.code.clone()),
-            None => return true,
-        };
+        let took = f.entries.len() > had;
+        let full = f.entries.len() > lim::FOLLOW_ENTRIES
+            || f.entries.iter().map(|e| e.1.len()).sum::<usize>() > lim::FOLLOW_BYTES;
+        let (host, door, code) = (f.host.clone(), f.door, f.code.clone());
+        let entries = std::mem::take(&mut f.entries);
         let stash = Stash { entries, head: None, from_log: false, keys_changed: false, quiet: true };
-        let found = self.scan_for_fence(&stash, &host, &door);
+        let found = if took { self.scan_for_fence(&stash, &host, &door) } else { None };
+        if let Some(f) = self.opx.mv.follow.as_mut() {
+            f.entries = stash.entries;
+        }
         match found {
             Some((seq, hash)) => {
                 let ok = self.sealer.check_move_code(seq, &hash, &code).is_ok();
@@ -302,6 +306,11 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 if page.head.seq < next || (!page.more && page.entries.is_empty()) {
                     // The candidate's head is reached: no such Fence.
                     self.follow_end(Err("engine/move_no_fence"));
+                } else if !took || full {
+                    // ENG-MOVE-015: the candidate starts above this device's log (it was away for
+                    // a purge or a long tail), or names entries without end. Asking again would
+                    // get the same answer, as fast as the relay gives it, for thirty days.
+                    self.follow_end(Err("engine/move_behind"));
                 } else if self.sess.read.is_none() {
                     let req = self.id();
                     self.sess.read = Some(req);
