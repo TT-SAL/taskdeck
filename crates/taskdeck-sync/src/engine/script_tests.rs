@@ -344,6 +344,15 @@ impl Sealer for ScriptedSealer {
     ) -> Result<(SnapshotMaterial, u32, u64), SealerError> {
         Err(SealerError { code: "seal/blob_open" })
     }
+    fn open_rejoin_snapshot(
+        &self,
+        _own: &ScriptM,
+        _parts: &[&[u8]],
+        _expected: &SnapInfo,
+        _writer: &Dev,
+    ) -> Result<(SnapshotMaterial, u32, u64), SealerError> {
+        Err(SealerError { code: "seal/blob_open" })
+    }
     fn sync_fingerprint(&self, head: &Head) -> String {
         format!("{}", head.seq)
     }

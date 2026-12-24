@@ -450,18 +450,21 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         // Frames of the stashed page itself (a Skip and its target in one page, or in the tail of a Start).
-        while let Some(&(t, hash)) = self.pipe.need.first() {
+        // They are the log every device reads, so the sealer gets the frame that is there whether or
+        // not it is the one the Skip names: a Skip that names another is refused by every device
+        // alike (`seal/ctl_target`), and stops none (ENG-SKIP-008).
+        while let Some(&(t, _)) = self.pipe.need.first() {
             let local = self
                 .pipe
                 .stash
                 .as_ref()
                 .and_then(|s| s.entries.iter().find(|e| e.0 == t).map(|e| e.1.clone()));
             match local {
-                Some(frame) if self.sealer.frame_hash(&frame) == hash => {
+                Some(frame) => {
                     self.pipe.skip_frames.push((t, frame));
                     self.pipe.need.remove(0);
                 }
-                _ => break,
+                None => break,
             }
         }
         let Some(&(t, _)) = self.pipe.need.first() else {
@@ -482,15 +485,25 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         }
     }
 
+    /// Whether `frame` is the one this device's hash chain has at `t`.
+    fn chain_vouches(&self, t: u64, frame: &[u8]) -> bool {
+        let before = t.checked_sub(1).and_then(|b| self.chain_at(b));
+        before.is_some_and(|b| self.chain_at(t) == Some(self.sealer.chain_step(&b, t, frame)))
+    }
+
     /// The answer to a single-frame fetch: used only here, never by §12.3.
     pub(crate) fn skip_frame_arrived(&mut self, t: u64, frame: Option<Vec<u8>>) {
+        // A frame from the device's own log that its chain vouches for is the one the log has, as
+        // above. A copy the chain does not vouch for is a damaged file; and from the relay another
+        // frame than the Skip names is its word against the Skip's, which this device cannot decide.
+        let from_log = self.pipe.need_req.is_some_and(|n| !n.2);
         self.pipe.need_req = None;
         let Some(&(want, hash)) = self.pipe.need.first() else { return };
         if want != t {
             return;
         }
         match frame {
-            Some(f) if self.sealer.frame_hash(&f) == hash => {
+            Some(f) if self.sealer.frame_hash(&f) == hash || (from_log && self.chain_vouches(t, &f)) => {
                 self.pipe.skip_frames.push((t, f));
                 self.pipe.need.remove(0);
                 self.fetch_skip_frames();
