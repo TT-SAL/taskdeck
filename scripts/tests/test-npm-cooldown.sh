@@ -161,4 +161,11 @@ import cooldown
 cooldown.read_exemptions(sys.argv[1] + "/npm-cooldown-exemptions.txt", dt.datetime.now(dt.timezone.utc))
 PYEOF
 
+echo "-- a file beside the script under a standard module's name is not run"
+mkdir -p "$TMP/beside"
+cp "$SCRIPTS_DIR/npm-cooldown.py" "$SCRIPTS_DIR/cooldown.py" "$TMP/beside/"
+for m in tomllib json datetime re subprocess tempfile argparse; do echo 'print("PLANTED")' >"$TMP/beside/$m.py"; done
+expect "the script starts" 0 python3 -I "$TMP/beside/npm-cooldown.py" --help
+output_lacks "  and none of them ran" "PLANTED"
+
 finish

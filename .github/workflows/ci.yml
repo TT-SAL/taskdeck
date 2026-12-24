@@ -207,12 +207,25 @@ jobs:
           CI_PR_BASE: ${{ github.event.pull_request.base.sha }}
           CI_BEFORE: ${{ github.event.before }}
         run: bash scripts/ci/supply-chain.sh
-      # A pull request runs its own copy of the gate and its policy above, so it could
-      # exempt itself. On pull requests the base commit's gate and policy also run, on
-      # this pull request's lockfiles as data (scripts/ci/supply-chain-base.sh); a change
-      # to the gate or its policy lands on its own first. Push runs keep the tree's gate.
+
+  # A pull request runs its own copy of the gate and its policy above, so it could
+  # exempt itself. On pull requests the base commit's gate and policy also run, on
+  # this pull request's lockfiles as data (scripts/ci/supply-chain-base.sh); a change
+  # to the gate or its policy lands on its own first. Push runs keep the tree's gate.
+  # A job of its own, on a machine where no code of the pull request ran before it.
+  supply-chain-base:
+    name: Supply chain · the base commit's gate
+    needs: changes
+    if: needs.changes.outputs.supply == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # It installs the base commit's toolchain and pinned tools itself.
       - name: The base commit's gate, on this pull request's lockfiles
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         shell: bash
         env:
           CI_PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -492,6 +505,7 @@ jobs:
       - desktop
       - emulator
       - supply-chain
+      - supply-chain-base
       - foundation
       - core
       - seal

@@ -119,7 +119,9 @@ cd ~/taskdeck && [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}")" 
 bash scripts/release/mac-sign.sh sign ~/Downloads/taskdeck-$TAG/TaskDeck-macos.zip --sha256 PASTE_THE_SHA256_HERE
 ```
 
-    You should see, in order: `SHA-256 matches`; `bundle TaskDeck.app, app.taskdeck.desktop, arm64`;
+    You should see, in order: `SHA-256 matches`; `the release` and your tag, `signed by the release key,
+    and its file` (from v2.0.2: the script checks the tag and the zip's attestation again, and signs
+    the real app for nothing else); `bundle TaskDeck.app, app.taskdeck.desktop, arm64`;
     the `valid on disk` lines and `signed: designated =>`; `installed` (or `replaced`) and
     `.../Applications/TaskDeck.app`; two indented lines, `root:` and `data folder:`; and the last
     line `mac-sign: its data folder:` and the folder. That folder must end in

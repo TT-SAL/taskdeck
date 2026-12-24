@@ -84,7 +84,7 @@ def steps(job):
             cur = None
     return out
 
-check("the jobs are there", {"changes", "gate", "linux", "desktop", "emulator", "supply-chain",
+check("the jobs are there", {"changes", "gate", "linux", "desktop", "emulator", "supply-chain", "supply-chain-base",
       "foundation", "core", "seal", "engine", "device", "recovery", "relay", "android"} <= set(jobs),
       str(order))
 
@@ -151,7 +151,7 @@ check("changes: checks what the code reads", re.search(r"^        run: bash scri
       "no reads.sh step")
 
 # Each area job runs on its area.
-area_job = {"linux": "root", "desktop": "root", "emulator": "android", "supply-chain": "supply",
+area_job = {"linux": "root", "desktop": "root", "emulator": "android", "supply-chain": "supply", "supply-chain-base": "supply",
             "foundation": "foundation", "core": "core", "seal": "seal", "engine": "engine",
             "device": "device", "recovery": "recovery", "relay": "relay", "android": "android"}
 for job, area in area_job.items():
@@ -191,18 +191,22 @@ check("foundation: runs the spec lint", re.search(r"^        run: bash scripts/s
 # The supply-chain job: the toolchain, then scripts/ci/supply-chain.sh, which
 # installs its own tools; nothing else that could fail it.
 sc_runs = [l.strip() for l in jobs["supply-chain"] if re.match(r"^\s+(- )?run: ", l)]
-check("supply-chain: only the toolchain, scripts/ci/supply-chain.sh and its base-commit run",
-      sc_runs == ["run: bash scripts/ci/toolchain.sh", "run: bash scripts/ci/supply-chain.sh",
-                  "run: bash scripts/ci/supply-chain-base.sh"], str(sc_runs))
-# The base commit's gate runs on pull requests (finding M7), after the tree's own, and the
-# job's failure shows either run's: the step has no continue-on-error and runs even when
-# the first step failed.
-sc_text = "\n".join(jobs["supply-chain"])
-check("supply-chain: the base commit's gate runs on pull requests only",
-      "github.event_name == 'pull_request'" in sc_text and "supply-chain-base.sh" in sc_text, "no base-commit step")
-check("supply-chain: the base commit's gate gets the pull request's base sha",
-      "CI_PR_BASE: ${{ github.event.pull_request.base.sha }}" in sc_text, "no CI_PR_BASE")
-check("supply-chain: no step ignores a failure", "continue-on-error" not in sc_text, "continue-on-error")
+check("supply-chain: only the toolchain and scripts/ci/supply-chain.sh",
+      sc_runs == ["run: bash scripts/ci/toolchain.sh", "run: bash scripts/ci/supply-chain.sh"], str(sc_runs))
+# The base commit's gate runs on pull requests (finding M7), in a job of its own in which
+# nothing else of the pull request runs: what the tree's own gate leaves behind (a PATH, a
+# cargo) never reaches it. Its failure is the gate's: no continue-on-error.
+sb = jobs["supply-chain-base"]
+sb_runs = [l.strip() for l in sb if re.match(r"^\s+(- )?run: ", l)]
+check("supply-chain-base: only scripts/ci/supply-chain-base.sh",
+      sb_runs == ["run: bash scripts/ci/supply-chain-base.sh"], str(sb_runs))
+check("supply-chain-base: on pull requests only",
+      "github.event_name == 'pull_request'" in (key("supply-chain-base", "if") or ""), str(key("supply-chain-base", "if")))
+check("supply-chain-base: gets the pull request's base sha",
+      "CI_PR_BASE: ${{ github.event.pull_request.base.sha }}" in "\n".join(sb), "no CI_PR_BASE")
+check("supply-chain-base: the full history", "fetch-depth: 0" in "\n".join(sb), "no fetch-depth: 0")
+for j in ("supply-chain", "supply-chain-base"):
+    check(f"{j}: no step ignores a failure", "continue-on-error" not in "\n".join(jobs[j]), "continue-on-error")
 
 # The gate.
 g = jobs["gate"]
