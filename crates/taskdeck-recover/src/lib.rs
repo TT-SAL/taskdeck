@@ -17,6 +17,7 @@ pub mod address;
 pub mod online;
 pub mod ops;
 pub mod sheet;
+pub mod weigh;
 
 use std::path::Path;
 

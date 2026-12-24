@@ -1091,6 +1091,53 @@ fn the_steps_of_5_4() {
     assert_eq!(open(&lock, false, &keys).err().map(|e| e.code), Some("device/store_descriptor"));
 }
 
+/// §18.1 step 10: `activate` replaces `active.tds`, then removes `pending.tds`. Cut between the
+/// two, the identity is active and nothing waits: `abandon_create` acts on what `read_pending`
+/// says, and would remove it.
+/// spec: DEV-CREATE-009
+#[test]
+fn a_pending_file_that_names_the_active_identity_is_a_done_activation_dev_create_009() {
+    let (f, store) = Folder::new(&genesis());
+    drop(store);
+    let pending = sync_dir(&f.data).join("pending.tds");
+    write_pending(&*f.files, &f.data, &BOARD, &DEV).expect("pending.tds");
+    assert_eq!(read_pending(&*f.files, &f.data).expect("reads"), None);
+    assert_eq!(identities(&*f.files, &f.data).len(), 1, "the active identity is listed");
+    f.open().expect("opens");
+    assert!(!pending.exists(), "the open removed it");
+    // Another identity's create waits beside the active one (a reset trust, §18.6).
+    write_pending(&*f.files, &f.data, &BOARD, &[9; 16]).expect("pending.tds");
+    f.open().expect("opens");
+    assert_eq!(read_pending(&*f.files, &f.data).expect("reads"), Some((BOARD, [9; 16])));
+    // With an `active.tds` that does not read, a create that waits still waits.
+    std::fs::write(sync_dir(&f.data).join("active.tds"), b"damaged").expect("writes");
+    assert_eq!(read_pending(&*f.files, &f.data).expect("reads"), Some((BOARD, [9; 16])));
+}
+
+/// §7.1: a link under the name of a temporary file leads the write nowhere, whether what it
+/// leads to exists or not.
+/// spec: DEV-FILE-013
+#[cfg(unix)]
+#[test]
+fn write_new_never_writes_through_a_link_dev_file_013() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let (there, not_there) = (tmp.path().join("theirs"), tmp.path().join("not-there"));
+    std::fs::write(&there, b"theirs").expect("writes");
+    for target in [&there, &not_there] {
+        let p = tmp.path().join("active.tds.tmp");
+        std::os::unix::fs::symlink(target, &p).expect("a link");
+        OsFiles.write_new(&p, b"ours").expect("writes");
+        assert!(std::fs::symlink_metadata(&p).expect("there").is_file());
+        assert_eq!(std::fs::read(&p).expect("reads"), b"ours");
+        // And over a file of its own that an earlier write left.
+        OsFiles.write_new(&p, b"again").expect("writes");
+        assert_eq!(std::fs::read(&p).expect("reads"), b"again");
+        std::fs::remove_file(&p).expect("removes");
+    }
+    assert_eq!(std::fs::read(&there).expect("reads"), b"theirs");
+    assert!(!not_there.exists());
+}
+
 /// DEV-OPEN-001, §5.3 rule 1.
 #[test]
 fn cloud_folder_names() {

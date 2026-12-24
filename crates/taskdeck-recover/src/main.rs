@@ -31,6 +31,7 @@ use taskdeck_device::recovery_online::RecoveryLink;
 use taskdeck_recover::{
     Prepared, ToolError, address, describe, hex, online, prepare, read_file, replay_to_folder,
     restore_to_folder, sheet, verify,
+    weigh::{Witness, weigh},
 };
 
 const USAGE: &str = "usage:
@@ -124,19 +125,33 @@ fn run(a: Args) -> Result<(), ToolError> {
             }
             let k = keys()?;
             let mut failed = 0;
+            let mut witnesses = Vec::new();
             for f in &a.files {
                 let r = read_file(f).and_then(|b| verify(&b, &addr.board, &k));
                 match r {
-                    Ok(v) => println!(
-                        "{}: verified: {}",
-                        f.display(),
-                        describe(&taskdeck_backup::restore::summary(&v))
-                    ),
+                    Ok(v) => {
+                        println!(
+                            "{}: verified: {}",
+                            f.display(),
+                            describe(&taskdeck_backup::restore::summary(&v))
+                        );
+                        witnesses.push(Witness::new(f.display().to_string(), &v));
+                    }
                     Err(e) => {
                         failed += 1;
                         println!("{}: refused: {}", f.display(), e.code);
                     }
                 }
+            }
+            let advice = weigh(&witnesses);
+            for line in &advice.lines {
+                println!("{line}");
+            }
+            if advice.differ {
+                return Err(ToolError::new(
+                    "recovery/histories_differ",
+                    "the files contradict each other about the board's devices",
+                ));
             }
             if failed > 0 {
                 return Err(ToolError::new(

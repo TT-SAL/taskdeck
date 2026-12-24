@@ -863,6 +863,7 @@ fn change_the_recovery_key_from_the_sync_section() {
     deck_sync::confirm_current_sheet(&mut change, current).expect("the current sheet");
     let new = change.sheet();
     assert_ne!(new.seed_groups.as_str(), "");
+    assert_eq!(new.release_fp, option_env!("TASKDECK_RELEASE_FP").map_or("none", str::trim), "the new sheet's release key");
     let new_fp = new.recovery_fp.clone();
     deck_sync::confirm_new_sheet(&mut change, Zeroizing::new(new.seed_groups.to_string())).expect("the new sheet retyped");
     drop(new);
@@ -1571,6 +1572,37 @@ fn a_create_that_waits_in_synced_mode_is_only_abandoned() {
     assert_eq!(deck_sync::unfinished(a.device()), None);
     settle(&mut [&mut a], 30_000, "the board still syncs", |n| synced(&n[0].status()));
     assert!(a.has_item("Before the reset"));
+    a.deck.shutdown().expect("a clean shutdown");
+}
+
+/// A create whose activation was cut between its two writes: `active.tds`
+/// names the new identity and `pending.tds` still does. The create is done.
+/// Before, the app said it waited and offered only Abandon, which removed the
+/// active board's folder and key.
+#[test]
+fn an_activation_cut_before_its_last_write_leaves_nothing_to_abandon() {
+    let relay = Standby::start();
+    let root = tempfile::tempdir().expect("a temporary folder");
+    let mut a = synced_with_an_item(root.path(), &relay);
+    let id = a.device().identities().into_iter().find(|i| i.active).expect("the active identity");
+    let wall = a.clock.wall().max(real_now_ms());
+    a.deck.shutdown().expect("a clean shutdown");
+    taskdeck_device::store::write_pending(&taskdeck_device::OsFiles, &a.data, &id.board_id, &id.dev).expect("pending.tds");
+    a = Node::open(root.path(), "desk", wall);
+    assert_eq!(a.device().mode(), Mode::Synced);
+    assert_eq!((a.device().create_pending(), deck_sync::unfinished(a.device())), (false, None), "nothing waits");
+    assert!(!a.data.join("sync").join("pending.tds").exists(), "the activation's last step, made up for");
+    // The same with the folder open: an Abandon finds nothing to remove.
+    taskdeck_device::store::write_pending(&taskdeck_device::OsFiles, &a.data, &id.board_id, &id.dev).expect("pending.tds");
+    a.device().abandon_create().expect("nothing to abandon");
+    assert_eq!(a.device().identities().iter().filter(|i| i.active).count(), 1, "the active identity is there");
+    settle(&mut [&mut a], 30_000, "the board still syncs", |n| synced(&n[0].status()));
+    assert!(a.has_item("Before the reset"));
+    a.deck.shutdown().expect("a clean shutdown");
+    // Without the key too: key-lost mode, and still nothing to abandon.
+    a = Node::open(root.path(), "desk", a.clock.wall().max(real_now_ms()));
+    let _ = lose_the_key(&mut a, root.path());
+    assert!(!a.device().create_pending());
     a.deck.shutdown().expect("a clean shutdown");
 }
 

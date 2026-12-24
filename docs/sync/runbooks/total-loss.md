@@ -179,11 +179,31 @@ ls ~/taskdeck-restore/files
    refused this way; that is fine. `refused: seal/backup_board` means the file is of another board.
    **Stop** if no nightly file verifies.
 
-10. **Choose the start.** Of the verified **nightly** files (no `-seg-` in the name), take the one with
-    the highest head seq (the number after the date in its name); that is the newest state, whichever
-    desktop wrote it. Also note any verified segment (`-seg-`) whose last seq (the second number
-    after `seg`) is higher than that: it adds to the start. Write the start's name and its head seq
-    on paper, and set it (the file's name in place of `TaskDeck-...tdbk`):
+   After the files' own lines, a tool of v2.0.2 or later says what they show together: `start from:`
+   and a file, or a line that begins `STOP: these files tell`. Step 10 is about those lines.
+
+10. **Choose the start: the file the tool names, if you still trust the device that wrote it.** The
+    head seq in a file is its writer's word, and a computer that was lost or revoked can still write
+    files with your board's key. So never take a file for its high number alone.
+    - `start from:` FILE `: head seq` N `, written by` the device: that is the start. Ask yourself one
+      thing: **was that device ever lost, stolen, sold or revoked?** If so, **Stop**: move its files
+      (the same last eight characters before `.tdbk`) out of `~/taskdeck-restore/files` into another
+      folder and do step 9 again.
+    - `adds to it:` FILE: a segment that goes on after the start. Note it for step 11.
+    - `not for a start:` FILE: its writer was revoked, and the board says so. Leave it.
+    - `STOP: these files tell` ... `different histories`: at most one is true, and somebody made the
+      others. Under each `history` the tool lists which device was revoked, by which, and the files
+      that say so. The true one revokes the devices **you** revoked, and no device you did not. Move
+      the files of every other history into another folder and do step 9 again. **Stop** if you cannot
+      tell which is yours.
+
+    An older tool (the one on the stick may be) prints none of these lines. Then take a newer one from
+    the **Releases** page (part B), or choose by hand: only among the files of a device that was never
+    lost or revoked, the nightly file (no `-seg-` in the name) with the highest head seq, and any of
+    its segments whose last seq (the second number after `seg`) is higher than that.
+
+    Write the start's name and its head seq on paper, and set it (the file's name in place of
+    `TaskDeck-...tdbk`):
 
 ```sh
 START="$HOME/taskdeck-restore/files/TaskDeck-...tdbk"

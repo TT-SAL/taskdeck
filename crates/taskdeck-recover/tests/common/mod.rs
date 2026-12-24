@@ -507,6 +507,44 @@ impl Fx {
         write_backup(&self.devs[w], input, &mut OsEntropy).expect("written")
     }
 
+    /// The file device `w` writes when it keeps the history it had at `s`
+    /// and claims the head `claimed`, with an empty board: what a device that
+    /// was revoked after `s` can still make.
+    pub fn claimed(&self, w: usize, s: u64, claimed: u64) -> Vec<u8> {
+        let meta = self.meta(MetaKind::Nightly);
+        let roots = self.roots_vec();
+        let c = Common {
+            board: self.board,
+            history: taskdeck_backup::write::history_through(&self.history, s),
+            roots: &roots,
+            read_token: None,
+            meta: &meta,
+            pinned_recovery: self.rk.public(),
+        };
+        let board = BoardData::empty().to_canonical_bytes();
+        let membership = &self.at[s as usize].membership;
+        let state = Confirmed {
+            membership,
+            board: &board,
+            head: Head { seq: claimed, chain: self.chains[s as usize] },
+            state_hash: state_hash(1, &sha256(&board), membership),
+        };
+        write_backup(&self.devs[w], nightly_input(&c, &state).expect("input"), &mut OsEntropy).expect("written")
+    }
+
+    /// The board as it was at `s`: a second history can go on from there.
+    pub fn back_to(&mut self, s: u64) {
+        let n = s as usize;
+        self.chains.truncate(n + 1);
+        self.frames.truncate(n);
+        self.at.truncate(n + 1);
+        self.history.retain(|r| r.seq() <= s);
+        self.m = Membership::from_canonical_bytes(&self.at[n].membership).expect("a membership");
+        self.state = self.at[n].board.clone();
+        let epoch = self.m.epoch();
+        self.roots.retain(|e, _| *e <= epoch);
+    }
+
     /// A segment from `x + 1` to `last`, its base at `x`, written by `w`.
     pub fn segment(&self, w: usize, x: u64, last: u64) -> Vec<u8> {
         let meta = self.meta(MetaKind::Segment);

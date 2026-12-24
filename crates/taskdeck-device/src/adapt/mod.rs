@@ -7,7 +7,7 @@
 
 mod core_machine;
 mod membership;
-mod seal_sealer;
+pub(crate) mod seal_sealer;
 
 pub use core_machine::CoreMachine;
 pub use membership::SealMembership;

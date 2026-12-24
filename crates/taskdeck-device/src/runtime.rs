@@ -612,7 +612,13 @@ impl Runtime {
     /// Synced mode from an opened identity directory (device.md §5.4 step 6,
     /// §18.1 step 10, §18.3): the sealer from `identity.tdk` and
     /// `history.tdk`, a new engine, the transport configured, `Start`.
-    pub(crate) fn start_synced(&mut self, opened: Opened) -> Result<(), DeviceError> {
+    pub(crate) fn start_synced(&mut self, mut opened: Opened) -> Result<(), DeviceError> {
+        // §18.1 step 10: the identity is active, so nothing of its create waits.
+        if opened.store.settings().create_source.is_some() {
+            let mut settings = opened.store.settings().clone();
+            settings.create_source = None;
+            opened.store.write_settings(settings)?;
+        }
         let sealer = opened.sealer()?;
         let keys = sealer.device_keys().ok_or_else(|| err("device/store_corrupt"))?;
         let board = sealer.board_id();

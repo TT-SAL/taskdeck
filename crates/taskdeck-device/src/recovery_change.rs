@@ -194,7 +194,7 @@ impl Flow {
             seed_groups: self.seed.to_sheet(),
             relay_address: wire::address_text(&self.ctx.host, &self.ctx.board, &self.ctx.door),
             recovery_fp: taskdeck_seal::key_fingerprint(&p.sign_pk, &p.hpke_pk),
-            release_fp: String::new(),
+            release_fp: crate::release_key::fingerprint(),
             date,
         }
     }

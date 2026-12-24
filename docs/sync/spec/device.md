@@ -437,7 +437,7 @@ The parser is the canonical parser of `core.md` §4.5 with nesting depth at most
 
 ### 7.1 The file layer
 
-The store performs every file system call through a `FileLayer` (§25) whose methods are the write boundaries: `create_dir`, `write_new(path, bytes)` (create or truncate, write all), `append(path, bytes)`, `sync(path)` (`File::sync_all`; on macOS this is `F_FULLFSYNC`), `rename(from, to)`, `remove(path)`, `truncate(path, len)`, `sync_dir(dir)`, and the reads `read`, `list`, `exists`. `OsFiles` is the real layer:
+The store performs every file system call through a `FileLayer` (§25) whose methods are the write boundaries: `create_dir`, `write_new(path, bytes)` (what is there under the name removed, then a new file created and all of it written: never through a link), `append(path, bytes)`, `sync(path)` (`File::sync_all`; on macOS this is `F_FULLFSYNC`), `rename(from, to)`, `remove(path)`, `truncate(path, len)`, `sync_dir(dir)`, and the reads `read`, `list`, `exists`. `OsFiles` is the real layer:
 
 - on Linux and Android, `sync_dir` opens the directory and calls `sync_all` on it;
 - on macOS, likewise;
@@ -448,6 +448,7 @@ The crash tests use `CrashFiles`, which counts write boundaries and aborts the p
 Two kinds of file are outside the `FileLayer` and are no write boundaries: the lock (§5.2), a held open file that no `FileLayer` call gives, and the files a key store keeps itself (§12: `ld.wrap`, the test stores' `.testkey` files).
 
 - **DEV-FILE-001** (device) The store MUST perform every file system call through its `FileLayer`, except the lock's (§5.2) and a key store's own files (§12), and `OsFiles` MUST implement `sync`, `rename` and `sync_dir` as §7.1 states for each platform.
+- **DEV-FILE-013** (device) `OsFiles::write_new` MUST create the file anew under its own name, and MUST NOT write into a file that a link of that name leads to.
 
 ### 7.2 The write procedures
 
@@ -1192,10 +1193,12 @@ A destination is `{ path, kind, label }`: `kind` is `folder` (the OneDrive or iC
 
 | Kind | Receives | Kept |
 |---|---|---|
-| `folder` | every nightly file and every segment | of this writer's files (names with its tag): the newest 30 nightly files by date then seq; the earliest nightly file of each of the 12 most recent local months that have one ("monthly"); the newest 13 segments by last seq. Every other file of this writer is deleted after a good write |
+| `folder` | every nightly file and every segment | of this writer's files (names with its tag): the newest 30 nightly files by date then seq; the earliest nightly file of each of the 12 most recent local months that have one ("monthly"); the newest 13 segments by last seq. Every other file of this writer is deleted after a good write, but never the nightly file that run wrote |
 | `offline` | when its path exists: the earliest nightly file of each month and every segment, copied from the newest good copy or written anew | nothing is deleted |
 
 The device never deletes, renames or reads a file in a destination whose name does not match this writer's patterns.
+
+A name proves nothing: the writer tag stands in the name of every file, and whoever can write to a cloud folder can put names there. **This writer's files**, for what a `folder` keeps and deletes and for what an `offline` destination already holds, are the regular files of at most 256 MiB whose name matches, whose header and signature verify under this device's own key (`verify_backup_file`, `seal.md` §21.6 steps 1, 2 and 5) and whose header says what the name says: the type, the seq, and for a nightly file a date at most one day from `written_ms`. A file that has several such names counts once. Any other file under such a name takes no place and is left as it is. A device reads a file again only when its size or time of change differs from when it verified, and reads none while the names alone leave nothing to delete.
 
 After a purge, `Notify(PurgeBackups { before_ms })` is shown to the user; `delete_backups_before(before_ms)` (§17.11) then deletes, in every destination present, this writer's files whose `written_ms` (header bytes 95 to 103, `seal.md` §21.2) is below `before_ms`. Nothing is deleted without that call (SYNC.md §4.7).
 
@@ -1204,6 +1207,7 @@ After a purge, `Notify(PurgeBackups { before_ms })` is shown to the user; `delet
 - **DEV-BKP-008** (device) A device MUST keep in each `folder` destination exactly the files of its own that the table of §15.6 keeps, MUST delete none in an `offline` destination, and MUST NOT touch any file whose name does not match its own patterns.
 - **DEV-BKP-009** (device) A device MUST delete backups after a purge only on `delete_backups_before`, and only its own files older than the given instant by their header's `written_ms`.
 - **DEV-BKP-010** (device) A device MUST raise `backup_failed` when an attempt at a destination fails and `backup_stale` when no good nightly file is 172,800,000 ms old or younger while §15.1 holds.
+- **DEV-BKP-017** (device) A device MUST count and delete in a `folder` destination, and MUST count as present in an `offline` one, only files that verify under its own key and are what their name says (§15.6), and MUST NOT delete the nightly file the run wrote.
 
 ### 15.7 History for a device that joined later
 
@@ -1240,17 +1244,19 @@ Devices of the old board that follow the Fence find they are no members of the n
 | Command | Arguments | Does | Prints |
 |---|---|---|---|
 | `check-sheet` | `--address` | decodes the sheet and the address | the recovery key's fingerprint, the relay, the board id |
-| `verify` | `--address`, files | verifies each file (`seal.md` §21.6), offline | per file `verified: <summary>` or `refused: <code>`; exit 1 with `recovery/refused` when any is refused |
+| `verify` | `--address`, files | verifies each file (`seal.md` §21.6), offline, then compares the verified ones (below) | per file `verified: <summary>` or `refused: <code>`; then `start from: <file>`, or the histories that differ; exit 1 with `recovery/histories_differ` when they do, else with `recovery/refused` when any file is refused |
 | `restore` | `--address`, `--out`, `--start <nightly>`, segments | offline replay, steps 3 and the replay rules above; writes the folder | the start and segment summaries, the files not needed, the seq and the state hash, the counts |
 | `top-up` | the same | steps 1 to 3 | the seq it started from and the relay head, then as `restore` |
 | `fence` | `--address` (old board), `--new-address`, `--start`, segments | a top-up (writes no folder), then steps 4 and 5; `recovery/usage` when both addresses name one board | the Fence's seq and `home_gen`, the move code |
 | `reinstate` | `--address`, `--device <32 hex>`, `--start`, segments | a top-up (no folder), then steps 6 to 11 | the device, the entry's seq, the number of undos |
 
+**Which file to start from.** A verified file proves its writer and that the control entries in it are the board's. It does not prove that its writer was still on the board: a revoked device keeps its keys, its `seq` and `written_ms` are its own word, and so is the board in it. `verify` therefore reads the files against each other. A nightly file with head seq `B` holds every control entry up to `B`, and a segment every one up to `first_seq - 1`. Two files **differ** when the control entries they hold up to the lower of those two seqs are not the same records; then at most one is true, and the tool prints each history with the devices it says were revoked, at which seq and by whom, and the files that tell it, and names no start. When no two differ, the longest history says which devices are current; the start is the nightly file with the highest head seq whose writer that history still has as current, and the tool names every file whose writer it does not. It always names the start's writer, because a revocation that no given file records can be known only to the user.
+
 `top-up`, `fence` and `reinstate` also take `--accept-read-epoch <n>` (a number from 1 to 4,294,967,295, else a usage error), the override of step 1.
 
 `--out` names a folder that does not exist or is empty (`recovery/output_not_empty`, `recovery/output`); the exit status is 0 on success, 1 on a refusal (its code on standard error), 2 on a usage error. Every request of the online steps goes through `RecoveryLink` over the transport of §10 with the tool's own request budget of §10.8 (an empty budget is `device/budget`). A request that may be repeated (a read, `hello`, `admin-nonce`, and `append`, whose repeat answers `dup`) is retried with the waits of §10.7 when no answer came; a signed admin operation (`mint_read_token`, `reinstate`, `revoke`, `fence`) is sent once, because its nonce is spent, and with no answer the tool ends with the transport's code.
 
-**The tool's own codes** (the tool prints them as they are; they are not rows of §21, whose codes all begin `device/`): `recovery/not_nightly` (the start file is a segment), `not_segment` (a file named as a segment is not one), `segment_chain` (a segment does not continue the chain of the files before it, or shares no seq with them), `tamper` (a frame after the start that no honest relay can serve), `older_backup` (a `Skip` or `ResetTo` reaches before the start file), `unknown_rules` (an entry activates a rules version this build lacks, `seal.md` §14.5), `reset_mismatch` (a `ResetTo`'s state hash differs from the replay's), `local_fault` (the board or `core` failed where no honest log fails), `not_next` (frames that do not continue the head), `output_not_empty`, `output`, `read` (a file cannot be read), `usage`, `refused` (`verify` refused a file), `not_current_recovery` (the sheet's key is not the projection's current recovery key); and the crate `taskdeck-backup`'s `backup/meta` (a `meta` outside §15.3.1) and `backup/segment_frames` (a segment's frames that are not its seqs).
+**The tool's own codes** (the tool prints them as they are; they are not rows of §21, whose codes all begin `device/`): `recovery/not_nightly` (the start file is a segment), `not_segment` (a file named as a segment is not one), `segment_chain` (a segment does not continue the chain of the files before it, or shares no seq with them), `tamper` (a frame after the start that no honest relay can serve), `older_backup` (a `Skip` or `ResetTo` reaches before the start file), `unknown_rules` (an entry activates a rules version this build lacks, `seal.md` §14.5), `reset_mismatch` (a `ResetTo`'s state hash differs from the replay's), `local_fault` (the board or `core` failed where no honest log fails), `not_next` (frames that do not continue the head), `output_not_empty`, `output`, `read` (a file cannot be read), `usage`, `refused` (`verify` refused a file), `histories_differ` (`verify`: the files tell different histories of the board's devices), `not_current_recovery` (the sheet's key is not the projection's current recovery key); and the crate `taskdeck-backup`'s `backup/meta` (a `meta` outside §15.3.1) and `backup/segment_frames` (a segment's frames that are not its seqs).
 
 - **DEV-BKP-011** (device, recovery) The recovery tool's online steps MUST take the relay host, board id and door only from the sheet's relay address, and MUST sign every admin request with the recovery identity.
 - **DEV-BKP-012** (device, recovery) A top-up MUST recompute the chain from the backup's head chain for every entry it reads, and MUST stop without changing the restored state when the chain breaks.
@@ -1258,6 +1264,7 @@ Devices of the old board that follow the Fence find they are no members of the n
 - **DEV-BKP-014** (recovery) The recovery tool MUST offer to reinstate a device only when every condition of §15.8 step 6 holds in the membership at the relay head it verified, and MUST send no request for that device otherwise.
 - **DEV-BKP-015** (recovery) The recovery tool MUST send `reinstate` with the wraps of the roots of epochs `first_epoch` to `E`, in epoch order, each root checked against its commitment before it is wrapped to the target's `hpke_pk`. It MUST send it before it appends the reinstating entry, which is sealed under `E` and whose rotation to `E + 1` wraps to the target.
 - **DEV-BKP-016** (recovery) When the reinstating entry is not sequenced, or the tool's classification refuses it, the recovery tool MUST send `revoke` for the target before it ends or starts again, and MUST NOT start again more than once.
+- **DEV-BKP-018** (recovery) `verify` MUST name as a start only the nightly file with the highest head seq among those whose writer is current in the longest history of the files given, and MUST name none, and end with `recovery/histories_differ`, when two of the files differ about a control entry both must hold.
 
 ## 16. Per-device settings
 
@@ -1449,6 +1456,7 @@ The notepad edits a draft, not `board.notes` (SYNC.md §4.6). The facade holds t
 - **DEV-FACADE-006** (device) After a `core/notes_stale` refusal of its own `set_notes`, the facade MUST offer `notes_merge` with the draft and the board's current notes, and MUST NOT submit the draft again until `resolve_notes` or `discard_notes_draft`.
 - **DEV-FACADE-008** (device) In synced mode, before it sends the `Enqueue` of a `set_notes` compiled from `submit`, `submit_named` or `submit_json`, the facade MUST make that command's text its notes draft with the `base_rev` and `edited_ms` of §17.6, MUST write `draft.tdk`, and MUST then treat the draft as flushed by that submit.
 - **DEV-FACADE-012** (device) In synced mode the facade MUST NOT submit a notes draft while a flush of it is on its way or the merge is open, and MUST then write the draft's text to `draft.tdk` when a flush falls due and at `shutdown`; when the entry on its way is applied, it MUST end a draft whose text is that entry's, MUST flush a draft that differs from it, on the schedule of DEV-FACADE-005, with the pending view's `notes_rev` as its base while the pending view's notes are that entry's text, and MUST open the merge otherwise.
+- **DEV-FACADE-013** (device) `forget_identity` and `abandon_create` MUST remove a link they find in an identity directory as the link it is, MUST NOT read, list or remove anything through one, and MUST fail with `device/write_failed`, removing nothing of what it leads to, when the identity directory itself is a link.
 
 ### 17.7 Notices, banners, alarms, the halted view
 
@@ -1589,6 +1597,7 @@ A crash between steps 7 and 10, or a `finish()` that fails there (`create` refus
 - **DEV-CREATE-003** (device) The active identity MUST change only by the replace of `sync/active.tds` in step 10 (or §18.4), after the relay accepted the genesis and the token is durable.
 - **DEV-CREATE-005** (device) Creating a board from a genesis board that is not empty MUST make the sealed genesis snapshot durable in `genesis.tdb` before it sends `create`, and MUST upload only those bytes, never a snapshot sealed again.
 - **DEV-CREATE-008** (device) While `sync/pending.tds` exists, `begin_create` with any source, `CurrentBoard` (reset trust) included, MUST refuse with `device/create_pending` before any request and before a recovery seed is drawn, so that no sheet is shown for a create that cannot be persisted or that would orphan the pending one.
+- **DEV-CREATE-009** (device) A `sync/pending.tds` that names the identity `sync/active.tds` names is an activation cut before its last write: the device MUST NOT take it for a pending create or join, `abandon_create` MUST remove nothing of that identity for it, and the next `open` MUST remove the file.
 
 ### 18.2 "Create board from this folder"
 

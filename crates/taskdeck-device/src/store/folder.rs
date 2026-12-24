@@ -204,9 +204,25 @@ pub fn read_active(files: &dyn FileLayer, data_dir: &Path) -> Result<Option<Iden
     read_descriptor(files, data_dir, ACTIVE, ACTIVE_MAGIC)
 }
 
-/// Reads `sync/pending.tds` (device.md §6.2, §18.1): `None` when absent.
+/// Reads `sync/pending.tds` (device.md §6.2, §18.1): `None` when absent, and
+/// when it names the active identity. `activate` replaces `active.tds` and
+/// then removes `pending.tds`; cut between the two, the create or join is
+/// done and nothing waits (DEV-CREATE-009). Taken for a pending one, it would
+/// be offered to Abandon, which removes the identity it names.
 pub fn read_pending(files: &dyn FileLayer, data_dir: &Path) -> Result<Option<IdentityName>, DeviceError> {
-    read_descriptor(files, data_dir, PENDING, PENDING_MAGIC)
+    let pending = read_descriptor(files, data_dir, PENDING, PENDING_MAGIC)?;
+    let done = pending.is_some() && read_active(files, data_dir).is_ok_and(|active| active == pending);
+    Ok(pending.filter(|_| !done))
+}
+
+/// Ends an activation that was cut before it removed `pending.tds`. A failed
+/// removal changes nothing: `read_pending` does not count the file, and the
+/// next `open` tries again.
+fn end_activation(files: &dyn FileLayer, data_dir: &Path, active: &IdentityName) {
+    if read_descriptor(files, data_dir, PENDING, PENDING_MAGIC).is_ok_and(|p| p.as_ref() == Some(active)) {
+        let sync = sync_dir(data_dir);
+        let _ = files.remove(&sync.join(PENDING)).and_then(|()| files.sync_dir(&sync));
+    }
 }
 
 fn read_descriptor(
@@ -358,6 +374,7 @@ pub fn open_folder(
     if d.board_id != board || d.dev != dev || d.key_store != key_store.kind() {
         return Err(err(STORE_DESCRIPTOR));
     }
+    end_activation(&*files, data_dir, &(board, dev));
     let l_d = match key_store.load(&board, &dev) {
         Ok(k) => k,
         Err(reason @ (KeyStoreError::NotFound | KeyStoreError::CannotUnwrap)) => {

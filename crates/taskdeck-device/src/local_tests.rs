@@ -1096,6 +1096,36 @@ fn a_create_in_a_cloud_folder_is_refused_before_any_request() {
     d.shutdown().expect("shutdown");
 }
 
+/// `abandon_create` (and `forget_identity`, by the same procedure) removes the identity's own
+/// folder and nothing a link in it, or a link in its place, leads to.
+/// spec: DEV-FACADE-013
+#[cfg(unix)]
+#[test]
+fn an_identity_is_removed_never_through_a_link_dev_facade_013() {
+    use std::os::unix::fs::symlink;
+    let (t, data) = copy_of("legacy-main/small");
+    let theirs = t.path().join("theirs");
+    std::fs::create_dir_all(&theirs).expect("mkdir");
+    std::fs::write(theirs.join("photo.jpg"), b"theirs").expect("writes");
+    let (board, dev) = ([7; 16], [8; 16]);
+    let dir = crate::store::identity_dir(&data, &board, &dev);
+    std::fs::create_dir_all(dir.join("inner")).expect("mkdir");
+    std::fs::write(dir.join("inner").join("a"), b"ours").expect("writes");
+    symlink(&theirs, dir.join("link")).expect("a link");
+    symlink(theirs.join("photo.jpg"), dir.join("file-link")).expect("a link");
+    crate::store::write_pending(&OsFiles, &data, &board, &dev).expect("pending.tds");
+    let (d, _) = open_device(&data, berlin());
+    d.abandon_create().expect("abandoned");
+    assert!(!dir.exists() && !d.create_pending());
+    assert_eq!(read(&theirs, "photo.jpg"), b"theirs");
+    // The folder itself a link: not one the app made, so nothing of it is touched.
+    symlink(&theirs, &dir).expect("a link");
+    crate::store::write_pending(&OsFiles, &data, &board, &dev).expect("pending.tds");
+    assert_eq!(d.abandon_create().err().map(|e| e.code), Some("device/write_failed"));
+    assert_eq!(names(&theirs), ["photo.jpg"]);
+    d.shutdown().expect("shutdown");
+}
+
 /// A create that failed after §18.1 step 7 leaves `pending.tds` (here written
 /// as such a run leaves it). From the next `open` on, `create_pending()` says
 /// so and `begin_create` is refused with `device/create_pending` before any

@@ -68,19 +68,29 @@ const WRITE_FAILED: &str = "device/write_failed";
 /// directory, then `sync_dir` of `sync/` (§17.2 `forget_identity`). The
 /// file layer has no directory calls beyond `create_dir`, so the
 /// directories themselves are removed through `std::fs` (finding f5-*).
+///
+/// Never through a link (DEV-FACADE-013): a link in the directory is removed
+/// itself, what it leads to is not this device's; and a directory that is a
+/// link is not one this crate made.
 fn remove_identity_dir(rt: &Runtime, dir: &Path) -> Result<(), DeviceError> {
-    if !dir.exists() {
-        return Ok(());
+    // The kind of the entry itself, whatever a link leads to.
+    let is_dir = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.is_dir());
+    match is_dir(dir) {
+        Ok(true) => {}
+        Ok(false) => return Err(err(WRITE_FAILED)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(err(WRITE_FAILED)),
     }
     fn files_in(rt: &Runtime, dir: &Path) -> Result<(), DeviceError> {
         let names = rt.files.list(dir).map_err(|_| err(WRITE_FAILED))?;
         for n in names {
             let p = dir.join(&n);
-            if p.is_dir() {
+            if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
                 files_in(rt, &p)?;
                 std::fs::remove_dir(&p).map_err(|_| err(WRITE_FAILED))?;
             } else if n != store::STORE_TDS_NAME {
-                rt.files.remove(&p).map_err(|_| err(WRITE_FAILED))?;
+                // A link to a directory is removed as a directory on Windows.
+                rt.files.remove(&p).or_else(|_| std::fs::remove_dir(&p)).map_err(|_| err(WRITE_FAILED))?;
             }
         }
         Ok(())
