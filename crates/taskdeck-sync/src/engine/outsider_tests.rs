@@ -497,3 +497,33 @@ fn a_skip_that_names_a_frame_the_log_does_not_have_is_refused_and_stops_nobody()
     let revokes = |fx: &Effect| matches!(fx, Effect::Admin { op: crate::AdminRequest::Revoke { dev }, .. } if *dev == c_dev);
     assert!(a.fx.iter().any(revokes), "refused: {:?}", super::flow_tests::op_result(&a, 60));
 }
+
+/// A relay caught in a fork then refuses 256 times, each time with another code. The alarm of the
+/// fork went out of the full list, unresolved, and its stop stayed without it: the user saw no
+/// reason for it, and not even the move away from that relay ended it.
+// spec: ENG-EVID-008 ENG-EVID-005
+#[test]
+fn a_full_alarm_list_keeps_the_alarm_a_stop_names() {
+    use crate::{RelayRefusal, RelayTarget, StopKind};
+    let (mut a, f1) = creator(1);
+    let mut hub = Hub::with_genesis(&a, &f1);
+    a.set(1, 1, 1);
+    hub.settle(&mut [&mut a]);
+    let mut w = hub.welcome(&a);
+    w.head.chain = [0x99; 32];
+    a.feed(Event::Welcome(w));
+    let evidence = |n: &Node| n.e.status().stops.iter().any(|s| s.kind == StopKind::Evidence);
+    let fork = |n: &Node| n.e.status().alarms.iter().any(|x| x.kind == AlarmKind::Fork && !x.resolved);
+    assert!(evidence(&a) && fork(&a));
+    for i in 0..300 {
+        let refusal = RelayRefusal { status: 503, code: format!("relay/x{i}"), until: None, head: None, index: None };
+        a.feed(Event::RelayRefused { req: None, refusal });
+    }
+    assert_eq!(a.e.status().alarms.len(), 256);
+    assert!(evidence(&a) && fork(&a), "the stop still says why");
+    a.e.switch_relay(RelayTarget { host: "new.relay.test".into(), door: [9; 5], home_gen: 2 });
+    assert!(!evidence(&a), "a move away from the relay ends it");
+    a.feed(Event::Tick);
+    a.restart(5);
+    assert!(!evidence(&a), "after a restart too");
+}

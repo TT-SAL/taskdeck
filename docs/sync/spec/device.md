@@ -1501,7 +1501,7 @@ While `status().engine.stops` holds the stop of kind `Rejoin` (`engine.md` §19.
 | `move_board(host, create_secret)` | D | `Op(Move { host })`, `host` normalised as `relay.md` §5.4 step 4 (letters to lowercase, a trailing `:443` removed), once it passes `seal.md` §5.4 (at most 255 bytes, `:port` included, never `:443`; else `relay/address`); the device holds the create secret for that operation's `Door` and `Seed` requests and wipes it when the operation ends | a ticket | `relay/address`, `engine/op_busy` | auth | short | desktops |
 | `move_status()` | D | — | the move code (`Notify(MoveCode)`) and `MoveReport` | — | — | read | desktops |
 | `enter_move_code(text)` | D, A | `User(MoveCode)` | `()` when the `Notify(MoveCodeResult)` of the same loop turn is `Ok` | from that result: `engine/move_locked`, `engine/move_no_fence`, `seal/move_code` | — | short | all |
-| `follow_address(address, code)` | D, A | `Op(FollowAddress { host, door, code })`, `host` and `door` from `parseAddress` (`relay.md` §5.4) | a ticket | `relay/address`; through `wait_op`: `engine/move_locked`, `engine/move_no_fence`, `seal/move_code` | — | short | all |
+| `follow_address(address, code)` | D, A | `Op(FollowAddress { host, door, code })`, `host` and `door` from `parseAddress` (`relay.md` §5.4) | a ticket | `relay/address`; through `wait_op`: `engine/move_locked`, `engine/move_no_fence`, `engine/move_behind`, `seal/move_code` | — | short | all |
 | `wait_op(ticket, timeout_ms)` | D, A, T | — | the operation's `OpDone` result, or `None` at the timeout (at most 60,000 ms) | — | — | long | all |
 | `ops()` | D, A | — | operations in progress with their stage | — | — | read | all |
 

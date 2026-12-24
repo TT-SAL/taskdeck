@@ -981,10 +981,14 @@ pub fn reset_refused_line(e: &DeviceError) -> String {
     if e.code == "device/create_pending" { RESET_PENDING_LINE.to_string() } else { error_line("Trust was not reset", e) }
 }
 
+/// A follow by address to a relay that starts above this device's log (ENG-MOVE-015).
+const MOVE_BEHIND_LINE: &str = "this device was away too long to check the move by itself. Pair it with the board again.";
+
 /// A facade error as the SYNC section says it.
 pub fn error_line(what: &str, e: &DeviceError) -> String {
     match &e.message {
         Some(m) => format!("{what}: {m} ({})", e.code),
+        None if e.code == "engine/move_behind" => format!("{what}: {MOVE_BEHIND_LINE} ({})", e.code),
         None => format!("{what} ({}).", e.code),
     }
 }
@@ -1678,6 +1682,15 @@ mod tests {
         assert_eq!(destination_line(&d, Some(&st), 120_000), "TaskDeck (removable drive, /mnt/backup/TaskDeck): 3 files, 2.5 MB; last written 2 min ago");
         let failed = taskdeck_device::DestinationStatus { last_error: Some("device/backup_failed"), ..st };
         assert!(destination_line(&d, Some(&failed), 0).ends_with("the last attempt failed (device/backup_failed)"));
+    }
+
+    /// A follow that cannot succeed says what to do, not only its code (`engine.md` ENG-MOVE-015).
+    #[test]
+    fn a_follow_by_a_device_too_far_behind_says_to_pair_again() {
+        let e = |code| DeviceError { code, status: None, message: None };
+        let line = error_line("The address was not followed", &e("engine/move_behind"));
+        assert!(line.contains("Pair it with the board again") && line.contains("(engine/move_behind)"), "{line}");
+        assert_eq!(error_line("X", &e("engine/move_no_fence")), "X (engine/move_no_fence).");
     }
 
     /// `engine.md` §29.4: the relay did what it was asked; the line says so, and what to do.
