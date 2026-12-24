@@ -472,7 +472,11 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         };
         let mut matched = false;
         let mut counted = false;
+        // ENG-RECON-011: a seq this device's log already holds. The log says whether the
+        // record's entry is there; when it is not, the answer names an entry that is another.
+        let refuted = |me: &Self, y: usize| seq <= me.l && me.outbox[y].r.seen != Some(seq);
         match opened {
+            Some(eid) if self.rec_index(&eid).is_some_and(|y| refuted(self, y)) => self.claim(id, seq, ctr),
             Some(eid) => match self.rec_index(&eid) {
                 Some(y) => {
                     // ENG-RECON-005: the relay holds that record as an earlier copy sealed it.
@@ -504,17 +508,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 // counter (one it did not sign, or an earlier own frame replayed). The
                 // record keeps its frame and the claim counts toward no stop; the reconcile
                 // below settles it from the device's own log (`settle_claims`).
-                if seq != 0 {
-                    self.alarm(
-                        AlarmKind::RelayProtocol,
-                        Some(seq),
-                        None,
-                        Some("relay/conflict"),
-                        Evidence::Request { request: format!("append ctr {ctr}") },
-                    );
-                }
-                self.send.claims.retain(|c| c.0 != *id);
-                self.send.claims.push((*id, ctr, seq == 0));
+                self.claim(id, seq, ctr);
             }
         }
         if matched {
@@ -533,6 +527,22 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             let ctrs = std::mem::take(&mut self.send.conflict_ctrs);
             self.identity_clone(None, ctrs);
         }
+    }
+
+    /// A conflict about the record `id` that this device cannot take on the relay's word: kept
+    /// for `settle_claims`, with an alarm unless it is "no frame held any more" (seq 0).
+    fn claim(&mut self, id: &[u8; 16], seq: u64, ctr: u64) {
+        if seq != 0 {
+            self.alarm(
+                AlarmKind::RelayProtocol,
+                Some(seq),
+                None,
+                Some("relay/conflict"),
+                Evidence::Request { request: format!("append ctr {ctr}") },
+            );
+        }
+        self.send.claims.retain(|c| c.0 != *id);
+        self.send.claims.push((*id, ctr, seq == 0));
     }
 
     /// §11.4 (ENG-RECON-010): when the reconcile a conflict asked for is complete, each claim

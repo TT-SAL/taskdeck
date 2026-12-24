@@ -2985,6 +2985,110 @@ fn blob_ad(board_id: &[u8; 16], header27: &[u8], s: u64, writer: &Dev) -> Vec<u8
     ad
 }
 
+impl FakeSealer {
+    /// `seal.md` §20.5 without the kept history: the body with its records, the
+    /// header's epoch, the body's length.
+    fn open_blob(
+        &self,
+        parts: &[&[u8]],
+        expected: &SnapInfo,
+        writer: &Dev,
+        exact: bool,
+    ) -> Result<(OpenedBody, u32, u64), SealerError> {
+        let err = |c| SealerError { code: c };
+        // Step 1.
+        let size = expected.size;
+        let n = size.div_ceil(PART);
+        let sizes_ok = (BLOB_HEADER_LEN as u64 + TAG_LEN as u64..=BLOB_MAX).contains(&size)
+            && parts.len() as u64 == n
+            && u64::from(expected.parts) == n
+            && parts.iter().enumerate().all(|(i, p)| {
+                let len = p.len() as u64;
+                if (i as u64) + 1 < n { len == PART } else { (1..=PART).contains(&len) }
+            })
+            && parts.iter().map(|p| p.len() as u64).sum::<u64>() == size;
+        if !sizes_ok {
+            return Err(err(code::BLOB_SIZE));
+        }
+        // Step 2.
+        let bytes: Vec<u8> = parts.concat();
+        if !ct_eq(&h(&[&bytes]), &expected.sha256) {
+            return Err(err(code::BLOB_HASH));
+        }
+        // Step 3.
+        if bytes.len() < BLOB_HEADER_LEN + TAG_LEN {
+            return Err(err(code::BLOB_HEADER));
+        }
+        let epoch = u32::from_be_bytes([bytes[7], bytes[8], bytes[9], bytes[10]]);
+        // The header's `blob_id` is not compared: the signed `sha256` fixes every byte.
+        let header_ok = &bytes[..4] == BLOB_MAGIC && bytes[4..7] == [1, 1, 1] && (!exact || epoch == expected.epoch);
+        if !header_ok {
+            return Err(err(code::BLOB_HEADER));
+        }
+        // Steps 4 and 5.
+        let root = self.roots.get(&epoch).ok_or(err(code::MISSING_ROOT))?;
+        let ad = blob_ad(&self.board_id, &bytes[..27], expected.seq, writer);
+        let padded = aead_open(&snap_key(&self.board_id, epoch, root), &ad, &bytes[BLOB_HEADER_LEN..])
+            .ok_or(err(code::BLOB_OPEN))?;
+        let mut r = Reader::new(padded);
+        let body_len = u64::from(r.u32().ok_or(err(code::BLOB_OPEN))?);
+        let u = 4 + body_len;
+        if u > padded.len() as u64 || pad_len(u) != padded.len() as u64 || padded[u as usize..].iter().any(|b| *b != 0) {
+            return Err(err(code::BLOB_OPEN));
+        }
+        let body = &padded[4..u as usize];
+        // Step 6: no compression (§6.3); the inflated length is the body's.
+        let cap = if exact { expected.inflated.min(BLOB_MAX) } else { BLOB_MAX };
+        if body_len > cap || (exact && body_len != expected.inflated) {
+            return Err(err(code::INFLATE));
+        }
+        // Step 7.
+        let open = || -> Option<OpenedBody> {
+            let mut r = Reader::new(body);
+            if &r.take::<4>()? != SNAPSHOT_MAGIC {
+                return None;
+            }
+            let material = SnapshotMaterial {
+                seq: r.u64()?,
+                chain: r.take()?,
+                hash_version: r.u32()?,
+                state_hash: r.take()?,
+                board: r.vb32()?.to_vec(),
+                membership: r.vb32()?.to_vec(),
+            };
+            let n = usize::try_from(r.u32()?).ok()?;
+            if n > MAX_CTL {
+                return None;
+            }
+            let mut projection = Projection::default();
+            let mut records = Vec::new();
+            for _ in 0..n {
+                let rec = read_hist(&mut r)?;
+                if rec.seq > material.seq {
+                    return None;
+                }
+                projection.step(&self.board_id, &rec)?;
+                records.push((rec.seq, rec.to_bytes()));
+            }
+            let m = FakeMembership::from_bytes(&material.membership)?;
+            // With `exact`, the signed values and the state hash recomputed from
+            // the body's own board and membership (engine.md §18.3).
+            let recomputed = state_hash_v(material.hash_version, &h(&[&material.board]), &material.membership);
+            let signed_ok = material.state_hash == expected.hash
+                && material.hash_version == expected.hash_version
+                && recomputed == expected.hash;
+            let ok = r.is_empty()
+                && material.seq == expected.seq
+                && (!exact || signed_ok)
+                && m.board_id == self.board_id
+                && projection.agrees(&m);
+            ok.then_some((material, records))
+        };
+        let opened = open().ok_or(err(code::BLOB_OPEN))?;
+        Ok((opened, epoch, body_len))
+    }
+}
+
 impl Sealer for FakeSealer {
     type Membership = FakeMembership;
 
@@ -3169,100 +3273,30 @@ impl Sealer for FakeSealer {
         writer: &Dev,
         exact: bool,
     ) -> Result<(SnapshotMaterial, u32, u64), SealerError> {
-        let err = |c| SealerError { code: c };
-        // Step 1.
-        let size = expected.size;
-        let n = size.div_ceil(PART);
-        let sizes_ok = (BLOB_HEADER_LEN as u64 + TAG_LEN as u64..=BLOB_MAX).contains(&size)
-            && parts.len() as u64 == n
-            && u64::from(expected.parts) == n
-            && parts.iter().enumerate().all(|(i, p)| {
-                let len = p.len() as u64;
-                if (i as u64) + 1 < n { len == PART } else { (1..=PART).contains(&len) }
-            })
-            && parts.iter().map(|p| p.len() as u64).sum::<u64>() == size;
-        if !sizes_ok {
-            return Err(err(code::BLOB_SIZE));
-        }
-        // Step 2.
-        let bytes: Vec<u8> = parts.concat();
-        if !ct_eq(&h(&[&bytes]), &expected.sha256) {
-            return Err(err(code::BLOB_HASH));
-        }
-        // Step 3.
-        if bytes.len() < BLOB_HEADER_LEN + TAG_LEN {
-            return Err(err(code::BLOB_HEADER));
-        }
-        let epoch = u32::from_be_bytes([bytes[7], bytes[8], bytes[9], bytes[10]]);
-        // The header's `blob_id` is not compared: the signed `sha256` fixes every byte.
-        let header_ok = &bytes[..4] == BLOB_MAGIC && bytes[4..7] == [1, 1, 1] && (!exact || epoch == expected.epoch);
-        if !header_ok {
-            return Err(err(code::BLOB_HEADER));
-        }
-        // Steps 4 and 5.
-        let root = self.roots.get(&epoch).ok_or(err(code::MISSING_ROOT))?;
-        let ad = blob_ad(&self.board_id, &bytes[..27], expected.seq, writer);
-        let padded = aead_open(&snap_key(&self.board_id, epoch, root), &ad, &bytes[BLOB_HEADER_LEN..])
-            .ok_or(err(code::BLOB_OPEN))?;
-        let mut r = Reader::new(padded);
-        let body_len = u64::from(r.u32().ok_or(err(code::BLOB_OPEN))?);
-        let u = 4 + body_len;
-        if u > padded.len() as u64 || pad_len(u) != padded.len() as u64 || padded[u as usize..].iter().any(|b| *b != 0) {
-            return Err(err(code::BLOB_OPEN));
-        }
-        let body = &padded[4..u as usize];
-        // Step 6: no compression (§6.3); the inflated length is the body's.
-        let cap = if exact { expected.inflated.min(BLOB_MAX) } else { BLOB_MAX };
-        if body_len > cap || (exact && body_len != expected.inflated) {
-            return Err(err(code::INFLATE));
-        }
-        // Step 7.
-        let open = || -> Option<OpenedBody> {
-            let mut r = Reader::new(body);
-            if &r.take::<4>()? != SNAPSHOT_MAGIC {
-                return None;
-            }
-            let material = SnapshotMaterial {
-                seq: r.u64()?,
-                chain: r.take()?,
-                hash_version: r.u32()?,
-                state_hash: r.take()?,
-                board: r.vb32()?.to_vec(),
-                membership: r.vb32()?.to_vec(),
-            };
-            let n = usize::try_from(r.u32()?).ok()?;
-            if n > MAX_CTL {
-                return None;
-            }
-            let mut projection = Projection::default();
-            let mut records = Vec::new();
-            for _ in 0..n {
-                let rec = read_hist(&mut r)?;
-                if rec.seq > material.seq {
-                    return None;
-                }
-                projection.step(&self.board_id, &rec)?;
-                records.push((rec.seq, rec.to_bytes()));
-            }
-            let m = FakeMembership::from_bytes(&material.membership)?;
-            // With `exact`, the signed values and the state hash recomputed from
-            // the body's own board and membership (engine.md §18.3).
-            let recomputed = state_hash_v(material.hash_version, &h(&[&material.board]), &material.membership);
-            let signed_ok = material.state_hash == expected.hash
-                && material.hash_version == expected.hash_version
-                && recomputed == expected.hash;
-            let ok = r.is_empty()
-                && material.seq == expected.seq
-                && (!exact || signed_ok)
-                && m.board_id == self.board_id
-                && projection.agrees(&m);
-            ok.then_some((material, records))
-        };
-        let (material, records) = open().ok_or(err(code::BLOB_OPEN))?;
+        let ((material, records), epoch, body_len) = self.open_blob(parts, expected, writer, exact)?;
         let mut held = self.history.borrow_mut();
         for (seq, bytes) in records {
             held.entry(seq).or_insert(bytes);
         }
+        Ok((material, epoch, body_len))
+    }
+
+    fn open_rejoin_snapshot(
+        &self,
+        own: &FakeMembership,
+        parts: &[&[u8]],
+        expected: &SnapInfo,
+        writer: &Dev,
+    ) -> Result<(SnapshotMaterial, u32, u64), SealerError> {
+        let ((material, records), epoch, body_len) = self.open_blob(parts, expected, writer, false)?;
+        let mut held = self.history.borrow_mut();
+        let theirs: BTreeMap<u64, Vec<u8>> = records.into_iter().collect();
+        let holds = |s: &u64| held.get(s).is_some_and(|b| theirs.get(s) == Some(b));
+        if epoch < own.epoch || !own.ctl_seqs.iter().all(holds) {
+            return Err(SealerError { code: crate::REJOIN_HISTORY });
+        }
+        // What an earlier candidate brought goes with it.
+        *held = theirs;
         Ok((material, epoch, body_len))
     }
 

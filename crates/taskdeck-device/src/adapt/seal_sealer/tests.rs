@@ -635,6 +635,69 @@ fn a_snapshot_seals_and_opens_in_both_modes() {
     assert_eq!(bare.seal_snapshot(&b.m, &material).expect_err("no history").code, "seal/blob_open");
 }
 
+/// A snapshot a rejoin may take goes on from what the device holds. One a revoked device sealed
+/// opens (its root is one this device still has, and its history is a true one, cut short), and
+/// is refused; so is the same history under the current epoch.
+// spec: ENG-BOOT-009
+#[test]
+fn a_rejoin_snapshot_holds_every_control_entry_of_this_device_engine_19_7() {
+    let mut a = new_board();
+    let board = seal::BoardId(a.s.board_id());
+    let keys_b = DeviceKeys::generate(&mut OsEntropy).expect("keys");
+    let pk = keys_b.public();
+    let (_, added) = a.seal(Body::Ctl(CtlIntent::AddDevice {
+        dev: pk.dev.0,
+        sign_pk: pk.sign_pk,
+        hpke_pk: pk.hpke_pk,
+        name: "Phone".into(),
+        transcript: [7; 32],
+        bootstrap_seq: 1,
+    }));
+    let r = a.classify_next(&added.frame);
+    a.commit(added.frame, r);
+    let with_b = a.m.clone();
+    let records = |s: &SealSealer| s.history().into_iter().map(|h| h.1).collect::<Vec<_>>();
+    let root1 = || EpochRoot::from_bytes(a.root1);
+    let identity = SealSealer::join_identity(board.0, &keys_b, &[(1, root1())], with_b.bytes()).expect("joins");
+    let mut b = SealSealer::open(board.0, &identity, &records(&a.s)).expect("opens");
+    let (_, rotation) = a.seal(Body::Ctl(CtlIntent::Rotate { revoke: vec![pk.dev.0], reinstate: vec![], purge_before: None }));
+    let r = a.classify_next(&rotation.frame);
+    assert_eq!(r.class, Class::Accept, "{:?}", r.code);
+    a.commit(rotation.frame, r);
+
+    let sm = CoreMachine::new();
+    let empty = taskdeck_core::board::BoardData::empty();
+    let sealed = |s: &mut SealSealer, under: &SealMembership, at: &SealMembership, seq: u64| {
+        let membership = at.bytes().to_vec();
+        let state_hash = taskdeck_sync::state_hash(1, &sm.board_hash(&empty), &membership);
+        let m = SnapshotMaterial { seq, chain: [5; 32], hash_version: 1, state_hash, board: sm.canonical_bytes(&empty), membership };
+        let blob = s.seal_snapshot(under, &m).expect("seals");
+        let info = SnapInfo {
+            seq,
+            hash: [0; 32],
+            hash_version: 1,
+            blob: blob.id,
+            sha256: blob.sha256,
+            size: blob.bytes.len() as u64,
+            parts: blob.parts,
+            inflated: 0,
+            epoch: 0,
+        };
+        (blob.bytes, info, s.own_dev())
+    };
+    let mut writer = SealSealer::open(board.0, &a.s.export_identity(), &records(&a.s)).expect("opens");
+    let open = |from: &(Vec<u8>, SnapInfo, taskdeck_sync::Dev)| {
+        let parts = seal::split_parts(&from.0);
+        assert!(a.s.open_snapshot(&parts, &from.1, &from.2, false).is_ok(), "it is a snapshot of this board");
+        a.s.open_rejoin_snapshot(&a.m, &parts, &from.1, &from.2).map(|x| x.0.seq).map_err(|e| e.code)
+    };
+    let before = a.s.history();
+    assert_eq!(open(&sealed(&mut b, &with_b, &with_b, 64)), Err(taskdeck_sync::REJOIN_HISTORY), "by the revoked device");
+    assert_eq!(open(&sealed(&mut writer, &a.m.clone(), &with_b, 128)), Err(taskdeck_sync::REJOIN_HISTORY), "a history cut short");
+    assert_eq!(a.s.history(), before, "a refused one leaves nothing behind");
+    assert_eq!(open(&sealed(&mut writer, &a.m.clone(), &a.m, 192)), Ok(192));
+}
+
 // ---------------------------------------------------------------- texts
 
 /// engine.md §6.1 `sync_fingerprint`, `move_code`, `check_move_code` (seal.md §15.3, §15.4).

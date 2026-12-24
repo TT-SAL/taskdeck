@@ -325,6 +325,10 @@ pub struct SealerError {
 }
 
 /// The frame and membership layer as the engine sees it (engine.md §6.1, decision D6).
+/// The code of a snapshot that contradicts what the device already holds
+/// (engine.md §19.7 step 3).
+pub const REJOIN_HISTORY: &str = "engine/rejoin_history";
+
 pub trait Sealer {
     /// A membership state (engine.md §6.1).
     type Membership: Clone;
@@ -387,6 +391,19 @@ pub trait Sealer {
         expected: &SnapInfo,
         writer: &Dev,
         exact: bool,
+    ) -> Result<(SnapshotMaterial, u32, u64), SealerError>;
+    /// Opens a snapshot a rejoin may take in place of this device's log
+    /// (engine.md §6.1 contracts, §19.7 step 3): `open_snapshot` with `exact`
+    /// false, refused with [`REJOIN_HISTORY`] when it was sealed under an epoch
+    /// below `own`'s or when its history does not hold every control entry of
+    /// `own`, byte for byte as this sealer holds it. A refused one leaves the
+    /// kept history as it was.
+    fn open_rejoin_snapshot(
+        &self,
+        own: &Self::Membership,
+        parts: &[&[u8]],
+        expected: &SnapInfo,
+        writer: &Dev,
     ) -> Result<(SnapshotMaterial, u32, u64), SealerError>;
 
     /// The sync fingerprint text (engine.md §6.1 contracts, `seal.md` §15.3).

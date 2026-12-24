@@ -62,6 +62,18 @@ pub(crate) fn usable(r: &SnapRecord, own: &Dev) -> bool {
     ack
 }
 
+/// §19.7 step 5 (ENG-BOOT-010): may a rejoin end on this snapshot? No device disagrees with it,
+/// and a device other than its writer and this one acknowledged it. This device's own verdict
+/// is not counted: it took its state from the snapshot. On a board with no such third device
+/// the writer's word stands, as a pairing with it would.
+pub(crate) fn vouched(r: &SnapRecord, own: &Dev, devices: &[DeviceView]) -> bool {
+    let third = |d: &Dev| *d != r.author && d != own;
+    let mismatch = r.own == Some(Verdict::Mismatch) || r.verdicts.iter().any(|v| v.1 == Verdict::Mismatch);
+    let acked = r.verdicts.iter().any(|v| v.1 == Verdict::Ack && third(&v.0));
+    let nobody = !devices.iter().any(|d| d.status == DeviceStatus::Current && third(&d.dev));
+    !mismatch && (acked || nobody)
+}
+
 /// §23.1: which condition makes a beat due, if any (1, 2 or 3).
 pub(crate) fn beat_due(wall_ms: i64, last_beat_ms: i64, lists_differ: bool, pending_verdicts: bool) -> Option<u8> {
     let since = wall_ms.saturating_sub(last_beat_ms);

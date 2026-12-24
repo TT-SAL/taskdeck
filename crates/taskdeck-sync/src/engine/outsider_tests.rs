@@ -396,3 +396,104 @@ fn an_acknowledged_edit_is_never_exported_for_resubmit() {
     hub.settle(&mut [&mut b]);
     assert_eq!(b.e.confirmed().0.keys[&1].0, 11);
 }
+
+/// A `conflict` that carries the very frame just sent, at a seq the log already holds, used to be
+/// taken as the acknowledgement: the relay had stored nothing, and the edit was never sent again,
+/// with nothing queued and no alarm.
+// spec: ENG-RECON-011 ENG-RECON-010
+#[test]
+fn a_conflict_that_echoes_the_frame_at_a_seq_the_log_holds_is_no_acknowledgement() {
+    let (mut a, f1) = creator(1);
+    let mut hub = Hub::with_genesis(&a, &f1);
+    hub.settle(&mut [&mut a]);
+    a.set(1, 1, 11);
+    hub.settle(&mut [&mut a]);
+    let len = hub.log.len();
+    a.set(2, 2, 22);
+    let mut lied = false;
+    for _ in 0..50 {
+        let Some(fx) = a.fx.pop_front() else { break };
+        match fx {
+            Effect::Append { req, frames } => {
+                lied = true;
+                let results = vec![AppendResult::Conflict { seq: 1, frame: frames[0].clone() }];
+                a.feed(Event::AppendResults { req, results });
+                let rec = a.e.outbox.iter().find(|r| r.r.kind == crate::Kind::Cmd).expect("still in the outbox");
+                assert!(rec.r.ack.is_none() && rec.r.frame.is_some(), "neither acknowledged nor given up");
+                assert_eq!(a.e.status().queued, 1);
+                break;
+            }
+            Effect::Hello => {
+                let w = hub.welcome(&a);
+                a.feed(Event::Welcome(w));
+            }
+            Effect::Read { req, after, limit } => {
+                let page = hub.page(&a, after, limit);
+                a.feed(Event::Page { req: Some(req), page });
+            }
+            _ => {}
+        }
+    }
+    assert!(lied);
+    // The relay is honest again: the edit is sent as it was, and stored once.
+    for _ in 0..5 {
+        hub.settle(&mut [&mut a]);
+        a.tick(600_000);
+    }
+    hub.settle(&mut [&mut a]);
+    assert_eq!(hub.log.len(), len + 1);
+    assert_eq!(a.e.confirmed().0.keys[&2].0, 22);
+    let st = a.e.status();
+    assert_eq!((st.queued, st.stops.len()), (0, 0));
+    let lie = |x: &&crate::AlarmRecord| x.kind == AlarmKind::RelayProtocol && x.code.as_deref() == Some("relay/conflict");
+    assert_eq!(st.alarms.iter().filter(lie).count(), 1, "and the relay's answer is on record");
+}
+
+/// A Skip that names a frame the log never had, from a member, used to stop every device for good:
+/// each looked for a frame that does not exist, and none could revoke the member.
+// spec: ENG-SKIP-008
+#[test]
+fn a_skip_that_names_a_frame_the_log_does_not_have_is_refused_and_stops_nobody() {
+    let (mut a, f1) = creator(1);
+    let mut hub = Hub::with_genesis(&a, &f1);
+    let mut b = join(&mut hub, &mut a, 2, "Laptop");
+    let mut c = join(&mut hub, &mut a, 3, "Phone");
+    a.set(1, 1, 1);
+    hub.settle(&mut [&mut a, &mut b, &mut c]);
+    let held = hub.log.len() as u64;
+    a.set(2, 2, 2);
+    hub.settle(&mut [&mut a, &mut b, &mut c]);
+    let mut lie = |hub: &mut Hub, target: u64| {
+        let intent = crate::CtlIntent::Skip { targets: vec![(target, [0x66; 32])] };
+        c.e.enqueue_own(crate::Kind::Ctl, crate::Body::Ctl(intent), crate::Via::Append, None).expect("an entry id");
+        let out = std::mem::take(&mut c.e.out);
+        c.absorb(out);
+        c.feed(Event::Tick);
+        hub.serve(&mut c);
+        c.dev()
+    };
+    // About an entry the others hold; then about one they get in the same page as the Skip.
+    lie(&mut hub, held);
+    hub.settle(&mut [&mut a, &mut b]);
+    a.set(3, 3, 3);
+    hub.serve(&mut a);
+    let same_page = hub.log.len() as u64;
+    let c_dev = lie(&mut hub, same_page);
+    for _ in 0..6 {
+        for n in [&mut a, &mut b] {
+            n.tick(30_000);
+            hub.serve(n);
+        }
+    }
+    for n in [&a, &b] {
+        let st = n.e.status();
+        assert_eq!((st.head.seq, st.stops.len()), (hub.log.len() as u64, 0), "{:?}", st.stops);
+        let keys = n.e.confirmed().0.keys.clone();
+        assert_eq!((keys[&1].0, keys[&3].0), (1, 3), "neither target is skipped");
+    }
+    assert_eq!(a.board_bytes(), b.board_bytes());
+    // The member that did it can be revoked: the request goes out (this hub answers no admin request).
+    a.feed(Event::Op { ticket: 60, op: Operation::Revoke { dev: c_dev, replace: false } });
+    let revokes = |fx: &Effect| matches!(fx, Effect::Admin { op: crate::AdminRequest::Revoke { dev }, .. } if *dev == c_dev);
+    assert!(a.fx.iter().any(revokes), "refused: {:?}", super::flow_tests::op_result(&a, 60));
+}

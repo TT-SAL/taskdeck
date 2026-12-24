@@ -11,8 +11,8 @@
 
 use super::{Engine, Want, guard};
 use crate::{
-    AlarmKind, BlobMeta, BlobOk, BlobRequest, Class, DeviceStatus, Dev, Effect, Evidence, Kind, PersistOp,
-    RelayRefusal, Sealer, SessionState, SnapInfo, StateMachine, StopKind, Verdict, state_hash,
+    AlarmKind, BlobMeta, BlobOk, BlobRequest, Class, DeviceStatus, Dev, Effect, Evidence, Kind, MembershipView,
+    PersistOp, REJOIN_HISTORY, RelayRefusal, Sealer, SessionState, SnapInfo, StateMachine, StopKind, Verdict, state_hash,
 };
 
 pub(crate) struct Candidate {
@@ -32,9 +32,37 @@ pub(crate) struct Boot {
     pub candidates: Vec<BlobMeta>,
     pub fetching: Option<BlobMeta>,
     pub cur: Option<Candidate>,
+    /// What the device held when the user confirmed: its `L` and the bytes of
+    /// its `M_K`. Every candidate is held against these, not against what an
+    /// earlier candidate put in their place.
+    pub own: Option<(u64, Vec<u8>)>,
     /// Snapshots the rebootstrap passed over, and the one it is fetching.
     pub bad: Vec<[u8; 16]>,
     pub reboot: Option<(u64, Dev, SnapInfo)>,
+}
+
+/// §19.7 step 3 (ENG-BOOT-009): could the board have come from `own` to `new`? What only
+/// grows did not shrink, and nobody has other keys or another number. That the control
+/// entries between them are the board's own, and so who is revoked, is the sealer's part.
+fn goes_on_from(own: &MembershipView, new: &MembershipView) -> bool {
+    let device = |d: &crate::DeviceView| {
+        new.devices.iter().any(|n| {
+            (n.dev, n.sign_pk, n.device_no, n.added_seq) == (d.dev, d.sign_pk, d.device_no, d.added_seq)
+                && n.last_ctr >= d.last_ctr
+        })
+    };
+    let recovery = |r: &crate::RecoveryView| {
+        new.recovery.iter().any(|n| (n.dev_r, n.sign_pk) == (r.dev_r, r.sign_pk) && n.last_ctr >= r.last_ctr)
+    };
+    new.epoch >= own.epoch
+        && new.rules >= own.rules
+        && new.clock_ms >= own.clock_ms
+        && new.purge_seq >= own.purge_seq
+        && new.home_gen >= own.home_gen
+        && new.ctl_seqs.starts_with(&own.ctl_seqs)
+        && own.skips.iter().all(|s| new.skips.contains(s))
+        && own.devices.iter().all(device)
+        && own.recovery.iter().all(recovery)
 }
 
 impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
@@ -56,6 +84,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             return;
         }
         self.boot.confirmed = true;
+        if self.boot.own.is_none() {
+            self.boot.own = self.mk.as_ref().map(|m| (self.l, self.sealer.membership_bytes(m)));
+        }
         // The state before the rejoin is kept as a base (ENG-BOOT-001).
         self.write_base();
         self.boot.busy = true;
@@ -67,7 +98,10 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.boot.busy = false;
         match (w, result) {
             (Want::RejoinList, Ok(BlobOk::List(list))) => {
-                let low = self.sess.floor.saturating_sub(1);
+                // Above the device's own log whatever floor the relay names now: a rejoin
+                // goes forward (ENG-BOOT-009).
+                let own_l = self.boot.own.as_ref().map_or(self.l, |o| o.0);
+                let low = self.sess.floor.saturating_sub(1).max(own_l.saturating_add(1));
                 let mut c: Vec<BlobMeta> =
                     list.into_iter().filter(|m| m.complete && m.purpose == 1 && m.seq >= low).collect();
                 c.sort_by(|a, b| b.seq.cmp(&a.seq).then(a.id.cmp(&b.id)));
@@ -121,11 +155,30 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         };
         let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
         let sealer = &self.sealer;
+        let own = self.boot.own.as_ref().and_then(|o| sealer.membership_from_bytes(&o.1).ok());
+        let Some(own) = own else { return self.next_candidate() };
+        let contradicts = |me: &mut Self| {
+            me.alarm(
+                AlarmKind::BlobFailure,
+                None,
+                Some(meta.author),
+                Some(REJOIN_HISTORY),
+                Evidence::Blob { blob: meta.id },
+            );
+            me.next_candidate();
+        };
         // The declared mode of `seal.md` §20.5: only seq, blob, sha256, size and parts are read.
-        let opened = guard(|| sealer.open_snapshot(&refs, &expected, &meta.author, false));
-        let Some(Ok((material, epoch, inflated))) = opened else { return self.next_candidate() };
+        let opened = guard(|| sealer.open_rejoin_snapshot(&own, &refs, &expected, &meta.author));
+        let (material, epoch, inflated) = match opened {
+            Some(Ok(o)) => o,
+            Some(Err(e)) if e.code == REJOIN_HISTORY => return contradicts(self),
+            _ => return self.next_candidate(),
+        };
         let Ok(m) = self.sealer.membership_from_bytes(&material.membership) else { return self.next_candidate() };
         let v = self.sealer.view(&m);
+        if !goes_on_from(&self.sealer.view(&own), &v) {
+            return contradicts(self);
+        }
         let member = v.devices.iter().any(|d| d.dev == self.own && d.status == DeviceStatus::Current);
         if v.board_id != self.vk.board_id || !member || material.seq != meta.seq {
             return self.next_candidate();
@@ -150,6 +203,9 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             let all = self.l + 1;
             self.persist(vec![PersistOp::TruncateLogBelow(all, None)]);
         }
+        // Durable with the snapshot: a restart before the log is read to its head must not
+        // lose that the continuity up to here was not checked (step 7).
+        self.meta.continuity_unchecked = Some(material.seq);
         if self.install_snapshot(&material).is_err() {
             return self.next_candidate();
         }
@@ -201,16 +257,15 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         if !self.pipe.batches.is_empty() || self.pipe.flight.is_some() {
             return;
         }
-        let usable = c.announced.is_some_and(|seq| {
-            self.registry.snapshots.iter().any(|r| r.entry_seq == seq && super::duty::usable(r, &self.own))
+        let vouched = c.announced.is_some_and(|seq| {
+            let of = |r: &&crate::SnapRecord| r.entry_seq == seq;
+            self.registry.snapshots.iter().find(of).is_some_and(|r| super::duty::vouched(r, &self.own, &self.vk.devices))
         });
-        let s = c.meta.seq;
         self.boot.cur = None;
-        if usable {
+        if vouched {
             self.boot.candidates.clear();
             self.boot.confirmed = false;
-            self.meta.continuity_unchecked = Some(s);
-            self.touch_meta();
+            self.boot.own = None;
         } else {
             self.sess.state = SessionState::Rejoining;
             self.next_candidate();

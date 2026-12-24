@@ -34,7 +34,7 @@ pub use model::{Applied, Coalesce, Ctx, SmError, SmRefusal, StateMachine};
 pub use model::{
     BeatInfo, Body, Class, ClassifyInput, CtlIntent, CtlItem, Dev, DeviceStatus, DeviceView, Halt, Hash32, Head,
     Kind, MembershipView, Opened, PlainEntry, Receipt, RecoveryView, Sealed,
-    SealedBlob, Sealer, SealerError, SnapInfo, SnapshotMaterial, UpgradeMode, Verdict,
+    REJOIN_HISTORY, SealedBlob, Sealer, SealerError, SnapInfo, SnapshotMaterial, UpgradeMode, Verdict,
 };
 
 // ---------- events and effects (§4)

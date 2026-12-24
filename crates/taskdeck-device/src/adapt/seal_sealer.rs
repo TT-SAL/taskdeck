@@ -723,6 +723,65 @@ fn inflated_len(body: &SnapshotBody) -> u64 {
     (4 + 8 + 32 + 4 + 32 + 4 + 4 + 4) as u64 + body.board.len() as u64 + body.membership.len() as u64 + hist
 }
 
+/// The engine's form of an opened body.
+fn material_of(body: SnapshotBody) -> SnapshotMaterial {
+    SnapshotMaterial {
+        seq: body.seq,
+        chain: body.chain.0,
+        hash_version: body.hash_version,
+        state_hash: body.state_hash,
+        board: body.board,
+        membership: body.membership,
+    }
+}
+
+impl SealSealer {
+    /// `seal.md` §20.5 in either mode, without the kept history: the body, the
+    /// header's epoch, the inflated length.
+    fn open_blob(
+        &self,
+        parts: &[&[u8]],
+        expected: &SnapInfo,
+        writer: &Dev,
+        exact: bool,
+    ) -> Result<(SnapshotBody, u32, u64), SealerError> {
+        let writer = DevId(*writer);
+        if exact {
+            // Every root held was checked against its commitment when it
+            // was learned (SEAL-KEY-013).
+            let root = self.roots.get(&expected.epoch).ok_or(code("seal/missing_root"))?;
+            let key = seal::derive_epoch_key(root, &self.board, expected.epoch, KeyKind::Snap);
+            let bref = BlobRef {
+                id: BlobId(expected.blob),
+                sha256: expected.sha256,
+                size: expected.size,
+                parts: expected.parts,
+                inflated: expected.inflated,
+                epoch: expected.epoch,
+            };
+            let body = seal::open_snapshot(
+                parts,
+                &bref,
+                expected.seq,
+                &expected.hash,
+                expected.hash_version,
+                &writer,
+                &key,
+                &self.board,
+            )
+            .map_err(se)?;
+            Ok((body, expected.epoch, expected.inflated))
+        } else {
+            if u64::from(expected.parts) != expected.size.div_ceil(1_048_576) {
+                return Err(code("seal/blob_size"));
+            }
+            let roots = |e: u32| self.roots.get(&e);
+            seal::open_snapshot_declared(parts, &expected.sha256, expected.size, expected.seq, &writer, &roots, &self.board)
+                .map_err(se)
+        }
+    }
+}
+
 impl Sealer for SealSealer {
     type Membership = SealMembership;
 
@@ -1059,40 +1118,7 @@ impl Sealer for SealSealer {
         writer: &Dev,
         exact: bool,
     ) -> Result<(SnapshotMaterial, u32, u64), SealerError> {
-        let writer = DevId(*writer);
-        let (body, epoch, inflated) = if exact {
-            // Every root held was checked against its commitment when it
-            // was learned (SEAL-KEY-013).
-            let root = self.roots.get(&expected.epoch).ok_or(code("seal/missing_root"))?;
-            let key = seal::derive_epoch_key(root, &self.board, expected.epoch, KeyKind::Snap);
-            let bref = BlobRef {
-                id: BlobId(expected.blob),
-                sha256: expected.sha256,
-                size: expected.size,
-                parts: expected.parts,
-                inflated: expected.inflated,
-                epoch: expected.epoch,
-            };
-            let body = seal::open_snapshot(
-                parts,
-                &bref,
-                expected.seq,
-                &expected.hash,
-                expected.hash_version,
-                &writer,
-                &key,
-                &self.board,
-            )
-            .map_err(se)?;
-            (body, expected.epoch, expected.inflated)
-        } else {
-            if u64::from(expected.parts) != expected.size.div_ceil(1_048_576) {
-                return Err(code("seal/blob_size"));
-            }
-            let roots = |e: u32| self.roots.get(&e);
-            seal::open_snapshot_declared(parts, &expected.sha256, expected.size, expected.seq, &writer, &roots, &self.board)
-                .map_err(se)?
-        };
+        let (body, epoch, inflated) = self.open_blob(parts, expected, writer, exact)?;
         // The body's history, verified by seal (§20.5 step 7), kept for the
         // runtime (device.md §15.7).
         {
@@ -1101,15 +1127,30 @@ impl Sealer for SealSealer {
                 held.entry(rec.seq()).or_insert_with(|| rec.to_bytes());
             }
         }
-        let material = SnapshotMaterial {
-            seq: body.seq,
-            chain: body.chain.0,
-            hash_version: body.hash_version,
-            state_hash: body.state_hash,
-            board: body.board,
-            membership: body.membership,
-        };
-        Ok((material, epoch, inflated))
+        Ok((material_of(body), epoch, inflated))
+    }
+
+    fn open_rejoin_snapshot(
+        &self,
+        own: &SealMembership,
+        parts: &[&[u8]],
+        expected: &SnapInfo,
+        writer: &Dev,
+    ) -> Result<(SnapshotMaterial, u32, u64), SealerError> {
+        let own = own.fields().ok_or(code("seal/membership_format"))?;
+        let (body, epoch, inflated) = self.open_blob(parts, expected, writer, false)?;
+        // `seal` verified the body's history as one that this board could have; here it must be
+        // this device's own, gone on with: every control entry of `own` is in it as this device
+        // accepted it, so whoever `own` holds revoked is revoked there too.
+        let mut held = self.history.borrow_mut();
+        let theirs: BTreeMap<u64, Vec<u8>> = body.history.iter().map(|r| (r.seq(), r.to_bytes())).collect();
+        let holds = |s: &u64| held.get(s).is_some_and(|b| theirs.get(s) == Some(b));
+        if epoch < own.epoch || !own.ctl_seqs.iter().all(holds) {
+            return Err(code(taskdeck_sync::REJOIN_HISTORY));
+        }
+        // What an earlier candidate brought goes with it.
+        *held = theirs;
+        Ok((material_of(body), epoch, inflated))
     }
 
     fn sync_fingerprint(&self, head: &Head) -> String {
