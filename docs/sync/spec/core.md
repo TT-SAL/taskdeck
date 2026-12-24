@@ -1135,11 +1135,20 @@ Three things in the copied code are not as today. `weather::build_report` leaves
 - `Parsed.problems` holds one line per kind of problem with a count, at most 64 lines, and neither it nor an error of `parse` quotes text of the file (CORE-GEN-010);
 - occurrences that tie on (day, start, end, name) are ordered by their remaining fields, so one calendar listed in two orders parses equal;
 - all the rules that one call of `parse` follows, those of events and of `VTIMEZONE` observances together, take at most `200 × max_rule_steps` steps (20,000,000 with today's limits; 5,000 daily events that began ten years ago need 18 million); a rule that this budget cuts short is treated as one that reached `max_rule_steps`. A period costs one step and one for each date its `BY…` lists name (a yearly rule with twelve months and thirty-one days costs 373), a rule that ends before the window has no day in it at once, and a rule without `COUNT` starts its walk one period before the window (a `COUNT` is counted from `DTSTART`, so such a rule is walked from it);
-- `parse_until` is `parse` that asks a caller's `stop` callback every 64 steps and events and gives up with `Err(PARSE_STOPPED)` as soon as it answers true: the parser still reads no clock, the caller's deadline or quit flag is behind `stop` (H17, review finding L5).
+- of a line's parameters only `VALUE=DATE` and the first `TZID` are kept, and every time of the line shares that one zone name (2,000 dates of one event each carried a copy of it: a feed of 2 MB took 1.9 GB);
+- a `TZID` of more than 255 bytes, in a `VTIMEZONE` or on a time, names no zone: the time is one in a zone the file did not define;
+- the zones of one file together yield at most 65,536 transition points inside the window; a zone that would take the file over it is treated as undefined, and so is every zone after it (6,000 zones of four daily observances, 3 MB, took 630 MB);
+- the names, places and descriptions of one file's occurrences together hold at most 32 MiB; once they do, the rest of the file is not read, as at `max_occurrences` (every day of an event has a copy of them: 300 KB took 128 MB);
+- `parse_until` is `parse` that asks a caller's `stop` callback every 64 steps and events (each event counts when it is read and again when it is expanded) and gives up with `Err(PARSE_STOPPED)` as soon as it answers true: the parser still reads no clock, the caller's deadline or quit flag is behind `stop` (H17, review finding L5).
+
+Memory is bounded as strictly as time because running out of it is not a panic: the guard of `device.md` §13.1.2 step 7 does not catch it, no quarantine is recorded, and the same feed ends the process again at its next start.
 
 **The overlay's cap** (H17, review finding M5). `Overlay::sealed` holds at most `EVENTS_MAX` = 5,000 events, all calendars together. Over it, each calendar is given an equal share of the cap; what a calendar that holds less does not use goes to the larger ones, the smallest first, so the result does not depend on the order the calendars arrive in; within a calendar the earliest events (by the sort key) stay. A calendar that lost events has, in its status, `FetchOutcome::Ok { events }` set to the count it still holds, and a problem line that starts with `CUT_NOTE` and gives how many were left out (a `Failed` status gets the same note at the end of its `why`, inside the 200-character bound). `Overlay::is_cut` says whether any status carries the note.
 
 - **CORE-OVL-001** (core) `Overlay::sealed` MUST NOT leave out the events of a calendar that holds no more than an equal share of `EVENTS_MAX` because another calendar holds more, and MUST give every calendar it left events out of a status that says so.
+`Gathered` takes the calendars of one round in one after the other (`add`, once for each) and holds of each only its earliest `EVENTS_MAX` events with the count of the rest, since an overlay never shows more of one; a round of 20 calendars does not hold all the events of all of them until its end.
+
+- **CORE-OVL-003** (core) `Gathered::sealed` MUST give the overlay that `Overlay::sealed` gives for the same calendars' events all at once, the counts of what was left out included.
 - **CORE-OVL-002** (core) `compile` of `reflow` MUST refuse with `core/overlay_cut` when `overlay.is_cut()`, and emit no command.
 
 - **CORE-READ-001** (core) Every read query of §14.2 MUST take the caller's zone as a parameter wherever it needs a local day or local minutes, and MUST give the result today's function gives for the same board when the zone equals that function's process zone, except for the changes §14.2 and §14.3 list.
@@ -1151,7 +1160,7 @@ Three things in the copied code are not as today. `weather::build_report` leaves
 - **CORE-REM-001** (core) `reminders` MUST return exactly the sources of the table in §14.5 whose `fire_at` lies in `[from, until)`, in ascending `(fire_at, key)`, with `ReminderDefaults::default()` leads of 10, 0 and 0 minutes.
 - **CORE-REM-002** (core) A reminder's `key` MUST be formed as §14.5 states, so that equal sources give equal keys across recomputations.
 - **CORE-READ-004** (core) `ics::parse` MUST convert UTC and `TZID` times with the zone it is given, and MUST NOT read the process zone.
-- **CORE-READ-007** (core) `ics::parse` MUST keep the seven bounds of §14.6, so that its time and memory are bounded by its limits, the window and the length of the text.
+- **CORE-READ-007** (core) `ics::parse` MUST keep the bounds of §14.6, so that its time and memory are bounded by its limits, the window and the length of the text.
 
 ## 15. Legacy import
 
@@ -1786,6 +1795,10 @@ pub mod overlay {
     pub fn better_name(subscription: &Subscription, overlay: &Overlay) -> Option<String>;
     pub fn is_unnamed(subscription: &Subscription) -> bool;
     pub struct FetchStatus { /* today's fields; at: chrono::DateTime<chrono::FixedOffset> (§14.6) */ }
+    pub struct Gathered { /* private */ }          // one round's calendars, one after the other (§14.6)
+    impl Default for Gathered {}
+    impl Gathered { pub fn add(&mut self, events: Vec<OverlayEvent>);
+                    pub fn sealed(self, status: Vec<FetchStatus>) -> Overlay; }
     pub struct Overlay { /* today's fields */ }
     impl Overlay { pub fn covering(self, covers: Option<Covered>) -> Overlay;
                    pub fn sealed(events: Vec<OverlayEvent>, status: Vec<FetchStatus>) -> Overlay;

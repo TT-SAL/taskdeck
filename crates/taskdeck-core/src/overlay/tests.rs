@@ -434,6 +434,30 @@ fn a_big_feed_cannot_push_a_later_calendar_out_of_the_cap() {
     assert_eq!(Overlay::sealed(reversed, status).events, overlay.events);
 }
 
+// spec: CORE-OVL-003
+#[test]
+fn calendars_taken_in_one_by_one_seal_as_all_their_events_at_once_do() {
+    // Shares that divide evenly and not, one and many over the cap, ties, an empty calendar.
+    for counts in [
+        vec![7_000],
+        vec![EVENTS_MAX + 500, 40, 7],
+        vec![8_000, 6_000, 5_001],
+        vec![6_000, 8_000, 5_000, 4_999, 0, 3],
+        vec![7_001; 7],
+        vec![30, 12],
+    ] {
+        let status: Vec<FetchStatus> = counts.iter().enumerate().map(|(i, n)| ok_status(i as u64 + 1, *n)).collect();
+        let mut gathered = Gathered::default();
+        let mut all = Vec::new();
+        for (i, n) in counts.iter().enumerate() {
+            gathered.add(many(i as u64 + 1, *n));
+            all.extend(many(i as u64 + 1, *n));
+        }
+        assert!(gathered.events.len() <= EVENTS_MAX * counts.len());
+        assert_eq!(gathered.sealed(status.clone()), Overlay::sealed(all, status), "{counts:?}");
+    }
+}
+
 #[test]
 fn two_big_feeds_share_the_cap_and_each_says_so() {
     let overlay = Overlay::sealed(

@@ -100,6 +100,8 @@ One facade owns one data folder and runs these threads, each named:
 
 The sync thread is "the sync engine on one blocking thread" of SYNC.md §2.1. It blocks only on its own file I/O and on its input channel. All other threads communicate with it through one multi-producer channel of `Input` values (§8.1) and never touch the engine or the store.
 
+**Panic guards.** The crate catches a panic in four places: the parse of a feed (§13.1.2 step 7), the decoding of a picture (§14), a backup job (§15) and the local-only board's trial `apply` (§9). All four go through `unwind::guarded`, which marks the thread as guarded while the work runs. A panic hook runs before a panic unwinds, so an app whose hook ends the process on a panic (the desktop's release build does, so that it never runs on without a thread that died) would end it before the guard is reached; such a hook asks `unwind::guarded_now` first. The engine's own guards (`engine.md`, ENG-GEN-012) run on the sync thread, which the hook knows by its name.
+
 - **DEV-THREAD-001** (device) The engine, the local-only board and every file of the data folder's `sync/` directory and of the plain files MUST be accessed only from the sync thread, except the backup thread's writes into destinations, the facade's read of published views (§4.4), and the key store's own calls, which run on the threads §12.1 names and of which only `AndroidKeyStore` touches a file under `sync/` (`ld.wrap`, §12.5).
 - **DEV-THREAD-002** (device) The sync thread MUST NOT perform network I/O, decode an image or wait for another thread's result, other than receiving from its input channel.
 - **DEV-THREAD-003** (device) Every thread the crate starts MUST be named as the table of §4.2 states, and every one of them MUST be joined by `shutdown` (§17.2) before it returns.
@@ -137,6 +139,7 @@ After a loop turn that changed the pending view, the status, the notices, the ba
 
 A data folder is used by at most one facade at a time, in one process. The lock of §5.2 enforces it across processes; within a process, `open` refuses a second facade for a data folder whose canonical path an open facade already holds (`device/folder_in_use`).
 
+- **DEV-THREAD-010** (device, desktop) The crate MUST catch a panic only through `unwind::guarded`, and a panic hook that ends the process MUST NOT end it for a panic raised while `unwind::guarded_now` is true on that thread.
 - **DEV-THREAD-009** (device) `open` MUST refuse with `device/folder_in_use` a data folder whose canonical path is held by another open `Device` in the same process.
 
 ## 5. The data folder, opening and modes
@@ -748,7 +751,7 @@ At each `open` in synced mode the device draws a 16-byte session id from `OsEntr
 
 `r` is a socket request id the transport draws from its own counter and maps back to `req`. A socket `push` is delivered as `Page { req: None }`; `second` as `Second`; `displaced` as `Displaced`; `slot` to the pairing machine (§18.3); `state` (fenced) as `RelayRefused { req: None, 403 relay/fenced }`.
 
-Every relay response body is parsed strictly before it becomes an event: binary bodies by their layout (`relay.md` §9.6, §10.5, §11.3), JSON by the tables of `relay.md` with unknown fields, missing required fields, a `null` or a float refused (README §5.3). A body that fails is delivered as `RelayRefused { status: 0, code: "device/bad_answer" }` for that request.
+Every relay response body is parsed strictly before it becomes an event: binary bodies by their layout (`relay.md` §9.6, §10.5, §11.3), JSON by the tables of `relay.md` with unknown fields, missing required fields, a `null` or a float refused (README §5.3). A body that fails is delivered as `RelayRefused { status: 0, code: "device/bad_answer" }` for that request. A blob's description (`relay.md` §10.7) also fails when its `size` is not from 67 to 67,108,864 or its `parts` is not `ceil(size / 1,048,576)`: a rejoin and a pairing know a snapshot's sizes from the relay alone, and would otherwise reserve and request whatever number of parts it names.
 
 - **DEV-NET-007** (device) The transport MUST perform each effect with exactly the requests of the table of §10.5, in that order, and MUST deliver exactly the event the table names for its answer.
 - **DEV-NET-008** (device) The transport MUST open a socket only when the relay's capability says `push` and the device is in the foreground, and MUST NOT open a socket to a relay that reported `push: false` (`relay.md` §15.1).
@@ -959,7 +962,7 @@ The calendars thread fetches every enabled subscription of the published board, 
 1. Parse the subscription's URL with the `url` crate; the scheme must be `https` (`device/insecure_url`); a URL with userinfo keeps it only for its own origin (an `Authorization: Basic` header to that origin, dropped on any redirect to another origin).
 2. Check the host (§13.1.4) and resolve it; check every address; pin the first allowed one.
 3. Send `GET` with `User-Agent: TaskDeck-Calendar/1`, `Accept: text/calendar, text/plain;q=0.9, */*;q=0.5`, `Accept-Encoding: identity`, and `If-None-Match: <etag>` and `If-Modified-Since: <last_modified>` when the cached body is for the same URL hash; no `Referer`, no cookies.
-4. On `301`, `302`, `303`, `307` or `308` with a `Location`: resolve it against the current URL; it must be `https` and pass steps 1 and 2 again (a new resolution, a new pin); the next request carries only the headers of step 3 for the new URL, with no query or credential of the previous URL; at most 3 redirects (a 4th is `device/ics_redirects`). Any other `3xx` is `device/ics_status`.
+4. On `301`, `302`, `303`, `307` or `308` with a `Location`: resolve it against the current URL; it must be `https` and pass steps 1 and 2 again (a new resolution, a new pin); the next request carries only the headers of step 3 for the new URL, with no query or credential of the previous URL; at most 3 redirects (a 4th is `device/ics_redirects`). Whether the reference names a host is asked of the resolved URL, not of its text: `/\host/x` and `\\host/x` name one as `//host/x` does, and an IP literal in any of them is refused by step 2. Any other `3xx` is `device/ics_status`.
 5. `304`: reuse the cached body. `200`: a `Content-Length` above 8,388,608 is `device/ics_too_large`; read at most 8,388,609 bytes; more is `device/ics_too_large`. Any other status is `device/ics_status` with the number.
 6. The whole fetch, redirects included, must finish within 20,000 ms (`device/ics_timeout`).
 7. Decode with `String::from_utf8_lossy` and run `taskdeck_core::ics::parse_until(text, from, until, Limits::default(), zone, stop)` under `catch_unwind`, where `stop` is true once 10,000 ms have passed since the parse began or the device is quitting (H17, review finding L5); a parse it stopped is `device/ics_parse_time`, the subscription keeps its previous events as for any failure, and a stop by the quit flag records nothing. An `Err` from the parser (a body that is structurally not a calendar) is `device/ics_parse`; a panic is `device/ics_panic`.
@@ -2276,6 +2279,11 @@ pub struct OsFiles;
 impl FileLayer for OsFiles {}
 #[cfg(feature = "test-trust")] pub struct CrashFiles { pub inner: OsFiles, pub crash_at: u64 }
 #[cfg(feature = "test-trust")] impl FileLayer for CrashFiles {}
+/// The crate's panic guards (§4.2 "Panic guards", DEV-THREAD-010).
+pub mod unwind {
+    pub fn guarded<T>(work: impl FnOnce() -> T) -> Option<T>;   // None: a caught panic
+    pub fn guarded_now() -> bool;                               // for an app's panic hook
+}
 pub mod store {
     // The file kinds of §6.1 are taskdeck_seal::FileKind (seal.md §19.2, §26): the store passes those variants to
     // FileSealer::create and open_file. These constants are their numbers, never defined a second time.

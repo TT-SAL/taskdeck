@@ -99,4 +99,4 @@ All in `out9/`:
 - `detail.png`: every part at 1:1, plus the amber colourway;
 - `amber-rest-photo.png` and `amber-cards.png`: the second colourway;
 - `skin.md`: the parts, the brightness table, and what the skin system would need;
-- source: `con.html` (`?hover=1&bg=photo|standin&c=teal|amber`), `con.js`, `cards.html` (`?c=teal|amber`).
+- source: `console.html` (`?hover=1&bg=photo|standin&c=teal|amber`), `console.js`, `cards.html` (`?c=teal|amber`).

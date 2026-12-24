@@ -1392,13 +1392,40 @@ pub(crate) fn parse_blob_meta(body: &[u8]) -> Option<BlobMeta> {
         },
     };
     o.finish()?;
-    Some(m)
+    // The sizes of relay.md §10.7, which no honest relay leaves: a rejoin and a
+    // pairing take them from the relay alone and ask for `parts` parts.
+    let fits = (BLOB_MIN..=BLOB_MAX).contains(&m.size) && u64::from(m.parts) == m.size.div_ceil(BLOB_PART);
+    fits.then_some(m)
 }
+
+/// The bytes of a sealed blob (relay.md §20 `min_blob`, `max_blob`) and of a part.
+const BLOB_MIN: u64 = 67;
+const BLOB_MAX: u64 = 67_108_864;
+const BLOB_PART: u64 = 1_048_576;
 
 #[cfg(test)]
 mod tests {
-    use super::parse_wraps;
+    use super::{parse_blob_meta, parse_wraps};
     use serde_json::json;
+
+    /// A blob's sizes are the relay's word alone when a device rejoins or pairs: one that names
+    /// more parts than a blob can have is no answer, so nothing is reserved or asked for it.
+    // spec: DEV-NET-009
+    #[test]
+    fn a_blob_the_relay_describes_has_the_sizes_a_blob_can_have() {
+        let meta = |size: u64, parts: u64| {
+            let m = json!({"id": "11".repeat(16), "purpose": 1, "seq": 64, "author": "22".repeat(16), "size": size,
+                "parts": parts, "sha256": "33".repeat(32), "received": parts, "complete": true});
+            parse_blob_meta(m.to_string().as_bytes()).map(|m| (m.size, m.parts))
+        };
+        let mib = 1_048_576;
+        for (size, parts) in [(67, 1), (mib, 1), (mib + 1, 2), (64 * mib, 64)] {
+            assert_eq!(meta(size, parts), Some((size, parts as u32)));
+        }
+        for (size, parts) in [(66, 1), (64 * mib + 1, 65), (mib, 2), (mib + 1, 1), (67, 0), (67, u64::from(u32::MAX))] {
+            assert_eq!(meta(size, parts), None, "{size} bytes in {parts} parts");
+        }
+    }
 
     /// relay.md §10.3: a login's `wraps` parse strictly (device.md §10.3
     /// case 4): `first_epoch` at least 1, 1 to 256 wraps of 192 hex.

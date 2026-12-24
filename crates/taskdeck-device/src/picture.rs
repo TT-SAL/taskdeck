@@ -73,7 +73,7 @@ pub(crate) fn look_id(look: &[u8]) -> String {
 /// Runs a decoding step inside `catch_unwind` (§14.3 step 2, V1-14): a
 /// panic is `device/picture_decode`, as a failure is.
 pub(crate) fn guarded<T>(f: impl FnOnce() -> Result<T, &'static str>) -> Result<T, &'static str> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(Err(PICTURE_DECODE))
+    crate::unwind::guarded(f).unwrap_or(Err(PICTURE_DECODE))
 }
 
 /// A JPEG decoded with `ImageFormat::Jpeg` only (never a guessed format)
