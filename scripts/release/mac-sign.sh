@@ -21,6 +21,12 @@
 #       app will use. `security` asks for the signing keychain's password, and
 #       macOS asks once more in a window ("codesign wants to sign using key"):
 #       type it and click "Allow", never "Always Allow".
+#       The app that opens the real board (app.taskdeck.desktop) is signed only as a release:
+#       from the downloaded zip, with this checkout at a v* tag that the release key signed
+#       (your own ~/.taskdeck-signing/allowed_signers), and with GitHub's attestation that
+#       the release workflow built this very file from that tag. Any other build of it, a
+#       pull request's among them, is refused: its code would run beside the signing keys,
+#       under the name the board's storage key is given to.
 #   bash scripts/release/mac-sign.sh status [<app>...]
 #       the fingerprints, whether the signing keychain is locked, and for each
 #       installed bundle (default: ~/Applications' TaskDeck apps) its designated
@@ -285,6 +291,28 @@ EOF
     say "(also in $FP_FILE: keep them somewhere of your own too)"
 }
 
+# A release's zip (install-macos.md R1, R2, R4), checked here too, whoever calls: the tag at this
+# checkout is the release key's, and the release workflow built this file from it.
+verify_release() {
+    local zip="$1" repo signers="$HOME/.taskdeck-signing/allowed_signers" commit tag="" t
+    [ -f "$zip" ] || die "the real app is signed from the release's zip, not from a folder"
+    [ -f "$signers" ] || die "no $signers: the copy of the release key's line (cutover.md step 8)"
+    repo="$(cd "$(dirname "$0")/../.." && pwd -P)"
+    commit="$(git -C "$repo" rev-parse --verify --quiet 'HEAD^{commit}')" || die "$repo is no git checkout"
+    for t in $(git -C "$repo" tag --points-at HEAD --list 'v[0-9]*'); do
+        if git -C "$repo" -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$t" >/dev/null 2>&1; then
+            tag="$t"
+        fi
+    done
+    [ -n "$tag" ] || die "this is the app that opens your real board, and this checkout is at no release tag of your key: nothing signed. Take a release (install-macos.md, \"A release\"); a build to try is TaskDeck Rehearsal"
+    command -v gh >/dev/null || die "gh is needed to check that the release workflow built this file (cutover.md step 6)"
+    gh attestation verify "$zip" --repo TT-SAL/taskdeck \
+        --signer-workflow TT-SAL/taskdeck/.github/workflows/release.yml \
+        --source-ref "refs/tags/$tag" --source-digest "$commit" --deny-self-hosted-runners >/dev/null \
+        || die "$(basename "$zip") is not the file the release workflow built from $tag: nothing signed"
+    say "the release $tag, signed by the release key, and its file"
+}
+
 cmd_sign() {
     local src="" want="" into=""
     while [ "$#" -gt 0 ]; do
@@ -346,6 +374,7 @@ cmd_sign() {
     local bin="$app/Contents/MacOS/TaskDeck"
     [ -f "$bin" ] && [ ! -L "$bin" ] || die "$(basename "$app") has no Contents/MacOS/TaskDeck"
     [ "$(file -b "$bin")" = "Mach-O 64-bit executable arm64" ] || die "Contents/MacOS/TaskDeck is $(file -b "$bin"), not an arm64 Mach-O"
+    if [ "$ident" = "$ID_PREFIX" ] && [ "$TEST" = 0 ]; then verify_release "$src"; fi
     say "bundle $(basename "$app"), $ident, arm64"
 
     xattr -cr "$app"

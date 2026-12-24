@@ -1,6 +1,17 @@
-# Code owners (hardening decision H19, the owner's answer to Q9).
-# CI runs a pull request's own copy of these paths, so the base-commit supply gate cannot vouch for
-# them: the owner reviews every change here. Agents' pull requests are opened under the owner's own
-# account, which GitHub never asks to review, so CLAUDE.md holds the rule that binds the agents.
-/.github/      @TT-SAL
-/scripts/ci/   @TT-SAL
+# Code owners (hardening decision H19, the owner's answer to Q9; the list as of v2.0.2).
+# The owner reviews every change to these paths: what decides whether a pull request may merge,
+# what a release is built and checked with, and the commands the owner types beside the keys. CI
+# runs a pull request's own copy of the first two, so no check can vouch for them. Agents' pull
+# requests are opened under the owner's own account, which GitHub never asks to review, so
+# CLAUDE.md holds the rule that binds the agents.
+/.github/                 @TT-SAL
+/scripts/                 @TT-SAL
+/CLAUDE.md                @TT-SAL
+/docs/sync/runbooks/      @TT-SAL
+/deny.toml                @TT-SAL
+/.cargo/                  @TT-SAL
+/supply-chain/            @TT-SAL
+/rust-toolchain.toml      @TT-SAL
+/rust-toolchain           @TT-SAL
+/relay/deploy.sh          @TT-SAL
+/android/gradle/          @TT-SAL

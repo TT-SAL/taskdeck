@@ -35,6 +35,7 @@ library only.
 
 import argparse
 import datetime as dt
+import importlib.util
 import json
 import os
 import re
@@ -45,8 +46,19 @@ from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # no __pycache__ in scripts/
-sys.path.insert(0, HERE)
-import cooldown  # noqa: E402  (scripts/cooldown.py: the exemption file's reader)
+
+
+def beside(name):
+    """scripts/<name>.py by its path. The folder never joins sys.path: a file
+    put there under a standard module's name (scripts/tomllib.py) would be
+    imported in its place and run inside this check, whose answer it could change."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+cooldown = beside("cooldown")  # the exemption file's reader
 
 REGISTRY = "https://registry.npmjs.org/"
 COOLDOWN_SECONDS = cooldown.COOLDOWN_SECONDS

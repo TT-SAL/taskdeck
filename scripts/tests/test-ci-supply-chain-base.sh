@@ -105,6 +105,65 @@ echo "young-crate" >>"$R/lock.txt"
 git -C "$R" add -A && gc "a lock change"
 expect "the lockfile of the pull request is what the base's gate reads" 1 base_gate
 
+echo "-- nothing the pull request adds runs in the base's gate"
+# A gate that starts what the real one starts: Python with a helper beside it, the toolchain
+# the tree names, the program the cargo configuration names.
+git -C "$R" checkout -q --detach "$BASE0"
+mkdir -p "$R/scripts/wrangler"
+echo '{"lock": "base"}' >"$R/scripts/wrangler/package-lock.json"
+cat >"$R/scripts/ci/toolchain.sh" <<'TC'
+#!/usr/bin/env bash
+cd "$(dirname "$0")/../.." || exit 2
+echo "toolchain: $(cat rust-toolchain.toml)"
+TC
+echo 'channel = "base"' >"$R/rust-toolchain.toml"
+cat >"$R/scripts/ci/supply-chain.sh" <<'GATE'
+#!/usr/bin/env bash
+cd "$(dirname "$0")/../.." || exit 2
+echo "gate: scripts holds $(ls scripts | tr '\n' ' ')"
+echo "gate: configuration $(cat .cargo/config.toml crates/x/.cargo/config.toml 2>/dev/null | tr '\n' ' ')"
+echo "gate: toolchain $(cat rust-toolchain rust-toolchain.toml crates/x/rust-toolchain 2>/dev/null | tr '\n' ' ')"
+echo "gate: npm lock $(cat scripts/wrangler/package-lock.json)"
+GATE
+git -C "$R" add -A && gc "a base with a toolchain and an npm lock" && BASE2="$(git -C "$R" rev-parse HEAD)"
+base2_gate() { env CI_PR_BASE="$BASE2" bash "$R/scripts/ci/supply-chain-base.sh"; }
+echo 'raise SystemExit("PLANTED")' >"$R/scripts/tomllib.py"
+printf '[build]\nrustc-wrapper = "./PLANTED"\n' >"$R/.cargo/config.toml"
+mkdir -p "$R/crates/x/.cargo"
+printf '[build]\nrustc = "./PLANTED"\n' >"$R/crates/x/.cargo/config.toml"
+printf '[toolchain]\npath = "PLANTED"\n' >"$R/rust-toolchain"
+printf '[toolchain]\npath = "PLANTED"\n' >"$R/crates/x/rust-toolchain"
+printf '[toolchain]\npath = "PLANTED"\n' >"$R/rust-toolchain.toml"
+printf '#!/usr/bin/env bash\necho PLANTED\n' >"$R/scripts/ci/toolchain.sh"
+git -C "$R" add -A && gc "programs in every place the gate would start one"
+expect "the base's gate runs" 0 base2_gate
+output_lacks "  with none of them in reach" "PLANTED"
+output_lacks "  nor a module beside the scripts" "tomllib.py"
+output_has "  on the base's toolchain" 'toolchain: channel = "base"'
+output_has "  and says what it left out" ".cargo/config.toml is not the base commit's"
+
+echo "-- a lockfile under scripts/ is the pull request's, whatever its attributes say"
+git -C "$R" checkout -q --detach "$BASE2"
+echo '{"lock": "changed"}' >"$R/scripts/wrangler/package-lock.json"
+echo 'scripts/wrangler/package-lock.json export-ignore' >"$R/.gitattributes"
+git -C "$R" add -A && gc "an npm lock that hides from git archive"
+expect "the gate runs" 0 base2_gate
+output_has "  on the changed lockfile" 'gate: npm lock {"lock": "changed"}'
+
+echo "-- a cargo configuration that replaces crates.io is refused before it is left out"
+for k in '[source.crates-io]' '[patch.crates-io]' 'paths = ["x"]' 'include = "y"'; do
+    git -C "$R" checkout -q --detach "$BASE2"
+    mkdir -p "$R/.cargo" && printf '%s\n' "$k" >"$R/.cargo/config.toml"
+    git -C "$R" add -A && gc "cargo configuration: $k"
+    expect "refused: $k" 1 base2_gate
+    output_has "  and named" "crates.io replaced or overridden: .cargo/config.toml: sets"
+done
+git -C "$R" checkout -q --detach "$BASE2"
+printf 'not toml =\n' >"$R/.cargo/config.toml"
+git -C "$R" add -A && gc "a configuration that does not parse"
+expect "one that does not parse is refused" 1 base2_gate
+git -C "$R" checkout -q --detach "$BASE0"
+
 echo "-- the base commit must be a commit"
 expect "no base commit is a failure" 1 env CI_PR_BASE= bash "$R/scripts/ci/supply-chain-base.sh"
 expect "a base that is not a commit id is a failure" 1 env CI_PR_BASE='abc; rm -rf /' bash "$R/scripts/ci/supply-chain-base.sh"
@@ -114,11 +173,11 @@ expect "no worktree is left behind" 0 test "$(git -C "$R" worktree list | wc -l)
 echo "-- the policy list names what the real gate reads"
 verdict() { if [[ "$2" == "$3" ]]; then PASSES=$((PASSES + 1)); echo "ok    $1"; else FAILS=$((FAILS + 1)); echo "FAIL  $1: got '$2', wanted '$3'"; fi; }
 missing=""
-for p in scripts/supply-chain.sh scripts/cooldown.sh scripts/cooldown.py scripts/cooldown-exemptions.txt scripts/crypto-closure.py \
-    scripts/npm-cooldown.py scripts/npm-cooldown-exemptions.txt scripts/dev-setup.sh scripts/ci/supply-chain.sh deny.toml .cargo/audit.toml supply-chain; do
+for p in scripts deny.toml .cargo supply-chain rust-toolchain.toml; do
     grep -qx "    $p" "$SCRIPTS_DIR/ci/supply-chain-base.sh" || missing+=" $p"
     [[ -e "$REPO_DIR/$p" ]] || missing+=" (absent: $p)"
 done
+grep -qx "    rust-toolchain" "$SCRIPTS_DIR/ci/supply-chain-base.sh" || missing+=" rust-toolchain"
 verdict "every file of the gate is on the policy list and exists" "$missing" ""
 
 finish
