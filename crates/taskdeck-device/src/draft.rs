@@ -9,9 +9,14 @@
 //! (DEV-FACADE-008); the draft stays until that entry is applied to the
 //! confirmed state, and a `core/notes_stale` refusal of it opens the merge
 //! view and stops the flushes until `resolve_notes` or
-//! `discard_notes_draft` (DEV-FACADE-006). In local-only mode the flush is a
-//! local `set_notes`, which writes `notepad_text.json` (§9.3); there is no
-//! conflict and no `draft.tdk`.
+//! `discard_notes_draft` (DEV-FACADE-006). One flush is on its way at a time:
+//! typing kept meanwhile goes on from the revision that flush makes once it
+//! is applied, and is saved then (`core.md` §10.5); a second `set_notes` on
+//! the draft's first base would be this device's own `core/notes_stale`.
+//! While a flush is on its way or the merge is open, the schedule writes
+//! `draft.tdk` instead, so the typing survives a restart. In local-only mode
+//! the flush is a local `set_notes`, which writes `notepad_text.json`
+//! (§9.3); there is no conflict and no `draft.tdk`.
 
 use std::sync::mpsc::Sender;
 
@@ -58,6 +63,9 @@ struct Inflight {
     /// The confirmed seq when it was flushed: a refusal of the entry has a
     /// larger seq.
     floor: u64,
+    /// The text the entry saves: once it is applied, a draft that differs
+    /// from it holds typing still to save.
+    text: String,
 }
 
 /// The draft calls of §17.6 that go to the sync thread.
@@ -177,8 +185,12 @@ impl Runtime {
 
     /// The draft of `draft.tdk` at a synced open (§17.6; decision f4-8): a
     /// text the confirmed notes already hold is removed; one with a pending
-    /// `set_notes` waits for it; one whose newest own `set_notes` refusal is
-    /// `core/notes_stale` opens the merge; any other is unflushed.
+    /// `set_notes` waits for it, and what it holds beyond that entry's text is
+    /// saved once the entry is applied; one started from the confirmed
+    /// notes' revision is unflushed; one the notes moved on from opens the
+    /// merge (DEV-FACADE-006). The base decides, not an old refusal among
+    /// the notices: a refusal long since resolved opened the merge again on
+    /// every start.
     pub(crate) fn restore_draft(&mut self, stored: Option<StoredDraft>) {
         let Some(stored) = stored else { return };
         let mono = self.clock.mono_ms();
@@ -191,13 +203,14 @@ impl Runtime {
         }
         let pending = s.engine.pending().into_iter().rev().find(|m| m.op == "set_notes").map(|m| m.entry_id);
         let floor = head.seq;
-        let stale = newest_own_notes_refusal(&s.engine.notices(), s.engine.device_no(), 0)
-            .is_some_and(|r| r.code == "core/notes_stale");
+        let current = confirmed.notes_rev;
+        // The pending view holds the newest pending `set_notes`'s text.
+        let waiting = s.engine.view().notes.clone();
         let mut d = DraftState::flushed(stored, None);
         match pending {
-            Some(e) => d.inflight = Some(Inflight { ticket: 0, entry_id: Some(e), floor }),
-            None if stale => d.stale = true,
-            None => d.unflushed_since = Some(mono),
+            Some(e) => d.inflight = Some(Inflight { ticket: 0, entry_id: Some(e), floor, text: waiting }),
+            None if d.base_rev == current => d.unflushed_since = Some(mono),
+            None => d.stale = true,
         }
         self.draft = Some(d);
         self.dirty.view = true;
@@ -213,12 +226,10 @@ impl Runtime {
         }
     }
 
-    /// When the draft's flush is due, in monotonic ms.
+    /// When the draft's flush is due, in monotonic ms: a save, or while the
+    /// draft is held (`draft_held`) a write of `draft.tdk`.
     pub(crate) fn draft_next_due(&self) -> Option<u64> {
         let d = self.draft.as_ref()?;
-        if d.stale {
-            return None;
-        }
         d.unflushed_since.map(|t| t.saturating_add(FLUSH_MS))
     }
 
@@ -226,17 +237,44 @@ impl Runtime {
         self.draft_next_due().is_some_and(|t| self.clock.mono_ms() >= t)
     }
 
-    /// The 30,000 ms flush (DEV-FACADE-005).
+    /// The 30,000 ms flush (DEV-FACADE-005); while the draft is held, the
+    /// write of `draft.tdk` in its place.
     pub(crate) fn flush_due_draft(&mut self) {
-        self.flush(Box::new(|_| {}));
+        if self.draft_held() {
+            let _ = self.keep_draft();
+        } else {
+            self.flush(Box::new(|_| {}));
+        }
     }
 
     /// Flushes the draft at `shutdown` (§17.2), when it has an unflushed
-    /// change and no merge is open.
+    /// change; a held draft is written to `draft.tdk` instead. A flush that
+    /// was applied and not yet followed is followed first, so the draft
+    /// written is the one that goes on from it.
     pub(crate) fn flush_draft_at_exit(&mut self) {
-        if self.draft.as_ref().is_some_and(|d| d.unflushed_since.is_some() && !d.stale) {
-            self.flush(Box::new(|_| {}));
+        self.check_draft();
+        if self.draft.as_ref().is_some_and(|d| d.unflushed_since.is_some()) {
+            self.flush_due_draft();
         }
+    }
+
+    /// Nothing may go out now: the merge is open (DEV-FACADE-006), or this
+    /// device's last flush is on its way, and a second `set_notes` on the
+    /// draft's base would be its own `core/notes_stale` (`core.md` §10.5).
+    fn draft_held(&self) -> bool {
+        self.draft.as_ref().is_some_and(|d| d.stale || d.inflight.is_some())
+    }
+
+    /// A held draft's typing, made durable in `draft.tdk` (DEV-FACADE-005):
+    /// it survives a restart. In synced mode only; a failed write is tried
+    /// again on the schedule.
+    fn keep_draft(&mut self) -> Result<(), DeviceError> {
+        let mono = self.clock.mono_ms();
+        let r = self.write_draft_file();
+        if let Some(d) = self.draft.as_mut() {
+            d.unflushed_since = if r.is_ok() { None } else { Some(mono) };
+        }
+        r
     }
 
     /// Submits the draft: `set_notes { text, base: base_rev }` in synced
@@ -248,7 +286,7 @@ impl Runtime {
         let closing = crate::create::reset_closing(self);
         let mono = self.clock.mono_ms();
         let Some(d) = self.draft.as_mut() else { return false };
-        if d.stale {
+        if d.stale || d.inflight.is_some() {
             return false;
         }
         if closing {
@@ -272,9 +310,20 @@ impl Runtime {
     pub(crate) fn draft_from_submit(&mut self, text: &str, base: u64, wall: i64, ticket: u64) -> Result<(), DeviceError> {
         let floor = self.synced.as_ref().map_or(0, |s| s.engine.confirmed().1.seq);
         let stored = StoredDraft { base_rev: base, edited_ms: wall, text: text.to_string() };
-        self.draft = Some(DraftState::flushed(stored, Some(Inflight { ticket, entry_id: None, floor })));
+        self.draft = Some(DraftState::flushed(stored, Some(Inflight { ticket, entry_id: None, floor, text: text.to_string() })));
         self.dirty.view = true;
-        self.write_draft_file()
+        let r = self.write_draft_file();
+        // No `Enqueue` follows a failed write: the draft is not on its way,
+        // and is flushed again on the schedule (it would otherwise wait for
+        // an entry that never comes, `draft_held`).
+        if r.is_err() {
+            let mono = self.clock.mono_ms();
+            if let Some(d) = self.draft.as_mut() {
+                d.inflight = None;
+                d.unflushed_since = Some(mono);
+            }
+        }
+        r
     }
 
     /// `Enqueued` for a draft's flush: its entry id.
@@ -335,7 +384,6 @@ impl Runtime {
         let Some(s) = self.synced.as_ref() else { return };
         let Some(d) = self.draft.as_ref() else { return };
         let Some(Inflight { entry_id: Some(entry), floor, .. }) = d.inflight else { return };
-        let unflushed = d.unflushed_since.is_some();
         let refusal = newest_own_notes_refusal(&s.engine.notices(), s.engine.device_no(), floor);
         let pending = s.engine.pending().iter().any(|m| m.entry_id == entry);
         match refusal {
@@ -351,16 +399,42 @@ impl Runtime {
                 self.dirty.view = true;
                 let _ = self.write_draft_file();
             }
-            None if !pending => {
-                if let Some(d) = self.draft.as_mut() {
-                    d.inflight = None;
-                }
-                if !unflushed {
-                    self.end_draft();
-                }
-            }
+            None if !pending => self.draft_landed(),
             None => {}
         }
+    }
+
+    /// The draft's flush was applied. With nothing typed since, the draft
+    /// ends (DEV-FACADE-005). When this device's text is still the board's
+    /// newest, the typing kept since goes on from the revision that flush
+    /// made, and is saved next (`core.md` §10.5: two `set_notes` from one
+    /// device in a row work). When another device saved after it, that
+    /// typing meets their notes in the merge (DEV-FACADE-006).
+    fn draft_landed(&mut self) {
+        let mono = self.clock.mono_ms();
+        let board = self.notes_board().map(|b| (b.notes.clone(), b.notes_rev));
+        let Some(d) = self.draft.as_mut() else { return };
+        let Some(flown) = d.inflight.take() else { return };
+        if d.text == flown.text {
+            self.end_draft();
+            return;
+        }
+        match board {
+            Some((notes, rev)) if notes == flown.text => {
+                d.base_rev = rev;
+                // Held since that flush: due now (its typing is older than
+                // the schedule's 30,000 ms, DEV-FACADE-005).
+                if d.unflushed_since.is_none() {
+                    d.unflushed_since = Some(mono.saturating_sub(FLUSH_MS));
+                }
+            }
+            _ => {
+                d.stale = true;
+                d.unflushed_since = None;
+                let _ = self.write_draft_file();
+            }
+        }
+        self.dirty.view = true;
     }
 
     /// The draft calls of §17.6.
@@ -372,6 +446,11 @@ impl Runtime {
             }
             DraftCall::Flush { reply } => {
                 let unflushed = self.draft.as_ref().is_some_and(|d| d.unflushed_since.is_some());
+                if unflushed && self.draft_held() {
+                    let r = self.keep_draft().map(|()| None);
+                    self.deferred.push(later(reply, r));
+                    return;
+                }
                 let forward = reply.clone();
                 let sent = unflushed
                     && self.flush(Box::new(move |r| {

@@ -35,8 +35,12 @@
             android:name="android.webkit.WebView.MetricsOptOut"
             android:value="true" />
 
+        <!-- No title bar: the page has the whole screen (v2.0.1, the owner: the bar with the app's
+             name took "a stupid amount of space"). MainActivity pads the page clear of the system
+             bars itself (EdgeInsets). -->
         <activity
             android:name=".MainActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

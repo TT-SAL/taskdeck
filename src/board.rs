@@ -1052,7 +1052,14 @@ impl Board {
                         _ => return Err(BoardError::gone("That block is no longer there.")),
                     }
                 };
-                let (start, minutes) = planner::clamp_block(start as f32, minutes as f32);
+                // An event keeps its whole length and may run past midnight
+                // (the owner, v2.0.1); a task's block and a routine stay inside
+                // the day.
+                let (start, minutes) = if self.item(id).is_some_and(|item| item.is_event) {
+                    planner::event_span(start as f32, minutes as f32)
+                } else {
+                    planner::clamp_block(start as f32, minutes as f32)
+                };
                 let when = planner::resolve_on_day(day, start).ok_or_else(bad_time)?;
 
                 let item = self.item_mut(id).ok_or_else(gone)?;
@@ -1121,19 +1128,18 @@ impl Board {
                 if let Some(rule) = item.recurrence.as_mut() {
                     // A routine's length is part of its rule, not an estimate of
                     // work — so it is set there and `duration_minutes` stays empty.
-                    let (start, length) = planner::clamp_block(rule.start_minutes as f32, minutes as f32);
+                    let (start, length) = planner::clamp_length(rule.start_minutes as f32, minutes as f32);
                     rule.start_minutes = start;
                     rule.minutes = length;
                 } else {
                     item.duration_minutes = Some(minutes.max(planner::MIN_BLOCK_MINUTES));
                     if item.is_event {
-                        // Legal-block clamping is the timeline's job everywhere
-                        // else, so it is done here too: a length that would run
-                        // past midnight pulls the start back, exactly as dragging
-                        // the block's edge would.
+                        // Lengthening never moves a start (the owner, v2.0.1),
+                        // and an event may run past midnight into the next day:
+                        // its start is kept and its length is up to a day.
                         if let Some(anchor) = item.deadline {
                             let start = anchor.hour() as i32 * 60 + anchor.minute() as i32;
-                            let (start, length) = planner::clamp_block(start as f32, minutes as f32);
+                            let (start, length) = planner::event_span(start as f32, minutes as f32);
                             item.duration_minutes = Some(length);
                             if let Some(when) = planner::resolve_on_day(anchor.date_naive(), start) {
                                 item.deadline = Some(when);
@@ -1798,9 +1804,10 @@ mod tests {
         board.apply(Command::MoveBlock { id: event, session: None, day: d, start: 600, minutes: 60 }, now).unwrap();
         let e = board.item(event).unwrap();
         assert_eq!((e.deadline, e.duration_minutes), (Some(at(2026, 9, 4, 10, 0)), Some(60)));
-        // An event's length past midnight pulls its start back.
+        // An event's length past midnight is kept, and so is its start.
         board.apply(Command::MoveBlock { id: event, session: None, day: d, start: 1410, minutes: 60 }, now).unwrap();
-        assert_eq!(board.item(event).unwrap().deadline, Some(at(2026, 9, 4, 23, 0)));
+        let e = board.item(event).unwrap();
+        assert_eq!((e.deadline, e.duration_minutes), (Some(at(2026, 9, 4, 23, 30)), Some(60)));
         assert_eq!(board.apply(Command::AddBlock { id: event, day: d, start: 600, minutes: None }, now).unwrap_err().status, 400);
         assert_eq!(board.apply(Command::Unplan { id: event }, now).unwrap_err().status, 400);
         assert_eq!(board.apply(Command::SetDeadline { id: event, deadline: None }, now).unwrap_err().status, 400);
@@ -2149,13 +2156,17 @@ mod tests {
         board.apply(Command::MoveBlock { id, session: Some(0), day: d, start: 1425, minutes: 60 }, now).unwrap();
         let s = board.item(id).unwrap().sessions[0];
         assert_eq!((s.start, s.minutes), (at(2026, 9, 4, 23, 0), 60));
-        // So does lengthening an event's block.
+        // Lengthening an event's block keeps its start and may run past midnight.
         let event = board.apply(Command::Create { kind: Kind::Event, name: "e".into(), day: d, start: 1410, minutes: 15 }, now).unwrap().id.unwrap();
         board.apply(Command::SetEstimate { id: event, minutes: 120 }, now).unwrap();
         let e = board.item(event).unwrap();
-        assert_eq!((e.deadline, e.duration_minutes), (Some(at(2026, 9, 4, 22, 0)), Some(120)));
+        assert_eq!((e.deadline, e.duration_minutes), (Some(at(2026, 9, 4, 23, 30)), Some(120)));
         // A routine's rule is clamped the same way, and a length is never less than a quarter hour.
         let routine = board.apply(Command::Create { kind: Kind::Routine, name: "r".into(), day: d, start: 1430, minutes: 5 }, now).unwrap().id.unwrap();
+        let rule = board.item(routine).unwrap().recurrence.unwrap();
+        assert_eq!((rule.start_minutes, rule.minutes), (1425, 15));
+        // Lengthening the routine keeps its start too.
+        board.apply(Command::SetEstimate { id: routine, minutes: 120 }, now).unwrap();
         let rule = board.item(routine).unwrap().recurrence.unwrap();
         assert_eq!((rule.start_minutes, rule.minutes), (1425, 15));
         assert_eq!(board.apply(Command::SetEstimate { id, minutes: 0 }, now).unwrap_err().status, 400);

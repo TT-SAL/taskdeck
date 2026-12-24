@@ -249,6 +249,36 @@ signs it with the **same** TaskDeck Local identity, so the Keychain's key still 
 An update keeps: the data folder (`~/Library/Application Support/TaskDeck Rehearsal`) and the
 Keychain's key (the item `TaskDeck storage key`), so you stay paired.
 
+**A release update in one command (from v2.0.1 on).** `scripts/release/update-mac.sh` does R1 to R6
+here and the phone's "A release" R1, R2 and step 11 (`install-android.md`), in that order, and
+stops at the first check that fails. Run it in `~/taskdeck` **at the release you verified last
+time**, with the release key's fingerprint from your paper (`cutover.md` step 8), and the phone at
+hand, signed in to GitHub in its browser (no cable: the phone's app comes through a draft release
+that only you see):
+
+```sh
+cd ~/taskdeck && bash scripts/release/update-mac.sh vX.Y.Z --fingerprint SHA256:PASTE_FROM_PAPER
+```
+
+It verifies the tag with `git` alone and your own `~/.taskdeck-signing/allowed_signers` before
+anything of the new tag runs (the copy of the script that runs is the last verified release's,
+which you reviewed with it), checks the tag out, downloads the release, checks every file's
+SHA-256 and provenance, quits TaskDeck, signs and installs `TaskDeck.app` (the keychain's password,
+and macOS's window: **Allow**, never "Always Allow"), checks its data folder, signs the APK (the
+release key's password) and puts it in a **draft release** on GitHub, which only you can see
+(`scripts/release/phone-draft.sh`): it prints the draft's link; open it on the phone, tap
+`TaskDeck-signed.apk` under Assets, then **Install** (`install-android.md` step 11), and press
+Enter on the Mac, which deletes the draft. Android installs it over TaskDeck only if your release
+key signed it, so the app keeps its board and its pairing. It prints the SHA-256 of `TaskDeck.exe`
+for the PC (`install-windows.md`, "A release"). `--cable` installs the phone's app with
+`adb install -r` instead (the phone on its cable with USB debugging on; `--adb <path>` names the
+`adb`); `--no-phone` skips the phone; `--verify-only` stops after the tag (R1, R2). Every line it prints
+that starts `update: STOP:` means what **Stop** means in these runbooks.
+
+The update **to** v2.0.1 is the exception: `~/taskdeck` at v2.0.0 has no such script, so do R1
+and R2 by hand first; then, at the verified v2.0.1, run the command above with `v2.0.1` (it
+verifies the tag again, which does no harm).
+
 After an update, TaskDeck reads its key in the Keychain **without asking**: to the Keychain, a build
 signed with the same TaskDeck Local identity is the same app (measured on a Mac in CI: the next build
 read the key with no prompt, and a build signed by another identity was refused). **If macOS ever

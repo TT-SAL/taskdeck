@@ -5,7 +5,7 @@ use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRa
 use image::{ImageBuffer, Rgba};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
+use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_FIT_MAX, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
 
 /// The calendar's column headings. The same Monday-first list a `Recurrence`
 /// bit indexes into, so there is one place a weekday is named.
@@ -242,8 +242,151 @@ const WEATHER_DAY_GAP: f32 = 16.0;
 /// place by an `add_space` guessed per call site — there were two different
 /// guesses for what was supposed to be the same position.
 fn weather_day_label(ui: &mut Ui, text: &str) {
+    weather_label_over(ui, text, WEATHER_GRID_WIDTH);
+}
+
+/// The ground the weather tiles' halo is a shade of: about the frost's.
+const TILE_GROUND: Color32 = Color32::from_rgb(60, 66, 76);
+/// The dark wash over a weather tile's frost (black's alpha).
+const TILE_WASH: u8 = 90;
+
+/// What a weather tile stands on while the glow is on (§14.9): `frost`, the
+/// blurred photograph, and a dark wash over it; nothing while it is off. It
+/// had a shadow, which showed through the open tile as a dark smudge around
+/// the sky (the owner: "doesn't look as clean as the other glow effects").
+/// Over a light part of the photograph the frost alone left the readings
+/// faint: the wash keeps them as legible as on the plain tile.
+/// How light the photograph is in PASSE-PARTOUT's windows (§14.14): nearly
+/// full, where the rest of the screen dims it to its tint.
+const WINDOW_LIGHT: Color32 = Color32::from_gray(220);
+
+fn paint_tile_ground(ui: &Ui, rect: Rect, frost: egui::Shape) {
+    if crate::glow::level() == crate::initialization::TrialGlow::Off {
+        return;
+    }
+    ui.painter().add(frost);
+    ui.painter().rect_filled(rect, CornerRadius::same(15), Color32::from_black_alpha(TILE_WASH));
+}
+
+/// One two-hour slot of the forecast, `(hour, temperature, WMO code, day)`,
+/// painted at `rect`: the hour along the top, the sky filling the bottom, the
+/// temperature under the hour against the right edge. `now` is the slot the
+/// clock is in, drawn brighter. `open`: on the weather pane (§14.12), the
+/// slot has no tile of its own, the now slot a lit one, and the sky a halo.
+fn paint_weather_tile(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now: bool, open: bool) {
+    match crate::skin::current().weather {
+        crate::skin::Weather::Pictograms => return paint_weather_slot_passe(ui, rect, slot, now),
+        crate::skin::Weather::Sprites(sprites) => return paint_weather_slot_sprites(ui, rect, slot, now, sprites),
+        crate::skin::Weather::Icons | crate::skin::Weather::Frieze(_) => {}
+    }
+    let (time, temp, wmo_code, is_day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
+    // The readings' halo is the frost's shade rather than black.
+    let _ground = crate::glow::OnGround::new(TILE_GROUND);
+    if !open {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(15),
+            if now {
+                Stroke::new(0.6, Color32::WHITE)
+            } else {
+                Stroke::new(0.5, Color32::from_white_alpha(150))
+            },
+            StrokeKind::Inside,
+        );
+    } else if now {
+        ui.painter().rect_filled(rect, CornerRadius::same(12), Color32::from_white_alpha(18));
+        ui.painter().rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, Color32::from_white_alpha(107)), StrokeKind::Inside);
+    }
+
+    let ink = if now { Color32::WHITE } else { Color32::from_white_alpha(120) };
+
+    // The hour, along the top.
+    crate::glow::text(
+        ui.painter(),
+        pos2(rect.left() + 10.0, rect.top() + 7.0),
+        egui::Align2::LEFT_TOP,
+        time,
+        FontId::new(13.5, FontFamily::Name("space".into())),
+        ink,
+    );
+
+    // The sky, filling the bottom of the cell: centred, and sitting on the
+    // floor of it. The readings are laid over its top corners, which have very
+    // little sky in them — that overlap is the arrangement, not an accident of
+    // it.
+    let sky = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - WEATHER_ICON * 0.5 - 2.0), Vec2::splat(WEATHER_ICON));
+    if open {
+        // On the pane the sky has the text's halo, in its own shape: the
+        // frost square behind it was "kind of bad" (the owner).
+        for &(dx, dy, alpha) in crate::glow::stamps(crate::glow::level()) {
+            egui::Image::new(weather::icon_for_wmo(wmo_code, is_day))
+                .tint(Color32::from_black_alpha(alpha / 2))
+                .paint_at(ui, sky.translate(vec2(dx, dy)));
+        }
+    }
+    egui::Image::new(weather::icon_for_wmo(wmo_code, is_day)).paint_at(ui, sky);
+
+    // The temperature under the hour and against the right edge: it is the
+    // one thing in the cell whose width isn't known in advance, so it grows
+    // towards a fixed edge rather than pushing one.
+    crate::glow::text(
+        ui.painter(),
+        pos2(rect.right() - 9.0, rect.top() + 20.0),
+        egui::Align2::RIGHT_TOP,
+        format!("{temp:.0}"),
+        FontId::new(18.0, FontFamily::Monospace),
+        ink,
+    );
+}
+
+/// A forecast slot on PASSE-PARTOUT's mat (§14.14): the hour in Space Mono,
+/// the temperature large in Instrument Serif under it, the sky an ivory line
+/// pictogram beside it; the slot of now framed like a hung label.
+fn paint_weather_slot_passe(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now: bool) {
+    use crate::skin::{IVORY, ivory};
+    let (time, temp, wmo, day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
+    let painter = ui.painter();
+    if now {
+        painter.rect_stroke(rect, CornerRadius::same(1), Stroke::new(1.5, ivory(230)), StrokeKind::Inside);
+    }
+    painter.text(pos2(rect.left() + 9.0, rect.top() + 6.0), egui::Align2::LEFT_TOP, time, FontId::new(12.0, FontFamily::Name("space".into())), if now { IVORY } else { ivory(140) });
+    crate::glow::text(painter, pos2(rect.left() + 8.0, rect.top() + 22.0), egui::Align2::LEFT_TOP, format!("{temp:.0}°"), FontId::new(38.0, FontFamily::Name("display".into())), IVORY);
+    crate::skin::paint_sky(painter, Rect::from_min_size(pos2(rect.left() + 56.0, rect.top() + 32.0), Vec2::splat(36.0)), crate::skin::sky(wmo), day, IVORY, 1.7);
+}
+
+/// A forecast slot from a skin's sprite sheets (BEVEL DELUXE's, §14.17): one
+/// centred column, the hour over the sky over the temperature; the slot of
+/// now a sunken well. A sky the sheets lack is the app's own icon.
+fn paint_weather_slot_sprites(ui: &Ui, rect: Rect, slot: &(String, f64, i32, bool), now: bool, sprites: &crate::skin::Sprites) {
+    let (time, temp, wmo, day) = (slot.0.as_str(), slot.1, slot.2, slot.3);
+    let painter = ui.painter();
+    let images = crate::skin::images::current();
+    if now && let Some(images) = &images {
+        painter.add(images.nine(&sprites.now, rect, Color32::WHITE));
+    }
+    let soft = match crate::skin::current().panels.framed() {
+        Some(frame) => frame.soft(),
+        None => Color32::from_white_alpha(170),
+    };
+    let x = rect.center().x.round();
+    crate::glow::text(painter, pos2(x, rect.top() + 3.0), egui::Align2::CENTER_TOP, time, FontId::new(11.0, FontFamily::Name("space".into())), if now { Color32::WHITE } else { soft });
+    let found = crate::skin::Sprites::find(sprites.large, weather::sky_symbol(wmo, day));
+    let cell = Vec2::from(found.map_or([38.0, 38.0], |(sheet, _)| sheet.cell));
+    let sky = Rect::from_min_size(pos2(x - cell.x / 2.0, rect.top() + 15.0), cell);
+    match (&images, found) {
+        (Some(images), Some((sheet, at))) => {
+            painter.add(images.sprite(&sheet, at, 0, sky, Color32::WHITE));
+        }
+        _ => egui::Image::new(weather::icon_for_wmo(wmo, day)).paint_at(ui, sky.shrink(3.0)),
+    }
+    let (face, size) = sprites.temperature;
+    crate::glow::text(painter, pos2(x, rect.bottom() - 2.0), egui::Align2::CENTER_BOTTOM, format!("{temp:.0}°"), FontId::new(size, FontFamily::Name(face.into())), Color32::WHITE);
+}
+
+/// A label centred over a column `width` wide (today's: the forecast grid's).
+fn weather_label_over(ui: &mut Ui, text: &str, width: f32) {
     ui.scope(|ui| {
-        ui.set_width(WEATHER_GRID_WIDTH);
+        ui.set_width(width);
         ui.vertical_centered(|ui| {
             ui.label(
                 RichText::new(text)
@@ -258,6 +401,9 @@ fn weather_day_label(ui: &mut Ui, text: &str) {
 
 /// Padding between the card's edge and the writing area.
 const NOTEPAD_PADDING: f32 = 10.0;
+
+/// The room inside a skin's window round the notes (§14.17).
+const NOTE_WINDOW_PAD: f32 = 6.0;
 /// Width of the writing area: the forecast grid's width, less the card's own
 /// margins and its stroke, so the card ends exactly where the cells above it
 /// do. It used to be a round number that happened to be wider, and the card
@@ -389,23 +535,322 @@ fn settings_row(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui)) {
     ui.end_row();
 }
 
-/// A note beside a control: units, a range, what the setting costs.
+/// A dialog's window: centred, of a fixed `width`, as tall as its contents,
+/// its text wrapping at that width. Left to size itself, a window grew to its
+/// longest line (a long item name, a message with a folder path, a calendar's
+/// status) and, egui keeping a window's size, stayed that wide after the text
+/// was gone (the owner, v2.0.1).
+fn dialog_window(title: &str, width: f32) -> Dialog {
+    Dialog(
+        egui::Window::new(title.to_owned())
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .min_width(width)
+            .max_width(width),
+    )
+}
+
+/// A window from [`dialog_window`]. Its `show` makes every label in it wrap,
+/// a label in a row too: egui lets one in a row run on (and the window grow
+/// with it, past its maximum width) unless the style says to wrap.
+struct Dialog(egui::Window<'static>);
+
+impl Dialog {
+    fn min_height(self, height: f32) -> Self {
+        Dialog(self.0.min_height(height))
+    }
+
+    fn show<R>(self, ctx: &Context, contents: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<Option<R>>> {
+        self.0.show(ctx, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            contents(ui)
+        })
+    }
+}
+
+/// The width of a dialog that asks or says one thing (`dialog_window`).
+const DIALOG_WIDTH: f32 = 460.0;
+/// The error window's width: its messages carry paths and causes.
+const ERROR_WINDOW_WIDTH: f32 = 520.0;
+
+/// The settings sheet's window: centred, of a fixed width. Answers where it
+/// was drawn.
+fn settings_window(ctx: &Context, contents: impl FnOnce(&mut Ui)) -> Option<Rect> {
+    dialog_window("Settings", SETTINGS_WIDTH)
+        .show(ctx, |ui| {
+            ui.set_width(SETTINGS_WIDTH);
+            // Sliders are the widest control on the sheet and egui's
+            // default is a stub; set it once for all of them.
+            ui.spacing_mut().slider_width = SETTINGS_CONTROL_WIDTH;
+            contents(ui);
+        })
+        .map(|shown| shown.response.rect)
+}
+
+/// The sheet's sections, scrolling past a height.
+fn settings_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .max_height(SETTINGS_MAX_BODY_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, contents);
+}
+
+/// A key of the top bar (the owner: "I want sort of a buttony design, for
+/// the things at the top"): raised, with a gloss on its upper half and a drop
+/// under it; pressed, it sinks. `active`, the view it opens is open: lit.
+/// In PASSE-PARTOUT a matte key of the mat with an ivory hairline (§14.14);
+/// in BEVEL DELUXE its pictures (§14.17).
+fn top_button(ui: &mut Ui, text: &str, active: bool) -> egui::Response {
+    top_key(ui, text, active, false)
+}
+
+/// Quit's key: in a skin drawn from pictures, its own face.
+fn top_quit(ui: &mut Ui) -> egui::Response {
+    top_key(ui, "Quit", false, true)
+}
+
+fn top_key(ui: &mut Ui, text: &str, active: bool, quit: bool) -> egui::Response {
+    // The skin's keys (§14.16).
+    let mat = match crate::skin::current().top_bar {
+        crate::skin::TopBar::Mat => true,
+        crate::skin::TopBar::Raised => false,
+        crate::skin::TopBar::Images(bar) => return picture_key(ui, bar, text, active, quit),
+        crate::skin::TopBar::Leaded(_) => return leaded_key(ui, text, active, quit),
+    };
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let ink = match (mat, active) {
+        (true, true) => crate::skin::IVORY,
+        (true, false) => crate::skin::ivory(215),
+        (false, true) => Color32::from_rgb(255, 214, 120),
+        (false, false) => Color32::from_white_alpha(235),
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, ink);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 22.0, TOP_KEY_HEIGHT), egui::Sense::click());
+    let painter = ui.painter();
+    let pressed = response.is_pointer_button_down_on();
+    let hovered = response.hovered();
+    let radius = CornerRadius::same(if mat { 2 } else { 6 });
+    if mat {
+        let body = if pressed {
+            Color32::from_rgb(22, 18, 15)
+        } else if hovered || active {
+            Color32::from_rgb(52, 44, 38)
+        } else {
+            crate::skin::DEEP
+        };
+        painter.rect_filled(rect, radius, body);
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, crate::skin::ivory(if active { 200 } else { 90 })), StrokeKind::Inside);
+    } else {
+        let body = if pressed {
+            Color32::from_rgb(30, 33, 38)
+        } else if active {
+            Color32::from_rgb(74, 62, 36)
+        } else if hovered {
+            Color32::from_rgb(72, 78, 88)
+        } else {
+            Color32::from_rgb(52, 56, 64)
+        };
+        if !pressed {
+            painter.rect_filled(rect.translate(vec2(0.0, 1.5)), radius, Color32::from_black_alpha(130));
+        }
+        painter.rect_filled(rect, radius, body);
+        let gloss = Rect::from_min_max(rect.min + vec2(1.0, 1.0), pos2(rect.right() - 1.0, rect.center().y));
+        painter.rect_filled(gloss, CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, Color32::from_white_alpha(if pressed { 5 } else { 20 }));
+        painter.hline(rect.left() + 5.0..=rect.right() - 5.0, rect.top() + 1.5, Stroke::new(1.0, Color32::from_white_alpha(if pressed { 8 } else { 48 })));
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_black_alpha(210)), StrokeKind::Outside);
+    }
+    let at = rect.center() - galley.size() / 2.0 + vec2(0.0, if pressed { 1.0 } else { 0.0 });
+    painter.galley(at, galley, ink);
+    response
+}
+
+/// A key of LEADLIGHT's transom (§14.18): bevelled honey glass, Quit's ruby,
+/// its label in tracked capitals, sized to it.
+fn leaded_key(ui: &mut Ui, text: &str, active: bool, quit: bool) -> egui::Response {
+    use crate::skin::leadlight as lead;
+    let width = lead::key_width(ui.painter(), text);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, lead::KEY_HEIGHT), egui::Sense::click());
+    let pressed = response.is_pointer_button_down_on();
+    let images = crate::skin::images::current();
+    let kit = lead::Kit::new(images.as_deref(), &lead::no_frost);
+    ui.painter().extend(lead::key_shapes(&kit, rect, quit, response.hovered(), pressed, active));
+    lead::key_label(ui.painter(), rect, text, pressed);
+    response
+}
+
+/// A key drawn from a skin's pictures: its face by its state (hovered,
+/// pressed, active: its view open), the label in Fixedsys, a point lower when
+/// sunken.
+fn picture_key(ui: &mut Ui, bar: &crate::skin::Bar, text: &str, active: bool, quit: bool) -> egui::Response {
+    let ink = if quit { bar.quit_ink } else { bar.ink };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::new(16.0, FontFamily::Monospace), ink);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 2.0 * bar.pad, bar.height), egui::Sense::click());
+    let pressed = response.is_pointer_button_down_on();
+    let hovered = response.hovered();
+    let face = match (quit, pressed, active, hovered) {
+        (true, true, _, _) => &bar.quit[2],
+        (true, false, _, true) => &bar.quit[1],
+        (true, false, _, false) => &bar.quit[0],
+        (false, true, _, _) => &bar.key[2],
+        (false, false, true, _) => &bar.key[3],
+        (false, false, false, true) => &bar.key[1],
+        (false, false, false, false) => &bar.key[0],
+    };
+    if let Some(images) = crate::skin::images::current() {
+        ui.painter().add(images.nine(face, rect, Color32::WHITE));
+    }
+    let sunk = if pressed || active { 1.0 } else { 0.0 };
+    let at = (rect.center() - galley.size() / 2.0 + vec2(0.0, sunk)).round();
+    ui.painter().galley(at, galley, ink);
+    response
+}
+
+/// The top bar's keys' height.
+const TOP_KEY_HEIGHT: f32 = 26.0;
+
+/// The top bar's date and clock: "WED 16 DEC" and "09:31".
+fn top_clock_texts(now: DateTime<Local>) -> (String, String) {
+    (now.format("%a %-d %b").to_string().to_uppercase(), now.format("%H:%M").to_string())
+}
+
+/// The top bar's line of trial keys, each with what it is on now.
+fn trial_keys_hint(
+    (skin, panes, neon, steady): (crate::initialization::TrialSkin, bool, bool, bool),
+    layout: crate::initialization::TrialLayout,
+    font: crate::initialization::TrialFont,
+    glow: crate::initialization::TrialGlow,
+    text: crate::initialization::TrialText,
+) -> String {
+    use crate::initialization as i;
+    format!(
+        "F4 skin {} · F5 panes {} · F6 neon {} · F7 cards {} · F8 layout {} · F9 {} · F10 glow {} · F12 text {}",
+        i::trial_skin_to_file(skin),
+        i::trial_switch_to_file(panes),
+        i::trial_switch_to_file(neon),
+        i::trial_card_motion_to_file(steady),
+        i::trial_layout_to_file(layout),
+        font.label(),
+        i::trial_glow_to_file(glow),
+        i::trial_text_to_file(text),
+    )
+}
+
+/// What the notes merge view's buttons answered (`device.md` §17.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MergeAnswer {
+    SaveMerged,
+    KeepTheBoards,
+}
+
+/// The merged text of the notes merge view: it starts as this device's
+/// version and follows it while it is not edited in the view, since the
+/// notepad still takes typing while the merge waits. Once edited there, it
+/// is the user's and stays.
+fn follow_mine(merged: &mut Option<String>, from: &mut Option<String>, mine: &str) {
+    let untouched = merged.is_none() || *merged == *from;
+    if untouched && from.as_deref() != Some(mine) {
+        *merged = Some(mine.to_owned());
+        *from = Some(mine.to_owned());
+    }
+}
+
+/// The tallest a box of the notes merge view grows; it scrolls inside.
+const NOTES_MERGE_BOX_HEIGHT: f32 = 200.0;
+
+/// The notes merge view's rows (`device.md` §17.6). Each box scrolls in a
+/// bounded height, so long notes do not run behind the settings below (the
+/// owner's conflict, 16 Dec 2026, drew 50,000 px of text); the two versions
+/// are read-only but can be selected and copied.
+fn notes_merge_rows(ui: &mut Ui, merge: &taskdeck_device::NotesMerge, merged: &mut String) -> Option<MergeAnswer> {
+    settings_row(ui, "Notes changed elsewhere", |ui| {
+        settings_note(ui, "Another device saved the notes after this one started. Until you choose here, the notepad is not saved to the board.");
+    });
+    settings_row(ui, "", |ui| {
+        ui.vertical(|ui| {
+            settings_note(ui, "On the board");
+            notes_merge_box(ui, "notes_merge_theirs", &mut merge.theirs.as_str(), SETTINGS_CONTROL_WIDTH * 0.9);
+        });
+        ui.vertical(|ui| {
+            settings_note(ui, "This device's version");
+            notes_merge_box(ui, "notes_merge_mine", &mut merge.mine.as_str(), SETTINGS_CONTROL_WIDTH * 0.9);
+        });
+    });
+    settings_row(ui, "Merged", |ui| {
+        notes_merge_box(ui, "notes_merge_merged", merged, SETTINGS_CONTROL_WIDTH * 1.8);
+    });
+    let mut answer = None;
+    settings_row(ui, "", |ui| {
+        if settings_button(ui, "Save merged").clicked() {
+            answer = Some(MergeAnswer::SaveMerged);
+        }
+        if settings_button(ui, "Keep the board's").clicked() {
+            answer = Some(MergeAnswer::KeepTheBoards);
+        }
+    });
+    answer
+}
+
+/// One box of the notes merge view: `width` wide, at most
+/// `NOTES_MERGE_BOX_HEIGHT` tall and scrolling inside. A `&str` is
+/// selectable and not editable.
+fn notes_merge_box(ui: &mut Ui, id: &str, text: &mut dyn egui::TextBuffer, width: f32) {
+    egui::ScrollArea::vertical().id_salt(id).max_height(NOTES_MERGE_BOX_HEIGHT).show(ui, |ui| {
+        ui.add(egui::TextEdit::multiline(text).desired_width(width));
+    });
+}
+
+/// A note beside a control: units, a range, what the setting costs. It wraps
+/// within the sheet: a calendar's status line, with every problem its feed had
+/// or its error, made the sheet as wide as the text (cutover finding 13).
 fn settings_note(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(
-        RichText::new(text.into())
-            .size(SETTINGS_FINE_SIZE)
-            .color(Color32::from_white_alpha(120)),
+    ui.add(
+        Label::new(
+            RichText::new(text.into())
+                .size(SETTINGS_FINE_SIZE)
+                .color(Color32::from_white_alpha(120)),
+        )
+        .wrap(),
     );
+}
+
+/// The part of a calendar cell that takes the pointer: what the scroll area
+/// shows of it (`clip`), `None` when it shows nothing. A row scrolled half out
+/// of view reaches up under the top bar, and a click on Settings there opened
+/// the planner on the day beneath it (the owner, v2.0.1).
+fn shown_part(cell: Rect, clip: Rect) -> Option<Rect> {
+    let shown = cell.intersect(clip);
+    shown.is_positive().then_some(shown)
+}
+
+/// The automatic UI scale for a window the design fits `fits_at` times over,
+/// on a display of `native` pixels per point: rounded down to a quarter step
+/// of pixels per point (`TaskApp::apply_ui_scale` says why), from
+/// `UI_SCALE_MIN` to the design size, `UI_SCALE_FIT_MAX`, as before v2.0.1.
+/// Only a scale set on the slider goes past it.
+fn fitted_ui_scale(fits_at: f32, native: f32) -> f32 {
+    let step = PPP_QUANTUM / native;
+    let quantized = (fits_at / step).floor() * step;
+    quantized.clamp(UI_SCALE_MIN as f32 / 100.0, UI_SCALE_FIT_MAX as f32 / 100.0)
 }
 
 /// A button sized and set like everything else on the sheet.
 fn settings_button(ui: &mut Ui, text: &str) -> egui::Response {
-    ui.add(Button::new(RichText::new(text).size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0)))
+    // On one line: the sheet wraps its text (`dialog_window`), and a button's
+    // label wrapped too was squeezed in a full row (the owner, v2.0.1).
+    ui.add(
+        Button::new(RichText::new(text).size(SETTINGS_LABEL_SIZE))
+            .wrap_mode(egui::TextWrapMode::Extend)
+            .min_size(vec2(0.0, 28.0)),
+    )
 }
 
 /// The timeline gesture and the maths that interprets it live in `planner`;
 /// this alias keeps the call sites here short.
 use planner::Drag as PlannerDrag;
+
+// The main screen's trial layouts (v2.0.1, §14.7): concepts A and B.
+mod trial;
 
 /// One row on the planner timeline: an item, and where it sits on the day being
 /// shown. Rebuilt each frame from `board.items` — the planner has no cached
@@ -423,6 +868,15 @@ struct PlannerEntry {
     /// backdrop a day is planned around, not something planned in it.
     routine: bool,
     placement: planner::Placement,
+    /// An event's piece that begins the day before: drawn from 00:00, not
+    /// dragged or resized; pressing it selects the event.
+    continued: bool,
+    /// An event's piece cut at 24:00 because the event runs on into the next day.
+    continues: bool,
+    /// For an event with a length, its real `(start, length)` — start in
+    /// minutes into the day it begins on — whichever piece this is, so a piece
+    /// can say the whole span (`22:00–02:00`).
+    span: Option<(i32, u32)>,
 }
 
 /// One block of a day that has already been accounted for: time an archived
@@ -1196,10 +1650,7 @@ fn archive_forget_confirmation(
         return;
     };
 
-    egui::Window::new("Forget this?")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+    dialog_window("Forget this?", DIALOG_WIDTH)
         .show(ctx, |ui| {
             ui.label(format!("Forget \"{}\"?", row.name));
             ui.label(
@@ -1271,10 +1722,46 @@ fn confirmation_key_hint(ui: &mut Ui) {
     );
 }
 
-struct FpsCounter {
-    last_update: Instant,
-    frame_count: u32,
-    fps_text: String,
+/// The frame counter (Settings → Window → Diagnostics), v2.0.1: frames
+/// *presented* (`App` reports each one after `present`), over the last second.
+/// A gap of half a second or more (the idle lock's sleep, a stall) starts the
+/// count again, and until a quarter second of frames has come the last value
+/// is held: the old counter averaged a ten-second sleep in and read 5 or 0.1.
+#[derive(Default)]
+struct FrameCounter {
+    presented: std::collections::VecDeque<Instant>,
+    text: String,
+}
+
+impl FrameCounter {
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
+    const GAP: std::time::Duration = std::time::Duration::from_millis(500);
+    const SETTLED: std::time::Duration = std::time::Duration::from_millis(250);
+
+    fn presented(&mut self, at: Instant) {
+        if self.presented.back().is_some_and(|last| at.saturating_duration_since(*last) >= Self::GAP) {
+            self.presented.clear();
+        }
+        self.presented.push_back(at);
+        while self.presented.front().is_some_and(|first| at.saturating_duration_since(*first) > Self::WINDOW) {
+            self.presented.pop_front();
+        }
+        let span = self.presented.front().map_or(std::time::Duration::ZERO, |first| at.saturating_duration_since(*first));
+        if span >= Self::SETTLED {
+            self.text = format!("FPS: {:.0}", (self.presented.len() - 1) as f64 / span.as_secs_f64());
+        }
+    }
+
+    fn text(&self) -> &str {
+        if self.text.is_empty() { "FPS: ..." } else { &self.text }
+    }
+
+    /// The loop goes to sleep after this frame: no frames at all, said as such
+    /// until a quarter second of frames has come again.
+    fn idle(&mut self) {
+        self.presented.clear();
+        self.text = "FPS: idle".to_string();
+    }
 }
 
 struct PressState {
@@ -1309,6 +1796,35 @@ fn preview_color(palette: &[Color32; 6], item: &PreviewItem) -> Color32 {
     }
 }
 
+/// What the subscribed calendars put on each day of the month view: only the
+/// calendars switched on, without what this desktop hides of them (v2.0.1),
+/// and each carrying the colour it is drawn in.
+fn subscribed_previews(
+    overlay: &crate::subscriptions::Overlay,
+    subscriptions: &[crate::subscriptions::Subscription],
+    filters: &crate::subscriptions::FeedFilters,
+) -> HashMap<NaiveDate, Vec<PreviewItem>> {
+    let enabled: HashMap<u64, [u8; 4]> =
+        subscriptions.iter().filter(|subscription| subscription.enabled).map(|subscription| (subscription.id, subscription.color)).collect();
+    let mut by_day: HashMap<NaiveDate, Vec<PreviewItem>> = HashMap::new();
+    for event in overlay.events.iter().filter(|event| !filters.hides(event)) {
+        let Some(color) = enabled.get(&event.subscription).copied() else { continue };
+        by_day.entry(event.day).or_default().push(PreviewItem {
+            // The glyph is the cell's only room to say "this one is
+            // not yours to tick off"; the colour says which calendar.
+            name: format!("◇ {}", event.summary),
+            time: if event.all_day {
+                String::new()
+            } else {
+                format!("{:02}:{:02}", event.start / 60, event.start % 60)
+            },
+            color_id: 0,
+            subscribed: Some(color),
+        });
+    }
+    by_day
+}
+
 /// One item in a day cell's compact preview (at most 3 are shown in the cell).
 #[derive(Clone)]
 struct PreviewItem {
@@ -1339,28 +1855,6 @@ struct DayCell {
     label: String,
 }
 
-impl FpsCounter {
-    fn new() -> Self {
-        Self {
-            last_update: Instant::now(),
-            frame_count: 0,
-            fps_text: String::from("FPS: ..."),
-        }
-    }
-
-    fn update(&mut self) {
-        self.frame_count += 1;
-        let now = Instant::now();
-        let elapsed = now.duration_since(self.last_update);
-        if elapsed >= std::time::Duration::from_secs(1) {
-            let fps = self.frame_count as f32 / elapsed.as_secs_f32();
-            self.fps_text = format!("FPS: {:.1}", fps);
-            self.frame_count = 0;
-            self.last_update = now;
-        }
-    }
-}
-
 pub struct TaskAppConfig {
     pub colorschemes: HashMap<u32, ColorScheme>,
     pub selected_colorscheme_id: u32,
@@ -1386,6 +1880,24 @@ pub struct TaskAppConfig {
     pub event_proxy: EventLoopProxy<()>,
     /// Frame cap while awake, `FRAME_CAP_AUTO` or `FRAME_CAP_UNCAPPED`.
     pub frame_cap_fps: u32,
+    /// How frames reach the screen (v2.0.1).
+    pub presentation: crate::initialization::Presentation,
+    /// The main screen's layout while the owner tries the concepts (v2.0.1).
+    pub trial_layout: crate::initialization::TrialLayout,
+    /// The names' and the cards' faces while the owner tries others (v2.0.1).
+    pub trial_font: crate::initialization::TrialFont,
+    /// The glow while the owner tries it (v2.0.1).
+    pub trial_glow: crate::initialization::TrialGlow,
+    /// How text is drawn while the owner compares the faces (v2.0.1).
+    pub trial_text: crate::initialization::TrialText,
+    /// The cards painted steady in motion, while the owner compares (v2.0.1).
+    pub trial_steady_cards: bool,
+    /// The task column and the weather each one pane of glass (v2.0.1).
+    pub trial_panes: bool,
+    /// The cards lit from their edges in their own colour (v2.0.1).
+    pub trial_neon: bool,
+    /// Today's glass, or PASSE-PARTOUT (v2.0.1).
+    pub trial_skin: crate::initialization::TrialSkin,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -1417,6 +1929,8 @@ struct SyncUi {
     confirm: Option<SyncPending>,
     /// The notes merge view's merged text.
     merged: Option<String>,
+    /// This device's version the merged text was last taken from.
+    merged_from: Option<String>,
     /// The flow in `flow` is a trust reset, not a create (§18.6).
     resetting: bool,
     /// The purge dialog is open (SYNC.md §4.7 wording, `purge_preview`).
@@ -1549,6 +2063,11 @@ pub struct TaskApp {
     /// What the CALENDARS settings section is typing.
     calendar_url_input: String,
     calendar_name_input: String,
+    /// What this desktop hides of the subscribed calendars (v2.0.1), from its
+    /// own `feed-filters.json`.
+    feed_filters: crate::subscriptions::FeedFilters,
+    /// Settings → Calendars: the "titles holding" field of each calendar.
+    feed_filter_inputs: HashMap<u64, String>,
     calendar_add_error: Option<String>,
 
     /* ───────────────────────── Weather ───────────────────────── */
@@ -1666,6 +2185,62 @@ pub struct TaskApp {
     /// The rate the settings slider edits, kept while the cap is off so
     /// switching it on has a number to switch on *to*.
     frame_cap_input: u32,
+    /// How frames reach the screen (v2.0.1). Read by `App` every frame, which
+    /// configures the surface again when it changed.
+    presentation: crate::initialization::Presentation,
+    /// What draws the window, as `App` last configured it: the API, the
+    /// present mode and the GPU, for Settings → Window.
+    gpu_summary: String,
+
+    /* ──────────────── The trial layouts (v2.0.1, §14.7) ──────────────── */
+    /// Today's main screen, concept A or concept B; F8 switches.
+    trial_layout: crate::initialization::TrialLayout,
+    /// The names' and the cards' faces: today's, Lexend or Atkinson; F9 switches (§14.8).
+    trial_font: crate::initialization::TrialFont,
+    /// Off, soft, medium or strong; F10 switches (§14.9). `glow` holds it for the cards.
+    trial_glow: crate::initialization::TrialGlow,
+    /// egui's hinting, light, or light with softer edges; F12 switches (§14.10).
+    trial_text: crate::initialization::TrialText,
+    /// The cards painted from whole pixels in motion; F7 switches (§14.11).
+    /// `glow` holds it for the card widgets.
+    trial_steady_cards: bool,
+    /// The task column and the weather each one pane of "Next up"'s glass;
+    /// F5 switches (§14.12).
+    trial_panes: bool,
+    /// The cards lit from their edges in their own colour; F6 switches
+    /// (§14.13). `neon` holds it for the card widgets.
+    trial_neon: bool,
+    /// Today's glass or PASSE-PARTOUT; F4 switches (§14.14). `skin` holds it
+    /// for the card widgets.
+    trial_skin: crate::initialization::TrialSkin,
+    /// PASSE-PARTOUT's mat board, a tile made once (`skin::mat_pixels`).
+    mat_texture: Option<TextureHandle>,
+    /// The photograph unblurred, for PASSE-PARTOUT's windows; made with the
+    /// picture while the skin is on.
+    crisp_photo: Option<TextureHandle>,
+    /// This frame's free days in the calendar, each cell's rect and the
+    /// calendar's clip: PASSE-PARTOUT's windows (§14.14).
+    window_cells: Vec<(Rect, Rect)>,
+    /// LEADLIGHT's days as laid this frame, and the calendar's view of them:
+    /// its came is drawn once they all are (§14.18).
+    leaded_panes: Vec<crate::skin::leadlight::PaneAt>,
+    leaded_clip: Option<Rect>,
+    /// The photograph again, smaller and much more blurred: the panels' ground
+    /// while the glow is on (§14.9).
+    background_frost: Option<TextureHandle>,
+    /// The frost's lightness, for the panes' wash (§14.12).
+    frost_levels: Option<FrostLevels>,
+    /// Where the photograph was drawn this frame: the screen rect, its uv and
+    /// its tint, for the frost to line up with it.
+    backdrop: Option<(Rect, Rect, Color32)>,
+    /// The month view's day under the pointer this frame, set by
+    /// `show_calendar` for the day list (A, B).
+    hovered_day: Option<NaiveDate>,
+    /// The day list's day while the pointer crosses the gaps between cells.
+    dock_day: Option<NaiveDate>,
+    /// The month view's day cells this frame, gaps between them included:
+    /// the day list keeps its day while the pointer is inside (A, B).
+    days_area: Option<Rect>,
     /// The window's focus rule for `notify_resume` (rehearsal r-6).
     focus_resume: crate::resume_watch::Debounce,
 
@@ -1677,7 +2252,7 @@ pub struct TaskApp {
     error_text: String,
 
     /* ───────────────────────── FPS / Monitor ───────────────────────── */
-    fps_counter: FpsCounter,
+    fps_counter: FrameCounter,
     selected_monitor_name: String,
     pub monitor_options: Vec<String>, //this needs to be set as public because it is edited by the owner of the taskapp struct at runtime
     selected_monitor_index: usize,
@@ -1748,9 +2323,11 @@ impl TaskApp {
         let board = config.board;
 
         let userconfig_path = config.dirs.config_file();
+        let feed_filters = crate::subscriptions::read_feed_filters(&config.dirs.data);
 
         let app = Self {
             /* Animation */
+            // card animation: begin (the owner's numbers: see `show_calendar`)
             row_anim: Vec::new(),
             last_anim_time: 0.0,
             smoothed_scroll_velocity: 0.0,
@@ -1758,6 +2335,7 @@ impl TaskApp {
             animation_intensity: 1.0,
             smoothed_animation_intensity: 0.0,
             last_raw_scroll: 0.0,
+            // card animation: end
 
             /* UI */
             background_image_texture: None,
@@ -1784,6 +2362,8 @@ impl TaskApp {
             last_weather_version: 0,
             calendar_url_input: String::new(),
             calendar_name_input: String::new(),
+            feed_filters,
+            feed_filter_inputs: HashMap::new(),
             calendar_add_error: None,
             three_day_weather: config.three_day_weather,
             weather_is_broken_flag: false,
@@ -1837,14 +2417,35 @@ impl TaskApp {
             background_blur_percent: config.background_blur_percent,
             ui_scale_percent: config.ui_scale_percent,
             // Fitting automatically leaves no percentage to show, so the slider
-            // starts from the top of the range rather than from zero.
+            // starts from the design size, the fit's top, rather than from zero.
             ui_scale_input: if config.ui_scale_percent == UI_SCALE_AUTO {
-                UI_SCALE_MAX
+                UI_SCALE_FIT_MAX
             } else {
                 config.ui_scale_percent
             },
             last_font_ppp: 0.0,
             frame_cap_fps: config.frame_cap_fps,
+            presentation: config.presentation,
+            gpu_summary: String::new(),
+            trial_layout: config.trial_layout,
+            trial_font: config.trial_font,
+            trial_glow: config.trial_glow,
+            trial_text: config.trial_text,
+            trial_steady_cards: config.trial_steady_cards,
+            trial_panes: config.trial_panes,
+            trial_neon: config.trial_neon,
+            trial_skin: config.trial_skin,
+            mat_texture: None,
+            crisp_photo: None,
+            window_cells: Vec::new(),
+            leaded_panes: Vec::new(),
+            leaded_clip: None,
+            background_frost: None,
+            frost_levels: None,
+            backdrop: None,
+            hovered_day: None,
+            dock_day: None,
+            days_area: None,
             focus_resume: crate::resume_watch::Debounce::new(crate::resume_watch::FOCUS_EVERY),
             frame_cap_input: if config.frame_cap_fps == FRAME_CAP_UNCAPPED || config.frame_cap_fps == FRAME_CAP_AUTO {
                 FRAME_CAP_DEFAULT
@@ -1858,7 +2459,7 @@ impl TaskApp {
             error_text: config.startup_error.unwrap_or_default(),
 
             /* FPS / Monitor */
-            fps_counter: FpsCounter::new(),
+            fps_counter: FrameCounter::default(),
             selected_monitor_name: config.selected_monitor_name,
             monitor_options: Vec::new(),
             selected_monitor_index: 0,
@@ -1900,14 +2501,22 @@ impl TaskApp {
     }
 
     fn sync_calendar_caches(&mut self) {
+        // card animation: begin (a row starts hidden and grows in)
         if self.row_anim.len() != self.calendar_weeks_to_show {
             self.row_anim.resize(self.calendar_weeks_to_show, 0.0);
         }
+        // card animation: end
     }
 
     pub fn init_with_context(&mut self, ctx: &Context) {
-        load_fonts(ctx);
+        crate::skin::set(self.trial_skin);
+        load_skin_pictures(ctx);
+        load_fonts(ctx, self.trial_font, self.trial_text);
+        crate::glow::set(self.glow());
+        crate::glow::set_steady(self.trial_steady_cards);
+        crate::neon::set(self.trial_neon);
         set_styles(ctx);
+        apply_text_rendering(ctx, self.trial_text);
 
         if self.start_in_fullscreen {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
@@ -1946,7 +2555,10 @@ impl TaskApp {
             ui.set_width(300f32);
             ui.vertical(|ui| {
                 for task in self.list_tasks.iter() {
-                    egui::Frame::new()
+                    // The glow's frost under the card (§14.9), put in once the card's size is known.
+                    let under = ui.painter().add(egui::Shape::Noop);
+                    let card = egui::Frame::new()
+                        .shadow(crate::glow::panel_shadow(self.glow()))
                         .fill(Color32::from_black_alpha(60))
                         .stroke(egui::Stroke::new(1.5, Color32::from_white_alpha(55)))
                         .corner_radius(egui::CornerRadius::same(14))
@@ -1956,7 +2568,7 @@ impl TaskApp {
                             ui.set_min_size(egui::Vec2 { x: 258.0, y: 40.0 });
                             ui.set_max_size(egui::Vec2 { x: 245.0, y: 40.0 });
                             ui.horizontal(|ui| {
-                                let task_font = FontId::new(17.0, FontFamily::Name("bungee".into()));
+                                let task_font = FontId::new(17.0, FontFamily::Name("reading".into()));
                                 ui.set_width(245.0);
                                 ui.set_min_size(egui::Vec2 { x: 245.0, y: 40.0 });
                                 ui.set_max_size(egui::Vec2 { x: 245.0, y: 40.0 });
@@ -1981,6 +2593,7 @@ impl TaskApp {
                                 };
                             });
                         });
+                    ui.painter().set(under, self.frost_shape(card.response.rect, 14));
                 }
             });
         });
@@ -1994,11 +2607,16 @@ impl TaskApp {
     /// reading `7`, the column grew to fit it, and the whole grid changed shape
     /// when the forecast did. A wall calendar that reflows because it got cold
     /// is not a wall calendar.
-    fn display_stuff(&self, thing: &Vec<(String, f64, i32, bool)>, ui: &mut Ui, grid_id: String, upper_day: bool) {
+    fn display_stuff(&self, thing: &[(String, f64, i32, bool)], ui: &mut Ui, grid_id: String, upper_day: bool, cell: Vec2, open: bool) {
+        // Sprites' columns stand close under each other (§14.17).
+        let rows_apart = match crate::skin::current().weather {
+            crate::skin::Weather::Sprites(_) => 2.0,
+            crate::skin::Weather::Icons | crate::skin::Weather::Pictograms | crate::skin::Weather::Frieze(_) => WEATHER_CELL_GAP,
+        };
         egui::Grid::new(grid_id)
-            .spacing(Vec2::new(WEATHER_CELL_GAP, WEATHER_CELL_GAP))
-            .min_col_width(WEATHER_CELL.x)
-            .max_col_width(WEATHER_CELL.x)
+            .spacing(Vec2::new(WEATHER_CELL_GAP, rows_apart))
+            .min_col_width(cell.x)
+            .max_col_width(cell.x)
             .show(ui, |ui| {
                 let nth_cell_to_highlight = match self.date.hour() {
                     0..2 => 0,
@@ -2014,57 +2632,29 @@ impl TaskApp {
                     20..22 => 10,
                     _ => 11,
                 };
-                for (i, (time, temp, wmo_code, is_day)) in thing.iter().enumerate() {
+                let mut row_left = 0.0;
+                for (i, slot) in thing.iter().enumerate() {
                     let now = i == nth_cell_to_highlight && upper_day;
-                    let (rect, _) = ui.allocate_exact_size(WEATHER_CELL, egui::Sense::hover());
-
-                    ui.painter().rect_stroke(
-                        rect,
-                        CornerRadius::same(15),
-                        if now {
-                            Stroke::new(0.6, Color32::WHITE)
-                        } else {
-                            Stroke::new(0.5, Color32::from_white_alpha(150))
-                        },
-                        StrokeKind::Inside,
-                    );
-
-                    let ink = if now { Color32::WHITE } else { Color32::from_white_alpha(120) };
-
-                    // The hour, along the top.
-                    ui.painter().text(
-                        pos2(rect.left() + 10.0, rect.top() + 7.0),
-                        egui::Align2::LEFT_TOP,
-                        time,
-                        FontId::new(13.5, FontFamily::Name("space".into())),
-                        ink,
-                    );
-
-                    // The sky, filling the bottom of the cell: centred, and
-                    // sitting on the floor of it. The readings are laid over its
-                    // top corners, which have very little sky in them — that
-                    // overlap is the arrangement, not an accident of it.
-                    egui::Image::new(weather::icon_for_wmo(*wmo_code, *is_day)).paint_at(
-                        ui,
-                        Rect::from_center_size(
-                            pos2(rect.center().x, rect.bottom() - WEATHER_ICON * 0.5 - 2.0),
-                            Vec2::splat(WEATHER_ICON),
-                        ),
-                    );
-
-                    // The temperature under the hour and against the right edge:
-                    // it is the one thing in the cell whose width isn't known in
-                    // advance, so it grows towards a fixed edge rather than
-                    // pushing one.
-                    ui.painter().text(
-                        pos2(rect.right() - 9.0, rect.top() + 20.0),
-                        egui::Align2::RIGHT_TOP,
-                        format!("{temp:.0}"),
-                        FontId::new(18.0, FontFamily::Monospace),
-                        ink,
-                    );
+                    let (rect, _) = ui.allocate_exact_size(cell, egui::Sense::hover());
+                    if i % 4 == 0 {
+                        row_left = rect.left();
+                    }
+                    if !open {
+                        paint_tile_ground(ui, rect, self.frost_shape(rect, 15));
+                    }
+                    paint_weather_tile(ui, rect, slot, now, open);
 
                     if (i + 1) % 4 == 0 {
+                        // On the pane a hairline between the rows (§14.12).
+                        let hairline = match crate::skin::current().weather {
+                            crate::skin::Weather::Pictograms => Some(20),
+                            crate::skin::Weather::Icons | crate::skin::Weather::Frieze(_) => Some(15),
+                            crate::skin::Weather::Sprites(_) => None,
+                        };
+                        if open && i + 1 < thing.len() && let Some(alpha) = hairline {
+                            let y = rect.bottom() + WEATHER_CELL_GAP / 2.0;
+                            ui.painter().hline(row_left + 8.0..=rect.right() - 8.0, y, Stroke::new(1.0, crate::skin::ink(alpha)));
+                        }
                         ui.end_row();
                     }
                 }
@@ -2084,14 +2674,14 @@ impl TaskApp {
                 ui.add_space(WEATHER_LABEL_GAP);
 
                 let day_1 = &self.weather_data_cache[0];
-                self.display_stuff(day_1, ui, "firstweathergrid".to_string(), true);
+                self.display_stuff(day_1, ui, "firstweathergrid".to_string(), true, WEATHER_CELL, false);
 
                 ui.add_space(WEATHER_DAY_GAP);
                 weather_day_label(ui, &self.next_three_weekdays.1.clone());
                 ui.add_space(WEATHER_LABEL_GAP);
 
                 let day_2 = &self.weather_data_cache[1];
-                self.display_stuff(day_2, ui, "secondweathergrid".to_string(), false);
+                self.display_stuff(day_2, ui, "secondweathergrid".to_string(), false, WEATHER_CELL, false);
 
                 if self.three_day_weather {
                     ui.add_space(WEATHER_DAY_GAP);
@@ -2099,7 +2689,7 @@ impl TaskApp {
                     ui.add_space(WEATHER_LABEL_GAP);
 
                     let day_3 = &self.weather_data_cache[2];
-                    self.display_stuff(day_3, ui, "thirdweathergrid".to_string(), false);
+                    self.display_stuff(day_3, ui, "thirdweathergrid".to_string(), false, WEATHER_CELL, false);
                 }
             }
 
@@ -2108,7 +2698,7 @@ impl TaskApp {
             // or still-pending weather fetch can never hide the user's notes
             // (CODE_REVIEW A6).
             if !self.three_day_weather {
-                self.show_notepad(ui);
+                self.show_notepad(ui, NOTEPAD_WIDTH, NOTEPAD_MAX_HEIGHT, NOTEPAD_TEXT_SIZE);
             }
         });
     }
@@ -2122,48 +2712,102 @@ impl TaskApp {
     /// slab, wider than the forecast it sat under, with generous padding eating
     /// the space the notes were supposed to have: three separate ways of
     /// announcing itself in a column whose whole manner is to be quiet.
-    fn show_notepad(&mut self, ui: &mut Ui) {
+    ///
+    /// `width` is the writing area's (the column's, less the card's padding),
+    /// `max_height` the card's at most and `text_size` the note's: today's
+    /// layout gives `NOTEPAD_WIDTH`, `NOTEPAD_MAX_HEIGHT` and
+    /// `NOTEPAD_TEXT_SIZE`; the trial layouts a wider, shorter card (§14.7).
+    fn show_notepad(&mut self, ui: &mut Ui, width: f32, max_height: f32, text_size: f32) {
         ui.add_space(12.0);
 
         // What the column has left under the forecast, whatever the UI scale
         // has made of it — measured here, in the column's own vertical ui,
         // because that is the only place the answer is meaningful.
         let card_height = (ui.available_height() - NOTEPAD_BOTTOM_MARGIN)
-            .clamp(NOTEPAD_MIN_HEIGHT, NOTEPAD_MAX_HEIGHT);
+            .clamp(NOTEPAD_MIN_HEIGHT.min(max_height), max_height);
 
         ui.horizontal(|ui| {
-            egui::Frame::new()
-                .stroke(Stroke::new(0.5, Color32::from_white_alpha(150)))
-                .corner_radius(CornerRadius::same(15))
-                .inner_margin(Margin::same(NOTEPAD_PADDING as i8))
-                .show(ui, |ui| {
-                    ui.set_width(NOTEPAD_WIDTH);
+            let under = ui.painter().add(egui::Shape::Noop);
+            // The notes as the skin's panels have them (§14.16): PASSE-PARTOUT's
+            // a wall label, the glass's a hairline card.
+            // In BEVEL DELUXE a window (§14.17), its title NOTES.
+            let panels = self.skin().panels;
+            let label = match panels {
+                crate::skin::Panels::Mat => true,
+                crate::skin::Panels::Glass | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => false,
+            };
+            let window = panels.notes_framed();
+            let card = notepad_card(panels).show(ui, |ui| {
+                    ui.set_width(width);
 
                     // A `Frame` inherits the layout it is placed in, and this
                     // one is placed in a row — so without this the heading and
                     // the writing area were laid out *side by side*, and the
                     // note wrapped at two characters in what was left over.
                     ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("NOTES")
-                                .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
-                                .color(Color32::from_white_alpha(120)),
-                        );
-                        // Quiet reassurance rather than a status bar: the
-                        // autosave is on a two-second debounce, so there is a
-                        // moment where a keystroke is only in memory, and this
-                        // is that moment made visible.
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if self.board.notes_unsaved() {
-                                ui.label(
-                                    RichText::new("unsaved")
-                                        .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
-                                        .color(Color32::from_white_alpha(85)),
-                                );
+                    // PASSE-PARTOUT's label (§14.14): umber ink, the cursor too.
+                    if label {
+                        ui.visuals_mut().text_cursor.stroke.color = crate::skin::UMBER;
+                    }
+                    if let Some(frame) = window {
+                        ui.visuals_mut().text_cursor.stroke = Stroke::new(3.0, frame.accent());
+                    }
+                    if let Some(frame) = window {
+                        // In a window the title strip names the notes, and the
+                        // saving's word stands in it, left of the controls.
+                        let top = ui.max_rect().top() - NOTE_WINDOW_PAD - frame.margins()[0] + frame.title_top();
+                        let strip = Rect::from_min_max(pos2(ui.max_rect().left(), top), pos2(ui.max_rect().right() - frame.title_end(), top + frame.title()));
+                        let word = |text: &str| RichText::new(text).font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into()))).color(Color32::WHITE);
+                        // In a child of its own: placed, not laid out in the note.
+                        let mut in_strip = ui.new_child(egui::UiBuilder::new().max_rect(strip).layout(Layout::right_to_left(Align::Center)));
+                        if self.board.notes_merge_open() {
+                            let link = in_strip
+                                .add(egui::Label::new(word("not saved · Settings")).sense(egui::Sense::click()))
+                                .on_hover_text("The notes changed on another device: choose in Settings → SYNC");
+                            if link.clicked() {
+                                self.settings_flag = true;
                             }
+                        } else if self.board.notes_unsaved() {
+                            in_strip.add(egui::Label::new(word("unsaved")));
+                        }
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.label(if label {
+                                RichText::new("Notes").font(FontId::new(21.0, FontFamily::Name("display-italic".into()))).color(crate::skin::LABEL_INK)
+                            } else {
+                                RichText::new("NOTES")
+                                    .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
+                                    .color(Color32::from_white_alpha(120))
+                            });
+                            // Quiet reassurance rather than a status bar: the draft
+                            // is saved 30 s after the first change and when the
+                            // notepad loses focus (`device.md` §17.6), so there is
+                            // a while where a keystroke is only here, and this is
+                            // that while made visible. A notes merge stops the
+                            // saving until it is resolved: then it says where.
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let heading = |text: &str| {
+                                    RichText::new(text)
+                                        .font(FontId::new(NOTEPAD_HEADING_SIZE, FontFamily::Name("space".into())))
+                                        .color(if label { crate::skin::LABEL_INK.gamma_multiply(0.7) } else { Color32::from_white_alpha(85) })
+                                };
+                                if self.board.notes_merge_open() {
+                                    let link = ui
+                                        .add(egui::Label::new(heading("not saved · Settings")).sense(egui::Sense::click()))
+                                        .on_hover_text("The notes changed on another device: choose in Settings → SYNC");
+                                    if link.clicked() {
+                                        self.settings_flag = true;
+                                    }
+                                } else if self.board.notes_unsaved() {
+                                    ui.label(heading("unsaved"));
+                                }
+                            });
                         });
-                    });
+                    }
+                    if label {
+                        let at = ui.cursor().top() + 3.0;
+                        ui.painter().hline(ui.max_rect().x_range(), at, Stroke::new(1.0, Color32::from_rgba_unmultiplied(43, 36, 31, 64)));
+                    }
                     ui.add_space(8.0);
 
                     // The writing area is given the height, not the card: a
@@ -2179,8 +2823,13 @@ impl TaskApp {
                     // guessed line spacing, so the caret starts at the top of
                     // the card and an empty note is the same rectangle as a full
                     // one.
-                    let text_height = card_height - NOTEPAD_CHROME_HEIGHT;
-                    let font = FontId::new(NOTEPAD_TEXT_SIZE, FontFamily::Monospace);
+                    // A window's frame and title strip take more than the card's padding.
+                    let chrome_height = window.map_or(NOTEPAD_CHROME_HEIGHT, |frame| {
+                        let [top, _, bottom] = frame.margins();
+                        top + bottom + 2.0 * NOTE_WINDOW_PAD + 8.0
+                    });
+                    let text_height = card_height - chrome_height;
+                    let font = FontId::new(text_size, FontFamily::Monospace);
                     let row_height = ui
                         .ctx()
                         .fonts_mut(|fonts| fonts.row_height(&font))
@@ -2192,7 +2841,7 @@ impl TaskApp {
                         .auto_shrink([false, false])
                         .min_scrolled_height(text_height)
                         .max_height(text_height)
-                        .max_width(NOTEPAD_WIDTH)
+                        .max_width(width)
                         .show(ui, |ui| {
                             let response = ui.add(
                                 egui::TextEdit::multiline(&mut self.notes_input)
@@ -2200,11 +2849,19 @@ impl TaskApp {
                                     // inside it is just a box in a box.
                                     .frame(egui::Frame::NONE)
                                     .margin(Margin::ZERO)
-                                    .hint_text("anything worth keeping in front of you")
+                                    .hint_text(RichText::new("anything worth keeping in front of you").color(match window {
+                                        Some(frame) => frame.soft(),
+                                        None if label => crate::skin::LABEL_INK.gamma_multiply(0.6),
+                                        None => ui.visuals().weak_text_color(),
+                                    }))
+                                    .text_color_opt(match window {
+                                        Some(frame) => Some(frame.ink()),
+                                        None => label.then_some(crate::skin::UMBER),
+                                    })
                                     // The card's width, less room for the
                                     // scrollbar to sit beside the text rather
                                     // than over the ends of the lines.
-                                    .desired_width(NOTEPAD_WIDTH - 10.0)
+                                    .desired_width(width - 10.0)
                                     .desired_rows(rows)
                                     .font(font.clone()),
                             );
@@ -2232,10 +2889,100 @@ impl TaskApp {
                         });
                     });
                 });
+            let under_card = match window {
+                Some(frame) => frame.shapes(ui.painter(), card.response.rect, crate::skin::WindowIcon::Notes, "Notes", true),
+                None => self.glass_under(card.response.rect, 15),
+            };
+            ui.painter().set(under, egui::Shape::Vec(under_card));
         });
     }
 
+    /// The calendar, its weekday headings in the skin's title face when it
+    /// has one (§14.17, §14.18); the headings are the animation's code's.
+    fn show_calendar_in_skin(&mut self, ui: &mut egui::Ui) {
+        let heading = match self.skin().panels {
+            crate::skin::Panels::Windows(chrome) => Some((chrome.title_face, Color32::from_rgb(232, 226, 245))),
+            crate::skin::Panels::Sashes(_) => return self.show_calendar_leaded(ui),
+            crate::skin::Panels::Glass | crate::skin::Panels::Mat => None,
+        };
+        match heading {
+            Some(((face, size), ink)) => {
+                ui.scope(|ui| {
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::new(size, FontFamily::Name(face.into())));
+                    ui.visuals_mut().override_text_color = Some(ink);
+                    self.show_calendar(ui);
+                });
+            }
+            None => self.show_calendar(ui),
+        }
+    }
+
+    /// LEADLIGHT's board (§14.18): the task list, the calendar and the
+    /// right light, each a sash where `leadlight::Regions` puts it.
+    fn show_leaded(&mut self, ui: &mut egui::Ui) {
+        use crate::skin::leadlight as lead;
+        let regions = lead::Regions::of(ui.ctx().content_rect());
+        ui.scope_builder(egui::UiBuilder::new().max_rect(regions.tasks), |ui| self.show_tasks_compact(ui));
+        // The calendar's view is 20 wider than its sash's inside, for the
+        // scroll bar, as the calendar asks (`show_calendar`).
+        let inside = lead::interior(regions.calendar);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(inside.min, pos2(inside.right() + 10.0, inside.bottom()))), |ui| {
+            self.show_calendar_in_skin(ui);
+        });
+        // The day held, once the calendar has said which is hovered.
+        let held = self.held_day(&ui.ctx().clone());
+        ui.scope_builder(egui::UiBuilder::new().max_rect(lead::interior(regions.right)), |ui| self.show_right_column_leaded(ui, held));
+        let images = crate::skin::images::current();
+        let kit = lead::Kit::new(images.as_deref(), &lead::no_frost);
+        ui.painter().extend(lead::sash_frame(&kit, regions.calendar));
+        ui.painter().extend(lead::sash_frame(&kit, regions.right));
+    }
+
+    /// LEADLIGHT's calendar (§14.18): the weather frieze across its head,
+    /// the weekday band, the days, and the came between them once they are
+    /// all laid. The weekday headings of the animation's code keep their
+    /// room, unseen; the band is painted in it.
+    fn show_calendar_leaded(&mut self, ui: &mut egui::Ui) {
+        use crate::skin::leadlight as lead;
+        let width = 7.0 * lead::CELL[0] + 6.0 * lead::LEAD.line;
+        let (frieze, _) = ui.allocate_exact_size(vec2(width, lead::FRIEZE), egui::Sense::hover());
+        {
+            let images = crate::skin::images::current();
+            let frost = |r: Rect| self.frost_shape(r, 0);
+            let kit = lead::Kit::new(images.as_deref(), &frost);
+            let none = Vec::new();
+            let days = [
+                lead::FriezeDay { weekday: &self.next_three_weekdays.0, word: "today", slots: self.weather_data_cache.first().unwrap_or(&none) },
+                lead::FriezeDay { weekday: &self.next_three_weekdays.1, word: "tomorrow", slots: self.weather_data_cache.get(1).unwrap_or(&none) },
+            ];
+            let broken = self.weather_is_broken_flag || self.weather_data_cache.len() < 2;
+            lead::frieze(&kit, ui.painter(), frieze, &days, Some((self.date.hour() / 2) as usize), broken);
+        }
+        self.leaded_panes.clear();
+        self.leaded_clip = None;
+        ui.scope(|ui| {
+            ui.style_mut().text_styles.insert(egui::TextStyle::Body, FontId::new(11.0, FontFamily::Name("della".into())));
+            ui.visuals_mut().override_text_color = Some(Color32::TRANSPARENT);
+            ui.visuals_mut().widgets.active.fg_stroke.color = Color32::TRANSPARENT;
+            self.show_calendar(ui);
+        });
+        let Some(clip) = self.leaded_clip else { return };
+        let images = crate::skin::images::current();
+        let kit = lead::Kit::new(images.as_deref(), &lead::no_frost);
+        let today = self.calendar_elements.iter().position(|cell| cell.is_today).map(|i| i % 7);
+        lead::weekday_band(&kit, ui.painter(), frieze.left(), frieze.bottom(), clip.top(), today);
+        let painter = ui.painter().with_clip_rect(Rect::from_min_max(pos2(clip.left() - lead::LEAD.line, clip.top() - lead::LEAD.line), clip.max));
+        painter.extend(lead::grid_shapes(&kit, &self.leaded_panes));
+    }
+
     fn show_calendar(&mut self, ui: &mut egui::Ui) {
+        // card animation: begin. The owner tuned the numbers from here to the
+        // end mark by hand on the PC: "I spent a literal week on just the
+        // animation of the cards on the deck. Don't change any magic values,
+        // nor do anything that could negatively affect the animations on
+        // windows" (v2.0.1). They are v2.0.0's, and the test
+        // `the_card_animation_keeps_the_owners_numbers` holds them: change
+        // one, or what they do, only on the owner's word.
         #[inline]
         fn ease_out_quintic(x: f32) -> f32 {
             let t = x.clamp(0.0, 1.0);
@@ -2290,10 +3037,11 @@ impl TaskApp {
         let pointer_pos = ui.input(|i| i.pointer.latest_pos());
 
         // CONFIG
-        let cell_size = Vec2::new(160.0, 215.0);
-        let spacing_x = 14.0_f32;
-        let spacing_y = 10.0_f32;
-        let frame_corner = CornerRadius::same(14);
+        // The cells' size and gaps are the skin's (§14.18; the owner: "If a
+        // skin messes up the rectangles then I simply won't use it"); the
+        // glass's are v2.0.0's (`skin::V2_GRID`).
+        let crate::skin::Grid { cell: [cell_w, cell_h], gap: [spacing_x, spacing_y] } = crate::skin::current().grid;
+        let cell_size = Vec2::new(cell_w, cell_h);
         let base_inner_margin = 12.0_f32;
         let max_inner_margin = 22.0_f32;
         let main_animation_decay_speed = 4.0_f32; //3.0
@@ -2463,19 +3211,9 @@ impl TaskApp {
 
                                 let fill = (minimum_fill - (-normal_fill + minimum_fill) * color_factor) as u8;
 
-                                let fill_color = Color32::from_black_alpha(fill);
-                                let stroke_color = Color32::from_white_alpha(fill - 5);
-
-                                let hovered_fill_color = Color32::from_white_alpha(fill - 5);
-                                let hovered_stroke_color = Color32::from_white_alpha(fill + 40);
-
-                                if let Some(i) = self.hovered_calendar_cell && i == idx {
-                                    row_ui.painter().rect_filled(rect, frame_corner, hovered_fill_color);
-                                    row_ui.painter().rect_stroke(rect, frame_corner, Stroke::new(1.5, hovered_stroke_color), StrokeKind::Outside);
-                                } else {
-                                    row_ui.painter().rect_filled(rect, frame_corner, fill_color);
-                                    row_ui.painter().rect_stroke(rect, frame_corner, Stroke::new(1.5, stroke_color), StrokeKind::Outside);
-                                }
+                                // The cell's frame is the skin's (§14.16); the
+                                // alpha it comes in with is the animation's.
+                                crate::skin::paint_cell(row_ui.painter(), rect, fill, self.hovered_calendar_cell == Some(idx), self.calendar_elements[idx].is_today);
 
                                 let eps = 1e-11;
                                 let inner_margin_f = if (t - 1.0).abs() < eps {
@@ -2487,10 +3225,21 @@ impl TaskApp {
                                 };
 
                                 let inner_rect = rect.shrink(inner_margin_f);
+                                // card animation: end
 
-                                visible_cells.push((idx, rect));
+                                // Only the part of the cell the scroll area shows
+                                // takes the pointer (`shown_part`).
+                                let shown = shown_part(rect, row_ui.clip_rect());
+                                if let Some(shown) = shown {
+                                    visible_cells.push((idx, shown));
+                                    // PASSE-PARTOUT: a free day is a window onto
+                                    // the photograph (§14.14).
+                                    if self.skin().backdrop.windows() && self.calendar_elements[idx].item_count == 0 {
+                                        self.window_cells.push((rect, row_ui.clip_rect()));
+                                    }
+                                }
 
-                                let hovered = pointer_pos.map_or(false, |p| rect.contains(p));
+                                let hovered = pointer_pos.is_some_and(|p| shown.is_some_and(|s| s.contains(p)));
                                 if hovered {
                                     self.hovered_calendar_cell = Some(idx);
                                 }
@@ -2498,6 +3247,32 @@ impl TaskApp {
                                 row_ui.scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
                                     ui.set_min_size(inner_rect.size());
                                     let cell = &self.calendar_elements[idx];
+                                    // LEADLIGHT draws its days whole (§14.18):
+                                    // a jewel and its band, then cards of two
+                                    // pieces in fixed slots, on the whole pane.
+                                    if let crate::skin::Cards::Leaded(_) = self.skin().cards {
+                                        use crate::skin::leadlight as lead;
+                                        let palette = self.palette();
+                                        let items = cell
+                                            .preview
+                                            .iter()
+                                            .map(|item| lead::DayItem {
+                                                name: &item.name,
+                                                time: &item.time,
+                                                colour: match item.subscribed {
+                                                    Some([r, g, b, _]) => Color32::from_rgb(r, g, b),
+                                                    None => palette[item.color_id.min(5)],
+                                                },
+                                                feed: item.subscribed.is_some(),
+                                            })
+                                            .collect();
+                                        let view = lead::DayView { label: &cell.label, date: cell.date, today: self.date.date_naive(), items, count: cell.item_count, hovered };
+                                        let images = crate::skin::images::current();
+                                        let frost = |r: Rect| self.frost_shape(r, 0);
+                                        let kit = lead::Kit::new(images.as_deref(), &frost).faded((f32::from(fill.saturating_sub(5)) / 55.0).clamp(0.0, 1.0));
+                                        lead::paint_day(&kit, ui.painter(), rect, &view);
+                                        return;
+                                    }
                                     let preview = &cell.preview;
                                     let is_strong = cell.is_today;
                                     let day_label = &cell.label;
@@ -2510,32 +3285,32 @@ impl TaskApp {
                                             });
                                         } else if num == 1 {
                                             let first = &preview[0];
-                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.active_colorscheme, first)));
+                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.palette(), first)));
                                             ui.with_layout(Layout::bottom_up(Align::RIGHT), |ui| {
                                                 ui.add(calendarwidgets::RotatedNumberOnly::new(day_label, is_strong));
                                             });
                                         } else if num == 2 {
                                             let first = &preview[0];
-                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.active_colorscheme, first)));
+                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.palette(), first)));
                                             let second = &preview[1];
-                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, Some(&second.time), preview_color(&self.active_colorscheme, second)));
+                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, Some(&second.time), preview_color(&self.palette(), second)));
                                             ui.with_layout(Layout::bottom_up(Align::RIGHT), |ui| {
                                                 ui.add(calendarwidgets::RotatedNumberOnly::new(day_label, is_strong));
                                             });
                                         } else if num == 3 {
                                             let first = &preview[0];
-                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.active_colorscheme, first)));
+                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.palette(), first)));
                                             let second = &preview[1];
-                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, None, preview_color(&self.active_colorscheme, second)));
+                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, None, preview_color(&self.palette(), second)));
                                             let third = &preview[2];
-                                            ui.add(calendarwidgets::BottomHeaderRotated::new(day_label, &third.name, is_strong, &third.time, Some(&second.time), preview_color(&self.active_colorscheme, third)));
+                                            ui.add(calendarwidgets::BottomHeaderRotated::new(day_label, &third.name, is_strong, &third.time, Some(&second.time), preview_color(&self.palette(), third)));
                                         } else {
                                             let first = &preview[0];
-                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.active_colorscheme, first)));
+                                            ui.add(calendarwidgets::DayHeader::new(day_label, &first.name, is_strong, &first.time, preview_color(&self.palette(), first)));
                                             let second = &preview[1];
-                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, None, preview_color(&self.active_colorscheme, second)));
+                                            ui.add(calendarwidgets::MiddleHeader::new(&second.name, None, preview_color(&self.palette(), second)));
                                             let third = &preview[2];
-                                            ui.add(calendarwidgets::ButtonHeaderRotated::new(day_label, &third.name, is_strong, &third.time, Some(&second.time), preview_color(&self.active_colorscheme, third)));
+                                            ui.add(calendarwidgets::ButtonHeaderRotated::new(day_label, &third.name, is_strong, &third.time, Some(&second.time), preview_color(&self.palette(), third)));
                                         }
                                     });
                                 });
@@ -2555,6 +3330,11 @@ impl TaskApp {
                                 // hover, so the day click still belongs to the
                                 // calendar's own press/drag handling.
                                 if hovered && !self.any_modal_open() {
+                                    let date = self.calendar_elements[idx].date;
+                                    // The trial layouts' day list shows this
+                                    // day whole, in a place of its own (A, B;
+                                    // §14.7), so they have no tip.
+                                    self.hovered_day = Some(date);
                                     // Built from the live set, not from the
                                     // cell's three-item preview: the tip exists
                                     // precisely to say what the cell had no room
@@ -2562,37 +3342,41 @@ impl TaskApp {
                                     // would have it answer its own question with
                                     // "the same three, again".
                                     //
-                                    // Not stored on the `DayCell` either. That
-                                    // is how the day popup used to work — a
-                                    // second, fully-cloned copy of every dated
-                                    // item, rebuilt on every `summarize_calendar`
-                                    // — and it was removed for good reason. One
-                                    // scan of one hovered day costs nothing.
-                                    let (lines, hidden) = {
-                                        let date = self.calendar_elements[idx].date;
-                                        let mut dated: Vec<&Active> = self
-                                            .board.items
+                                    // Everything the day holds, as the day list
+                                    // has it (`daydock`): the feeds' events and
+                                    // the planned blocks too. It listed only the
+                                    // board's items due that day, so a day of
+                                    // calendar events read as one line (the
+                                    // owner, v2.0.1: "that popup only contains
+                                    // one thing"). One build of one hovered day
+                                    // costs nothing.
+                                    let (lines, hidden) = if self.layout() == crate::initialization::TrialLayout::Current {
+                                        let day = crate::daydock::build(
+                                            &self.board.items,
+                                            self.board.overlay(),
+                                            self.board.subscriptions(),
+                                            &self.feed_filters,
+                                            date,
+                                            self.date,
+                                        );
+                                        let all: Vec<(String, String)> = day
+                                            .all_day
                                             .iter()
-                                            .filter(|item| {
-                                                item.deadline
-                                                    .is_some_and(|when| when.date_naive() == date)
-                                            })
+                                            .map(|(name, _)| (String::new(), format!("◇ {name}")))
+                                            .chain(day.rows.iter().map(|row| {
+                                                let time = if row.continued {
+                                                    format!("–{}", planner::format_minutes(row.end.unwrap_or(0)))
+                                                } else {
+                                                    planner::format_minutes(row.start)
+                                                };
+                                                (time, row.name.clone())
+                                            }))
                                             .collect();
-                                        dated.sort_by_key(|item| item.deadline);
-                                        let lines: Vec<(String, String)> = dated
-                                            .iter()
-                                            .take(CELL_TIP_MAX_ROWS)
-                                            .map(|item| {
-                                                (
-                                                    item.deadline
-                                                        .map(|when| when.format("%H:%M").to_string())
-                                                        .unwrap_or_default(),
-                                                    item.name.clone(),
-                                                )
-                                            })
-                                            .collect();
-                                        let hidden = dated.len().saturating_sub(lines.len());
+                                        let lines: Vec<(String, String)> = all.iter().take(CELL_TIP_MAX_ROWS).cloned().collect();
+                                        let hidden = all.len().saturating_sub(lines.len());
                                         (lines, hidden)
+                                    } else {
+                                        (Vec::new(), 0)
                                     };
                                     if !lines.is_empty() {
                                         let tip = row_ui.interact(
@@ -2640,11 +3424,25 @@ impl TaskApp {
                                         self.hovered_calendar_cell = None;
                                     }
                                 }
+                                // LEADLIGHT's came is drawn once all its days are laid (§14.18).
+                                if let crate::skin::Cells::Leaded(_) = self.skin().cells {
+                                    self.leaded_panes.push(crate::skin::leadlight::PaneAt {
+                                        rect,
+                                        date: self.calendar_elements[idx].date,
+                                        fade: (f32::from(fill.saturating_sub(5)) / 55.0).clamp(0.0, 1.0),
+                                        today: self.calendar_elements[idx].is_today,
+                                        hovered: hovered && !self.planner_flag,
+                                        last_column: col + 1 == cols_per_row,
+                                    });
+                                    self.leaded_clip = Some(row_ui.clip_rect());
+                                }
 
                                 row_ui.add_space(spacing_x as f32);
                             } // cols
 
-                            if let Some(Some((this, next))) = self.row_contains_month_switch.get(row) {
+                            // LEADLIGHT marks the month's edge in came instead (§14.18).
+                            let month_label = !matches!(self.skin().cells, crate::skin::Cells::Leaded(_));
+                            if let Some(Some((this, next))) = self.row_contains_month_switch.get(row).filter(|_| month_label) {
                                 row_ui.vertical(|ui| {
                                     let font_id = FontId {
                                         size: 12.0,
@@ -2665,6 +3463,9 @@ impl TaskApp {
                             let rows_after = rows_total - (end_row + 1);
                             ui.add_space(row_height * rows_after as f32);
                         }
+                        // The cells' area, the gaps between them included (the
+                        // day list holds its day across them, A and B).
+                        self.days_area = visible_cells.iter().map(|(_, shown)| *shown).reduce(|a, b| a.union(b));
 
                         const DRAG_THRESHOLD_POINTS: f32 = 6.0;
 
@@ -2942,34 +3743,7 @@ impl TaskApp {
 
         // What the subscribed calendars put on each day (§23), gathered once
         // rather than looked up per cell: the grid is up to ten years of them.
-        // Only the calendars that are switched on, and each already carrying
-        // the colour it is drawn in.
-        let subscribed_by_day: HashMap<NaiveDate, Vec<PreviewItem>> = {
-            let enabled: HashMap<u64, [u8; 4]> = self
-                .board
-                .subscriptions()
-                .iter()
-                .filter(|subscription| subscription.enabled)
-                .map(|subscription| (subscription.id, subscription.color))
-                .collect();
-            let mut by_day: HashMap<NaiveDate, Vec<PreviewItem>> = HashMap::new();
-            for event in &self.board.overlay().events {
-                let Some(color) = enabled.get(&event.subscription).copied() else { continue };
-                by_day.entry(event.day).or_default().push(PreviewItem {
-                    // The glyph is the cell's only room to say "this one is
-                    // not yours to tick off"; the colour says which calendar.
-                    name: format!("◇ {}", event.summary),
-                    time: if event.all_day {
-                        String::new()
-                    } else {
-                        format!("{:02}:{:02}", event.start / 60, event.start % 60)
-                    },
-                    color_id: 0,
-                    subscribed: Some(color),
-                });
-            }
-            by_day
-        };
+        let subscribed_by_day = subscribed_previews(self.board.overlay(), self.board.subscriptions(), &self.feed_filters);
 
         let mut calendar = Vec::new();
 
@@ -3144,6 +3918,12 @@ impl TaskApp {
                     color_id: item.calendar_item_color(),
                     routine: item.is_routine(),
                     placement: placed.placement,
+                    continued: placed.continued,
+                    continues: placed.continues,
+                    span: item.is_event.then_some(()).and_then(|()| {
+                        let at = item.deadline?;
+                        Some((at.hour() as i32 * 60 + at.minute() as i32, item.duration_minutes?))
+                    }),
                 });
             }
         }
@@ -3377,6 +4157,7 @@ impl TaskApp {
                     }
                 });
                 settings_row(ui, "", |ui| settings_note(ui, self.calendar_status_line(subscription.id)));
+                self.settings_feed_filter(ui, subscription.id);
             }
 
             if subscribed.is_empty() {
@@ -3419,6 +4200,61 @@ impl TaskApp {
     }
 
     /// What one subscription's last fetch came to, in a line.
+    /// What this desktop hides of calendar `id` (v2.0.1): its series, the
+    /// titles it repeats, each with a box to hide it; and the titles holding a
+    /// piece of text. Saved in this desktop's `feed-filters.json` at once, and
+    /// the month view made again.
+    fn settings_feed_filter(&mut self, ui: &mut Ui, id: u64) {
+        let mut changed = false;
+        let mut series = crate::subscriptions::recurring_titles(self.board.overlay(), id, FEED_SERIES_OFFERED);
+        // A series hidden earlier stays in the list to be shown again, even
+        // when the feed no longer repeats it as often.
+        for title in self.feed_filters.feeds.get(&id).map(|f| f.titles.clone()).unwrap_or_default() {
+            if !series.iter().any(|(t, _)| t.to_lowercase() == title.to_lowercase()) {
+                series.push((title, 0));
+            }
+        }
+        if !series.is_empty() {
+            settings_row(ui, "", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    settings_note(ui, "Hide series:");
+                    for (title, days) in &series {
+                        let mut hidden = self.feed_filters.series_hidden(id, title);
+                        let text = if *days > 0 { format!("{title} ({days})") } else { title.clone() };
+                        if ui.checkbox(&mut hidden, RichText::new(text).size(SETTINGS_FINE_SIZE)).changed() {
+                            self.feed_filters.set_series(id, title, hidden);
+                            changed = true;
+                        }
+                    }
+                });
+            });
+        }
+        settings_row(ui, "", |ui| {
+            let input = self.feed_filter_inputs.entry(id).or_default();
+            let field = ui.add(
+                egui::TextEdit::singleline(input).hint_text("hide titles holding…").desired_width(SETTINGS_CONTROL_WIDTH * 0.7),
+            );
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if settings_button(ui, "Hide").clicked() || enter {
+                let text = std::mem::take(input);
+                changed |= self.feed_filters.add_containing(id, &text);
+            }
+            for text in self.feed_filters.feeds.get(&id).map(|f| f.containing.clone()).unwrap_or_default() {
+                if ui.button(RichText::new(format!("{text}  ✕")).size(SETTINGS_FINE_SIZE)).on_hover_text("Show these again").clicked() {
+                    self.feed_filters.remove_containing(id, &text);
+                    changed = true;
+                }
+            }
+        });
+        if changed {
+            self.feed_filters.keep_only(self.board.subscriptions());
+            if let Err(e) = crate::subscriptions::save_feed_filters(&self.feed_filters, &self.dirs.data) {
+                self.show_error(format!("Could not save what this desktop hides of the calendars:\n{e}"));
+            }
+            self.summarize_calendar();
+        }
+    }
+
     fn calendar_status_line(&self, id: u64) -> String {
         match self.board.overlay().status_for(id) {
             None => "not read yet".to_string(),
@@ -4342,37 +5178,18 @@ impl TaskApp {
     /// The notes merge view: mine and theirs side by side, the merged text
     /// editable (`device.md` §17.6).
     fn sync_notes_merge(&mut self, ui: &mut Ui, merge: &taskdeck_device::NotesMerge) {
+        follow_mine(&mut self.sync_ui.merged, &mut self.sync_ui.merged_from, &merge.mine);
         let merged = self.sync_ui.merged.get_or_insert_with(|| merge.mine.clone());
-        let mut theirs = merge.theirs.clone();
-        let mut mine = merge.mine.clone();
-        settings_row(ui, "Notes changed elsewhere", |ui| {
-            ui.vertical(|ui| {
-                settings_note(ui, "On the board");
-                ui.add(egui::TextEdit::multiline(&mut theirs).interactive(false).desired_width(SETTINGS_CONTROL_WIDTH * 0.9));
-            });
-            ui.vertical(|ui| {
-                settings_note(ui, "This device's version");
-                ui.add(egui::TextEdit::multiline(&mut mine).interactive(false).desired_width(SETTINGS_CONTROL_WIDTH * 0.9));
-            });
-        });
-        settings_row(ui, "Merged", |ui| {
-            ui.add(egui::TextEdit::multiline(merged).desired_width(SETTINGS_CONTROL_WIDTH * 1.8));
-        });
-        let mut action = None;
-        settings_row(ui, "", |ui| {
-            if settings_button(ui, "Save").clicked() {
-                action = Some(true);
-            }
-            if settings_button(ui, "Discard mine").clicked() {
-                action = Some(false);
-            }
-        });
-        let result = match action {
-            Some(true) => {
+        let answer = notes_merge_rows(ui, merge, merged);
+        if answer.is_some() {
+            self.sync_ui.merged_from = None;
+        }
+        let result = match answer {
+            Some(MergeAnswer::SaveMerged) => {
                 let text = self.sync_ui.merged.take().unwrap_or_default();
                 self.board.resolve_notes(text)
             }
-            Some(false) => {
+            Some(MergeAnswer::KeepTheBoards) => {
                 self.sync_ui.merged = None;
                 self.board.discard_notes_draft()
             }
@@ -5411,7 +6228,17 @@ impl TaskApp {
                 ui,
                 recurrence.map_or(duration, |rule| Some(rule.minutes)),
                 is_event || is_routine,
+                // Only a routine's length is capped at midnight; an event may
+                // run past it and is offered every length (the owner, v2.0.1).
+                recurrence.map(|rule| rule.start_minutes),
             );
+            // An event's end, next to its length: set it and the length follows.
+            if let (true, Some(at), Some(length)) = (is_event, deadline, duration) {
+                let start = at.hour() as i32 * 60 + at.minute() as i32;
+                if let Some(minutes) = self.planner_ends_picker(ui, start, length) {
+                    new_duration = Some(minutes);
+                }
+            }
 
             // The due editor's door. A planned slot is when you will *work on*
             // this; the deadline is when it is *owed* — and it is finally an
@@ -5555,7 +6382,7 @@ impl TaskApp {
                 if !is_event
                     && !is_routine
                     && ui
-                        .button(RichText::new("＋ Block").size(PLANNER_META_SIZE))
+                        .button(RichText::new("+ Block").size(PLANNER_META_SIZE))
                         .on_hover_text("Another block on this day")
                         .clicked()
                 {
@@ -5614,7 +6441,7 @@ impl TaskApp {
     /// **estimate** ("takes"), which is a fact about the work, not about any
     /// slot — each block's own length is set by dragging its bottom edge, and
     /// the tray card is worth the un-booked remainder of this number.
-    fn planner_duration_picker(&self, ui: &mut Ui, current: Option<u32>, is_event: bool) -> Option<u32> {
+    fn planner_duration_picker(&self, ui: &mut Ui, current: Option<u32>, is_event: bool, block_start: Option<i32>) -> Option<u32> {
         let mut chosen = None;
 
         ui.label(
@@ -5630,7 +6457,13 @@ impl TaskApp {
         ComboBox::from_id_salt("planner_duration")
             .selected_text(RichText::new(label).size(PLANNER_META_SIZE))
             .show_ui(ui, |ui| {
-                for minutes in planner::duration_options(current) {
+                // A routine's length is capped at midnight from its start, so
+                // offer only what fits; an event or a task keeps every length.
+                let options = match block_start {
+                    Some(start) => planner::block_duration_options(current, start),
+                    None => planner::duration_options(current),
+                };
+                for minutes in options {
                     if ui
                         .selectable_label(
                             current == Some(minutes),
@@ -5652,14 +6485,53 @@ impl TaskApp {
         chosen
     }
 
+    /// The "Ends" field for an event: its end time, with "next day" after it
+    /// when it falls after midnight. Choosing an end sets the length to
+    /// `end − start` (`planner::length_to_end`): an end at or before the start
+    /// means the next day, and the same time again is a whole day.
+    fn planner_ends_picker(&self, ui: &mut Ui, start: i32, length: u32) -> Option<u32> {
+        let mut chosen = None;
+
+        ui.label(
+            RichText::new("ends")
+                .size(PLANNER_FINE_SIZE)
+                .color(Color32::from_white_alpha(140)),
+        );
+        ComboBox::from_id_salt("planner_ends")
+            .selected_text(RichText::new(planner::end_label(start, length)).size(PLANNER_META_SIZE))
+            .show_ui(ui, |ui| {
+                let step = planner::SNAP_MINUTES as u32;
+                let mut minutes = planner::MIN_BLOCK_MINUTES;
+                while minutes <= planner::DAY_MINUTES as u32 {
+                    let end = (start + minutes as i32) % planner::DAY_MINUTES;
+                    // The length this end gives, through the same arithmetic a
+                    // typed end would use.
+                    let length_here = planner::length_to_end(start, end);
+                    if ui
+                        .selectable_label(
+                            length == length_here,
+                            RichText::new(planner::end_label(start, length_here)).size(PLANNER_META_SIZE),
+                        )
+                        .clicked()
+                    {
+                        chosen = Some(length_here);
+                    }
+                    minutes += step;
+                }
+            })
+            .response
+            .on_hover_text("When it ends. Past midnight it runs into the next day.");
+
+        chosen
+    }
+
     /// Set how long an item takes, from the footer's picker: an event's block
     /// length, or a task's total estimate.
     ///
-    /// For an event, legal-block clamping is the timeline's job everywhere
-    /// else, so it is done here too: a length that would run the block past
-    /// midnight pulls the start back rather than being silently shortened,
-    /// exactly as dragging its edge would. A task's estimate is not a block, so
-    /// there is nothing to clamp against the day.
+    /// For an event, the board keeps its start and its length up to a day, and
+    /// the event may run past midnight (the owner, v2.0.1); a routine's length
+    /// is capped at midnight, and the picker offers only lengths that fit. A
+    /// task's estimate is not a block, so there is nothing to clamp.
     fn set_item_duration(&mut self, id: u64, minutes: u32) {
         self.apply_or_report(board::Command::SetEstimate { id, minutes });
     }
@@ -6049,8 +6921,11 @@ impl TaskApp {
                         Some((id, session)) => {
                             if let Some(entry) = entries
                                 .iter_mut()
-                                .find(|e| e.id == id && e.session == session && matches!(e.placement, planner::Placement::Block { .. }))
+                                .find(|e| e.id == id && e.session == session && !e.continued && matches!(e.placement, planner::Placement::Block { .. }))
                             {
+                                // An event dragged by its start-day piece may
+                                // run past midnight; the day shows it to 24:00.
+                                let minutes = minutes.min((planner::DAY_MINUTES - start).max(0) as u32);
                                 entry.placement = planner::Placement::Block { start, minutes };
                             }
                         }
@@ -6076,6 +6951,9 @@ impl TaskApp {
                                 routine: self.planner_create_kind == planner::CreateKind::Routine
                                     && matches!(drag, PlannerDrag::Create { .. }),
                                 placement: planner::Placement::Block { start, minutes },
+                                continued: false,
+                                continues: false,
+                                span: None,
                             });
                         }
                     }
@@ -6245,7 +7123,7 @@ impl TaskApp {
             .board
             .overlay()
             .events_on(day)
-            .filter(|event| !event.all_day)
+            .filter(|event| !event.all_day && !self.feed_filters.hides(event))
             .filter_map(|event| {
                 let subscription =
                     self.board.subscriptions().iter().find(|s| s.id == event.subscription && s.enabled)?;
@@ -6299,7 +7177,7 @@ impl TaskApp {
             .board
             .overlay()
             .events_on(self.planner_day)
-            .filter(|event| event.all_day)
+            .filter(|event| event.all_day && !self.feed_filters.hides(event))
             .filter(|event| {
                 self.board.subscriptions().iter().any(|s| s.id == event.subscription && s.enabled)
             })
@@ -6441,21 +7319,39 @@ impl TaskApp {
                 );
 
                 let text_rect = rect.shrink2(vec2(8.0, 5.0));
-                clipped.text(
-                    text_rect.left_top(),
-                    egui::Align2::LEFT_TOP,
-                    format!(
-                        "{}{}–{}  ·  {}",
-                        // Says the block is a rule, not a one-off, right where
-                        // the gesture that would move it every week happens.
-                        if recessive { "↻ " } else { "" },
+                // Says the block is a rule, not a one-off, right where the
+                // gesture that would move it every week happens.
+                let rule_mark = if recessive {
+                    "↻ "
+                } else if entry.continued {
+                    "↳ "
+                } else {
+                    ""
+                };
+                // An event that crosses midnight says its real span on both of
+                // its pieces, not the part of it drawn on this day.
+                let times = match entry.span.filter(|_| entry.continued || entry.continues) {
+                    Some((from, length)) => {
+                        format!("{}  ·  {}", planner::format_span(from, length), planner::format_duration(length))
+                    }
+                    None => format!(
+                        "{}–{}  ·  {}",
                         planner::format_minutes(start),
                         planner::format_minutes(start + minutes as i32),
                         planner::format_duration(minutes)
                     ),
-                    FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace),
-                    Color32::from_white_alpha(if recessive { 155 } else { 200 }),
-                );
+                };
+                let times_color = Color32::from_white_alpha(if recessive { 155 } else { 200 });
+                let one_row = !naming && rect.height() <= PLANNER_TWO_LINE_BLOCK;
+                if !one_row {
+                    clipped.text(
+                        text_rect.left_top(),
+                        egui::Align2::LEFT_TOP,
+                        format!("{rule_mark}{times}"),
+                        FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace),
+                        times_color,
+                    );
+                }
 
                 if naming {
                     // Type the title straight into the block.
@@ -6469,14 +7365,34 @@ impl TaskApp {
                         Color32::WHITE,
                     );
                 } else {
-                    // Too short for two lines: title only, on the same row.
-                    clipped.text(
-                        pos2(text_rect.right(), text_rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        &entry.name,
-                        FontId::new(PLANNER_META_SIZE, FontFamily::Monospace),
-                        Color32::WHITE,
-                    );
+                    // Too short for two lines: one row, centred on the block,
+                    // the name first and the times after it where both fit
+                    // (`one_row_label`).
+                    let row = rect.shrink2(vec2(8.0, 0.0));
+                    let name = format!("{rule_mark}{}", entry.name);
+                    let name_font = FontId::new(one_row_name_size(rect.height()), FontFamily::Monospace);
+                    let name_galley = painter.layout_no_wrap(name.clone(), name_font.clone(), Color32::WHITE);
+                    let times_galley = painter.layout_no_wrap(times, FontId::new(PLANNER_FINE_SIZE, FontFamily::Monospace), times_color);
+                    let label = one_row_label(row.width(), name_galley.size().x, times_galley.size().x);
+                    let name_galley = if label.name_width < name_galley.size().x {
+                        let mut job = egui::text::LayoutJob::single_section(name, egui::TextFormat::simple(name_font, Color32::WHITE));
+                        job.wrap = egui::text::TextWrapping {
+                            max_width: label.name_width,
+                            max_rows: 1,
+                            break_anywhere: true,
+                            overflow_character: Some('…'),
+                        };
+                        painter.layout_job(job)
+                    } else {
+                        name_galley
+                    };
+                    let name_width = name_galley.size().x;
+                    let name_top = row.center().y - name_galley.size().y / 2.0;
+                    clipped.galley(pos2(row.left(), name_top), name_galley, Color32::WHITE);
+                    if label.times {
+                        let times_top = row.center().y - times_galley.size().y / 2.0;
+                        clipped.galley(pos2(row.left() + name_width + ONE_ROW_GAP, times_top), times_galley, times_color);
+                    }
                 }
 
                 // The resize grip. A single faint hairline read as decoration
@@ -6613,6 +7529,18 @@ impl TaskApp {
                     continue;
                 };
 
+                // The piece of an event that began yesterday is not dragged or
+                // resized from here: pressing it selects the event, so the
+                // footer's controls act on the event as a whole.
+                if entry.continued {
+                    let response = ui.interact(*rect, egui::Id::new(("planner_continued", widget_key)), egui::Sense::click());
+                    if response.clicked() {
+                        self.planner_selection = Some(entry.id);
+                        self.planner_selected_session = None;
+                    }
+                    continue;
+                }
+
                 // Body first, resize handle second. The handle sits *inside* the
                 // body's rect, and egui gives a click to the most recently added
                 // widget under the pointer — so registering the handle first, as
@@ -6664,6 +7592,8 @@ impl TaskApp {
                         .map(|p| (geometry.minutes_at(p.y) - start as f32).round() as i32)
                         .unwrap_or(0)
                         .clamp(0, minutes as i32);
+                    // An event is moved whole, not as the piece drawn here.
+                    let minutes = entry.span.filter(|_| entry.continues).map_or(minutes, |(_, length)| length);
                     self.planner_drag = Some(PlannerDrag::Move {
                         id: entry.id,
                         session: entry.session,
@@ -6783,7 +7713,15 @@ impl TaskApp {
             _ => planner::DEFAULT_BLOCK_MINUTES,
         };
 
-        Some(planner::preview(drag, minutes_at_pointer, default_minutes))
+        let (start, minutes) = planner::preview(drag, minutes_at_pointer, default_minutes);
+        // Moving an event keeps its whole length, even past midnight, where a
+        // task's block is pulled back to end by it (the owner, v2.0.1).
+        if let PlannerDrag::Move { id, grab_offset, minutes: whole, .. } = *drag
+            && self.board.items.iter().any(|item| item.id == id && item.is_event)
+        {
+            return Some(planner::event_span(minutes_at_pointer - grab_offset as f32, whole as f32));
+        }
+        Some((start, minutes))
     }
 
     /// Show an error.
@@ -7165,10 +8103,7 @@ impl TaskApp {
                 .input(|i| i.viewport().native_pixels_per_point)
                 .unwrap_or(1.0)
                 .max(0.1);
-            let step = PPP_QUANTUM / native;
-            let quantized = (fits_at / step).floor() * step;
-
-            quantized.clamp(UI_SCALE_MIN as f32 / 100.0, UI_SCALE_MAX as f32 / 100.0)
+            fitted_ui_scale(fits_at, native)
         } else {
             self.ui_scale_percent as f32 / 100.0
         };
@@ -7192,6 +8127,9 @@ impl TaskApp {
 
     /// Apply a UI scale: the slider's percentage, or the automatic fit.
     ///
+    /// The slider goes on to `UI_SCALE_MAX`, twice the design; the fit stops
+    /// at the design size (`fitted_ui_scale`).
+    ///
     /// Like the week count, this is called when the control settles rather than
     /// per step — the scale is what every point in the window is measured in,
     /// so changing it mid-drag moves the slider out from under the pointer.
@@ -7213,6 +8151,27 @@ impl TaskApp {
     /// Persist the background brightness. The value itself is live — it is one
     /// multiply in the draw — so only the write to disk waits for the drag to
     /// stop.
+    /// Reads the images folder's pictures again (the window has the focus
+    /// back: one may have been added there), keeping the chosen one chosen.
+    fn refresh_background_options(&mut self) {
+        let options = self.dirs.background_options();
+        if options == self.background_options {
+            return;
+        }
+        self.selected_background_index = reselect(&self.background_options, self.selected_background_index, &options);
+        self.background_options = options;
+    }
+
+    /// Applies the blur dial: the picture made again with it, and the dial
+    /// written to the file.
+    fn set_background_blur(&mut self, ctx: &Context) {
+        self.background_blur_percent = self.background_blur_percent.min(100);
+        if let Some(name) = self.background_options.get(self.selected_background_index).cloned() {
+            self.load_backdrop(ctx, name);
+        }
+        self.persist_config_value("background_blur_percent", self.background_blur_percent as i64);
+    }
+
     fn set_background_tint(&mut self) {
         let clamped = self.background_image_tint_percent.clamp(0, 100);
         self.background_image_tint_percent = clamped;
@@ -7252,16 +8211,32 @@ impl TaskApp {
                             }
                         });
 
-                    let reload = settings_button(ui, "Reload")
+                    // The recycling sign it had before the settings sheet was
+                    // rebuilt (the owner, v2.0.1); a word squeezed into the row.
+                    let reload = settings_button(ui, "♻")
                         .on_hover_text("Read the picture off disk again");
 
                     if previous_index != self.selected_background_index || reload.clicked() {
                         let name = self.background_options[self.selected_background_index].clone();
-                        self.background_image_texture =
-                            Some(set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent));
+                        self.load_backdrop(ctx, name.clone());
                         self.persist_config_value("background", name);
                     }
                 }
+            });
+
+            // The folder the pictures come from, opened in Finder or Explorer
+            // (made if missing), so one can be dropped in without knowing where
+            // the data folder lives; the list is read again when the window has
+            // the focus back.
+            settings_row(ui, "", |ui| {
+                let open = settings_button(ui, "Open folder")
+                    .on_hover_text("Show the images folder, to add or remove pictures");
+                if open.clicked()
+                    && let Err(e) = open_folder(&self.dirs.images)
+                {
+                    self.show_error(format!("Could not open the images folder {}:\n{e}", self.dirs.images.display()));
+                }
+                settings_note(ui, "drop a picture in, then choose it above");
             });
 
             settings_row(ui, "Picture brightness", |ui| {
@@ -7274,6 +8249,23 @@ impl TaskApp {
                 // waits for the drag to end.
                 if slider.drag_stopped() || slider.lost_focus() {
                     self.set_background_tint();
+                }
+            });
+
+            // How soft the picture is (the owner: "a little bit of blur"). The
+            // blur is baked into the texture on the CPU (about 26 ms a
+            // megapixel), so the picture is made again only when the drag
+            // ends, not at every step. The file's dial runs to 100; the slider
+            // to 30, which is already very soft, and a larger number from the
+            // file is shown, not cut, until the slider is moved.
+            settings_row(ui, "Picture blur", |ui| {
+                let slider = ui.add(
+                    egui::Slider::new(&mut self.background_blur_percent, 0..=BACKGROUND_BLUR_SLIDER_MAX)
+                        .clamping(egui::SliderClamping::Edits)
+                        .trailing_fill(true),
+                );
+                if slider.drag_stopped() || slider.lost_focus() {
+                    self.set_background_blur(ctx);
                 }
             });
 
@@ -7428,16 +8420,428 @@ impl TaskApp {
                 if slider.drag_stopped() || slider.lost_focus() {
                     self.set_frame_cap(FrameCapChoice::Fixed);
                 }
+            });
+            // On a row of its own: beside the slider it was cut short (the
+            // owner, v2.0.1).
+            settings_row(ui, "", |ui| {
                 settings_note(
                     ui,
                     match FrameCapChoice::of(self.frame_cap_fps) {
-                        FrameCapChoice::Auto => "twice the refresh rate of the display the window is on",
+                        FrameCapChoice::Auto => "twice the display's refresh rate (with vsync, the display's own)",
                         FrameCapChoice::Fixed => "easier on a laptop battery",
-                        FrameCapChoice::Uncapped => "as fast as the GPU allows",
+                        FrameCapChoice::Uncapped => "as fast as the GPU allows: a laptop runs hot",
                     },
                 );
             });
+
+            // How frames reach the screen (v2.0.1). Applied on the next frame:
+            // `App` configures the surface again.
+            settings_row(ui, "Presentation", |ui| {
+                use crate::initialization::Presentation;
+                let before = self.presentation;
+                ui.radio_value(&mut self.presentation, Presentation::LowLatency, RichText::new("Low latency").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut self.presentation, Presentation::Vsync, RichText::new("Vsync").size(SETTINGS_LABEL_SIZE));
+                if self.presentation != before {
+                    self.persist_config_value("present_mode", crate::initialization::presentation_to_file(self.presentation));
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(
+                    ui,
+                    match self.presentation {
+                        crate::initialization::Presentation::LowLatency => "the newest frame at each refresh, as fast as the cap allows",
+                        crate::initialization::Presentation::Vsync => "every frame on the display's beat: even, but a frame of delay",
+                    },
+                );
+            });
+            if !self.gpu_summary.is_empty() {
+                settings_row(ui, "", |ui| settings_note(ui, format!("now: {}", self.gpu_summary)));
+            }
+
+            // The trial layouts (v2.0.1, §14.7): the owner tries Michael's two
+            // concepts on this desktop. F8 does the same from the main screen.
+            settings_row(ui, "Layout (trial)", |ui| {
+                use crate::initialization::TrialLayout;
+                let mut chosen = self.trial_layout;
+                for layout in [TrialLayout::Current, TrialLayout::A, TrialLayout::B] {
+                    ui.radio_value(&mut chosen, layout, RichText::new(layout.label()).size(SETTINGS_LABEL_SIZE));
+                }
+                if chosen != self.trial_layout {
+                    self.set_trial_layout(chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F8 switches on the main screen; the calendar and its animation are the same in all three");
+            });
+
+            // The trial font (v2.0.1, §14.8): the names' and the cards' faces.
+            settings_row(ui, "Font (trial)", |ui| {
+                use crate::initialization::TrialFont;
+                let mut chosen = self.trial_font;
+                let named = |font: TrialFont| format!("{} · {}", font.label(), font.style());
+                ComboBox::from_id_salt("trial_font")
+                    .selected_text(RichText::new(named(chosen)).size(SETTINGS_LABEL_SIZE))
+                    .show_ui(ui, |ui| {
+                        for font in TrialFont::ALL {
+                            ui.selectable_value(&mut chosen, font, RichText::new(named(font)).size(SETTINGS_LABEL_SIZE));
+                        }
+                    });
+                if chosen != self.trial_font {
+                    let ctx = ui.ctx().clone();
+                    self.set_trial_font(&ctx, chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F9 switches, Shift+F9 goes back: the names and the cards' text; times stay in Space Mono, the rest in Fixedsys");
+            });
+
+            // The glow trial (v2.0.1, §14.9).
+            settings_row(ui, "Glow (trial)", |ui| {
+                use crate::initialization::TrialGlow;
+                let mut chosen = self.trial_glow;
+                for glow in [TrialGlow::Off, TrialGlow::Soft, TrialGlow::Medium, TrialGlow::Strong] {
+                    ui.radio_value(&mut chosen, glow, RichText::new(glow.label()).size(SETTINGS_LABEL_SIZE));
+                }
+                if chosen != self.trial_glow {
+                    self.set_trial_glow(chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F10 switches: a halo behind text (the cards' day numbers too), shadows and frost behind panels");
+            });
+
+            // How text is drawn (v2.0.1, §14.10).
+            settings_row(ui, "Text (trial)", |ui| {
+                use crate::initialization::TrialText;
+                let mut chosen = self.trial_text;
+                for text in [TrialText::Egui, TrialText::Light, TrialText::Soft] {
+                    ui.radio_value(&mut chosen, text, RichText::new(text.label()).size(SETTINGS_LABEL_SIZE));
+                }
+                if chosen != self.trial_text {
+                    let ctx = ui.ctx().clone();
+                    self.set_trial_text(&ctx, chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F12 switches: how the outline faces are fitted to the pixels; Fixedsys is the same in all three");
+            });
+
+            // The cards in motion (v2.0.1, §14.11).
+            settings_row(ui, "Cards in motion (trial)", |ui| {
+                let mut steady = self.trial_steady_cards;
+                ui.radio_value(&mut steady, false, RichText::new("As before").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut steady, true, RichText::new("Steady").size(SETTINGS_LABEL_SIZE));
+                if steady != self.trial_steady_cards {
+                    self.set_trial_card_motion(steady);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F7 switches: steady paints each card from a whole pixel, so its shape, text and halo move as one; the animation is the same");
+            });
+
+            // The unified panes (v2.0.1, §14.12).
+            settings_row(ui, "Panes (trial)", |ui| {
+                let mut on = self.trial_panes;
+                ui.radio_value(&mut on, false, RichText::new("Off").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut on, true, RichText::new("On").size(SETTINGS_LABEL_SIZE));
+                if on != self.trial_panes {
+                    self.set_trial_panes(on);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F5 switches: in layouts A and B, the tasks and the weather each one pane of Next up's glass, the rows and hours open on it");
+            });
+
+            // The neon cards (v2.0.1, §14.13).
+            settings_row(ui, "Neon cards (trial)", |ui| {
+                let mut on = self.trial_neon;
+                ui.radio_value(&mut on, false, RichText::new("Off").size(SETTINGS_LABEL_SIZE));
+                ui.radio_value(&mut on, true, RichText::new("On").size(SETTINGS_LABEL_SIZE));
+                if on != self.trial_neon {
+                    self.set_trial_neon(on);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F6 switches: each card dark glass lit from its edges in its own colour; the animation is the same");
+            });
+
+            // The skin (v2.0.1, §14.14).
+            settings_row(ui, "Skin (trial)", |ui| {
+                use crate::initialization::TrialSkin;
+                let mut chosen = self.trial_skin;
+                egui::ComboBox::from_id_salt("trial_skin")
+                    .selected_text(RichText::new(chosen.label()).size(SETTINGS_LABEL_SIZE))
+                    .show_ui(ui, |ui| {
+                        for skin in TrialSkin::ALL {
+                            ui.selectable_value(&mut chosen, skin, RichText::new(skin.label()).size(SETTINGS_LABEL_SIZE));
+                        }
+                    });
+                if chosen != self.trial_skin {
+                    let ctx = ui.ctx().clone();
+                    self.set_trial_skin(&ctx, chosen);
+                }
+            });
+            settings_row(ui, "", |ui| {
+                settings_note(ui, "F4 goes through the skins, Shift+F4 back. PASSE-PARTOUT lays a mat board over the photograph, free days are windows onto it; its own faces, whatever F9 says");
+            });
         });
+    }
+
+    /// The date and the clock at the top right, large; drawn once a minute
+    /// while the app sleeps (`next_change`). Their faces and inks are the
+    /// skin's (§14.16): PASSE-PARTOUT's clock in Instrument Serif and its date
+    /// in ivory (§14.14).
+    fn top_clock(&self, ui: &mut Ui) {
+        let (date, time) = top_clock_texts(self.date);
+        // On a plate (BEVEL DELUXE's) it hangs under the bar (`paint_clock_plate`).
+        let crate::skin::Clock::InBar { face, size, ink, date: date_ink, nudge } = self.skin().clock else { return };
+        let (time_font, time_ink) = (FontId::new(size, FontFamily::Name(face.into())), ink);
+        let time = ui.painter().layout_no_wrap(time, time_font, time_ink);
+        let date = ui.painter().layout_no_wrap(date, FontId::new(13.0, FontFamily::Name("space".into())), date_ink);
+        let (rect, _) = ui.allocate_exact_size(vec2(date.size().x + 12.0 + time.size().x, TOP_KEY_HEIGHT), egui::Sense::hover());
+        let date_at = pos2(rect.left(), rect.center().y - date.size().y / 2.0 + 1.0);
+        let time_at = pos2(rect.right() - time.size().x, rect.center().y - time.size().y / 2.0 + nudge);
+        crate::glow::galley(ui.painter(), date_at, date, date_ink);
+        crate::glow::galley(ui.painter(), time_at, time, time_ink);
+    }
+
+    /// The clock on its plate, hanging from the top bar at the right of
+    /// `screen` (BEVEL DELUXE's, §14.17): the time large and embossed, the
+    /// weekday and the date beside it.
+    fn paint_clock_plate(&self, painter: &egui::Painter, screen: Rect) {
+        // LEADLIGHT's clock is a light of its own (§14.18).
+        if let crate::skin::Clock::Leaded(_) = self.skin().clock {
+            use crate::skin::leadlight as lead;
+            let images = crate::skin::images::current();
+            let frost = |r: Rect| self.frost_shape(r, 0);
+            let kit = lead::Kit::new(images.as_deref(), &frost);
+            let (_, time) = top_clock_texts(self.date);
+            lead::paint_clock(&kit, painter, lead::Regions::of(screen).clock, &time, &self.date.format("%A").to_string(), &self.date.format("%-d %B %Y").to_string());
+            return;
+        }
+        let crate::skin::Clock::Plate(plate) = self.skin().clock else { return };
+        let Some(images) = crate::skin::images::current() else { return };
+        let rect = Rect::from_min_size(pos2(screen.right() - plate.right - plate.size[0], screen.top()), vec2(plate.size[0], plate.size[1]));
+        painter.add(images.nine(&plate.plate, rect, Color32::WHITE));
+        let (_, time) = top_clock_texts(self.date);
+        let font = |(face, size): (&str, f32)| FontId::new(size, FontFamily::Name(face.into()));
+        let time = painter.layout_no_wrap(time, font(plate.time), plate.time_ink);
+        let at = (rect.min + vec2(plate.time_at[0], plate.time_at[1])).round();
+        painter.add(egui::Shape::galley_with_override_text_color(at + vec2(1.0, 1.0), time.clone(), plate.emboss));
+        let right = at.x + time.size().x + plate.gap;
+        painter.galley(at, time, plate.time_ink);
+        let day = painter.layout_no_wrap(self.date.format("%A").to_string().to_uppercase(), font(plate.day), plate.time_ink);
+        let day_height = day.size().y;
+        painter.galley(pos2(right, at.y + 2.0), day, plate.time_ink);
+        let date = painter.layout_no_wrap(self.date.format("%-d %B %Y").to_string(), font(plate.date), plate.date_ink);
+        painter.galley(pos2(right, at.y + 2.0 + day_height + 2.0), date, plate.date_ink);
+    }
+
+    /// The skin's description (§14.16).
+    pub(crate) fn skin(&self) -> &'static crate::skin::Skin {
+        crate::skin::of(self.trial_skin)
+    }
+
+    /// The glow: the skin's when it sets one, else F10's (§14.16).
+    pub(crate) fn glow(&self) -> crate::initialization::TrialGlow {
+        self.skin().glow.unwrap_or(self.trial_glow)
+    }
+
+    /// Whether the unified panes are on (§14.12): F5's, on the glass panels
+    /// they are made for.
+    pub(crate) fn panes(&self) -> bool {
+        self.trial_panes
+            && match self.skin().panels {
+                crate::skin::Panels::Glass => true,
+                crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => false,
+            }
+    }
+
+    /// The cards' colours for the six colour slots: the skin's when it brings
+    /// its own (§14.18), else the owner's colour scheme's.
+    pub(crate) fn palette(&self) -> [Color32; 6] {
+        self.skin().palette.unwrap_or(self.active_colorscheme)
+    }
+
+    /// The layout: the skin's when it is drawn for one, else F8's (§14.16).
+    pub(crate) fn layout(&self) -> crate::initialization::TrialLayout {
+        self.skin().layout.unwrap_or(self.trial_layout)
+    }
+
+    /// The skin (v2.0.1, §14.14, §14.16), saved for this desktop: its faces
+    /// loaded at once, its glow set, and the photograph made again with its
+    /// unblurred copy when the skin cuts windows onto it.
+    fn set_trial_skin(&mut self, ctx: &Context, skin: crate::initialization::TrialSkin) {
+        self.trial_skin = skin;
+        crate::skin::set(skin);
+        load_skin_pictures(ctx);
+        load_fonts(ctx, self.trial_font, self.trial_text);
+        crate::glow::set(self.glow());
+        let windows = self.skin().backdrop.windows();
+        if windows
+            && self.crisp_photo.is_none()
+            && let Some(name) = self.background_options.get(self.selected_background_index).cloned()
+        {
+            self.load_backdrop(ctx, name);
+        }
+        if !windows {
+            self.crisp_photo = None;
+        }
+        self.persist_config_value("trial_skin", crate::initialization::trial_skin_to_file(skin));
+    }
+
+    /// The photograph `name`, with its frost, its frost's lightness, and when
+    /// the skin cuts windows onto it (PASSE-PARTOUT's) its unblurred copy.
+    fn load_backdrop(&mut self, ctx: &Context, name: String) {
+        let (picture, frost, levels, crisp) = set_background(ctx, &self.dirs, name, self.background_blur_percent, self.skin().backdrop.windows());
+        self.background_image_texture = Some(picture);
+        self.background_frost = Some(frost);
+        self.frost_levels = Some(levels);
+        self.crisp_photo = crisp;
+    }
+
+    /// The unified panes (v2.0.1, §14.12), saved for this desktop.
+    fn set_trial_panes(&mut self, on: bool) {
+        self.trial_panes = on;
+        self.persist_config_value("trial_panes", crate::initialization::trial_switch_to_file(on));
+    }
+
+    /// The neon cards (v2.0.1, §14.13), saved for this desktop.
+    fn set_trial_neon(&mut self, on: bool) {
+        self.trial_neon = on;
+        crate::neon::set(on);
+        self.persist_config_value("trial_neon", crate::initialization::trial_switch_to_file(on));
+    }
+
+    /// The cards in motion (v2.0.1, §14.11): steady or as before, saved for
+    /// this desktop.
+    fn set_trial_card_motion(&mut self, steady: bool) {
+        self.trial_steady_cards = steady;
+        crate::glow::set_steady(steady);
+        self.persist_config_value("trial_card_motion", crate::initialization::trial_card_motion_to_file(steady));
+    }
+
+    /// How text is drawn (v2.0.1, §14.10), saved for this desktop and applied
+    /// at once.
+    fn set_trial_text(&mut self, ctx: &Context, text: crate::initialization::TrialText) {
+        self.trial_text = text;
+        load_fonts(ctx, self.trial_font, text);
+        apply_text_rendering(ctx, text);
+        self.persist_config_value("trial_text", crate::initialization::trial_text_to_file(text));
+    }
+
+    /// The glow (v2.0.1, §14.9), saved for this desktop.
+    fn set_trial_glow(&mut self, glow: crate::initialization::TrialGlow) {
+        self.trial_glow = glow;
+        crate::glow::set(self.glow());
+        self.persist_config_value("trial_glow", crate::initialization::trial_glow_to_file(glow));
+    }
+
+    /// The frost behind a panel at `rect` (§14.9): the matching piece of the
+    /// more blurred photograph, with the photograph's tint, under whatever the
+    /// panel paints. Nothing while the glow is off.
+    fn frost_shape(&self, rect: Rect, radius: u8) -> egui::Shape {
+        let (Some(frost), Some((screen, uv, tint))) = (self.background_frost.as_ref(), self.backdrop) else {
+            return egui::Shape::Noop;
+        };
+        // The mat's panels have no glass (§14.14), nor have windows (§14.17);
+        // LEADLIGHT's coloured glass lies over it (§14.18).
+        match self.skin().panels {
+            crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) => return egui::Shape::Noop,
+            crate::skin::Panels::Glass | crate::skin::Panels::Sashes(_) => {}
+        }
+        if self.glow() == crate::initialization::TrialGlow::Off || screen.width() <= 0.0 || screen.height() <= 0.0 {
+            return egui::Shape::Noop;
+        }
+        let at = |p: Pos2| {
+            pos2(
+                uv.min.x + (p.x - screen.min.x) / screen.width() * uv.width(),
+                uv.min.y + (p.y - screen.min.y) / screen.height() * uv.height(),
+            )
+        };
+        egui::epaint::RectShape::filled(rect, CornerRadius::same(radius), tint)
+            .with_texture(frost.id(), Rect::from_min_max(at(rect.min), at(rect.max)))
+            .into()
+    }
+
+    /// A window cut in the mat at `rect` (§14.14): the photograph where it
+    /// lies on the screen, unblurred and nearly at full light, the cut's
+    /// shadow falling inward, and the bevel.
+    pub(crate) fn photo_window(&self, rect: Rect, radius: u8) -> Vec<egui::Shape> {
+        let (Some(photo), Some((screen, uv, _))) = (self.crisp_photo.as_ref().or(self.background_image_texture.as_ref()), self.backdrop) else {
+            return Vec::new();
+        };
+        if screen.width() <= 0.0 || screen.height() <= 0.0 {
+            return Vec::new();
+        }
+        let at = |p: Pos2| {
+            pos2(
+                uv.min.x + (p.x - screen.min.x) / screen.width() * uv.width(),
+                uv.min.y + (p.y - screen.min.y) / screen.height() * uv.height(),
+            )
+        };
+        let mut shapes: Vec<egui::Shape> = vec![
+            egui::epaint::RectShape::filled(rect, CornerRadius::same(radius), WINDOW_LIGHT)
+                .with_texture(photo.id(), Rect::from_min_max(at(rect.min), at(rect.max)))
+                .into(),
+        ];
+        shapes.extend(crate::skin::window_frame(rect, radius));
+        shapes
+    }
+
+    /// The frost at `rect` once more, added to itself `gain` times (0 to 1):
+    /// a dark part of the photograph lifted to the panes' ground with its own
+    /// colours, not greyed (§14.12). Nothing while the glow is off.
+    fn frost_gain_shape(&self, rect: Rect, radius: u8, gain: f32) -> egui::Shape {
+        match self.frost_shape(rect, radius) {
+            egui::Shape::Rect(mut frost) => {
+                let lift = |c: u8| (f32::from(c) * gain.clamp(0.0, 1.0)).round() as u8;
+                let tint = frost.fill;
+                frost.fill = Color32::from_rgba_premultiplied(lift(tint.r()), lift(tint.g()), lift(tint.b()), 0);
+                frost.into()
+            }
+            other => other,
+        }
+    }
+
+    /// The shadow and the frost under a panel at `rect`, painted now: for the
+    /// panels painted by hand (the trial's), before their own fill.
+    fn under_panel(&self, painter: &egui::Painter, rect: Rect, radius: u8) {
+        painter.extend(self.glass_under(rect, radius));
+    }
+
+    /// What `under_panel` paints: the shadow and the frost, and with the
+    /// panes on (§14.12) the wash that brings the frost to the panes' ground.
+    fn glass_under(&self, rect: Rect, radius: u8) -> Vec<egui::Shape> {
+        // PASSE-PARTOUT has no glass: its panels are the mat's (§14.14); a
+        // window paints its own body (§14.17).
+        match self.skin().panels {
+            crate::skin::Panels::Mat | crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => return Vec::new(),
+            crate::skin::Panels::Glass => {}
+        }
+        let mut glass = vec![
+            crate::glow::panel_shadow(self.glow()).as_shape(rect, CornerRadius::same(radius)).into(),
+            self.frost_shape(rect, radius),
+        ];
+        if self.trial_panes {
+            glass.push(self.pane_wash_shape(rect, radius));
+        }
+        glass
+    }
+
+    /// The names' and the cards' faces (v2.0.1, §14.8), saved for this desktop
+    /// and loaded at once.
+    fn set_trial_font(&mut self, ctx: &Context, font: crate::initialization::TrialFont) {
+        self.trial_font = font;
+        load_fonts(ctx, font, self.trial_text);
+        self.persist_config_value("trial_font", crate::initialization::trial_font_to_file(font));
+    }
+
+    /// The main screen's layout (v2.0.1, §14.7), saved for this desktop.
+    fn set_trial_layout(&mut self, layout: crate::initialization::TrialLayout) {
+        self.trial_layout = layout;
+        self.dock_day = None;
+        self.persist_config_value("trial_layout", crate::initialization::trial_layout_to_file(layout));
     }
 
     /// Apply the frame-rate setting: auto, the slider's value, or uncapped.
@@ -7466,6 +8870,7 @@ impl TaskApp {
     /// told to reconnect now, at most once per 10 s (rehearsal r-6; the only
     /// hook on Linux, which has no network-change one here).
     pub fn on_focus_gained(&mut self) {
+        self.refresh_background_options();
         let Some(device) = self.board.device() else { return };
         if device.mode() != taskdeck_device::Mode::Synced {
             return;
@@ -7483,6 +8888,35 @@ impl TaskApp {
     /// `FRAME_CAP_UNCAPPED`. For `App`.
     pub fn frame_cap_fps(&self) -> u32 {
         self.frame_cap_fps
+    }
+
+    /// How frames reach the screen. For `App`, every frame.
+    pub fn presentation(&self) -> crate::initialization::Presentation {
+        self.presentation
+    }
+
+    /// `App` presented a frame at `at`: the frame counter counts it.
+    pub fn frame_presented(&mut self, at: Instant) {
+        self.fps_counter.presented(at);
+    }
+
+    /// The card animation's smoothed scroll speed (points a second) and its
+    /// intensity after the last frame, for the frame log (v2.0.1). Read only:
+    /// the animation's code is pinned (`the_card_animation_keeps_the_owners_code`).
+    pub fn scroll_readings(&self) -> (f32, f32) {
+        (self.smoothed_scroll_velocity, self.smoothed_animation_intensity)
+    }
+
+    /// `App` is about to sleep after the frame it is drawing (the idle lock).
+    pub fn set_idle(&mut self, idle: bool) {
+        if idle {
+            self.fps_counter.idle();
+        }
+    }
+
+    /// `App` configured the surface: what draws the window now.
+    pub fn set_gpu_summary(&mut self, summary: String) {
+        self.gpu_summary = summary;
     }
 
     /// One row of the colour-scheme list: the name, and the palette itself as
@@ -7837,13 +9271,10 @@ impl TaskApp {
 
         if self.background_image_texture.is_none() {
             if let Some(name) = self.pending_initial_background.take() {
-                self.background_image_texture = Some(set_background(ctx, &self.dirs, name.clone(), self.background_blur_percent));
+                self.load_backdrop(ctx, name.clone());
             }
         }
 
-        if self.enable_fps_counter {
-            self.fps_counter.update();
-        }
         // F11 is the fullscreen key on Windows and Linux. macOS reserves it for
         // Mission Control's "show desktop" and never delivers it to the app, so
         // accept the platform's own Ctrl+Cmd+F there too.
@@ -7859,11 +9290,52 @@ impl TaskApp {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!old_fullscreen));
         }
 
+        // F8: the next trial layout (v2.0.1, §14.7), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F8)) {
+            self.set_trial_layout(self.trial_layout.next());
+        }
+        // F9: the next trial font, Shift+F9 the one before (v2.0.1, §14.8),
+        // saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F9)) {
+            let font = if ctx.input(|i| i.modifiers.shift) { self.trial_font.prev() } else { self.trial_font.next() };
+            self.set_trial_font(ctx, font);
+        }
+        // F10: the next glow (v2.0.1, §14.9), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F10)) {
+            self.set_trial_glow(self.trial_glow.next());
+        }
+        // F7: the cards in motion, as before or steady (v2.0.1, §14.11), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F7)) {
+            self.set_trial_card_motion(!self.trial_steady_cards);
+        }
+        // F4: the next skin, Shift+F4 the one before (v2.0.1, §14.14,
+        // §14.16), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F4)) {
+            let skin = if ctx.input(|i| i.modifiers.shift) { self.trial_skin.prev() } else { self.trial_skin.next() };
+            self.set_trial_skin(ctx, skin);
+        }
+        // F5: the unified panes on or off (v2.0.1, §14.12), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F5)) {
+            self.set_trial_panes(!self.trial_panes);
+        }
+        // F6: the neon cards on or off (v2.0.1, §14.13), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F6)) {
+            self.set_trial_neon(!self.trial_neon);
+        }
+        // F12: the next way of drawing text (v2.0.1, §14.10), saved for this desktop.
+        if ctx.input(|i| i.key_pressed(Key::F12)) {
+            self.set_trial_text(ctx, self.trial_text.next());
+        }
+
         let current_weather = self.board.weather_version();
         if current_weather != self.last_weather_version {
             self.fix_and_cache_weather_data();
             self.last_weather_version = current_weather;
         }
+
+        // LEADLIGHT's photograph lies under the whole window, the transom of
+        // keys too, which is glass (§14.18): its place is kept first.
+        let photo_under_all = matches!(self.skin().panels, crate::skin::Panels::Sashes(_)).then(|| ctx.layer_painter(egui::LayerId::background()).add(egui::Shape::Noop));
 
         let old_date = self.date;
         self.date = chrono::Local::now();
@@ -7876,18 +9348,56 @@ impl TaskApp {
         // anything that arrived since, before the frame draws it.
         self.take_background_changes();
 
-        egui::Panel::top("menu_bar").show(ui, |ui| {
+        // In PASSE-PARTOUT the top bar is the mat a shade deeper (§14.14).
+        // In BEVEL DELUXE the bar is its strip, drawn under it once its size
+        // is known; the keys start after the strip's grip, close together.
+        let bar = match self.skin().top_bar {
+            crate::skin::TopBar::Images(bar) => Some(bar),
+            crate::skin::TopBar::Raised | crate::skin::TopBar::Mat | crate::skin::TopBar::Leaded(_) => None,
+        };
+        // LEADLIGHT's transom (§14.18): clear glass in brass behind the keys.
+        let transom = match self.skin().top_bar {
+            crate::skin::TopBar::Leaded(lead) => Some(lead),
+            crate::skin::TopBar::Raised | crate::skin::TopBar::Mat | crate::skin::TopBar::Images(_) => None,
+        };
+        let top_fill = match self.skin().top_bar {
+            crate::skin::TopBar::Mat => Color32::from_rgb(25, 21, 18),
+            crate::skin::TopBar::Raised => ui.style().visuals.panel_fill,
+            crate::skin::TopBar::Images(_) | crate::skin::TopBar::Leaded(_) => Color32::TRANSPARENT,
+        };
+        let mut top_frame = egui::Frame::side_top_panel(ui.style()).fill(top_fill);
+        if let Some(bar) = bar {
+            top_frame = top_frame.inner_margin(Margin { left: bar.lead as i8, right: 8, top: 2, bottom: 2 }).stroke(Stroke::NONE);
+        }
+        if transom.is_some() {
+            // The keys stand in the transom's frame, 6 in from its edge
+            // (`leadlight::Regions`), and the sashes start under it at 50.
+            top_frame = top_frame.inner_margin(Margin { left: 14, right: 10, top: 10, bottom: 12 }).stroke(Stroke::NONE);
+        }
+        let key_gap = bar.map_or(if transom.is_some() { crate::skin::leadlight::KEY_CAME } else { 12.0 }, |bar| bar.gap);
+        let regions = crate::skin::leadlight::Regions::of(ui.ctx().content_rect());
+        let mut keys: Vec<Rect> = Vec::new();
+        let mut quit_key: Option<Rect> = None;
+        let strip = (bar.is_some() || transom.is_some()).then(|| ui.painter().add(egui::Shape::Noop));
+        let top = egui::Panel::top("menu_bar").frame(top_frame).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                if ui.button("New Task").on_hover_text("New task  (T)").clicked() {
+                if bar.is_some() || transom.is_some() {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                }
+                let key = top_button(ui, "New Task", false).on_hover_text("New task  (T)");
+                keys.push(key.rect);
+                if key.clicked() {
                     self.new_task_flag = true;
                     self.dialog_wants_focus = true;
                 }
-                ui.add_space(12.0);
-                if ui.button("New Event").on_hover_text("New event  (E)").clicked() {
+                ui.add_space(key_gap);
+                let key = top_button(ui, "New Event", false).on_hover_text("New event  (E)");
+                keys.push(key.rect);
+                if key.clicked() {
                     self.new_event_flag = true;
                     self.dialog_wants_focus = true;
                 }
-                ui.add_space(12.0);
+                ui.add_space(key_gap);
 
                 // Opens on **the day it was last left**, not on today.
                 //
@@ -7898,53 +9408,101 @@ impl TaskApp {
                 // calendar day still opens *that* day, which is the explicit
                 // gesture, and `Today` / `T` are one press away inside.
                 if self.planner_flag {
-                    if ui.button("Planner").highlight().on_hover_text("Close the planner  (P, Esc)").clicked() {
+                    let key = top_button(ui, "Planner", true).on_hover_text("Close the planner  (P, Esc)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.close_planner();
                     }
                 } else {
-                    if ui.button("Planner").on_hover_text("The day you were last on  (P)").clicked() {
+                    let key = top_button(ui, "Planner", false).on_hover_text("The day you were last on  (P)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.open_planner(self.planner_day);
                     }
                 }
-                ui.add_space(12.0);
+                ui.add_space(key_gap);
 
                 if self.archive_view.open {
-                    if ui.button("Archive").highlight().on_hover_text("Close the archive  (A, Esc)").clicked() {
+                    let key = top_button(ui, "Archive", true).on_hover_text("Close the archive  (A, Esc)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.toggle_archive();
                     }
                 } else {
-                    if ui.button("Archive").on_hover_text("What became of everything  (A)").clicked() {
+                    let key = top_button(ui, "Archive", false).on_hover_text("What became of everything  (A)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.toggle_archive();
                     }
                 }
 
-                ui.add_space(12.0);
+                ui.add_space(key_gap);
 
                 if self.settings_flag {
-                    if ui.button("Settings").highlight().on_hover_text("Close settings  (S, Esc)").clicked() {
+                    let key = top_button(ui, "Settings", true).on_hover_text("Close settings  (S, Esc)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.settings_flag = false;
                     }
                 } else {
-                    if ui.button("Settings").on_hover_text("Settings  (S)").clicked() {
+                    let key = top_button(ui, "Settings", false).on_hover_text("Settings  (S)");
+                    keys.push(key.rect);
+                    if key.clicked() {
                         self.settings_flag = true;
                     }
                 }
 
+                // The trial switches and what each is on (the owner: "put some
+                // text somewhere that says what the trial keys are").
+                ui.add_space(24.0);
+                ui.label(
+                    RichText::new(trial_keys_hint((self.trial_skin, self.trial_panes, self.trial_neon, self.trial_steady_cards), self.layout(), self.trial_font, self.trial_glow, self.trial_text))
+                        .text_style(egui::TextStyle::Small)
+                        .color(Color32::from_white_alpha(120)),
+                )
+                .on_hover_text("The trial switches; each is also in Settings, Window");
+
                 // Push a right-aligned layout for the Quit button
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Quit").clicked() {
+                    // A clock plate hangs at the bar's right end: Quit stands
+                    // left of it (§14.17).
+                    if let Some(room) = self.skin().clock.bar_room() {
+                        ui.add_space(room);
+                    }
+                    // LEADLIGHT's Quit ends the transom, the clock's light
+                    // beyond it (§14.18).
+                    if transom.is_some() {
+                        ui.add_space((ui.max_rect().right() - (regions.transom.right() - crate::skin::leadlight::TRANSOM_FRAME)).max(0.0));
+                    }
+                    let quit = top_quit(ui);
+                    quit_key = Some(quit.rect);
+                    if quit.clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     self.sync_indicator(ui);
+                    // The clock and the date, large (the owner: "moving the
+                    // clock up top to the right ... the clock should have
+                    // actually a pretty big font").
+                    ui.add_space(14.0);
+                    self.top_clock(ui);
 
                     ui.add_space(45.0);
 
                     if self.enable_fps_counter {
-                        ui.label(self.fps_counter.fps_text.clone());
+                        ui.label(self.fps_counter.text().to_owned());
                     }
                 });
             });
         });
+        if let (Some(slot), Some(bar), Some(images)) = (strip, bar, crate::skin::images::current()) {
+            ui.painter().set(slot, images.nine(&bar.strip, top.response.rect, Color32::WHITE));
+        }
+        if let (Some(slot), Some(_)) = (strip, transom) {
+            let images = crate::skin::images::current();
+            let kit = crate::skin::leadlight::Kit::new(images.as_deref(), &crate::skin::leadlight::no_frost);
+            let shapes = crate::skin::leadlight::transom_shapes(&kit, regions.transom, &keys, quit_key, &regions.day_lines());
+            ui.painter().set(slot, egui::Shape::Vec(shapes));
+        }
 
         //PUT THE BACKGROUND COLOR INSIDE THE DEFAULT IN A FRAME
         //THIS IS WHERE YOU CONTROL THE OVERALL PANEL VISUALS
@@ -7952,7 +9510,12 @@ impl TaskApp {
         // reserved its space — is the central region: the exact value the removed
         // `ctx.available_rect()` returned (before the CentralPanel's own inner margin).
         let screen_rect = ui.available_rect_before_wrap();
-        egui::CentralPanel::default()
+        let mut central = egui::CentralPanel::default();
+        // LEADLIGHT's photograph is under the panel: no fill over it (§14.18).
+        if photo_under_all.is_some() {
+            central = central.frame(egui::Frame::NONE);
+        }
+        central
         .show(ui, |ui| {
 
             // Skip the background draw if the texture hasn't been initialized yet
@@ -7960,37 +9523,87 @@ impl TaskApp {
             // `pending_initial_background` at the top of `ui()`, but guarding here
             // removes the latent crash if that ever fails to run.
             if let Some(background_texture) = self.background_image_texture.as_ref() {
-                ctx.layer_painter(egui::LayerId::background()).image(
-                    background_texture.id(),
-                    screen_rect,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
-                    egui::Color32::WHITE.gamma_multiply((self.background_image_tint_percent as f32 / 100.0).clamp(0.0, 1.0)),
-                );
+                let tint = egui::Color32::WHITE.gamma_multiply((self.background_image_tint_percent as f32 / 100.0).clamp(0.0, 1.0));
+                match photo_under_all {
+                    Some(slot) => {
+                        let screen = ctx.content_rect();
+                        let uv = cover_uv(background_texture.size_vec2(), screen.size());
+                        // The panel's fill under it, as the other skins have it
+                        // under their photograph: its tint darkens it so.
+                        let ground = egui::Shape::rect_filled(screen, CornerRadius::ZERO, ui.style().visuals.panel_fill);
+                        let photo = egui::epaint::RectShape::filled(screen, CornerRadius::ZERO, tint).with_texture(background_texture.id(), uv);
+                        ctx.layer_painter(egui::LayerId::background()).set(slot, egui::Shape::Vec(vec![ground, photo.into()]));
+                        self.backdrop = Some((screen, uv, tint));
+                    }
+                    None => {
+                        let uv = cover_uv(background_texture.size_vec2(), screen_rect.size());
+                        ctx.layer_painter(egui::LayerId::background()).image(background_texture.id(), screen_rect, uv, tint);
+                        self.backdrop = Some((screen_rect, uv, tint));
+                    }
+                }
+            }
+            // PASSE-PARTOUT: the mat board laid over the photograph (§14.14).
+            match self.skin().backdrop {
+                crate::skin::Backdrop::Photo => {}
+                crate::skin::Backdrop::Mat => {
+                    let tile = crate::skin::MAT_TILE;
+                    let mat = self.mat_texture.get_or_insert_with(|| {
+                        ctx.load_texture("mat", ColorImage::new([tile, tile], crate::skin::mat_pixels()), egui::TextureOptions::LINEAR_MIRRORED_REPEAT)
+                    });
+                    let uv = Rect::from_min_size(Pos2::ZERO, screen_rect.size() / tile as f32);
+                    ctx.layer_painter(egui::LayerId::background())
+                        .add(egui::epaint::RectShape::filled(screen_rect, CornerRadius::ZERO, Color32::WHITE).with_texture(mat.id(), uv));
+                }
             }
 
+            // The trial layouts (v2.0.1, §14.7): the task column and the right
+            // column change; the calendar between them is the same in all three.
+            self.hovered_day = None;
+            // LEADLIGHT is one window of three sashes, each where Kai's spec
+            // puts it (§14.18).
+            if let crate::skin::Panels::Sashes(_) = self.skin().panels {
+                self.show_leaded(ui);
+                return;
+            }
             ui.horizontal_top(|ui| {
 
                 ui.add_space(5.0);
 
-                self.show_tasks(ui);
+                match self.layout() {
+                    crate::initialization::TrialLayout::Current => self.show_tasks(ui),
+                    _ => self.show_tasks_compact(ui),
+                }
 
-                self.show_calendar(ui);              
+                // PASSE-PARTOUT's windows go behind the calendar's cells
+                // (§14.14): a place kept before it, filled once they are laid out.
+                self.window_cells.clear();
+                let windows = self.skin().backdrop.windows().then(|| ui.painter().add(egui::Shape::Noop));
+                // A skin's windows set the weekday headings in their title
+                // face (§14.17); the headings are the animation's code's.
+                self.show_calendar_in_skin(ui);
+                if let (Some(slot), Some(&(_, clip))) = (windows, self.window_cells.first()) {
+                    let shapes: Vec<egui::Shape> = self.window_cells.iter().flat_map(|(rect, _)| self.photo_window(*rect, 14)).collect();
+                    ui.painter().with_clip_rect(clip).set(slot, egui::Shape::Vec(shapes));
+                }
 
                 ui.add_space(-20.0);
 
-                self.show_weather_forecast(ui);
+                match self.layout() {
+                    crate::initialization::TrialLayout::Current => self.show_weather_forecast(ui),
+                    crate::initialization::TrialLayout::A => self.show_right_column_a(ui),
+                    crate::initialization::TrialLayout::B => self.show_right_column_b(ui),
+                }
             });
         });
+        // BEVEL DELUXE's clock plate, over the photograph under the bar (§14.17).
+        self.paint_clock_plate(ui.painter(), ui.max_rect());
 
         if self.user_wants_to_complete_task_flag {
             if let Some(id) = self.confirm_complete_task {
                 // Resolve the cosmetic name for display; if the item is gone
                 // (e.g. removed underneath the dialog), dismiss instead of acting.
                 if let Some(name) = self.board.items.iter().find(|x| x.id == id).map(|x| x.name.clone()) {
-                    egui::Window::new("Confirm Complete")
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    dialog_window("Confirm Complete", DIALOG_WIDTH)
                         .show(ctx, |ui| {
                             ui.label(format!("Are you sure you want to mark \"{}\" as complete?", name));
                             let (accepted, dismissed) = confirmation_keys(ui.ctx());
@@ -8016,10 +9629,7 @@ impl TaskApp {
         if self.user_wants_to_delete_task_flag {
             if let Some(id) = self.confirm_delete_task {
                 if let Some(name) = self.board.items.iter().find(|x| x.id == id).map(|x| x.name.clone()) {
-                    egui::Window::new("Confirm Delete")
-                        .collapsible(false)
-                        .resizable(false)
-                        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    dialog_window("Confirm Delete", DIALOG_WIDTH)
                         .show(ctx, |ui| {
                             ui.label(format!("Are you sure you want to delete \"{}\"?", name));
                             // Deleting is no longer the end of the item: it is
@@ -8198,24 +9808,11 @@ impl TaskApp {
         self.show_halt_line(ctx);
 
         if self.settings_flag && !self.color_picker_flag {
-            egui::Window::new("Settings")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .default_width(SETTINGS_WIDTH)
-                .show(ctx, |ui| {
-                    ui.set_width(SETTINGS_WIDTH);
-                    // Sliders are the widest control on the sheet and egui's
-                    // default is a stub; set it once for all of them.
-                    ui.spacing_mut().slider_width = SETTINGS_CONTROL_WIDTH;
-
+            let _ = settings_window(ctx, |ui| {
                     // The sheet scrolls rather than being cut off. It used to be
                     // pinned to a fixed 400×300 with far more than that inside
                     // it, so the bottom rows simply fell out of the window.
-                    egui::ScrollArea::vertical()
-                        .max_height(SETTINGS_MAX_BODY_HEIGHT)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
+                    settings_body(ui, |ui| {
                             self.settings_appearance(ui, ctx);
                             self.settings_window_section(ui, ctx);
                             self.settings_calendar(ui);
@@ -8505,11 +10102,7 @@ impl TaskApp {
         }
 
         if self.color_picker_flag && !self.edit_colorscheme_flag {
-            egui::Window::new("Colour schemes")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .default_width(SETTINGS_WIDTH)
+            dialog_window("Colour schemes", SETTINGS_WIDTH)
                 .show(ctx, |ui| {
                     ui.set_width(SETTINGS_WIDTH);
 
@@ -8822,11 +10415,8 @@ impl TaskApp {
         }
 
         if self.rename_colorscheme_flag && !self.user_wants_to_delete_colorscheme_flag && self.currently_selected_colorscheme_is_user_configurable() {
-            egui::Window::new("Rename selected colorscheme")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .min_size(Vec2::new(400.0, 400.0))
+            dialog_window("Rename selected colorscheme", DIALOG_WIDTH)
+                .min_height(400.0)
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
 
@@ -8855,10 +10445,7 @@ impl TaskApp {
         }
 
         if self.user_wants_to_delete_colorscheme_flag && self.currently_selected_colorscheme_is_user_configurable() && !self.rename_colorscheme_flag {
-            egui::Window::new("Confirm Delete Scheme")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            dialog_window("Confirm Delete Scheme", DIALOG_WIDTH)
                 .show(ctx, |ui| {
                     ui.label(format!("Are you sure you want to delete \"{}\"?", self.colorschemes.get(&self.selected_colorscheme_id).unwrap_or(&ColorScheme::default_scheme()).name));
                     ui.horizontal(|ui| {
@@ -8874,11 +10461,8 @@ impl TaskApp {
 
         //this should be displayed last such that the error window is always on top
         if self.error_flag {
-            egui::Window::new("error window")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .min_size(Vec2::new(400.0, 400.0))
+            dialog_window("error window", ERROR_WINDOW_WIDTH)
+                .min_height(400.0)
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.add_space(5.0);
@@ -8974,7 +10558,48 @@ pub fn set_styles(ctx: &egui::Context) {
     ctx.set_global_style(style);
 }
 
-pub fn load_fonts(ctx: &egui::Context) {
+pub fn load_fonts(ctx: &egui::Context, trial: crate::initialization::TrialFont, text: crate::initialization::TrialText) {
+    ctx.set_fonts(font_definitions(trial, text));
+}
+
+/// How glyph edges turn into alpha (§14.10): egui's dark-mode curve, or a
+/// gentler one for "Light, softer edges".
+fn apply_text_rendering(ctx: &egui::Context, text: crate::initialization::TrialText) {
+    let mut style = (*ctx.global_style()).clone();
+    style.visuals.text_options.color_transfer_function = match text {
+        crate::initialization::TrialText::Soft => egui::epaint::FontColorTransferFunction::Gamma(TEXT_SOFT_GAMMA),
+        _ => egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq,
+    };
+    ctx.set_global_style(style);
+}
+
+/// The softer edges' curve: alpha = coverage^0.8.
+const TEXT_SOFT_GAMMA: f32 = 0.8;
+
+/// The hinting for the outline faces at `text` (§14.10): light snaps the
+/// stems vertically only and keeps each face's widths and shapes. Fixedsys,
+/// a face of whole pixels drawn at its own sizes, is left as egui draws it.
+fn outline_tweak(text: crate::initialization::TrialText) -> egui::epaint::text::FontTweak {
+    use egui::epaint::text::{FontTweak, HintingTarget, SmoothHinting};
+    match text {
+        crate::initialization::TrialText::Egui => FontTweak::default(),
+        _ => FontTweak {
+            hinting: Some(true),
+            hinting_target: HintingTarget::Smooth(SmoothHinting { light: true, symmetric_rendering: false, preserve_linear_metrics: true }),
+            ..FontTweak::default()
+        },
+    }
+}
+
+/// The fonts and the families the UI draws with: egui's own, the bundled ones
+/// under `fonts/`, and each family's fallbacks.
+///
+/// `trial` (v2.0.1, §14.8) decides two families of their own: "reading", the
+/// names (the task column, the day list), and "cards", the calendar cards'
+/// text. Today's are Faculty Glyphic and Space Mono; the faces being tried
+/// are Lexend and Atkinson Hyperlegible Next. The cards' times keep Space
+/// Mono ("space"), and Fixedsys keeps everything else it has.
+fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initialization::TrialText) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
     fonts.font_data.insert(
@@ -9001,6 +10626,14 @@ pub fn load_fonts(ctx: &egui::Context) {
         "bungee".to_owned(),
         Arc::new(FontData::from_static(include_bytes!(r#"../fonts/FacultyGlyphic-Regular.ttf"#))),
     );    
+    fonts.font_data.insert(
+        "lexend".to_owned(),
+        Arc::new(FontData::from_static(include_bytes!(r#"../fonts/Lexend-Regular.ttf"#))),
+    );
+    fonts.font_data.insert(
+        "atkinson".to_owned(),
+        Arc::new(FontData::from_static(include_bytes!(r#"../fonts/AtkinsonHyperlegibleNext-Regular.ttf"#))),
+    );
 
     fonts.families.get_mut(&egui::FontFamily::Monospace).unwrap().clear();
 
@@ -9025,17 +10658,132 @@ pub fn load_fonts(ctx: &egui::Context) {
         .unwrap()
         .push("spaceb".to_owned());
 
-    fonts.families.insert(FontFamily::Name("anton".into()), vec!["anton".to_owned()]);
-
+    // A glyph a family's own font lacks is drawn from DejaVu Sans, which has
+    // every glyph the UI draws (`every_ui_glyph_is_in_the_fonts`). Without the
+    // fallback egui drew its replacement mark: the feeds' ◇ in the month view
+    // read "?" (cutover finding 4), and the arrows and ticks were the same.
+    for name in ["anton", "space", "spaceb", "bungee"] {
+        fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_owned(), "dejavu".to_owned()]);
+    }
     fonts.families.insert(FontFamily::Name("dejavu".into()), vec!["dejavu".to_owned()]);
+    // The large words' faces, PASSE-PARTOUT's (§14.14): there always, so that
+    // a family named anywhere exists.
+    fonts.font_data.insert("instrument".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/InstrumentSerif-Regular.ttf"#))));
+    fonts.font_data.insert("instrumentit".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/InstrumentSerif-Italic.ttf"#))));
+    fonts.families.insert(FontFamily::Name("display".into()), vec!["instrument".to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("display-italic".into()), vec!["instrumentit".to_owned(), "dejavu".to_owned()]);
+    // The skin's faces (§14.16): PASSE-PARTOUT's and BEVEL DELUXE's whatever F9 says.
+    let faces = crate::skin::current().faces;
+    let gallery = match faces {
+        crate::skin::Faces::Gallery => true,
+        crate::skin::Faces::Trial | crate::skin::Faces::Set(_) => false,
+    };
+    let own = match faces {
+        crate::skin::Faces::Set(set) => Some(set),
+        crate::skin::Faces::Trial | crate::skin::Faces::Gallery => None,
+    };
+    // BEVEL DELUXE's titles and the bold of its readings (§14.17): there
+    // always, so that a family named anywhere exists.
+    fonts.font_data.insert("silkscreen".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/Silkscreen-Bold.ttf"#))));
+    fonts.font_data.insert("andikab".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/Andika-Bold.ttf"#))));
+    fonts.families.insert(FontFamily::Name("title".into()), vec!["silkscreen".to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("heavy".into()), vec!["andikab".to_owned(), "dejavu".to_owned()]);
+    // LEADLIGHT's inscriptions and its reading's bold (§14.18).
+    fonts.font_data.insert("dellarespira".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/DellaRespira-Regular.ttf"#))));
+    fonts.font_data.insert("newscycleb".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/NewsCycle-Bold.ttf"#))));
+    fonts.font_data.insert("newscycler".to_owned(), Arc::new(FontData::from_static(include_bytes!(r#"../fonts/NewsCycle-Regular.ttf"#))));
+    fonts.families.insert(FontFamily::Name("news".into()), vec!["newscycler".to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("della".into()), vec!["dellarespira".to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("newsb".into()), vec!["newscycleb".to_owned(), "dejavu".to_owned()]);
+    let (reading, cards) = if let Some(set) = own { (set.reading.0, set.cards.0) } else if gallery { ("sourceserif", "sourceserifsm") } else { match trial {
+        crate::initialization::TrialFont::Current => ("bungee", "space"),
+        crate::initialization::TrialFont::Lexend => ("lexend", "lexend"),
+        crate::initialization::TrialFont::Atkinson => ("atkinson", "atkinson"),
+        crate::initialization::TrialFont::Mixed => ("atkinson", "lexend"),
+        crate::initialization::TrialFont::Plex => ("plex", "plexc"),
+        crate::initialization::TrialFont::Barlow => ("barlow", "barlowsc"),
+        crate::initialization::TrialFont::SpaceGrotesk => ("spacegrotesk", "spacegrotesk"),
+        crate::initialization::TrialFont::Mona => ("mona", "monasc"),
+        crate::initialization::TrialFont::Fira => ("fira", "firac"),
+        crate::initialization::TrialFont::B612 => ("b612", "b612"),
+        crate::initialization::TrialFont::ZillaSlab => ("zillaslab", "zillaslab"),
+        crate::initialization::TrialFont::PtSerif => ("ptserif", "ptserif"),
+        crate::initialization::TrialFont::VarelaRound => ("varelaround", "varelaround"),
+        crate::initialization::TrialFont::Poppins => ("poppins", "poppins"),
+        crate::initialization::TrialFont::ChakraPetch => ("chakrapetch", "chakrapetch"),
+        crate::initialization::TrialFont::JetBrainsMono => ("jetbrainsmono", "jetbrainsmono"),
+        crate::initialization::TrialFont::Vt323 => ("vt323", "vt323"),
+        crate::initialization::TrialFont::CourierPrime => ("courierprime", "courierprime"),
+        crate::initialization::TrialFont::PatrickHand => ("patrickhand", "patrickhand"),
+        crate::initialization::TrialFont::SairaCondensed => ("sairacondensed", "sairacondensed"),
+    } };
+    // Michael's shortlist and the second batch (§14.8): only the faces
+    // chosen are loaded. The second batch's are each scaled so that their
+    // lowercase stands as tall as IBM Plex Sans' at the same size (x-height
+    // 0.516 of the size): their own run from 0.40 (VT323) to 0.55, and at
+    // one size a short face looked small rather than different.
+    use crate::initialization::TrialFont as F;
+    // PASSE-PARTOUT's own faces, whatever F9 says: Source Serif 4's text cut
+    // at Ines's 16.5 for the names (15 here), its small-text cut at 12.5 in
+    // the cards (11 here).
+    let gallery_faces: &[(&str, &'static [u8], f32)] = &[
+        ("sourceserif", include_bytes!(r#"../fonts/SourceSerif4-Regular.ttf"#), 1.10),
+        ("sourceserifsm", include_bytes!(r#"../fonts/SourceSerif4SmText-Regular.ttf"#), 1.14),
+    ];
+    let own_faces = own.map(|set| [set.reading, set.cards]);
+    let shortlist: &[(&str, &'static [u8], f32)] = if let Some(own) = &own_faces { own } else if gallery { gallery_faces } else { match trial {
+        F::Plex => &[
+            ("plex", include_bytes!(r#"../fonts/IBMPlexSans-Regular.ttf"#), 1.0),
+            ("plexc", include_bytes!(r#"../fonts/IBMPlexSansCondensed-Regular.ttf"#), 1.0),
+        ],
+        F::Barlow => &[
+            ("barlow", include_bytes!(r#"../fonts/Barlow-Regular.ttf"#), 1.0),
+            ("barlowsc", include_bytes!(r#"../fonts/BarlowSemiCondensed-Regular.ttf"#), 1.0),
+        ],
+        F::SpaceGrotesk => &[("spacegrotesk", include_bytes!(r#"../fonts/SpaceGrotesk-Regular.ttf"#), 1.0)],
+        F::Mona => &[
+            ("mona", include_bytes!(r#"../fonts/MonaSans-Regular.ttf"#), 1.0),
+            ("monasc", include_bytes!(r#"../fonts/MonaSansSemiCondensed-Regular.ttf"#), 1.0),
+        ],
+        F::Fira => &[
+            ("fira", include_bytes!(r#"../fonts/FiraSans-Regular.ttf"#), 1.0),
+            ("firac", include_bytes!(r#"../fonts/FiraSansCondensed-Regular.ttf"#), 1.0),
+        ],
+        F::B612 => &[("b612", include_bytes!(r#"../fonts/B612-Regular.ttf"#), 1.0)],
+        F::ZillaSlab => &[("zillaslab", include_bytes!(r#"../fonts/ZillaSlab-Regular.ttf"#), 1.16)],
+        F::PtSerif => &[("ptserif", include_bytes!(r#"../fonts/PT_Serif-Web-Regular.ttf"#), 1.03)],
+        F::VarelaRound => &[("varelaround", include_bytes!(r#"../fonts/VarelaRound-Regular.ttf"#), 1.01)],
+        F::Poppins => &[("poppins", include_bytes!(r#"../fonts/Poppins-Regular.ttf"#), 0.94)],
+        F::ChakraPetch => &[("chakrapetch", include_bytes!(r#"../fonts/ChakraPetch-Regular.ttf"#), 1.04)],
+        F::JetBrainsMono => &[("jetbrainsmono", include_bytes!(r#"../fonts/JetBrainsMono-Regular.ttf"#), 0.94)],
+        F::Vt323 => &[("vt323", include_bytes!(r#"../fonts/VT323-Regular.ttf"#), 1.29)],
+        F::CourierPrime => &[("courierprime", include_bytes!(r#"../fonts/CourierPrime-Regular.ttf"#), 1.14)],
+        F::PatrickHand => &[("patrickhand", include_bytes!(r#"../fonts/PatrickHand-Regular.ttf"#), 1.10)],
+        F::SairaCondensed => &[("sairacondensed", include_bytes!(r#"../fonts/SairaCondensed-Regular.ttf"#), 1.01)],
+        _ => &[],
+    } };
+    for (name, bytes, scale) in shortlist {
+        let tweak = egui::epaint::text::FontTweak { scale: *scale, ..Default::default() };
+        fonts.font_data.insert((*name).to_owned(), Arc::new(FontData::from_static(bytes).tweak(tweak)));
+    }
+    fonts.families.insert(FontFamily::Name("reading".into()), vec![reading.to_owned(), "dejavu".to_owned()]);
+    fonts.families.insert(FontFamily::Name("cards".into()), vec![cards.to_owned(), "dejavu".to_owned()]);
+    fonts
+        .families
+        .get_mut(&egui::FontFamily::Proportional)
+        .unwrap()
+        .push("dejavu".to_owned());
 
-    fonts.families.insert(FontFamily::Name("space".into()), vec!["space".to_owned()]);
+    let tweak = outline_tweak(text);
+    for (name, data) in fonts.font_data.iter_mut() {
+        if name != "fixedsys" {
+            let mut outline = (**data).clone();
+            outline.tweak = egui::epaint::text::FontTweak { scale: outline.tweak.scale, ..tweak.clone() };
+            *data = Arc::new(outline);
+        }
+    }
 
-    fonts.families.insert(FontFamily::Name("spaceb".into()), vec!["spaceb".to_owned()]);
-
-    fonts.families.insert(FontFamily::Name("bungee".into()), vec!["bungee".to_owned()]);
-
-    ctx.set_fonts(fonts);
+    fonts
 }
 
 fn attempt_background(path: PathBuf) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, Box<dyn Error>> {
@@ -9046,19 +10794,117 @@ fn attempt_background(path: PathBuf) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>, B
     Ok(image)
 }
 
+/// The default backdrop: Francesco Ungaro's photograph from Pexels (README,
+/// credits). Embedded, so every build carries it, the Mac bundle and the
+/// Windows release included: written into an images folder that holds no
+/// picture (`AppDirs::seed_images`, at start), and drawn whenever the chosen
+/// picture cannot be read (v2.0.1; a fresh Mac had no picture and drew a
+/// 210-by-125 placeholder stretched to the window).
+pub const DEFAULT_BACKGROUND_NAME: &str = "pexels-francesco-ungaro-1525041.jpg";
+pub const DEFAULT_BACKGROUND_JPEG: &[u8] = include_bytes!("../images/pexels-francesco-ungaro-1525041.jpg");
+
+/// How many of a calendar's repeated titles Settings → Calendars offers to
+/// hide: the most repeated first.
+const FEED_SERIES_OFFERED: usize = 8;
+
+/// The blur slider's end (Settings, Appearance): the file's dial runs to 100,
+/// but past about 30 the picture is a wash of colour.
+const BACKGROUND_BLUR_SLIDER_MAX: u32 = 30;
+
 /// Longest side a backdrop texture may have. Above 4K on purpose: this is a
 /// guard against a photograph nobody meant to use as wallpaper, not a quality
 /// setting, and a picture the window can actually show should never meet it.
 const BACKDROP_MAX_SIDE: u32 = 4608;
 
-fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32) -> TextureHandle {
-    // Fall back to the bundled placeholder if the name is unusable or the file
-    // can't be loaded. `image_path` keeps this confined to `images/`.
+/// The photograph as the window's ground, and its frost (§14.9): the same
+/// picture a quarter wide and much more blurred, for the panels' ground while
+/// the glow is on. Made once a picture, so it costs nothing a frame.
+/// The frost's lightness, pixel by pixel (luma, 0 to 255): how light the
+/// photograph is under each pane, for the panes' wash (§14.12).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FrostLevels {
+    width: usize,
+    height: usize,
+    luma: Vec<u8>,
+}
+
+impl FrostLevels {
+    /// From the frost's pixels, `width` by `height`, RGBA.
+    fn new(width: usize, height: usize, rgba: &[u8]) -> FrostLevels {
+        let luma = rgba
+            .chunks_exact(4)
+            .map(|p| (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])).round() as u8)
+            .collect();
+        FrostLevels { width, height, luma }
+    }
+
+    /// The mean lightness over `uv`, in the frost's own coordinates (0 to 1);
+    /// none over nothing.
+    pub(crate) fn mean(&self, uv: Rect) -> Option<f32> {
+        let span = |lo: f32, hi: f32, n: usize| {
+            let a = (lo.clamp(0.0, 1.0) * n as f32).floor() as usize;
+            let b = ((hi.clamp(0.0, 1.0) * n as f32).ceil() as usize).min(n);
+            (a, b)
+        };
+        let (x0, x1) = span(uv.min.x, uv.max.x, self.width);
+        let (y0, y1) = span(uv.min.y, uv.max.y, self.height);
+        if x1 <= x0 || y1 <= y0 || self.luma.len() < self.width * self.height {
+            return None;
+        }
+        let sum: u64 = (y0..y1).map(|y| self.luma[y * self.width + x0..y * self.width + x1].iter().map(|&l| u64::from(l)).sum::<u64>()).sum();
+        Some(sum as f32 / ((x1 - x0) * (y1 - y0)) as f32)
+    }
+}
+
+/// The notepad's card, by the skin's panels (§14.16). On glass its hairline
+/// and corners, and no shadow of its own. The shadow goes under the frost,
+/// with it (`glass_under`): a frame paints its shadow over whatever was laid
+/// under it, so the frame's own shadow covered the frost and darkened the
+/// whole note (the owner: "the tasks and the notepad with their very dark
+/// background stick out too much").
+fn notepad_card(panels: crate::skin::Panels) -> egui::Frame {
+    match panels {
+        // PASSE-PARTOUT (§14.14): the wall label, an ivory card mounted on
+        // the mat, with a small shadow; nothing under it shows through.
+        crate::skin::Panels::Mat => egui::Frame::new()
+            .fill(crate::skin::LABEL)
+            .corner_radius(CornerRadius::same(1))
+            .shadow(egui::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(110) })
+            .inner_margin(Margin::same(NOTEPAD_PADDING as i8)),
+        crate::skin::Panels::Glass => egui::Frame::new()
+            .stroke(Stroke::new(0.5, Color32::from_white_alpha(150)))
+            .corner_radius(CornerRadius::same(15))
+            .inner_margin(Margin::same(NOTEPAD_PADDING as i8)),
+        // BEVEL DELUXE (§14.17): room for the window's frame and title strip,
+        // which are painted under it (`window_shapes`).
+        crate::skin::Panels::Windows(_) | crate::skin::Panels::Sashes(_) => {
+            let [top, side, bottom] = panels.notes_framed().map_or([0.0; 3], |frame| frame.margins());
+            egui::Frame::new().inner_margin(Margin {
+                left: (side + NOTE_WINDOW_PAD) as i8,
+                right: (side + NOTE_WINDOW_PAD) as i8,
+                top: (top + NOTE_WINDOW_PAD) as i8,
+                bottom: (bottom + NOTE_WINDOW_PAD) as i8,
+            })
+        }
+    }
+}
+
+/// The skin's pictures (§14.17), loaded as textures when it is chosen and
+/// let go when another is: nothing for a skin without any.
+fn load_skin_pictures(ctx: &Context) {
+    let files = crate::skin::current().files;
+    let images = (!files.is_empty()).then(|| Arc::new(crate::skin::images::Images::load(ctx, files)));
+    crate::skin::images::set(images);
+}
+
+fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32, crisp: bool) -> (TextureHandle, TextureHandle, FrostLevels, Option<TextureHandle>) {
+    // Fall back to the embedded default photograph if the name is unusable or
+    // the file can't be loaded. `image_path` keeps this confined to `images/`.
     let image = dirs.image_path(&name)
         .and_then(|path| attempt_background(path).ok())
         .unwrap_or_else(|| {
-            image::load_from_memory(include_bytes!("../noback.png"))
-                .expect("Did not get access to fallback background")
+            image::load_from_memory(DEFAULT_BACKGROUND_JPEG)
+                .expect("the embedded default background decodes")
                 .to_rgba8()
         });
 
@@ -9094,16 +10940,85 @@ fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32
     // The radius is a fraction of the picture's own width — a pixel radius
     // that reads on a 720-pixel crop is invisible across three thousand — and
     // it is baked into the texture rather than done per frame, because this is
-    // a backdrop that changes once in a session. The scale puts the default 11
-    // near two pixels on screen.
-    let sigma = image.width() as f32 * blur_percent.min(100) as f32 * 0.0002;
+    // a backdrop that changes once in a session. The scale puts the default 3
+    // near one to two pixels on a desktop screen.
+    let frost = {
+        let width = 480u32.min(image.width()).max(1);
+        let height = ((image.height() as f32 * width as f32 / image.width() as f32) as u32).max(1);
+        let small = image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle);
+        let small = image::imageops::blur(&small, 7.0);
+        let size = [small.width() as usize, small.height() as usize];
+        let levels = FrostLevels::new(size[0], size[1], small.as_flat_samples().as_slice());
+        (ctx.load_texture("background_frost", ColorImage::from_rgba_unmultiplied(size, small.as_flat_samples().as_slice()), Default::default()), levels)
+    };
+    let (frost, levels) = frost;
+
+    // PASSE-PARTOUT's windows show the photograph unblurred (§14.14).
+    let crisp = crisp.then(|| {
+        let size = [image.width() as usize, image.height() as usize];
+        ctx.load_texture("background_crisp", ColorImage::from_rgba_unmultiplied(size, image.as_flat_samples().as_slice()), Default::default())
+    });
+
+    let sigma = blur_sigma(image.width(), blur_percent);
     let image = if sigma >= 0.1 { image::imageops::blur(&image, sigma) } else { image };
 
     let size = [image.width() as usize, image.height() as usize];
 
     let texture = ColorImage::from_rgba_unmultiplied(size, image.as_flat_samples().as_slice());
 
-    ctx.load_texture("background", texture, Default::default())
+    (ctx.load_texture("background", texture, Default::default()), frost, levels, crisp)
+}
+
+/// The blur's radius (the Gaussian's sigma) in the picture's own pixels for a
+/// dial of `percent`: a fraction of the picture's width, so a number means the
+/// same softness whatever the picture's size (DOCUMENTATION.md §10).
+fn blur_sigma(picture_width: u32, percent: u32) -> f32 {
+    picture_width as f32 * percent.min(100) as f32 * 0.0002
+}
+
+/// The chosen picture's place in a list read again: the same picture where
+/// it still is, else the first.
+fn reselect(old: &[String], index: usize, new: &[String]) -> usize {
+    old.get(index).and_then(|name| new.iter().position(|n| n == name)).unwrap_or(0)
+}
+
+/// Opens `dir` in the platform's file manager (Finder, Explorer, or the
+/// desktop's own opener on Linux), made first if missing. The opener is
+/// waited for on a thread of its own, so it leaves no zombie behind.
+fn open_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut child = Command::new(opener).arg(dir).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The part of a picture of size `image` that covers a rect of size `screen`
+/// without stretching it, as texture coordinates: the picture's middle, cut to
+/// the screen's shape (v2.0.1). The whole picture used to be stretched to the
+/// window, so a 3:2 photograph was drawn wide on a 16:9 screen.
+fn cover_uv(image: Vec2, screen: Vec2) -> Rect {
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    if image.x <= 0.0 || image.y <= 0.0 || screen.x <= 0.0 || screen.y <= 0.0 {
+        return whole;
+    }
+    let (picture, window) = (image.x / image.y, screen.x / screen.y);
+    if window > picture {
+        // A wider window: the whole width, the top and bottom cut evenly.
+        let h = picture / window;
+        Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))
+    } else {
+        let w = window / picture;
+        Rect::from_min_max(pos2((1.0 - w) / 2.0, 0.0), pos2((1.0 + w) / 2.0, 1.0))
+    }
 }
 
 fn set_world_map(ctx: &Context) -> TextureHandle {
@@ -9114,6 +11029,40 @@ fn set_world_map(ctx: &Context) -> TextureHandle {
     let texture = ColorImage::from_rgba_unmultiplied(size, &bytes.as_flat_samples().as_slice());
 
     ctx.load_texture("world_map", texture, Default::default())
+}
+
+/// The space between a one-row block's name and its times.
+const ONE_ROW_GAP: f32 = 8.0;
+
+/// What a planner block too short for two lines shows on its one row
+/// (v2.0.1): its name first, and its times after it only where both fit in
+/// `available`; a name wider than the row ends in "…" at its edge. Before, the
+/// name was right-aligned over the times, so a long one ran into them, and on
+/// a 15-minute block both were cut by the block's edges (the owner: "really
+/// short events or tasks have their name cut off").
+#[derive(Debug, PartialEq)]
+struct OneRowLabel {
+    /// The width the name is laid out in; it is cut with "…" past it.
+    name_width: f32,
+    /// Whether the times follow the name.
+    times: bool,
+}
+
+fn one_row_label(available: f32, name: f32, times: f32) -> OneRowLabel {
+    if name + ONE_ROW_GAP + times <= available {
+        OneRowLabel { name_width: name, times: true }
+    } else {
+        OneRowLabel { name_width: name.min(available).max(0.0), times: false }
+    }
+}
+
+/// The size of a one-row block's name: the meta size where the block is tall
+/// enough for its row, else the fine size. The planner's font is one em tall
+/// (FSEX300: ascent 130 and descent 30 of 160 units), so a 15-minute block, 11
+/// points high, takes a 13-point row whole but for a point above and below,
+/// none of it a capital.
+fn one_row_name_size(block_height: f32) -> f32 {
+    if block_height >= PLANNER_META_SIZE + 4.0 { PLANNER_META_SIZE } else { PLANNER_FINE_SIZE }
 }
 
 /// Where a block's name editor sits (rehearsal r-8). A block tall enough for
@@ -9181,6 +11130,450 @@ fn pairing_codes(ui: &mut Ui, address: &str, code: &str, family: &FontFamily) {
 #[cfg(test)]
 mod tests {
     use super::{preview_color, snap_font_points, Color32, PreviewItem, FIXEDSYS_GRID_PX};
+
+    /// The text of the string and char literals of a Rust source, without its
+    /// comments and without its test module (the part from
+    /// `#[cfg(test)] mod tests` on): what the program itself can draw.
+    fn literal_text(source: &str) -> String {
+        // A Windows checkout has CRLF line ends (git's autocrlf), and the cut
+        // below looks for LF ones.
+        let source = source.replace("\r\n", "\n");
+        let source = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&source);
+        let b: Vec<char> = source.chars().collect();
+        let (mut i, mut out) = (0, String::new());
+        let at = |i: usize, s: &str| s.chars().enumerate().all(|(k, c)| b.get(i + k) == Some(&c));
+        while i < b.len() {
+            if at(i, "//") {
+                while i < b.len() && b[i] != '\n' {
+                    i += 1;
+                }
+            } else if at(i, "/*") {
+                while i < b.len() && !at(i, "*/") {
+                    i += 1;
+                }
+                i += 2;
+            } else if b[i] == 'r' && (at(i + 1, "\"") || at(i + 1, "#")) && !b.get(i.wrapping_sub(1)).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
+                let hashes = b[i + 1..].iter().take_while(|c| **c == '#').count();
+                if b.get(i + 1 + hashes) != Some(&'"') {
+                    i += 1;
+                    continue;
+                }
+                let close: String = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
+                i += 2 + hashes;
+                while i < b.len() && !at(i, &close) {
+                    out.push(b[i]);
+                    i += 1;
+                }
+                i += close.chars().count();
+            } else if b[i] == '"' {
+                i += 1;
+                while i < b.len() && b[i] != '"' {
+                    if b[i] == '\\' {
+                        i += 1;
+                    } else {
+                        out.push(b[i]);
+                    }
+                    i += 1;
+                }
+                i += 1;
+            } else if b[i] == '\'' && b.get(i + 2) == Some(&'\'') {
+                out.push(b[i + 1]);
+                i += 3;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// Whether a TrueType or OpenType font maps `c` to a glyph: its `cmap`
+    /// table's format 4 and format 12 subtables, read directly. (epaint's own
+    /// `has_glyph` says no for every glyph of the font that also holds the
+    /// replacement mark, so a family of one font looked empty to it.)
+    fn font_maps(font: &[u8], c: char) -> bool {
+        let u16_at = |o: usize| font.get(o..o + 2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as usize);
+        let u32_at = |o: usize| font.get(o..o + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        let c = c as usize;
+        let Some(cmap) = (0..u16_at(4)).map(|i| 12 + 16 * i).find(|&r| font.get(r..r + 4) == Some(b"cmap")).map(|r| u32_at(r + 8)) else {
+            return false;
+        };
+        (0..u16_at(cmap + 2)).any(|i| {
+            let sub = cmap + u32_at(cmap + 4 + 8 * i + 4);
+            match u16_at(sub) {
+                4 => {
+                    let segs = u16_at(sub + 6) / 2;
+                    let (ends, starts) = (sub + 14, sub + 16 + 2 * segs);
+                    let (deltas, ranges) = (starts + 2 * segs, starts + 4 * segs);
+                    (0..segs).any(|k| {
+                        let (start, end) = (u16_at(starts + 2 * k), u16_at(ends + 2 * k));
+                        if c < start || c > end || c == 0xFFFF {
+                            return false;
+                        }
+                        let (delta, range) = (u16_at(deltas + 2 * k), u16_at(ranges + 2 * k));
+                        let glyph = if range == 0 {
+                            c + delta
+                        } else {
+                            match u16_at(ranges + 2 * k + range + 2 * (c - start)) {
+                                0 => return false,
+                                g => g + delta,
+                            }
+                        };
+                        glyph & 0xFFFF != 0
+                    })
+                }
+                12 => (0..u32_at(sub + 12)).any(|g| {
+                    let group = sub + 16 + 12 * g;
+                    (u32_at(group)..=u32_at(group + 4)).contains(&c) && u32_at(group + 8) + (c - u32_at(group)) != 0
+                }),
+                _ => false,
+            }
+        })
+    }
+
+    /// Cutover finding 13: a long note (a calendar's status line with every
+    /// problem its feed had, or its error) wraps inside the settings sheet
+    /// instead of widening it; the sheet keeps its width at the PC's scale.
+    #[test]
+    fn a_long_note_keeps_the_settings_sheet_its_width() {
+        let ctx = egui::Context::default();
+        super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let long = format!("40 events, read at 12:00 — {}", "an RRULE with BYSETPOS is not read; ".repeat(12));
+        let mut sheet = None;
+        for _ in 0..3 {
+            let _ = ctx.run_ui(input.clone(), |ui| {
+                super::set_styles(ui.ctx());
+                sheet = super::settings_window(ui.ctx(), |ui| {
+                    super::settings_body(ui, |ui| {
+                        super::settings_section(ui, "CALENDARS", "test_calendars", |ui| {
+                            super::settings_row(ui, "", |ui| super::settings_note(ui, long.clone()));
+                            super::settings_row(ui, "Add", |ui| {
+                                let _ = super::settings_button(ui, "Subscribe");
+                            });
+                        });
+                    });
+                });
+            });
+        }
+        let sheet = sheet.expect("the sheet was drawn");
+        assert!(sheet.width() <= super::SETTINGS_WIDTH + 40.0, "the sheet is {} wide", sheet.width());
+    }
+
+    /// The owner: "The fonts become very crunchy looking". egui hints the
+    /// outline faces in its normal mode, which narrows them and makes their
+    /// stems uneven at 100 %; light hinting keeps their shapes. Light is what
+    /// a settings file without `trial_text` gets; Fixedsys, whole pixels at
+    /// its own sizes, is left as egui draws it; "egui's" is 2.0.0's drawing.
+    #[test]
+    fn the_outline_faces_are_hinted_lightly_and_fixedsys_is_left_alone() {
+        use crate::initialization::{TrialFont, TrialText};
+        use egui::epaint::text::{HintingTarget, SmoothHinting};
+        let light = |t: &egui::epaint::text::FontTweak| {
+            t.hinting == Some(true) && matches!(t.hinting_target, HintingTarget::Smooth(SmoothHinting { light: true, .. }))
+        };
+        let default_text = crate::initialization::trial_text_from(None);
+        let fonts = super::font_definitions(TrialFont::Mixed, default_text);
+        for (name, data) in &fonts.font_data {
+            if name == "fixedsys" {
+                assert!(!light(&data.tweak) && data.tweak.hinting.is_none(), "fixedsys as egui draws it");
+            } else {
+                assert!(light(&data.tweak), "{name} is hinted lightly");
+            }
+        }
+        let egui_own = super::font_definitions(TrialFont::Mixed, TrialText::Egui);
+        assert!(egui_own.font_data.values().all(|d| d.tweak.hinting.is_none() && !light(&d.tweak)), "egui's: 2.0.0's drawing");
+    }
+
+    /// The owner's notes conflict (16 Dec 2026): with long notes the merge
+    /// view's boxes grew with their text and ran behind the settings below.
+    /// Each box now scrolls in a bounded height, so the whole view fits on
+    /// the 1080p screen however long the notes are.
+    #[test]
+    fn the_notes_merge_view_fits_however_long_the_notes() {
+        let ctx = egui::Context::default();
+        super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let long: String = (1..=400).map(|n| format!("line {n} of the notes, long enough to wrap once or twice in the box\n")).collect();
+        let merge = taskdeck_device::NotesMerge { mine: long.clone(), theirs: format!("{long}and one more line"), base_rev: 3, current_rev: 4 };
+        let mut merged = long.clone();
+        let mut height = 0.0;
+        for _ in 0..3 {
+            let _ = ctx.run_ui(input.clone(), |ui| {
+                super::set_styles(ui.ctx());
+                let _ = super::settings_window(ui.ctx(), |ui| {
+                    super::settings_body(ui, |ui| {
+                        let top = ui.cursor().top();
+                        super::settings_section(ui, "SYNC", "test_notes_merge", |ui| {
+                            let _ = super::notes_merge_rows(ui, &merge, &mut merged);
+                        });
+                        height = ui.cursor().top() - top;
+                    });
+                });
+            });
+        }
+        assert!(height > 200.0, "the view was drawn: {height}");
+        assert!(height < 820.0, "the merge view is {height} tall");
+    }
+
+    /// The owner: "put some text somewhere that says what the trial keys are
+    /// so that I don't have to open the settings menu for it". The top bar's
+    /// line names each key and what it is on.
+    #[test]
+    fn the_trial_keys_are_named_with_what_they_are_on() {
+        use crate::initialization::{TrialFont, TrialGlow, TrialLayout, TrialText};
+        use crate::initialization::TrialSkin;
+        let hint = super::trial_keys_hint((TrialSkin::Glass, true, false, true), TrialLayout::A, TrialFont::Plex, TrialGlow::Strong, TrialText::Soft);
+        assert_eq!(hint, "F4 skin glass · F5 panes on · F6 neon off · F7 cards steady · F8 layout a · F9 IBM Plex Sans · F10 glow strong · F12 text soft");
+        let hint = super::trial_keys_hint((TrialSkin::PassePartout, false, true, false), TrialLayout::Current, TrialFont::Current, TrialGlow::Off, TrialText::Light);
+        assert!(hint.starts_with("F4 skin passe-partout · F5 panes off · F6 neon on · F7 cards before · F8 layout current"), "{hint}");
+    }
+
+    /// The notepad's frame paints no shadow of its own: one painted over the
+    /// frost laid under it darkened the whole note, to about half of "Next
+    /// up"'s ground (16 against 24 on the default photograph). The shadow is
+    /// laid under the frost instead (`glass_under`).
+    #[test]
+    fn the_notepads_frame_casts_no_shadow_over_its_frost() {
+        assert_eq!(super::notepad_card(crate::skin::Panels::Glass).shadow, egui::Shadow::NONE);
+    }
+
+    /// The frost's lightness over a part of it, in its own coordinates.
+    #[test]
+    fn the_frosts_lightness_is_read_over_a_part_of_it() {
+        use egui::{Rect, pos2};
+        // Two by two: black and white on top, grey 100 twice under.
+        let rgba = [0, 0, 0, 255, 255, 255, 255, 255, 100, 100, 100, 255, 100, 100, 100, 255];
+        let levels = super::FrostLevels::new(2, 2, &rgba);
+        let near = |got: Option<f32>, want: f32| got.is_some_and(|g| (g - want).abs() < 0.6);
+        assert!(near(levels.mean(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))), (255.0 + 200.0) / 4.0));
+        assert!(near(levels.mean(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5))), 127.5));
+        assert!(near(levels.mean(Rect::from_min_max(pos2(0.0, 0.5), pos2(1.0, 1.0))), 100.0));
+        assert!(near(levels.mean(Rect::from_min_max(pos2(0.6, 0.0), pos2(0.9, 0.4))), 255.0), "a part inside one pixel reads that pixel");
+        assert_eq!(levels.mean(Rect::from_min_max(pos2(0.5, 0.5), pos2(0.5, 0.9))), None, "nothing over nothing");
+    }
+
+    /// The merged text starts as this device's version and follows it while
+    /// it is not edited in the view: the notepad still takes typing while
+    /// the merge waits. Once edited there, it is the user's and stays.
+    #[test]
+    fn the_merged_text_follows_this_devices_version_until_edited() {
+        let (mut merged, mut from) = (None, None);
+        super::follow_mine(&mut merged, &mut from, "monday");
+        assert_eq!(merged.as_deref(), Some("monday"));
+        super::follow_mine(&mut merged, &mut from, "monday tuesday");
+        assert_eq!(merged.as_deref(), Some("monday tuesday"), "typing in the notepad reaches the merged text");
+        merged = Some("monday, merged by hand".to_owned());
+        super::follow_mine(&mut merged, &mut from, "monday tuesday wednesday");
+        assert_eq!(merged.as_deref(), Some("monday, merged by hand"), "an edit in the view is kept");
+    }
+
+    /// The owner, v2.0.1: a dialog keeps its width whatever its text, and the
+    /// text wraps; once the long text is gone it is the same width again. Left
+    /// to size itself, the same window grew to the long line and stayed so.
+    #[test]
+    fn a_dialog_keeps_its_width_and_wraps_its_text() {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let long = "Could not open the images folder C:\\Users\\someone\\OneDrive\\Pictures\\TaskDeck\\images: ".repeat(6);
+        type Shown<'a> = &'a dyn Fn(&egui::Context, &mut dyn FnMut(&mut egui::Ui)) -> Option<egui::Rect>;
+        let width_of = |window: Shown<'_>, texts: &[&str]| -> Vec<f32> {
+            let ctx = egui::Context::default();
+            super::load_fonts(&ctx, crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light);
+            texts
+                .iter()
+                .map(|text| {
+                    let mut rect = None;
+                    for _ in 0..3 {
+                        let _ = ctx.run_ui(input.clone(), |ui| {
+                            // A row, as the sheets lay a label beside its
+                            // control: a label there does not wrap by itself.
+                            rect = window(ui.ctx(), &mut |ui: &mut egui::Ui| {
+                                ui.horizontal(|ui| ui.label(*text));
+                            });
+                        });
+                    }
+                    rect.expect("drawn").width()
+                })
+                .collect()
+        };
+        let fixed = width_of(&|ctx, f| super::dialog_window("Probe", super::DIALOG_WIDTH).show(ctx, f).map(|r| r.response.rect), &[&long, "OK."]);
+        assert!(fixed.iter().all(|w| (*w - fixed[0]).abs() < 1.0 && *w <= super::DIALOG_WIDTH + 40.0), "{fixed:?}");
+        let free = width_of(
+            &|ctx, f| {
+                egui::Window::new("Probe")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, f)
+                    .map(|r| r.response.rect)
+            },
+            &[&long, "OK."],
+        );
+        assert!(free[0] > super::DIALOG_WIDTH * 2.0 && free[1] > super::DIALOG_WIDTH * 2.0, "a window left to size itself grows, and stays so: {free:?}");
+    }
+
+    /// v2.0.1, the owner's feeds: the month view leaves out what this desktop
+    /// hides of a calendar, and a calendar that is switched off.
+    #[test]
+    fn the_month_view_leaves_out_hidden_feed_events() {
+        use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let event = |subscription: u64, summary: &str| OverlayEvent {
+            subscription,
+            day,
+            start: 540,
+            end: 555,
+            all_day: false,
+            free: false,
+            summary: summary.to_string(),
+            location: String::new(),
+            description: String::new(),
+        };
+        let overlay = Overlay::sealed(vec![event(1, "Daily stand-up"), event(1, "Review"), event(2, "Off feed")], Vec::new());
+        let feed = |id: u64, enabled: bool| Subscription { id, name: format!("f{id}"), url: format!("https://example.invalid/{id}"), color: [1, 2, 3, 255], enabled };
+        let subscriptions = [feed(1, true), feed(2, false)];
+        let names = |filters: &FeedFilters| -> Vec<String> {
+            super::subscribed_previews(&overlay, &subscriptions, filters)[&day].iter().map(|p| p.name.clone()).collect()
+        };
+        assert_eq!(names(&FeedFilters::default()), vec!["◇ Daily stand-up".to_string(), "◇ Review".to_string()]);
+        let mut filters = FeedFilters::default();
+        filters.set_series(1, "Daily stand-up", true);
+        assert_eq!(names(&filters), vec!["◇ Review".to_string()]);
+    }
+
+    /// v2.0.1: the backdrop keeps its shape: the middle of the picture, cut
+    /// to the window's, and the whole picture when the shapes agree.
+    #[test]
+    fn the_backdrop_covers_the_window_without_stretching() {
+        use egui::{pos2, vec2, Rect};
+        let near = |a: Rect, b: Rect| (a.min - b.min).length() < 1e-5 && (a.max - b.max).length() < 1e-5;
+        // A 3:2 photograph on a 16:9 window: the full width, a band cut from top and bottom.
+        let uv = super::cover_uv(vec2(3000.0, 2000.0), vec2(1920.0, 1080.0));
+        let h = 1.5 / (16.0 / 9.0);
+        assert!(near(uv, Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))), "{uv:?}");
+        // The same picture on a tall window: the full height, the sides cut.
+        let uv = super::cover_uv(vec2(3000.0, 2000.0), vec2(800.0, 1000.0));
+        let w = 0.8 / 1.5;
+        assert!(near(uv, Rect::from_min_max(pos2((1.0 - w) / 2.0, 0.0), pos2((1.0 + w) / 2.0, 1.0))), "{uv:?}");
+        // Equal shapes, and a degenerate size: the whole picture.
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        assert!(near(super::cover_uv(vec2(3000.0, 2000.0), vec2(1500.0, 1000.0)), whole));
+        assert!(near(super::cover_uv(vec2(0.0, 2000.0), vec2(1500.0, 1000.0)), whole));
+        // The drawn part always has the window's shape.
+        let uv = super::cover_uv(vec2(210.0, 125.0), vec2(2560.0, 1440.0));
+        assert!(((uv.width() * 210.0) / (uv.height() * 125.0) - 2560.0 / 1440.0).abs() < 1e-4);
+    }
+
+    /// v2.0.1: the counter counts presented frames over the last second,
+    /// holds its value over a sleep instead of averaging it in, and counts
+    /// again once a quarter second of frames has come.
+    #[test]
+    fn the_frame_counter_counts_presents_and_holds_over_a_sleep() {
+        let mut counter = super::FrameCounter::default();
+        let t0 = std::time::Instant::now();
+        let at = |ms: u64| t0 + std::time::Duration::from_millis(ms);
+        assert_eq!(counter.text(), "FPS: ...");
+        for n in 0..=240 {
+            counter.presented(at(n * 5)); // 200 a second for 1.2 s
+        }
+        assert_eq!(counter.text(), "FPS: 200");
+        // Ten seconds asleep, then a frame: the old counter read about 0.1 here.
+        counter.presented(at(1200 + 10_000));
+        assert_eq!(counter.text(), "FPS: 200", "the last value is held");
+        for n in 1..=60 {
+            counter.presented(at(11_200 + n * 10)); // 100 a second
+        }
+        assert_eq!(counter.text(), "FPS: 100");
+        // The idle lock: the last frame before the sleep says so, and the first
+        // frames after it do too, until a quarter second of them has come.
+        counter.idle();
+        assert_eq!(counter.text(), "FPS: idle");
+        counter.presented(at(30_000));
+        counter.presented(at(30_010));
+        assert_eq!(counter.text(), "FPS: idle");
+        for n in 2..=40 {
+            counter.presented(at(30_000 + n * 10));
+        }
+        assert_eq!(counter.text(), "FPS: 100");
+    }
+
+    /// v2.0.1: the default blur is a little, on a desktop screen: the default
+    /// photograph across a 1920-pixel and a 3024-pixel (Retina) window blurs
+    /// by under two and a half pixels there (the dial of 11 it had was four and
+    /// seven, which the owner found far too much).
+    #[test]
+    fn the_default_blur_is_gentle_on_a_desktop_screen() {
+        let default = crate::initialization::BACKGROUND_BLUR_DEFAULT;
+        for window in [1920.0_f32, 3024.0] {
+            let on_screen = super::blur_sigma(3000, default) * window / 3000.0;
+            assert!(on_screen > 0.5 && on_screen < 2.5, "{on_screen} pixels on a {window}-pixel window");
+        }
+        assert_eq!(super::blur_sigma(3000, 100), super::blur_sigma(3000, 250), "the dial ends at 100");
+    }
+
+    /// v2.0.1: the picture list read again keeps the chosen picture chosen
+    /// where it still is, and falls back to the first.
+    #[test]
+    fn a_new_picture_list_keeps_the_chosen_one() {
+        let v = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::reselect(&v(&["b.jpg", "c.jpg"]), 1, &v(&["a.png", "b.jpg", "c.jpg"])), 2);
+        assert_eq!(super::reselect(&v(&["b.jpg", "c.jpg"]), 1, &v(&["a.png", "b.jpg"])), 0);
+        assert_eq!(super::reselect(&v(&[]), 0, &v(&["a.png"])), 0);
+    }
+
+    /// v2.0.1: the embedded default picture is the photograph, whole: what a
+    /// fresh desktop seeds its images folder with and falls back to.
+    #[test]
+    fn the_embedded_default_background_is_the_photograph() {
+        let picture = image::load_from_memory(super::DEFAULT_BACKGROUND_JPEG).expect("decodes");
+        assert_eq!((picture.width(), picture.height()), (3000, 2000));
+        assert!(super::DEFAULT_BACKGROUND_NAME.ends_with(".jpg"));
+    }
+
+    /// Cutover finding 4: every character beyond ASCII that the desktop's own
+    /// text holds (its literals, outside the tests) is in every font family the
+    /// UI draws with, own font or fallback; the feeds' ◇ was in none of the
+    /// month view's and drew as "?".
+    #[test]
+    fn every_ui_glyph_is_in_the_fonts() {
+        let sources = [
+            include_str!("archive.rs"), include_str!("board.rs"), include_str!("calendarwidgets.rs"),
+            include_str!("color.rs"), include_str!("deck.rs"), include_str!("deck_sync.rs"),
+            include_str!("import_check.rs"), include_str!("initialization.rs"), include_str!("paths.rs"),
+            include_str!("planner.rs"), include_str!("resume_watch.rs"), include_str!("secret_field.rs"),
+            include_str!("sheet_print.rs"), include_str!("subscriptions.rs"), include_str!("tasks.rs"),
+            include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
+            include_str!("daydock.rs"), include_str!("ui/trial.rs"),
+        ];
+        let mut glyphs: Vec<char> = sources.iter().flat_map(|s| literal_text(s).chars().collect::<Vec<_>>()).filter(|c| !c.is_ascii()).collect();
+        glyphs.sort_unstable();
+        glyphs.dedup();
+        assert!(glyphs.contains(&'◇') && glyphs.contains(&'…'), "the scan finds the UI's own glyphs: {glyphs:?}");
+        use crate::initialization::TrialFont;
+        // Every face being tried too (v2.0.1, §14.8): a family is checked as each choice builds it.
+        for trial in TrialFont::ALL {
+            let fonts = super::font_definitions(trial, crate::initialization::TrialText::Light);
+            // The reader against a known font: DejaVu Sans has ◇ and ä, and no U+0378 (unassigned).
+            let dejavu = &fonts.font_data["dejavu"].font;
+            assert!(font_maps(dejavu, '◇') && font_maps(dejavu, 'ä') && font_maps(dejavu, 'A') && !font_maps(dejavu, '\u{378}'));
+            let mut missing = Vec::new();
+            for (family, names) in &fonts.families {
+                let lacking: String = glyphs.iter().filter(|c| !names.iter().any(|n| font_maps(&fonts.font_data[n].font, **c))).collect();
+                if !lacking.is_empty() {
+                    missing.push(format!("{family:?}: {lacking}"));
+                }
+            }
+            assert!(missing.is_empty(), "{trial:?}: glyphs no font of the family has: {missing:?}");
+        }
+    }
 
     /// r-5: the sheet's text items at the window's smallest size (200 by
     /// 200 points, `initialization.rs`): both captions, and the address on
@@ -9330,5 +11723,326 @@ mod tests {
     fn degenerate_inputs_are_returned_unchanged() {
         assert_eq!(snap_font_points(12.0, 0.0), 12.0);
         assert_eq!(snap_font_points(0.0, 2.0), 0.0);
+    }
+
+    /// The numbers of the card animation (the deck's rows growing and filling
+    /// in as they scroll into view) as the owner tuned them by hand on the PC,
+    /// v2.0.0's: "I spent a literal week on just the animation of the cards on
+    /// the deck. Don't change any magic values, nor do anything that could
+    /// negatively affect the animations on windows" (v2.0.1). Every number of
+    /// the code between each `card animation: begin` mark of this file and the
+    /// `end` mark after it, in order, each beside its line. Change one here
+    /// only on the owner's word. Later in v2.0.1 the owner let the skins draw
+    /// the cells: "you can stop treating the animation as a holy grail. If a
+    /// skin messes up the rectangles then I simply won't use it". The frames'
+    /// corner, colours and edge went to `skin::cell_shapes` (§14.16); the
+    /// motion's numbers stay here, so that none changes by accident. The
+    /// cells' size and gaps went to the skin with LEADLIGHT (§14.18): the
+    /// glass's are v2.0.0's 160 by 215, 14 and 10, held by
+    /// `skin::tests::the_glass_keeps_the_owners_grid`.
+    const CARD_ANIMATION_NUMBERS: &[&str] = &[
+        "0.0", // last_anim_time: 0.0,
+        "0.0", // smoothed_scroll_velocity: 0.0,
+        "0.12", // scroll_velocity_smoothing_tau: 0.12,
+        "1.0", // animation_intensity: 1.0,
+        "0.0", // smoothed_animation_intensity: 0.0,
+        "0.0", // last_raw_scroll: 0.0,
+        "0.0", // self.row_anim.resize(self.calendar_weeks_to_show, 0.0);
+        "0.0", "1.0", // let t = x.clamp(0.0, 1.0);
+        "1.0", "1.0", "5", // 1.0 - (1.0 - t).powi(5)
+        "0.0", "1.0", // let t = x.clamp(0.0, 1.0);
+        "1.0", "1.0", "2", // 1.0 - (1.0 - t).powi(2)
+        "0.0", // if dt <= 0.0 { return prev; }
+        "1.0", // let alpha = 1.0 - (-dt / tau).exp();
+        "100.0", // let v_scale = 100.0; // px/s where intensity is near midpoint
+        "0.0", "4.0", // let t = (v / v_scale).clamp(0.0, 4.0); // normalized (0..4)
+        "0.1_f32", // let min_i = 0.1_f32;
+        "2.5_f32", // let max_i = 2.5_f32;
+        "1.5", "1.0", // let t1 = (t / 1.5).min(1.0); // compress into 0..1 for smoothstep
+        "3.0", "2.0", // let s = t1 * t1 * (3.0 - 2.0 * t1);
+        "0.0", // if dt <= 0.0 { return prev; }
+        "0.0", // if rate_per_s <= 0.0 { return target; }
+        "12.0_f32", // let base_inner_margin = 12.0_f32;
+        "22.0_f32", // let max_inner_margin = 22.0_f32;
+        "4.0_f32", // let main_animation_decay_speed = 4.0_f32; //3.0
+        "7", // let cols_per_row: usize = 7;
+        "1e-8", "0.1", // let dt = (now - self.last_anim_time).clamp(1e-8, 0.1) as f32;
+        "1", // let total_width = (cols_per_row as f32 * cell_size.x) + ((cols_per_row - 1) as f32 * spacing_x as f32);
+        "7.5", // let daybox_width = ((total_width) / 7.5).round();
+        "5.0", // ui.add_space(5.0);
+        "1.0", "2.0", // .wheel_scroll_multiplier(Vec2::new(1.0, 2.0))
+        "20.0", // ui.set_min_width(total_width + 20.0);
+        "0.0", // let raw_velocity = if dt > 0.0 {
+        "0.0", // 0.0
+        "8.0", // let intensity_rate = 8.0;
+        "1", // let end_row_f = ((clip.max.y - top_y) / row_height).ceil() as isize - 1;
+        "0", "1", // let start_row = start_row_f.clamp(0, (rows_total as isize) - 1) as usize;
+        "0", "1", // let end_row = end_row_f.clamp(0, (rows_total as isize) - 1) as usize;
+        "1", // let visible_lo = start_row.saturating_sub(1);
+        "1", "1", // let visible_hi = (end_row + 1).min(rows_total - 1);
+        "1e-10", // let eps = 1e-10;
+        "0", // for row in 0..rows_total {
+        "1.0", // if (self.row_anim[row] - 1.0).abs() < eps {
+        "1.0", // self.row_anim[row] = 1.0;
+        "0.05", "1.0", // let delay = (row as f32 * 0.05).min(1.0);
+        "0.85", "0.3", "1.0", "-1.0", "1.0", // let speed_mult = 0.85 + 0.3 * (smoothed_intensity - 1.0).clamp(-1.0, 1.0);
+        "1.0", "0.25", // let show_rate = base_rate * (1.0 - 0.25 * delay) * speed_mult;
+        "1.0", "0.0", "1.0", // self.row_anim[row] = exp_decay(self.row_anim[row], 1.0, show_rate, dt).clamp(0.0, 1.0);
+        "0.0", // self.row_anim[row] = 0.0;
+        "0.6", // let decay_rate = base_rate * 0.6;
+        "0.0", "0.0", "1.0", // self.row_anim[row] = exp_decay(self.row_anim[row], 0.0, decay_rate, dt).clamp(0.0, 1.0);
+        "0", // if start_row > 0 {
+        "0.0", "1.0", // let t_avg: f32 = ease_out_quintic(self.row_anim[row].clamp(0.0, 1.0));
+        "0.8", // let scale_min = 0.8;
+        "1e-10", // let eps = 1e-10;
+        "1.0", // } else if (1.0 - t_avg) < eps {
+        "1.0", // 1.0
+        "1.0", // scale_min + (1.0 - scale_min) * t_avg
+        "0.5", // (row_rect.size() - scaled_size).max(Vec2::ZERO) * 0.5
+        "0", // for col in 0..cols_per_row {
+        "0.0", "1.0", // let animation_level = self.row_anim[row].clamp(0.0, 1.0);
+        "5f32", // let minimum_fill = 5f32;
+        "60f32", // let normal_fill = 60f32;
+        "1e-11", // let eps = 1e-11;
+        "1.0", // let inner_margin_f = if (t - 1.0).abs() < eps {
+        "1.0", // base_inner_margin + (1.0 - t) * (max_inner_margin - base_inner_margin)
+    ];
+
+    /// The card animation's code, comments and spacing aside: FNV-1a over the
+    /// marked regions (`card_animation_code`). Worked out from v2.0.0's
+    /// source, where the same code has no marks (0xe70d_4f4d_c7fb_7a7c), then
+    /// again when the cells' frames went to the skin on the owner's word,
+    /// when the skin was told which cell is today's (BEVEL DELUXE's rim), and
+    /// when the cells' size and gaps became the skin's (LEADLIGHT, §14.18).
+    const CARD_ANIMATION_CODE_FNV: u64 = 0x7f9e_cb6e_4a6e_ef6c;
+
+    /// The text of each region between the card animation's marks, in order,
+    /// one line at a time: this file without its tests, line ends as on Linux.
+    fn card_animation_lines(source: &str) -> Vec<String> {
+        let source = source.replace("\r\n", "\n");
+        let source = source.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(&source).to_string();
+        let (begin, end) = ("// card animation: begin", "// card animation: end");
+        let mut lines = Vec::new();
+        let mut rest = source.as_str();
+        while let Some(at) = rest.find(begin) {
+            let region = &rest[at..];
+            let stop = region.find(end).expect("each card animation begin mark has an end mark after it");
+            lines.extend(region[..stop].lines().map(str::to_string));
+            rest = &region[stop..];
+        }
+        lines
+    }
+
+    /// The number literals of a line of code, comments and strings left out;
+    /// a minus is kept when it is the number's own (`clamp(-1.0, 1.0)`).
+    fn numbers_in(line: &str) -> Vec<String> {
+        let code = line.split("//").next().unwrap_or("");
+        let b = code.as_bytes();
+        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        let (mut i, mut out) = (0, Vec::new());
+        while i < b.len() {
+            if b[i] == b'"' {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+                continue;
+            }
+            if !b[i].is_ascii_digit() || (i > 0 && word(b[i - 1])) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+                i += 1;
+            }
+            if i + 1 < b.len() && b[i] == b'.' && b[i + 1].is_ascii_digit() {
+                i += 1;
+                while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+                    i += 1;
+                }
+            }
+            if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+                let mut j = i + 1;
+                if j < b.len() && (b[j] == b'-' || b[j] == b'+') {
+                    j += 1;
+                }
+                if j < b.len() && b[j].is_ascii_digit() {
+                    i = j;
+                    while i < b.len() && b[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            while i < b.len() && word(b[i]) {
+                i += 1;
+            }
+            let before = code[..start].trim_end();
+            let negative = before.ends_with('-') && {
+                let ahead = before[..before.len() - 1].trim_end();
+                ahead.is_empty() || ahead.ends_with(['(', '[', ',', '=', '*', '/', '+', '<', '>', '{'])
+            };
+            out.push(format!("{}{}", if negative { "-" } else { "" }, &code[start..i]));
+        }
+        out
+    }
+
+    /// Each number of the card animation with the line it is on.
+    fn card_animation_numbers(source: &str) -> Vec<(String, String)> {
+        card_animation_lines(source)
+            .iter()
+            .flat_map(|line| numbers_in(line).into_iter().map(move |n| (n, line.trim().to_string())))
+            .collect()
+    }
+
+    /// The card animation's code with comments left out and runs of spacing
+    /// made one space, so only a change to the code itself shows.
+    fn card_animation_code(source: &str) -> String {
+        card_animation_lines(source)
+            .iter()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn fnv1a(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// v2.0.1, the owner: "make a unit test that checks if the values have
+    /// been changed". Every number of the card animation is v2.0.0's.
+    #[test]
+    fn the_card_animation_keeps_the_owners_numbers() {
+        let found = card_animation_numbers(include_str!("ui.rs"));
+        let numbers: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+        if numbers != CARD_ANIMATION_NUMBERS {
+            let at = numbers
+                .iter()
+                .zip(CARD_ANIMATION_NUMBERS)
+                .position(|(now, was)| now != was)
+                .unwrap_or(numbers.len().min(CARD_ANIMATION_NUMBERS.len()));
+            panic!(
+                "the card animation's number {at} is {:?} on `{}`, where the owner's is {:?} \
+                 ({} numbers now, {} pinned). The owner tuned these by hand on the PC and \
+                 said not to change them: put the code back, or change CARD_ANIMATION_NUMBERS \
+                 only on the owner's word.",
+                numbers.get(at),
+                found.get(at).map_or("(past the last one)", |(_, line)| line.as_str()),
+                CARD_ANIMATION_NUMBERS.get(at),
+                numbers.len(),
+                CARD_ANIMATION_NUMBERS.len(),
+            );
+        }
+    }
+
+    /// The owner also said: "nor do anything that could negatively affect the
+    /// animations on windows". The code around the numbers is v2.0.0's too.
+    #[test]
+    fn the_card_animation_keeps_the_owners_code() {
+        let code = card_animation_code(include_str!("ui.rs"));
+        assert_eq!(
+            fnv1a(&code),
+            CARD_ANIMATION_CODE_FNV,
+            "the card animation's code changed (its comments and spacing aside). The owner \
+             tuned it by hand on the PC: put it back as v2.0.0 has it, or change \
+             CARD_ANIMATION_CODE_FNV only on the owner's word. The code now:\n{code}"
+        );
+    }
+
+    /// The pins themselves: a number changed, a sign dropped, a line taken out
+    /// or a formula changed in the animation, each is seen.
+    #[test]
+    fn the_card_animation_pins_see_a_change() {
+        let source = include_str!("ui.rs").replace("\r\n", "\n");
+        let numbers = |s: &str| card_animation_numbers(s).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        let code = |s: &str| fnv1a(&card_animation_code(s));
+        for (was, now) in [
+            ("let main_animation_decay_speed = 4.0_f32;", "let main_animation_decay_speed = 3.0_f32;"),
+            ("(smoothed_intensity - 1.0).clamp(-1.0, 1.0)", "(smoothed_intensity - 1.0).clamp(1.0, 1.0)"),
+            ("let visible_lo = start_row.saturating_sub(1);", "let visible_lo = start_row;"),
+            ("scroll_velocity_smoothing_tau: 0.12,", "scroll_velocity_smoothing_tau: 0.2,"),
+        ] {
+            let changed = source.replacen(was, now, 1);
+            assert_ne!(changed, source, "{was} is in the animation");
+            assert_ne!(numbers(&changed), numbers(&source), "{was} → {now}");
+            assert_ne!(code(&changed), code(&source), "{was} → {now}");
+        }
+        let formula = source.replacen("target + (prev - target) * factor", "prev + (target - prev) * factor", 1);
+        assert_ne!(formula, source);
+        assert_eq!(numbers(&formula), numbers(&source), "no number changed");
+        assert_ne!(code(&formula), code(&source), "but the code did");
+        let comment = source.replacen("let main_animation_decay_speed = 4.0_f32; //3.0", "let main_animation_decay_speed = 4.0_f32; // was 3.0", 1);
+        assert_ne!(comment, source);
+        assert_eq!(code(&comment), code(&source), "a comment is not the code");
+        assert_eq!(numbers(&comment), numbers(&source));
+    }
+
+    /// v2.0.1: a cell scrolled half under the top bar takes the pointer only
+    /// where it shows. The owner: "when I am scrolled down pressing the
+    /// settings button many times can cause the planner to open".
+    #[test]
+    fn a_calendar_cell_takes_the_pointer_only_where_it_shows() {
+        use egui::{pos2, vec2, Rect};
+        let clip = Rect::from_min_max(pos2(0.0, 100.0), pos2(1200.0, 900.0));
+        let cell = Rect::from_min_size(pos2(10.0, 40.0), vec2(160.0, 215.0));
+        let settings = pos2(60.0, 70.0);
+        assert!(cell.contains(settings), "the whole cell, the hit area before, reached the button");
+        let shown = super::shown_part(cell, clip).expect("its lower part shows");
+        assert!(!shown.contains(settings));
+        assert!(shown.contains(pos2(60.0, 200.0)));
+        let gone = Rect::from_min_size(pos2(10.0, -300.0), vec2(160.0, 215.0));
+        assert_eq!(super::shown_part(gone, clip), None, "scrolled out of view");
+    }
+
+    /// v2.0.1: a planner block too short for two lines shows its name first
+    /// and its times only where both fit; a 15-minute block's name is set in
+    /// a row that fits it, and a long name is cut with "…" inside its row.
+    #[test]
+    fn a_short_planner_block_shows_its_name_first() {
+        use super::{one_row_label, one_row_name_size, OneRowLabel, PLANNER_FINE_SIZE, PLANNER_HOUR_HEIGHT, PLANNER_META_SIZE};
+        assert_eq!(one_row_label(300.0, 90.0, 120.0), OneRowLabel { name_width: 90.0, times: true }, "room for both");
+        assert_eq!(one_row_label(150.0, 90.0, 120.0), OneRowLabel { name_width: 90.0, times: false }, "room for the name alone");
+        assert_eq!(one_row_label(60.0, 90.0, 120.0), OneRowLabel { name_width: 60.0, times: false }, "not even for the name");
+        // A 15-minute block is 11 points between its margins
+        // (`planner_entry_rect`); a 30-minute one, 22.
+        let quarter = PLANNER_HOUR_HEIGHT / 4.0 - 1.0;
+        assert_eq!(one_row_name_size(quarter), PLANNER_FINE_SIZE);
+        assert_eq!(one_row_name_size(PLANNER_HOUR_HEIGHT / 2.0 - 2.0), PLANNER_META_SIZE);
+        // Measured with the app's own fonts.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::font_definitions(crate::initialization::TrialFont::Current, crate::initialization::TrialText::Light));
+        let mut measured = None;
+        for _ in 0..2 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let painter = ui.painter();
+                let row = painter.layout_no_wrap("Dentist".into(), egui::FontId::monospace(PLANNER_FINE_SIZE), egui::Color32::WHITE);
+                let mut job = egui::text::LayoutJob::single_section(
+                    "Quarterly financial review with the board".into(),
+                    egui::TextFormat::simple(egui::FontId::monospace(PLANNER_META_SIZE), egui::Color32::WHITE),
+                );
+                job.wrap = egui::text::TextWrapping { max_width: 120.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                let cut = painter.layout_job(job);
+                let last = cut.rows.first().and_then(|r| r.glyphs.last()).map(|g| g.chr);
+                measured = Some((row.size().y, cut.rows.len(), cut.size().x, last));
+            });
+        }
+        let (row_height, rows, cut_width, last) = measured.expect("measured");
+        assert!(row_height <= quarter + 2.0, "a fine row is {row_height} points, the block {quarter}");
+        assert_eq!(rows, 1);
+        assert!(cut_width <= 120.0, "the cut name is {cut_width} points wide");
+        assert_eq!(last, Some('…'));
+    }
+
+    /// v2.0.1: the automatic fit stops at the design size however wide the
+    /// window, as before; only a scale set on the slider goes past it.
+    #[test]
+    fn the_automatic_scale_stops_at_the_design_size() {
+        assert_eq!(super::fitted_ui_scale(1.4, 1.0), 1.0, "a 2560-pixel window at 100%");
+        assert_eq!(super::fitted_ui_scale(0.9, 1.0), 0.75, "rounded down to a quarter step");
+        assert_eq!(super::fitted_ui_scale(0.1, 1.0), crate::initialization::UI_SCALE_MIN as f32 / 100.0);
     }
 }

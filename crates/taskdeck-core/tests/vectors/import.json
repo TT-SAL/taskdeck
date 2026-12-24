@@ -436,9 +436,32 @@
    }
   },
   {
+   "name": "an importance above 4 is read as 4, as today's app reads it: live items and the main build's archive rows from its 1 to 10 scale",
+   "files": {
+    "read_at_startup": "[{\"id\": 1, \"name\": \"a\", \"created\": \"2026-01-01T00:00:00Z\", \"is_event\": false, \"importance\": 9}, {\"id\": 2, \"name\": \"b\", \"created\": \"2026-01-01T00:00:00Z\", \"is_event\": true, \"importance\": 4, \"deadline\": \"2026-02-01T00:00:00Z\"}]",
+    "archived": "{\"id\":0,\"importance\":7,\"name\":\"r\",\"created\":\"2024-01-01T00:00:00Z\",\"deadline\":null,\"is_event\":false,\"inactivated\":\"2024-01-03T00:00:00Z\"}\n{\"id\":0,\"importance\":10,\"name\":\"s\",\"created\":\"2024-01-01T00:00:00Z\",\"deadline\":\"2024-01-02T00:00:00Z\",\"is_event\":false,\"inactivated\":\"2024-01-02T00:00:00Z\"}\n{\"id\":0,\"importance\":5,\"name\":\"t\",\"created\":\"2024-01-01T00:00:00Z\",\"deadline\":\"2024-01-04T00:00:00Z\",\"is_event\":true,\"inactivated\":\"2024-01-04T00:00:00Z\"}\n{\"id\":0,\"importance\":1,\"name\":\"u\",\"created\":\"2024-01-01T00:00:00Z\",\"deadline\":null,\"is_event\":false,\"inactivated\":\"2024-01-05T00:00:00Z\"}\n"
+   },
+   "board_text": "{\"archive\":[{\"archived_at\":\"2024-01-02T00:00:00.000000000Z\",\"created\":\"2024-01-01T00:00:00.000000000Z\",\"deadline\":\"2024-01-02T00:00:00.000000000Z\",\"id\":0,\"importance\":4,\"kind\":\"task\",\"name\":\"s\"},{\"archived_at\":\"2024-01-03T00:00:00.000000000Z\",\"created\":\"2024-01-01T00:00:00.000000000Z\",\"id\":0,\"importance\":4,\"kind\":\"task\",\"name\":\"r\"},{\"archived_at\":\"2024-01-04T00:00:00.000000000Z\",\"created\":\"2024-01-01T00:00:00.000000000Z\",\"deadline\":\"2024-01-04T00:00:00.000000000Z\",\"id\":0,\"importance\":4,\"kind\":\"event\",\"name\":\"t\"},{\"archived_at\":\"2024-01-05T00:00:00.000000000Z\",\"created\":\"2024-01-01T00:00:00.000000000Z\",\"id\":0,\"importance\":1,\"kind\":\"task\",\"name\":\"u\"}],\"items\":[{\"created\":\"2026-01-01T00:00:00.000000000Z\",\"id\":1,\"importance\":4,\"kind\":\"task\",\"name\":\"a\",\"stamps\":{\"estimate\":[1,0],\"levels\":[1,0],\"name\":[1,0],\"repeat\":[1,0],\"time\":[1,0]}},{\"created\":\"2026-01-01T00:00:00.000000000Z\",\"deadline\":\"2026-02-01T00:00:00.000000000Z\",\"id\":2,\"importance\":4,\"kind\":\"event\",\"name\":\"b\",\"stamps\":{\"estimate\":[1,0],\"levels\":[1,0],\"name\":[1,0],\"repeat\":[1,0],\"time\":[1,0]}}],\"marks\":[{\"block\":0,\"device_no\":0,\"item\":2}],\"rules\":1}",
+   "report": {
+    "items_task": 1,
+    "items_event": 1,
+    "items_routine": 0,
+    "blocks": 0,
+    "archive_rows": 4,
+    "unreadable_lines": 0,
+    "subscriptions": 0,
+    "notes_scalars": 0,
+    "palette_set": false,
+    "home_set": false,
+    "renumbered": [],
+    "live_and_archived": [],
+    "warnings": []
+   }
+  },
+  {
    "name": "field_range lists every item, row and subscription out of its schema",
    "files": {
-    "read_at_startup": "[{\"id\": 2, \"name\": \"a\", \"created\": \"2026-01-01T00:00:00Z\", \"is_event\": false, \"importance\": 5}, {\"id\": 1, \"name\": \"b\", \"created\": \"2026-01-01T00:00:00Z\", \"is_event\": false, \"importance\": 4, \"time_importance\": 3}]",
+    "read_at_startup": "[{\"id\": 2, \"name\": \"a\", \"created\": \"2026-01-01T00:00:00Z\", \"is_event\": false, \"time_importance\": 4}, {\"id\": 1, \"name\": \"b\", \"created\": \"2026-01-01T00:00:00Z\", \"is_event\": false, \"importance\": 4, \"time_importance\": 3}]",
     "archived": "{\"name\":\"r\",\"created\":\"2026-01-01T00:00:00Z\",\"is_event\":false,\"inactivated\":\"2026-01-02T00:00:00Z\",\"id\":9,\"time_importance\":4}\n",
     "subscriptions": "[{\"id\": 3, \"name\": \"s\", \"url\": \"https://example.invalid/same\", \"color\": [0, 0, 0, 0], \"enabled\": true}, {\"id\": 4, \"name\": \"t\", \"url\": \"https://example.invalid/same\", \"color\": [0, 0, 0, 0], \"enabled\": true}, {\"id\": 5, \"name\": \"u\", \"url\": \"https://example.invalid/other\", \"color\": [0, 0, 0, 0], \"enabled\": true}]"
    },
@@ -491,7 +514,7 @@
   {
    "name": "instant_range comes before field_range",
    "files": {
-    "read_at_startup": "[{\"id\": 1, \"name\": \"a\", \"created\": \"2026-01-01T00:00:00Z\", \"is_event\": false, \"importance\": 5}, {\"id\": 2, \"name\": \"b\", \"created\": \"1969-12-31T23:59:59Z\", \"is_event\": false}]"
+    "read_at_startup": "[{\"id\": 1, \"name\": \"a\", \"created\": \"2026-01-01T00:00:00Z\", \"is_event\": false, \"time_importance\": 4}, {\"id\": 2, \"name\": \"b\", \"created\": \"1969-12-31T23:59:59Z\", \"is_event\": false}]"
    },
    "failure": {
     "kind": "instant_range",

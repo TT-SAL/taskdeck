@@ -105,6 +105,12 @@ fn minutes_into_day(at: DateTime<Local>, day: NaiveDate) -> Option<i32> {
 pub struct DayPlacement {
     pub session: Option<usize>,
     pub placement: Placement,
+    /// This piece began the day before: an event that ran past midnight, drawn
+    /// here from 00:00 to where it ends (the owner, v2.0.1).
+    pub continued: bool,
+    /// This piece runs on into the next day: an event cut at 24:00 on its start
+    /// day because it ends after midnight.
+    pub continues: bool,
 }
 
 /// Everything `item` puts on `day`'s timeline — possibly nothing, possibly
@@ -166,6 +172,8 @@ pub fn placements_of(item: Placeable, day: NaiveDate) -> Vec<DayPlacement> {
                     start: rule.start_minutes.clamp(0, DAY_MINUTES - 1),
                     minutes: rule.minutes.max(MIN_BLOCK_MINUTES),
                 },
+                continued: false,
+                continues: false,
             });
         }
         return placements;
@@ -173,14 +181,33 @@ pub fn placements_of(item: Placeable, day: NaiveDate) -> Vec<DayPlacement> {
 
     if is_event {
         if let Some(at) = deadline.and_then(|deadline| minutes_into_day(deadline, day)) {
+            let tail = deadline.zip(duration_minutes).and_then(|(d, m)| event_tail(d, m));
+            let placement = match duration_minutes {
+                Some(minutes) => {
+                    // An event that ends after midnight is cut at 24:00 here and
+                    // goes on in the next day's piece.
+                    let minutes = minutes.max(MIN_BLOCK_MINUTES);
+                    let minutes = if tail.is_some() { (DAY_MINUTES - at) as u32 } else { minutes };
+                    Placement::Block { start: at, minutes: minutes.max(MIN_BLOCK_MINUTES) }
+                }
+                None => Placement::Marker { at, due: false },
+            };
             placements.push(DayPlacement {
                 session: None,
-                placement: match duration_minutes {
-                    Some(minutes) => {
-                        Placement::Block { start: at, minutes: minutes.max(MIN_BLOCK_MINUTES) }
-                    }
-                    None => Placement::Marker { at, due: false },
-                },
+                placement,
+                continued: false,
+                continues: tail.is_some(),
+            });
+        } else if let Some((_, end)) = deadline
+            .zip(duration_minutes)
+            .and_then(|(d, m)| event_tail(d, m))
+            .filter(|(tail_day, _)| *tail_day == day)
+        {
+            placements.push(DayPlacement {
+                session: None,
+                placement: Placement::Block { start: 0, minutes: (end as u32).max(MIN_BLOCK_MINUTES) },
+                continued: true,
+                continues: false,
             });
         }
         return placements;
@@ -194,6 +221,8 @@ pub fn placements_of(item: Placeable, day: NaiveDate) -> Vec<DayPlacement> {
                     start,
                     minutes: session.minutes.max(MIN_BLOCK_MINUTES),
                 },
+                continued: false,
+                continues: false,
             });
         }
     }
@@ -202,10 +231,23 @@ pub fn placements_of(item: Placeable, day: NaiveDate) -> Vec<DayPlacement> {
         placements.push(DayPlacement {
             session: None,
             placement: Placement::Marker { at: due, due: true },
+            continued: false,
+            continues: false,
         });
     }
 
     placements
+}
+
+/// Where an event that begins at `start` and runs `minutes` goes on after
+/// midnight: the day it ends on and its end in minutes into that day, or `None`
+/// when it ends by midnight. The end is the start plus the length in local
+/// time, so a daylight-saving change in between is counted as the clock shows
+/// it. An end exactly at midnight leaves nothing for the next day.
+fn event_tail(start: DateTime<Local>, minutes: u32) -> Option<(NaiveDate, i32)> {
+    let end = start + Duration::minutes(minutes.max(MIN_BLOCK_MINUTES) as i64);
+    let end_minutes = end.hour() as i32 * 60 + end.minute() as i32;
+    (end.date_naive() > start.date_naive() && end_minutes > 0).then(|| (end.date_naive(), end_minutes))
 }
 
 /// Whether `item` puts anything at all on `day`'s timeline.
@@ -218,7 +260,12 @@ pub fn appears_on(item: &Active, day: NaiveDate) -> bool {
         return rule.falls_on(day);
     }
     if item.is_event {
-        return item.deadline.is_some_and(|at| at.date_naive() == day);
+        return item.deadline.is_some_and(|at| at.date_naive() == day)
+            || item
+                .deadline
+                .zip(item.duration_minutes)
+                .and_then(|(at, minutes)| event_tail(at, minutes))
+                .is_some_and(|(tail_day, _)| tail_day == day);
     }
     item.sessions.iter().any(|session| session.start.date_naive() == day)
         || item.deadline.is_some_and(|at| at.date_naive() == day)
@@ -268,14 +315,72 @@ pub fn snap(minutes: f32) -> i32 {
 }
 
 /// Snap and clamp a `(start, length)` pair so the block is at least
-/// `MIN_BLOCK_MINUTES` long and lies wholly inside the day. Used by create,
-/// move, and resize alike, so all three agree on what a legal block is.
+/// `MIN_BLOCK_MINUTES` long and lies wholly inside the day. Used by tray drops
+/// and move alike, so both agree on what a legal block is. Resizing a block's
+/// length in place uses `clamp_length` instead, because lengthening never moves
+/// a start (the owner, v2.0.1).
 pub fn clamp_block(start: f32, minutes: f32) -> (i32, u32) {
     let length = snap(minutes.max(MIN_BLOCK_MINUTES as f32)).max(MIN_BLOCK_MINUTES as i32);
     // Never let a block run past midnight: pull the start back instead of
     // silently shortening what the user dragged.
     let start = snap(start).clamp(0, DAY_MINUTES - length);
     (start, length as u32)
+}
+
+/// Snap and clamp a `(start, length)` pair for a block that is being made
+/// longer in place: the start stays where it is and the length is capped so the
+/// block ends at midnight at the latest. Lengthening never moves a start, so
+/// the length gives way (the owner, v2.0.1). Tasks and routines end by
+/// midnight; an event may run past it and uses `event_span`. The start is only kept inside the last legal slot,
+/// `DAY_MINUTES - MIN_BLOCK_MINUTES`, so even a start past it leaves room for
+/// a minimum block. Moves keep `clamp_block`, which stops a dragged block at
+/// the day's end where the user can see it happen.
+pub fn clamp_length(start: f32, minutes: f32) -> (i32, u32) {
+    let start = snap(start).clamp(0, DAY_MINUTES - MIN_BLOCK_MINUTES as i32);
+    let length = snap(minutes.max(MIN_BLOCK_MINUTES as f32))
+        .clamp(MIN_BLOCK_MINUTES as i32, DAY_MINUTES - start);
+    (start, length as u32)
+}
+
+/// Snap and clamp an event's `(start, length)`: the start is kept within the
+/// day's last legal slot (`0..=DAY_MINUTES - MIN_BLOCK_MINUTES`) and the length
+/// within `MIN_BLOCK_MINUTES..=DAY_MINUTES`, with no cap at midnight: an event
+/// may run past it into the next day (the owner, v2.0.1). Tasks and routines
+/// keep `clamp_block` and `clamp_length`.
+pub fn event_span(start: f32, minutes: f32) -> (i32, u32) {
+    let start = snap(start).clamp(0, DAY_MINUTES - MIN_BLOCK_MINUTES as i32);
+    let length = snap(minutes.max(MIN_BLOCK_MINUTES as f32))
+        .clamp(MIN_BLOCK_MINUTES as i32, DAY_MINUTES);
+    (start, length as u32)
+}
+
+/// The length that makes an event starting at `start` (minutes into the day)
+/// end at `end` (minutes into the day it ends on): an end after the start is the
+/// same day, an end at or before it is the next day, and the same time again is
+/// a whole day. Never more than a day.
+pub fn length_to_end(start: i32, end: i32) -> u32 {
+    let (start, end) = (start.clamp(0, DAY_MINUTES), end.clamp(0, DAY_MINUTES));
+    let length = if end > start { end - start } else { end + DAY_MINUTES - start };
+    (length.max(0) as u32).clamp(MIN_BLOCK_MINUTES, DAY_MINUTES as u32)
+}
+
+/// An event's span as text, `22:00–02:00`: the end is shown as a time of day,
+/// so a span that crosses midnight reads the way a clock does.
+pub fn format_span(start: i32, minutes: u32) -> String {
+    let end = start + minutes as i32;
+    let end = if end > DAY_MINUTES { end - DAY_MINUTES } else { end };
+    format!("{}–{}", format_minutes(start), format_minutes(end))
+}
+
+/// An event's end for the footer's "Ends" field: the time of day, then
+/// "next day" when it falls after midnight (`02:00 next day`).
+pub fn end_label(start: i32, minutes: u32) -> String {
+    let end = start + minutes as i32;
+    if end > DAY_MINUTES {
+        format!("{} next day", format_minutes(end - DAY_MINUTES))
+    } else {
+        format_minutes(end)
+    }
 }
 
 /// Build a `(start, length)` from the two ends of a drag, in either direction.
@@ -285,7 +390,9 @@ pub fn block_from_drag(anchor_minutes: f32, cursor_minutes: f32) -> (i32, u32) {
     } else {
         (anchor_minutes, cursor_minutes)
     };
-    clamp_block(from, to - from)
+    // A range dragged past midnight keeps the start the user pressed on and is
+    // cut at midnight, rather than sliding back (the owner, v2.0.1).
+    clamp_length(from, to - from)
 }
 
 /// Turn minutes-past-midnight on `day` back into a local timestamp.
@@ -376,7 +483,7 @@ pub fn preview(drag: &Drag, minutes_at_pointer: f32, default_minutes: u32) -> (i
             clamp_block(minutes_at_pointer - grab_offset as f32, minutes as f32)
         }
         Drag::Resize { start, .. } => {
-            clamp_block(start as f32, minutes_at_pointer - start as f32)
+            clamp_length(start as f32, minutes_at_pointer - start as f32)
         }
         Drag::FromBacklog { .. } => clamp_block(minutes_at_pointer, default_minutes as f32),
     }
@@ -572,6 +679,26 @@ const DURATION_CHOICES: [u32; 14] = [
 /// round it.
 pub fn duration_options(current: Option<u32>) -> Vec<u32> {
     let mut options: Vec<u32> = DURATION_CHOICES.to_vec();
+    if let Some(current) = current {
+        let current = current.max(MIN_BLOCK_MINUTES);
+        if !options.contains(&current) {
+            options.push(current);
+            options.sort_unstable();
+        }
+    }
+    options
+}
+
+/// Durations to offer for a routine that begins at `start`, whose length sets a
+/// block at a time of day. Only the lengths that end by midnight are offered,
+/// because lengthening never moves the start and a routine may not cross
+/// midnight (the owner, v2.0.1). An event may, and is offered every length
+/// (`duration_options`). `current` is folded in as
+/// in `duration_options`, so a length already past what fits still shows as the
+/// selection. A task's estimate is not a block and keeps `duration_options`.
+pub fn block_duration_options(current: Option<u32>, start: i32) -> Vec<u32> {
+    let room = (DAY_MINUTES - start.clamp(0, DAY_MINUTES)).max(0) as u32;
+    let mut options: Vec<u32> = DURATION_CHOICES.iter().copied().filter(|m| *m <= room).collect();
     if let Some(current) = current {
         let current = current.max(MIN_BLOCK_MINUTES);
         if !options.contains(&current) {
@@ -982,6 +1109,41 @@ mod tests {
     }
 
     #[test]
+    fn clamp_length_keeps_the_start_and_caps_the_end_at_midnight() {
+        // Lengthening never moves the start; the end stops at midnight.
+        assert_eq!(clamp_length(1380.0, 120.0), (1380, 60));
+        assert_eq!(clamp_length(1425.0, 15.0), (1425, 15));
+        assert_eq!(clamp_length(600.0, 90.0), (600, 90));
+        // A start past the last legal one is kept at 23:45, not pulled further.
+        assert_eq!(clamp_length(1435.0, 15.0), (1425, 15));
+        assert_eq!(clamp_length(5000.0, 120.0), (1425, 15));
+        // The minimum length still holds.
+        assert_eq!(clamp_length(600.0, 1.0), (600, MIN_BLOCK_MINUTES));
+    }
+
+    #[test]
+    fn resize_drag_stops_at_midnight_without_moving_the_start() {
+        let drag = Drag::Resize { id: 3, session: None, start: 1380 };
+        assert_eq!(preview(&drag, (DAY_MINUTES + 300) as f32, 30), (1380, 60));
+    }
+
+    #[test]
+    fn create_drag_past_midnight_keeps_the_start() {
+        let drag = Drag::Create { anchor: 1380 };
+        assert_eq!(preview(&drag, (DAY_MINUTES + 300) as f32, 30), (1380, 60));
+    }
+
+    #[test]
+    fn block_duration_options_end_by_midnight() {
+        // From 23:00 only lengths up to an hour fit.
+        assert_eq!(block_duration_options(Some(30), 1380), vec![15, 30, 45, 60]);
+        // From 10:00 nothing is dropped.
+        assert_eq!(block_duration_options(Some(60), 600), duration_options(Some(60)));
+        // A current length that no longer fits is still shown, as today.
+        assert_eq!(block_duration_options(Some(120), 1380), vec![15, 30, 45, 60, 120]);
+    }
+
+    #[test]
     fn block_from_drag_works_in_both_directions() {
         let downward = block_from_drag(540.0, 630.0);
         let upward = block_from_drag(630.0, 540.0);
@@ -1003,12 +1165,12 @@ mod tests {
 
         assert_eq!(
             placements_for(&item, planned_day),
-            vec![DayPlacement { session: Some(0), placement: Placement::Block { start: 9 * 60, minutes: 60 } }],
+            vec![DayPlacement { session: Some(0), placement: Placement::Block { start: 9 * 60, minutes: 60 }, continued: false, continues: false }],
             "the planned day shows the work block"
         );
         assert_eq!(
             placements_for(&item, due_day),
-            vec![DayPlacement { session: None, placement: Placement::Marker { at: 17 * 60, due: true } }],
+            vec![DayPlacement { session: None, placement: Placement::Marker { at: 17 * 60, due: true }, continued: false, continues: false }],
             "the due day still shows the deadline"
         );
         assert_eq!(
@@ -1040,7 +1202,7 @@ mod tests {
         assert_eq!(placements[1].placement, Placement::Block { start: 14 * 60, minutes: 90 });
         assert_eq!(
             placements[2],
-            DayPlacement { session: None, placement: Placement::Marker { at: 17 * 60, due: true } }
+            DayPlacement { session: None, placement: Placement::Marker { at: 17 * 60, due: true }, continued: false, continues: false }
         );
 
         // A session on another day stays on that day.
@@ -1053,14 +1215,118 @@ mod tests {
         let without = event(at(2026, 8, 14, 14, 30), None);
         assert_eq!(
             placements_for(&without, day()),
-            vec![DayPlacement { session: None, placement: Placement::Marker { at: 14 * 60 + 30, due: false } }]
+            vec![DayPlacement { session: None, placement: Placement::Marker { at: 14 * 60 + 30, due: false }, continued: false, continues: false }]
         );
 
         let with = event(at(2026, 8, 14, 14, 30), Some(45));
         assert_eq!(
             placements_for(&with, day()),
-            vec![DayPlacement { session: None, placement: Placement::Block { start: 14 * 60 + 30, minutes: 45 } }]
+            vec![DayPlacement { session: None, placement: Placement::Block { start: 14 * 60 + 30, minutes: 45 }, continued: false, continues: false }]
         );
+    }
+
+    fn next_day() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 8, 15).unwrap()
+    }
+
+    fn piece(start: i32, minutes: u32, continued: bool, continues: bool) -> DayPlacement {
+        DayPlacement { session: None, placement: Placement::Block { start, minutes }, continued, continues }
+    }
+
+    #[test]
+    fn an_event_past_midnight_has_a_piece_on_each_day() {
+        // 22:00 for four hours: two hours here, marked as going on, and two
+        // hours from 00:00 tomorrow, marked as the continuation.
+        let item = event(at(2026, 8, 14, 22, 0), Some(240));
+        assert_eq!(placements_for(&item, day()), vec![piece(22 * 60, 120, false, true)]);
+        assert_eq!(placements_for(&item, next_day()), vec![piece(0, 120, true, false)]);
+        assert_eq!(placements_for(&item, NaiveDate::from_ymd_opt(2026, 8, 16).unwrap()), vec![]);
+        assert_eq!(placements_for(&item, NaiveDate::from_ymd_opt(2026, 8, 13).unwrap()), vec![]);
+    }
+
+    #[test]
+    fn an_event_ending_exactly_at_midnight_has_no_next_day_piece() {
+        let item = event(at(2026, 8, 14, 22, 0), Some(120));
+        assert_eq!(placements_for(&item, day()), vec![piece(22 * 60, 120, false, false)]);
+        assert_eq!(placements_for(&item, next_day()), vec![]);
+        assert!(!appears_on(&item, next_day()));
+    }
+
+    #[test]
+    fn a_day_long_event_from_23_45_fills_the_next_day_up_to_its_end() {
+        let item = event(at(2026, 8, 14, 23, 45), Some(1440));
+        assert_eq!(placements_for(&item, day()), vec![piece(1425, 15, false, true)]);
+        assert_eq!(placements_for(&item, next_day()), vec![piece(0, 1425, true, false)]);
+    }
+
+    #[test]
+    fn a_short_tail_is_drawn_at_least_a_minimum_block() {
+        // Ends at 00:05 tomorrow: five minutes of it, drawn as fifteen.
+        let item = event(at(2026, 8, 14, 23, 0), Some(65));
+        assert_eq!(placements_for(&item, next_day()), vec![piece(0, MIN_BLOCK_MINUTES, true, false)]);
+    }
+
+    #[test]
+    fn an_event_on_one_day_is_not_marked_either_way() {
+        let item = event(at(2026, 8, 14, 9, 0), Some(60));
+        assert_eq!(placements_for(&item, day()), vec![piece(540, 60, false, false)]);
+    }
+
+    #[test]
+    fn appears_on_the_next_day_for_an_event_that_crosses_midnight() {
+        let item = event(at(2026, 8, 14, 22, 0), Some(240));
+        assert!(appears_on(&item, day()));
+        assert!(appears_on(&item, next_day()));
+        assert!(!appears_on(&item, NaiveDate::from_ymd_opt(2026, 8, 16).unwrap()));
+    }
+
+    #[test]
+    fn event_span_keeps_the_start_and_the_length_with_no_midnight_cap() {
+        assert_eq!(event_span(1380.0, 240.0), (1380, 240));
+        assert_eq!(event_span(1425.0, 1440.0), (1425, 1440));
+        // Snapped, and kept within the legal ranges.
+        assert_eq!(event_span(604.0, 52.0), (600, 45));
+        assert_eq!(event_span(1439.0, 5000.0), (1425, 1440));
+        assert_eq!(event_span(-30.0, 1.0), (0, MIN_BLOCK_MINUTES));
+        assert_eq!(event_span(f32::NAN, f32::NAN), (0, MIN_BLOCK_MINUTES));
+    }
+
+    #[test]
+    fn length_to_end_wraps_to_the_next_day() {
+        assert_eq!(length_to_end(22 * 60, 2 * 60), 240);
+        assert_eq!(length_to_end(9 * 60, 17 * 60), 480);
+        assert_eq!(length_to_end(10 * 60, 10 * 60), 1440);
+        assert_eq!(length_to_end(23 * 60, 0), 60);
+        assert_eq!(length_to_end(0, DAY_MINUTES), 1440);
+        // Never below the minimum block.
+        assert_eq!(length_to_end(600, 605), MIN_BLOCK_MINUTES);
+    }
+
+    #[test]
+    fn format_span_shows_the_end_as_a_time_of_day() {
+        assert_eq!(format_span(22 * 60, 240), "22:00–02:00");
+        assert_eq!(format_span(9 * 60, 60), "09:00–10:00");
+        assert_eq!(format_span(22 * 60, 120), "22:00–24:00");
+    }
+
+    #[test]
+    fn end_label_says_next_day_after_midnight() {
+        assert_eq!(end_label(9 * 60, 480), "17:00");
+        assert_eq!(end_label(22 * 60, 240), "02:00 next day");
+        assert_eq!(end_label(22 * 60, 120), "24:00");
+        assert_eq!(end_label(10 * 60, 1440), "10:00 next day");
+    }
+
+    #[test]
+    fn an_event_is_offered_every_length_and_a_routine_only_those_that_fit() {
+        // From 23:00 an event may run longer than the hour left in the day...
+        let event_options = duration_options(Some(60));
+        assert!(event_options.contains(&120));
+        assert_eq!(event_options, DURATION_CHOICES.to_vec());
+        // ...but a routine from 23:00 is still offered only up to an hour.
+        let routine_options = block_duration_options(Some(60), 1380);
+        assert_eq!(routine_options, vec![15, 30, 45, 60]);
+        assert!(!routine_options.contains(&120));
     }
 
     #[test]
@@ -1078,9 +1344,12 @@ mod tests {
             task(vec![session(at(2026, 8, 20, 9, 0), 60)], Some(at(2026, 8, 14, 17, 0)), Some(60)),
             event(at(2026, 8, 14, 14, 0), Some(45)),
             event(at(2026, 8, 20, 14, 0), Some(45)),
+            event(at(2026, 8, 13, 22, 0), Some(240)),
+            event(at(2026, 8, 14, 22, 0), Some(240)),
+            event(at(2026, 8, 19, 23, 0), Some(120)),
         ];
         for item in &cases {
-            for probe in [day, elsewhere] {
+            for probe in [day, day.succ_opt().unwrap(), elsewhere] {
                 assert_eq!(
                     appears_on(item, probe),
                     !placements_for(item, probe).is_empty(),

@@ -182,6 +182,38 @@ proptest! {
         prop_assert!(i64::from(s) + i64::from(len) <= 1440);
     }
 
+    // (fit_length keeps a start inside the day and ends by midnight, v2.0.1)
+    // spec: CORE-TIME-004
+    #[test]
+    fn fit_length_keeps_the_start_and_ends_by_midnight(start in any::<i64>(), minutes in any::<i64>()) {
+        let (s, len) = time::fit_length(start, minutes);
+        prop_assert!(s >= 0 && s % 15 == 0 && len >= 15 && len % 15 == 0);
+        prop_assert!(i64::from(s) + i64::from(len) <= 1440);
+        // The start is the snapped start wherever that leaves room for a block.
+        let snapped = i64::from(time::snap(start));
+        if snapped <= 1425 {
+            prop_assert_eq!(i64::from(s), snapped);
+        }
+        // The length is the snapped length wherever it fits.
+        let wanted = i64::from(time::snap(minutes.max(15))).max(15);
+        if i64::from(s) + wanted <= 1440 {
+            prop_assert_eq!(i64::from(len), wanted);
+        }
+    }
+
+    // (event_span keeps a start inside the day and a length of 15 to 1440, v2.0.1)
+    // spec: CORE-TIME-004
+    #[test]
+    fn event_span_keeps_the_start_and_the_length(start in any::<i64>(), minutes in any::<i64>()) {
+        let (s, len) = time::event_span(start, minutes);
+        prop_assert!((0..=1425).contains(&s) && s % 15 == 0 && (15..=1440).contains(&len) && len % 15 == 0);
+        let snapped = i64::from(time::snap(start));
+        if snapped <= 1425 {
+            prop_assert_eq!(i64::from(s), snapped);
+        }
+        prop_assert_eq!(i64::from(len), i64::from(time::snap(minutes.max(15))).clamp(15, 1440));
+    }
+
     // (every instant's text is 30 bytes and parses back)
     // spec: CORE-ENC-007
     #[test]

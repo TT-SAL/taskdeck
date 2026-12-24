@@ -122,8 +122,8 @@ cargo build --release
 | `<root>/images/` | User background images (`*.jpg/png`); the Settings dropdown lists this directory. Names are resolved through `AppDirs::image_path` (final component only — no traversal out of `images/`). |
 | `<root>/taskdeck_data/` | Tasks, archive, notepad, colour schemes, config (see below). |
 | `weather_svgs_2/` | Weather icon SVGs, **embedded at compile time** via `include_image!`. |
-| `fonts/` | TTF fonts, **embedded at compile time** (`FSEX300`, `DejaVuSans`, `Anton`, `SpaceMono`, `LexendGiga`, `FacultyGlyphic`). |
-| `1920px-Blue_Marble_2002.png`, `icon.png`, `noback.png` | Embedded at compile time. |
+| `fonts/` | TTF fonts, **embedded at compile time** (`FSEX300`, `DejaVuSans`, `Anton`, `SpaceMono`, `LexendGiga`, `FacultyGlyphic`; and for the trial of §14.8, `Lexend` and `AtkinsonHyperlegibleNext`). |
+| `1920px-Blue_Marble_2002.png`, `icon.png`, `images/pexels-francesco-ungaro-1525041.jpg` | Embedded at compile time. The photograph is the default backdrop: written into an `images/` folder that holds no picture, and drawn when the chosen picture cannot be read. |
 
 Only the first two exist at runtime; everything else is baked into the binary, so the
 executable plus those two folders is the whole install.
@@ -170,6 +170,7 @@ Files inside `taskdeck_data/`:
 | `.client-of` | the server's URL, plain text | `sync::mark_replica_of` — marks the folder as that server's replica, so a later start refreshes rather than sets aside (§22.3) |
 | `subscriptions.json` | JSON array of `subscriptions::Subscription` | `subscriptions::save` (atomic) — the calendars this board subscribes to (§23). Board data: it changes only through `Board::apply` |
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
+| `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -273,8 +274,9 @@ Created in `App::set_window` (called from `resumed`). Sets up:
 - a `HighPerformance` wgpu adapter + device,
 - a surface preferring `Bgra8Unorm`, falling back through `Rgba8Unorm` and the sRGB variants
   to whatever the surface reports (some Linux GL / software adapters offer no `Bgra8Unorm`;
-  `egui-wgpu` selects an sRGB-aware shader from the format it is given). `present_mode =
-  AutoNoVsync` — see §14.1.
+  `egui-wgpu` selects an sRGB-aware shader from the format it is given). It starts at
+  `AutoNoVsync`, and the first frame configures it for the presentation setting (Mailbox,
+  Immediate or Fifo) — see §14.1.
 - the `egui_winit::State` and `egui-wgpu::Renderer`.
 
 The window is sized in **logical** units (`with_inner_size(LogicalSize)`), and centred on the
@@ -700,8 +702,13 @@ loop, the server hands in one that does nothing.
 
 The bottom of the same column, whenever the third day of weather is off. It is drawn as **one more
 cell of the weather column** — the same hairline stroke, the same 15pt corner, no fill of its own —
-with a `NOTES` heading and, while the two-second autosave debounce is still pending, a quiet
-`unsaved` beside it.
+with a `NOTES` heading and, while the draft holds text not yet on the board (it is saved 30 s
+after the first change and when the notepad loses focus, `device.md` §17.6), a quiet `unsaved`
+beside it. While a notes merge waits (another device saved first), the heading says `not saved ·
+Settings` instead, and a click on it opens Settings, where SYNC shows both versions: each in a box
+that scrolls inside a bounded height, the two read-only versions selectable for copying, and a
+merged text that starts as this device's version and follows it until it is edited there ("Save
+merged" or "Keep the board's").
 
 Its width is `WEATHER_GRID_WIDTH` less its own margins, so the card ends exactly where the cells
 above it do; its height is the column's remaining space (`available_height()` measured in the
@@ -825,14 +832,18 @@ nothing at all near the pole, and the flat comparison also breaks completely at 
   **26 ms per megapixel**, so the shipped 3000×2000 picture is 155 ms of startup and a
   fifty-megapixel photograph would be well over a second of frozen window. The cap is set above
   4K on purpose — a picture the window can actually show never meets it.
-- **The desktop blurs its backdrop from the same dial the phone turns.** `background_blur_percent`
-  is read as a fraction of the picture's own width (`phone::LookDials::blur_for`), so one number
-  means the same *look* on a 720-pixel phone crop and a 3000-pixel wall picture, and the two
-  surfaces look like one program. It is baked into the texture once rather than done per frame,
-  because a backdrop changes at most a few times in a session. The **other** half of the phone's
-  pipeline — AVIF, and the scale down to 1.12 MP — deliberately does *not* cross over: both are
-  transfer optimisations for a picture crossing a link, and the desktop reads its picture off the
-  local disk straight into a GPU texture. Encoding it smaller would cost quality and buy nothing.
+- **The desktop blurs its backdrop from its own dial,** `background_blur_percent`, set in
+  Settings → Appearance → Picture blur. It is read as a fraction of the picture's own width, so a
+  number means the same softness whatever the picture's size. It is baked into the texture once
+  rather than done per frame, because a backdrop changes at most a few times in a session, and the
+  slider makes the picture again only when its drag ends. The phone has a dial of the same name in
+  its own device file, turned from its Look sheet (§23); in v2 neither reaches the other, and the
+  desktop's default (3, about one to two pixels on a desktop screen) is lower than the phone's (11,
+  on a 720-pixel crop), which on a desktop screen was four to seven pixels. The **other** half of
+  the phone's pipeline — AVIF, and the scale down to 1.12 MP — deliberately does *not* cross over:
+  both are transfer optimisations for a picture crossing a link, and the desktop reads its picture
+  off the local disk straight into a GPU texture. Encoding it smaller would cost quality and buy
+  nothing.
 
 ---
 
@@ -856,17 +867,18 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `window_size_startup` | `[f32; 2]` | `[1280, 720]` | rejected if either dim `< 200` |
 | `calendar_weeks_to_show` | usize | `100` | clamped `CALENDAR_WEEKS_MIN..=MAX` (`6..=520`, ~10 years) |
 | `background_image_tint_percent` | u32 | `30` | clamped `1..=100` |
-| `background_blur_percent` | u32 | `11` | clamped `0..=100`; a fraction of the picture's width, not a pixel radius, so it means the same on both surfaces. Turned from the phone's Look sheet (§23) and applied to the desktop backdrop too |
+| `background_blur_percent` | u32 | `3` | clamped `0..=100`; a fraction of the picture's width, not a pixel radius. The desktop's own (Settings → Appearance → Picture blur, a slider to 30); the phone keeps its own dial (§23) |
 | `background_light_percent` | u32 | `39` | clamped `0..=100`; the ceiling the phone's darkening solves against (`39` → 0.13 relative luminance, where 14px text still clears 4.5:1). Phone only — the desktop has `background_image_tint_percent` |
 | `selected_monitor_name` | string | `""` | matched against `available_monitors()`; Settings shows "No monitors detected" (no crash) if the list is empty |
 | `selected_colorscheme_id` | u32 | `0` | clamped `0..=200000` |
 | `three_day_weather` | bool | `false` | |
-| `ui_scale_percent` | u32 | `0` (automatic) | `0` = fit to window, else clamped `UI_SCALE_MIN..=MAX` (`40..=100`) |
+| `ui_scale_percent` | u32 | `0` (automatic) | `0` = fit to window (at most `UI_SCALE_FIT_MAX`, 100), else clamped `UI_SCALE_MIN..=MAX` (`40..=200`) |
 | `phone_server_enabled` | bool | `false` | serve the phone view (§21) while the app runs |
 | `phone_server_port` | u16 | `7373` | `phone::PORT_MIN` (1024) or above; anything else falls back to the default |
 | `phone_bind_address` | string | `"127.0.0.1"` | an IP address (trimmed) to listen on alone; anything that is not one falls back to this machine alone (§21.7). The default is what `tailscale serve` proxies to, which is the recommended setup and the only one that gets HTTPS (and so the installed app); `100.x.y.z` serves the tailnet over plain HTTP on the raw port, `0.0.0.0` every interface. **Do not set the tailnet address while `tailscale serve` is configured** — the proxy's upstream is loopback, and it answers 502. File only — not on the settings sheet — and read at start: a change takes effect at the next start |
 | `phone_token` | string | `""` → minted | the key in the phone's link; `main` mints one on the first start and keeps it. **A credential**: anyone holding the link can edit the calendar |
 | `frame_cap_mode` | string | `"auto"` | `"auto"` = twice the refresh rate of the window's display, clamped `15..=360`, `120` when the display does not say (§14.1); `"fixed"` = `frame_cap_fps`; `"uncapped"` = the uncapped loop of §14.1. Missing (a file from before the key existed): `frame_cap_fps = 0` or none reads as `"auto"`, any other number as `"fixed"` at it |
+| `present_mode` | string | `"low_latency"` (`"vsync"` on macOS) | `"low_latency"` = Mailbox where the driver offers it, else Immediate: the newest frame at each refresh, paced by the frame cap; `"vsync"` = Fifo: every frame on the display's beat, about a frame of delay, paced by the display (§14.1). Missing or unknown: the platform's default. Settings → Window → Presentation; applied on the next frame |
 | `frame_cap_fps` | u32 | `0` | The fixed cap when `frame_cap_mode = "fixed"`, clamped `FRAME_CAP_MIN..=MAX` (`15..=360`); written `0` for the other two modes |
 | `server_url` | string | `""` | a `taskdeck-server` to keep the board on, `http://host:port`; empty means the board lives here (§22) |
 | `server_token` | string | `""` | that server's `phone_token`. **A credential** |
@@ -1054,10 +1066,10 @@ changes in these areas.**
 
 ### 14.1 Uncapped, forced-repaint render loop
 
-`present_mode = AutoNoVsync` (`AppState` in `initialization.rs`) together with an unconditional
-`window.request_redraw()` after every `RedrawRequested` while awake means the app renders as fast
-as the GPU allows, up to the frame cap (by default twice the display's refresh rate, below), whenever
-it is focused/active.
+A present mode that does not wait for the display (low latency, below; vsync waits) together with
+a frame asked for after every `RedrawRequested` while awake means the app renders as fast as the
+GPU allows, up to the frame cap (by default twice the display's refresh rate, below), whenever it
+is focused/active.
 
 This is **wanted**, for two reasons:
 
@@ -1083,14 +1095,52 @@ rehearsal) it is "auto": twice the refresh rate of the display the window is on
 (`MonitorHandle::refresh_rate_millihertz`, read again on `WindowEvent::Moved` and
 `ScaleFactorChanged`), clamped `15..=360`, 120 when the display does not say — so a 60 Hz screen
 draws at 120 fps and a 144 Hz one at 288. Settings → Window → Frame rate (`frame_cap_mode` and
-`frame_cap_fps`, §11) offers it beside a fixed number and uncapped. A cap paces only the
-self-chasing loop: `App::schedule_next_frame` defers the `request_redraw` that follows a frame until
-the frame's share of a second has passed (`ControlFlow::WaitUntil`, answered in `new_events`).
-Frames still arrive continuously, only slower, so the `dt`-driven animations are untouched, and
-input still draws immediately — the `CursorMoved` and friends arms call `handle_redraw` themselves
-and are not gated. The uncapped loop is still one setting away; the default is capped because the
-"secondary monitor, mostly idle" case above does not hold on a laptop with one screen, where the
-window is nearly always focused or under the cursor and a calendar drawn flat out is a fan.
+`frame_cap_fps`, §11) offers it beside a fixed number and uncapped. The uncapped loop is still one
+setting away; the default is capped because the "secondary monitor, mostly idle" case above does
+not hold on a laptop with one screen, where the window is nearly always focused or under the
+cursor and a calendar drawn flat out is a fan.
+
+**One pacing path (v2.0.1).** Every frame starts from `RedrawRequested`, and only the pacing asks
+for one: `App::schedule_next_frame`, after each frame, takes the rate from `paced_fps` and the time
+from `next_frame_due` (a fixed beat from the last due time; a late frame starts the beat again
+rather than running a burst). Input, the focus, a window shown again and the background threads
+only *wake* a loop that sleeps (`App::wake`); they draw no frame of their own. Before, each
+`CursorMoved` drew a frame and asked for another outside the cap: measured under Xvfb with the cap
+at 120, a pointer moving over the window ran 214 frames a second (two thirds of them from input);
+now 120. A window with neither the focus nor the pointer runs at half the rate (at least 30), and
+one that macOS reports hidden (`WindowEvent::Occluded`) draws nothing until shown. The 10 s idle
+lock is as before. On macOS a `RedrawRequested` that comes before the frame the pacing has set is
+left to that frame, at most a period away (`leave_redraw_to_pacing`): macOS asks for redraws of its
+own while the window is used, and the owner's Mac ran 380 to 440 frames a second at a cap of 63.
+The other systems draw every redraw, as before: the owner wants nothing changed that could touch
+the animations on the PC.
+
+**Presentation (v2.0.1).** `present_mode` (§11), Settings → Window → Presentation, applied on the
+next frame by configuring the surface again (no restart): **low latency** is Mailbox where the
+driver offers it (at each refresh the newest finished frame, without tearing, at most a refresh of
+delay), else Immediate, paced by the cap; **vsync** is Fifo with one frame in flight, every frame
+on the display's beat, paced by the display (`paced_fps` asks for no more than the display's rate
+and then leaves the beat to it). The default is vsync on macOS, where Metal offers no Mailbox and
+Immediate under a timer put frames off the display's beat (the jerky scrolling seen there), and
+low latency elsewhere, which the owner prefers. Settings shows what draws the window
+("Vulkan · Mailbox · <GPU>").
+
+**The frame counter** (Settings → Window → Diagnostics) counts frames *presented*, over the last
+second; a gap of half a second (the idle lock's sleep) starts it again, and it holds its last value
+until a quarter second of frames has come, instead of averaging the sleep in (it read 5 or 0.1).
+The frame before the idle lock's sleep says "FPS: idle", and so does every frame after it until a
+quarter second of them has come (it held "60" while nothing was drawn).
+**The frame log:** started with `TASKDECK_FRAME_LOG=<file>`, the app writes the GPU and the
+swapchain, then one line per presented frame (its time, what asked for it, focus and pointer, how
+long it took), for measuring on a real machine. Since v2.0.1 each frame's line also carries the
+card animation's smoothed scroll speed `v` (points a second) and intensity `i`, read after the
+frame without touching the pinned code (`TaskApp::scroll_readings`, §14.3); every wheel event
+gets a line of its own as the system reported it, before egui takes it (`wheel line|pixel x= y=
+phase=`); and when the app quits, five `#` lines sum the scrolls up (`ScrollSummary`): how many
+wheel events in which unit, their size and the gaps between them, and per scroll the top speed and
+how long after its last wheel event the rows slid in at full speed again (the intensity back at
+2.0). It is how a scroll on the Mac, by hand or through a remote desktop, is compared with one on
+the PC (the owner: on the Mac it "over activates the animation").
 
 ### 14.2 Single-file `ui.rs` / large `TaskApp`
 
@@ -1113,6 +1163,29 @@ many literal offsets, against an assumed ~160×215 cell. These numbers are the p
 hand-tuning that produced an animation the maintainer is happy with, and the literals are the
 accepted price of that result. **Do not "clean up" or parameterize the animation/widget magic
 numbers** — they are hard to re-derive and easy to break.
+
+**The card animation is pinned (v2.0.1).** The owner: "I spent a literal week on just the
+animation of the cards on the deck. Don't change any magic values, nor do anything that could
+negatively affect the animations on windows." Its code sits between `// card animation: begin`
+and `// card animation: end` marks in `ui.rs` (the animation fields' starting values in
+`TaskApp::new`, `sync_calendar_caches`, and `show_calendar` from its easing helpers to each cell's
+inner margin), word for word as v2.0.0 has it. `the_card_animation_keeps_the_owners_numbers` holds
+every number there, `the_card_animation_keeps_the_owners_code` the code itself, comments and
+spacing aside, and `the_card_animation_pins_see_a_change` checks that the two see a change.
+Clippy's warnings inside the marks (casts it calls needless) are left as they are. A change there,
+and a new pinned list, needs the owner's word.
+
+Later in v2.0.1 the owner loosened it: "you can stop treating the animation as a holy grail. If a
+skin messes up the rectangles then I simply won't use it. Also improving upon the animation is not
+completely out of the picture." On that word the cells' frames (their corner, colours and edge)
+left the marked code for the skin (`skin::cell_shapes`, §14.16): the marked code still works out
+the alpha a cell comes in with as its row grows in and hands it to the skin, and the glass's frames
+are v2.0.0's to the colour (`the_frames_are_v2_0_0s`). The motion stays pinned (95 numbers then,
+and the code's new hash), so that nothing changes it by accident; a better motion would come as a
+trial beside it. With LEADLIGHT (§14.18) the cells' size and gaps left the marked code for the skin
+too (`Skin::grid`): the glass, PASSE-PARTOUT and BEVEL DELUXE keep v2.0.0's 160 by 215, 14 across
+and 10 down, held by `the_glass_keeps_the_owners_grid`; the motion's 91 numbers and the code's
+hash are pinned as before.
 
 (The separate, lower-stakes note about *static side-panel/dialog* spacers not adapting to non-100%
 DPI or arbitrary window sizes is tracked in `CODE_REVIEW.md`. It is largely moot while the app runs
@@ -1176,7 +1249,10 @@ points the window is worth, rather than by making the layout responsive. This is
 follows §14.3: the widget geometry stays exactly as hand-tuned, and one scalar makes it fit any
 window. The automatic value is the largest scale ≤ 100% at which the design width still fits, so on
 a 1920×1080/100% setup the zoom is exactly 1.0 and **nothing changes**. `ui_scale_percent` in the
-config pins it manually; `0` means automatic.
+config pins it manually; `0` means automatic. A scale set by hand goes on to 200% (v2.0.1: at most
+100%, a 2560-pixel screen at 100% display scaling left the weather well short of the window's
+edge); the automatic fit still stops at 100% (`UI_SCALE_FIT_MAX`, `fitted_ui_scale`), so a window
+that fits itself looks as it did.
 
 The computation is a fixed point, not a feedback loop: the window's physical width and its native
 scale factor are both independent of the zoom, so `points × zoom` is constant and re-running it on
@@ -1203,6 +1279,432 @@ Two things address it:
 An explicit `ui_scale_percent` is **not** quantized: a number the user typed is a number they meant.
 At 1× — a Windows display at 100% — the common sizes are already whole pixels and nothing moves
 except `Heading`, which takes 32px over 30px because it is within tolerance of the grid.
+
+### 14.7 The trial layouts (v2.0.1)
+
+The owner asked for the main screen to get more out of the static 1080p display (the tasks took
+too much space, the note could be smaller, the calendar's hover tip "only contains one thing") and
+for a designer's view of it. Michael's two concepts are in the app to be tried on the owner's own
+board: **F8** switches between today's main screen, concept A and concept B, and so does Settings,
+Window, "Layout (trial)". The choice is this desktop's (`trial_layout` in `userconfig.toml`,
+`current`, `a` or `b`; missing is today's).
+
+- **Both concepts**: the task column is 252 px of compact rows (`ui/trial.rs`,
+  `show_tasks_compact`): the name in at most two lines of 15 px, a 3 px urgency bar in the item's
+  colour, and a chip with when it is due (`planner::relative_due`) or how long it takes (`~30m`).
+  A row is laid out the same hovered or not (`compact_task_row`): hovered, ✓ and ✕ lie over its
+  end and the name is cut under them. The name used to make room for them, wrapped anew, and the
+  buttons (`ui.put`) moved the column's cursor, so rows changed size under the pointer (the
+  owner; `a_task_row_keeps_its_size_when_hovered`). The right column is 422 px (four 98 px weather tiles), from what the task column gives up and
+  the layout's spare; the calendar moves 44 px left and is otherwise untouched.
+- **The day list** (`daydock.rs`, `paint_day_list`) is the phone's agenda: everything the day
+  holds, in time order, from the planner's own sources (`planner::placements_for` on every board
+  item, the subscribed calendars' `Overlay::events_on`, enabled calendars only, without what this
+  desktop hides of them), with a time column, a line with a station for each thing (a dot for the
+  board's events and deadlines, a ring for a feed's, a square for planned time), the name and a
+  second line in the thing's colour. The feeds' all-day events are chips; routines are one dim
+  line; the next days follow, to the last whole row that fits. The headline (`daydock::next`)
+  says what now is spent on, or how long it is free and what comes then.
+- **The hovered day** shows while the pointer is on a day, and across the gaps between two days
+  (`shown_day`: inside the cells' area, `days_area`); off the days it goes at once (the owner:
+  "vanish immediately after no longer hovering on a day"; it stayed 0.3 s in A and 1.5 s in B).
+- **Concept A**, as Michael's option 2 has it (the owner's choice, 2026-12-16): two days of
+  weather, as today's but across the wider column (the third day is not shown); the note under
+  them; "Next up" at the bottom (the headline and the next three things). While a day is hovered,
+  the whole day is laid over the weather and the note, from the weather's top to 12 px above "Next
+  up", which is never covered; over the weather only while the note has the keyboard. It is
+  painted last, after the note and "Next up" (`paint_popup`), on the frost of "Next up" a shade
+  darker (a shadow, an opaque black ground, the frost; with the glow off, the near-black
+  `PANEL_FILL`). The larger list (`paint_day_list` with a `Ui`) has the day's weather strip under
+  its summary (`paint_day_strip`: twelve two-hour slots, the hour, the sky and the temperature,
+  when the forecast covers the day; under them a ribbon of the day's 24 hours, the time spoken for
+  in its colours, a feed's spans of 12 hours or more faint under them, a tick at each deadline;
+  today's past slots dimmed and a coral now-line; without a forecast the ribbon alone under "00 06
+  12 18"), a third line under each of the day's rows (`daydock::Row::third`: a feed's calendar and
+  the first line of its description, which nothing showed before; which block of a task this is
+  and how much of its length the blocks plan; "no time planned for it yet"), its routines in up to
+  two rows, and its text with the glow's halo. A following day's heading is drawn only when its
+  first row fits under it.
+- **The trial's clock is kept to the minute**, asleep too ("Next up"'s date and clock, its "Free
+  for 11 h 31 min", the now-lines). The app sleeps after ten seconds without the focus, the
+  pointer or input, and then drew a frame only for what the background threads bring, so these
+  lagged by up to ten minutes with the relay off. Asleep, it now arms one timer for the start of
+  the next minute (`next_change` → `next_minute`; `change_wake`, 50 ms after it) and draws one
+  frame then: about a millisecond or two of work a minute, and never a step out of the sleep (the
+  owner: "a singular redraw is essentially free ... a clock that is synced up to the minute"). In
+  today's layout, which has no clock, no timer is armed. Measured under Xvfb with the frame log:
+  asleep, one frame a minute and none besides.
+- **Concept B**: the same two days of weather (`show_two_days_of_weather`; its rolling next 24
+  hours felt "kind of bad and weird" to the owner); the day list always in the column, today from
+  now at rest (what is over folded into one line above a coral now-line) and the hovered day while
+  one is; the note's card 160 px.
+- **Today's layout** keeps everything as it was, except that the hover tip now lists what the
+  day list lists (the feeds' events and the planned blocks too), up to `CELL_TIP_MAX_ROWS`.
+
+The calendar's cells and their animation are the same in all three layouts: nothing of the trial
+is inside `show_calendar` but the line that says which day is hovered, after the animation's end
+mark, and the pinned tests (`the_card_animation_keeps_the_owners_numbers`,
+`the_card_animation_keeps_the_owners_code`) pass unchanged. Michael's amber "today" ring is left
+out for that reason, until the owner has looked at the rest. When the owner has chosen, the
+layouts not chosen are removed and the switch with them.
+
+### 14.8 The trial fonts (v2.0.1)
+
+The owner on the faces: "I don't like faculty glyphic", "I don't like space mono in the cards, but
+it is actually quite decent as a time indicator", Fixedsys is liked where it is (the menu), and
+Lexend is worth another try. **F9** switches the faces of the names and of the cards' text between
+today's (Faculty Glyphic and Space Mono), Lexend, Atkinson Hyperlegible Next (Braille Institute:
+letters that are easily confused made distinct) and the two together, Atkinson for the names and
+Lexend in the cards (the owner: "I kind of like atkinson on the tasks and lexend on the cards");
+so does Settings, Window, "Font (trial)" (a list), saved as `trial_font` (`current`, `lexend`,
+`atkinson`, `mixed`). Then Michael's shortlist (the owner: "we need to try out new fonts"), in
+his order: IBM Plex Sans with Plex Sans Condensed in the cards (`plex`), Barlow with Barlow Semi
+Condensed (`barlow`), Space Grotesk (`space-grotesk`), Mona Sans with Mona Sans SemiCondensed
+(`mona`), Fira Sans with Fira Sans Condensed (`fira`), and B612 (`b612`): each the project's
+static Regular from its repository, under the OFL 1.1 (`fonts/LICENSES/`), and only the pair
+chosen is loaded. The top bar names every trial key and what it is on now (`trial_keys_hint`),
+so the owner need not open Settings. Two font families carry the choice
+(`font_definitions(trial)`): `reading`, the names (today's task column, the trial rows, the day
+list), and `cards`, the calendar cards' text (`calendarwidgets::card_text_font`). The cards' times
+keep Space Mono (`space`), and Fixedsys (egui's text styles: the menu, buttons, Settings, the
+note) and Anton's numbers do not change. A switch loads the fonts again at once
+(`set_trial_font`). Both faces are the projects' static Regular, under the SIL OFL 1.1
+(`fonts/LICENSES/lexend.txt`, `fonts/LICENSES/atkinsonhyperlegiblenext.txt`); the glyph test
+checks every family as each choice builds it.
+
+The owner, after in-app pictures of those ten: "all of these fonts look extremely similar ...
+maybe we could try going with more options, more different options, different styles". They are
+all sans faces of one kind, so a second batch follows, one face of each style, each the project's
+static Regular under the OFL 1.1 (`fonts/LICENSES/`), for the names and the cards alike: Zilla
+Slab, a slab serif (`zilla-slab`); PT Serif (`pt-serif`); Varela Round, rounded (`varela-round`);
+Poppins, geometric (`poppins`); Chakra Petch, squared (`chakra-petch`); JetBrains Mono, a
+monospace (`jetbrains-mono`); VT323, an old terminal's (`vt323`); Courier Prime, a typewriter's
+(`courier-prime`); Patrick Hand, handwriting (`patrick-hand`); Saira Condensed (`saira-condensed`).
+Their lowercase stands from 0.40 (VT323) to 0.55 of the size, so each is scaled (`FontTweak`'s
+`scale`, kept through the hinting tweak) to Plex's 0.516: at one size a short face looked small
+rather than different. Settings lists each face with its style; **Shift+F9** goes back a face.
+
+### 14.9 The glow trial (v2.0.1)
+
+The owner asked for "the gaussation trick with the text and components to make them pop better",
+and for it on the cards' day numbers: "depending on the color of the task or event the number
+might be poorly legible". **F10** switches it Off, Soft, Medium or Strong (Settings, Window, "Glow
+(trial)"; `trial_glow`: `off`, `soft`, `medium`, `strong`; off by default). Medium is the owner's
+"somewhere between strong and soft, but much closer to strong": Strong's two rings a little
+lighter, and a shadow nearly as deep.
+
+- **A halo behind text** (`glow.rs`): egui cannot blur text, so the text is drawn a few times
+  around itself in faint black before it is drawn (Soft: a ring of eight at 1.2 points; Strong:
+  sixteen in two rings, fading out), the way the phone page draws its halo. It is behind every
+  text of the calendar cards (`calendarwidgets.rs`: the names, the times, the day numbers and the
+  turned numbers) and the weather tiles' hours and temperatures. On a card the halo is a deep
+  shade of the card's own colour (its colour × 0.28) at 72 % of the stamp's darkness rather than
+  black (`glow::OnGround`; the owner: "the black behind the text on the cards looks too intensely
+  black on strong"); on the weather tiles, a shade of the frost.
+- **A shadow behind panels**: egui's own soft shadow (`glow::panel_shadow`) under today's task
+  cards, the trial's task rows, the note's card, the day list and "Next up". The note's shadow is
+  laid with its frost (`glass_under`), not as its frame's own: a frame paints its shadow over
+  whatever lies under it, so it covered the frost and darkened the whole note, to 16 against
+  "Next up"'s 24 on the default photograph (the owner: "the tasks and the notepad with their very
+  dark background stick out too much"; `the_notepads_frame_casts_no_shadow_over_its_frost`). The weather tiles
+  have none: their open middle showed it as a dark smudge around the sky (the owner: "doesn't
+  look as clean as the other glow effects"); they stand on frost and a dark wash instead
+  (`paint_tile_ground`).
+- **Frost**: under those panels, the photograph again, a quarter wide and blurred hard
+  (`set_background` makes it with the picture, once), lined up with the photograph and tinted
+  as it is (`frost_shape`), so a panel reads as frosted glass at no cost a frame.
+
+The calendar cards' frames are drawn inside the pinned card-animation code, so they get no shadow
+or frost; their text gets the halo from the widgets, which read the level from `glow` (a process
+setting, so that no call inside the pinned code changes). Off, every `glow` call draws exactly what
+the plain call draws.
+
+### 14.10 How text is drawn (v2.0.1)
+
+The owner: "The fonts become very crunchy looking ... To be able to judge these fonts against each
+other you need to first fix the rendering issue." egui 0.35 hints the outline faces with their
+TrueType instructions in skrifa's "normal" smooth mode, which fits them horizontally as well: at
+100 % on a 1080p screen Lexend and Faculty Glyphic came out narrower than drawn and their stems
+uneven. Light hinting (`SmoothHinting { light: true }`) snaps the stems vertically only and keeps
+each face's widths and shapes; glyphs are still placed from the shaper's advances, so no layout
+moves. Compared side by side under Xvfb, zoomed, on the task rows, the cards and the menu.
+
+**F12** switches it (Settings, Window, "Text (trial)"; `trial_text`: `egui`, 2.0.0's drawing;
+`light`, the default; `soft`, light hinting with softer edges, alpha = coverage^0.8 instead of
+egui's dark-mode 2c − c²). The hinting is a `FontTweak` on every outline face
+(`outline_tweak`); Fixedsys, whole pixels drawn at its own sizes, is left as egui draws it, and
+looked the same under every setting tried.
+
+
+### 14.11 The cards in motion (v2.0.1)
+
+The owner: "The animation causes a lot of jittering in the cards when they approach 0. I was never
+able to fix it." The cause is in how egui paints, not in the animation: its tessellator puts text
+and plain rectangles on whole pixels (`round_text_to_pixels`, `round_rects_to_pixels`) and draws
+paths where they fall. A card's shape (the bent corner) is a path; its text, its day numbers, the
+halo's copies of them and its cell's outline are snapped. While a card moves by less than a pixel a
+frame, at the end of every scroll (egui eases each wheel step out over about 0.1 s) and as the rows
+come to rest, the snapped parts jumped a pixel at a time and the shape glided under them; the
+halo's eight or sixteen offset copies each snapped differently, so it shimmered too.
+
+**F7** switches it (Settings, Window, "Cards in motion (trial)"; `trial_card_motion`: `before`,
+the default, or `steady`). Steady, each card widget paints from its rect moved to the nearest
+whole pixel, its size kept so that no text wraps anew (`glow::steady`, in `calendarwidgets.rs`):
+the shape, the text and the halo move as one, a whole pixel at a time. Nothing inside the pinned
+card-animation code changes, nor its numbers; the pinned tests pass as they are.
+`a_steady_card_paints_on_whole_pixels` moves a card a quarter of a pixel and checks that a
+steady one does not move.
+
+### 14.12 The panes (v2.0.1)
+
+The owner, after Michael's round 3: "I like the panel design where it's like one whole thing in
+the tasks and the weather, but his design wasn't necessarily my favorite. Right now, the next up
+section, the glass style in that is more along the lines of what I really like." **F5** switches
+the panes on and off (Settings, Window, "Panes (trial)"; `trial_panes`: `off`, the default, or
+`on`), in layouts A and B:
+
+- **One glass**: "Next up"'s (its shadow, the frost, a 0.5-point hairline), for every pane. The
+  photograph runs from very light (top right) to very dark (bottom left), so each pane is brought
+  to "Next up"'s ground, 24 on the default photograph (`PANE_GROUND`): a lighter frost under a
+  black wash, a darker one lifted by laying the frost over itself once more, which keeps its own
+  colours (at most twice its light; `pane_level`). The frost's lightness is read from a copy of it
+  made with it (`FrostLevels`), as drawn: at the photograph's tint it lies over the panel's
+  shadow over the photograph (`frost_ground`). Measured on the default photograph, the panes went
+  from 16 to 35 to between 24 and 32.
+- **The task column** is one pane, painted behind its rows once they are laid out, to the bottom.
+  The rows have no fill and no edge of their own: a hairline between them, and a faint band under
+  the pointer (`RowGround::Pane`); a row is the size it was.
+- **The weather** is one pane for both days. The slots are open: no tile, no wash; the slot of now
+  is lit (a faint fill and a hairline, radius 12); a hairline between the rows; and the sky has
+  the text's halo in its own shape, not the frost square the owner found "kind of bad".
+- **The note, "Next up", the popup and B's day list** keep their places and take the pane's
+  ground; B's day list loses its extra black.
+
+The calendar is today's: its cells are painted inside the pinned card-animation code, whose fill
+moves with the animation.
+
+### 14.13 The neon cards (v2.0.1)
+
+The owner on Michael's edge-lit cards (round 3, option C): "I think the neon style looks really
+good ... But the neon needs to be maybe punchier, or like deeper, darker, and more spread out than
+in his example." **F6** switches them on and off (Settings, Window, "Neon cards (trial)";
+`trial_neon`: `off`, the default, or `on`). Each card is dark glass lit from its edges in its own
+colour, and its light spills onto the board (`neon.rs`):
+
+- **The body** is near black with 7 % of the card's colour, at 236 of 255 (Michael's: 16 %, 204).
+- **The light is added, not laid over**: a premultiplied colour with alpha 0 adds itself to what
+  is under it, as light does, so the glow brightens the body and the board without greying them.
+  The colour is taken at full strength (its brightest channel 255).
+- **The glow**: six strokes along the outline inside the card, widest and faintest first, adding
+  up toward a 1.6-point edge 35 % toward white (Michael's: three strokes, which showed as bands);
+  around the card, egui's soft shadow in the card's light, blur 40 and spread 4 (his: a 4.5 blur);
+  and the day numbers glow in it under their halo.
+- **The bent edge stays and is lit**: the card's path has a notch for its number, and the plain
+  card fills it as a convex polygon, which covers the notch's far half: the diagonal from the
+  notch's foot to its top is the bent edge. Neon outlines the card as it shows, that diagonal
+  included (the path without the notch's inner corner, `outline_and_fold`), and lights the fold.
+- **The name** is white at 240, its halo a shade of the dark glass.
+
+Only what each card's paint calls draw changes, in the widgets (`calendarwidgets.rs`); the cards'
+sizes, places, rows and motion are the pinned code's, which is untouched. Like the glow, the
+switch is the process's (`neon::set`), read by the widgets.
+
+### 14.14 The skins: PASSE-PARTOUT (v2.0.1)
+
+Ines's third direction, the owner's pick to try: "I like it so much that I'd like to see it
+implemented ... I want to sort of get a feel for it in the app." **F4** switches the skin between
+today's glass and PASSE-PARTOUT (Settings, Window, "Skin (trial)"; `trial_skin`: `glass`, the
+default, or `passe-partout`). The wall is a deep umber mat board laid over the photograph, and
+wherever time is free a window is cut in it, with a bevel, and the photograph shows through
+crisp: the amount of landscape you see is how open the week is (`skin.rs`).
+
+- **The mat**: a tile of board fibre made once (`skin::mat_pixels`), mirrored as it repeats, over
+  the whole screen; the top bar is the mat a shade deeper. There is no glass: no frost, no panes.
+- **Windows**: every empty day, and "Next up" while you are free. A window is the photograph
+  unblurred (a copy made with the picture while the skin is on) where it lies on the screen,
+  nearly at full light, the cut's shadow falling inward, a 2-point ivory bevel and a dark line
+  inside it (`photo_window`, `skin::window_frame`). The windows are laid behind the calendar's
+  cells: a place kept before the calendar, filled once its cells are laid out, with the cells'
+  rects gathered after the pinned block (`window_cells`). The cells' own fill and edge lie over
+  them, as before.
+- **Cards**: flat gouache, opaque, the card's colour a fifth of the way toward a warm earth; ivory
+  ink, or umber with no halo on a light card. The bent edge is the paper's core showing at the
+  bend: the fold lighter, with the bend along its diagonal (`skin::paint_card`, on the outline as
+  it shows, `neon::outline_and_fold`). The hour tags are deep mat tags with an ivory hairline;
+  the day numbers ivory.
+- **Type**: Instrument Serif for the large words (the popup's date at 86 points, the weekday in
+  italic, "Free for …" at 38, the temperatures at 38, the captions in italic), Source Serif 4 for
+  reading (its text cut for the names, its small-text cut in the cards), whatever F9 says; Space
+  Mono for times and Fixedsys for the menu and the note, as before. Under the OFL 1.1
+  (`fonts/LICENSES/instrumentserif.txt`, `sourceserif4.txt`).
+- **The columns**: the tasks on the mat under an italic caption, an ivory hairline between rows, a
+  square gouache bar; the weather on the mat, each slot the hour, the temperature large and an
+  original line pictogram of the sky (`skin::paint_sky`; drawn as open strokes, since egui's
+  mitred joins shot out of a closed outline's sharp corners as long lines); the note an ivory wall
+  label with umber ink; the popup a second, deeper mat with its own bevel and the deep shadow, its
+  line a fine ivory rule and its stations gouache.
+
+Every colour helper (`skin::ink`, `skin::tint`) gives the glass its own colour unchanged, so a
+painter that takes one draws the glass as it was. Like the glow and the neon, the skin is the
+process's (`skin::set`), read by the card widgets. What each skin draws is its description
+(§14.16).
+
+### 14.15 The top bar's keys and clock (v2.0.1)
+
+The owner, after Michael's analog skins: "I want sort of a buttony design, for the things at the
+top ... I want that done most certainly", and "moving the clock up top to the right ... I really,
+really like having a clock in Task Deck. And the date as well ... the clock should have actually a
+pretty big font." The top bar's keys are raised keys (`top_button`): a gloss on the upper half,
+a drop under them, sinking when pressed, lit while the view they open is open; in PASSE-PARTOUT
+matte keys of the mat with an ivory hairline. The date and the clock stand at the top right, the
+clock at 24 points in Space Mono (32 in Instrument Serif in PASSE-PARTOUT); "Next up" keeps only
+the date. The app draws one frame at the start of every minute while it sleeps, in every layout
+now (`next_change`).
+
+### 14.16 The skin system (v2.0.1)
+
+The owner, after the designers' rounds of windows and terminals: "How difficult would it be to
+build a system where I can easily rotate through all of these? ... like a Winamp type thing, like
+a sort of skin thing." The groundwork: every skin is one description, `skin::Skin`, and every
+painter reads it, in place of the branches that asked "is PASSE-PARTOUT on?".
+
+- **Parts.** A skin is a list of parts, the parts of the designers' skin sheets: what lies over
+  the photograph (`Backdrop`), the top bar and its keys (`TopBar`), the clock (`Clock`: its face,
+  size and inks), the panels (`Panels`: the windows of tasks, weather and notes, "Next up" and the
+  popup, and the rows on them), the cards (`Cards`), the calendar's cells (`Cells`), the forecast's
+  slots (`Weather`), the faces (`Faces`), and the ink and the paint they all use (`Ink`, `Paint`).
+  A skin may also set the glow (`glow`; `None` keeps F10's).
+- **Materials.** Each part drawn more than one way is an enum of its ways, matched in full where
+  it is drawn. A new skin's way of drawing a part is a new variant, and the compiler then lists
+  every place that has to say how it looks. Data where a value is all that differs (the clock).
+- **The switches the skin decides.** F5's panes apply on glass panels only (`TaskApp::panes`),
+  F6's neon on plain cards only (`Skin::card_paint`: gouache wins), F9's face unless the skin
+  brings its own (`Faces::Gallery`), F10's glow unless the skin sets one (`TaskApp::glow`).
+- **Choosing.** F4 goes through the skins in `TrialSkin::ALL`, Shift+F4 back; Settings, Window,
+  lists them all. The choice is saved as before (`trial_skin`).
+- **The cells.** The skin draws the calendar's cell frames (`skin::cell_shapes`), on the owner's
+  word (§14.3): the motion is the animation's; the frame's corner, wash, edge and hover are the
+  skin's, and since LEADLIGHT so are the cells' size and gaps (`Skin::grid`). The glass and
+  PASSE-PARTOUT keep v2.0.0's frames and grid.
+- **Proof that nothing moved.** The two skins draw what they drew before, to the pixel: fifteen
+  screenshots of the app at 1920×1080 under a frozen clock (both skins; all three layouts; the
+  panes and the neon on and off; the glow off; another face; a popup over a full day and over an
+  empty one), before and after, are identical. The unit tests hold the descriptions to the old
+  values (`every_skin_has_a_description_of_its_own`, `each_skin_inks_and_paints_as_before`,
+  `the_gouache_wins_over_the_neon`, `the_frames_are_v2_0_0s`).
+
+BEVEL DELUXE (§14.17) brought what the windowed skins of the designers' rounds share: pictures
+(nine-slices and sprite sheets, `skin::images`), window chrome, a clock plate, cells drawn from
+pictures, sprite skies and a skin's own faces. LEADLIGHT (§14.18) brought tiles anchored to the
+screen, a skin's own card colours (`Skin::palette`) and cells (`Skin::grid`), and a board a skin
+lays out itself. What later skins may still need (the designers' notes): sprite digits, corners
+cut at 45°, glows on lines, and ornaments of a fixed size on a frame.
+
+### 14.17 BEVEL DELUXE (v2.0.1)
+
+Ines's third round, grown from her BEVEL, the owner's favourite of the windows ("very well put
+together ... the visual language, everything, it fits together nicely"); the owner chose it as the
+first skin to build on the skin system. F4 goes Glass → PASSE-PARTOUT → BEVEL DELUXE
+(`trial_skin`: `bevel-deluxe`). Every panel is a window: a lilac-silver bevel frame with a resize
+grip, a plum-to-orchid title strip with an icon, a pixel title and controls, and a body tinted at
+20 % that the photograph shows through. Everything is boxy and crisp, nothing shiny.
+
+- **Its pictures** are Ines's, exported for the app (`images/skins/bevel-deluxe`, with her
+  `manifest.json`: each part's size and its nine-slice insets or sprite grid). They are loaded as
+  textures when the skin is chosen and let go when another is (`load_skin_pictures`,
+  `skin::images`), and drawn 1:1 at whole pixels. A nine-slice keeps its corners, stretches its
+  edges along themselves and its middle both ways (`nine_quads`). `every_picture_is_the_manifests`
+  and `every_part_has_the_manifests_insets` hold the code to her manifest.
+- **The layout** is A, whatever F8 says (`Skin::layout`): the skin is drawn for it.
+- **The top bar** is her strip, a toolbar grip at its left, and her keys: Fixedsys on raised
+  bevel faces, sunken when pressed or while their view is open, Quit's its own (`picture_key`).
+- **The clock** hangs from the bar at the right on an etched plate: the time in Silkscreen 40,
+  embossed, the weekday and the date beside it (`paint_clock_plate`). The right column starts
+  under it, at 72.
+- **The windows** (`skin::window_shapes`): the tasks (titled with their count), the weather, the
+  notes (their saving's word in the title strip) and Next up. While a day is held, the day's own
+  window is laid in place of the weather and the note rather than over them: see-through windows
+  cannot lie one over another, so those two are laid out but not drawn meanwhile.
+- **The cells** are sunken wells, the hovered one raised and today's with an orchid rim, faded
+  in with their row as the frames' wash is (`picture_cells_fade_in_with_the_row`). The weekday
+  headings are set in Silkscreen.
+- **The cards** are their colour muted, nearly opaque, with a dark edge and a 2-point highlight
+  just inside it; the fold is the paper's back, the hue darker; white ink, or a deep plum on a
+  light card. The hour tags are her tags. F6's neon does not apply.
+- **The weather** is one centred column a slot: the hour, her pixel sky (28 of them: the first
+  eight with the mockups, the other twenty drawn after, `every_sky_has_its_sprite`), the
+  temperature in Andika Bold; the slot of now a sunken well. The day list's strip has her small
+  skies.
+- **Type**: Silkscreen Bold for titles and the clock (at multiples of its 8-point grid), Andika for
+  reading and Andika Bold for headlines, whatever F9 says; Fixedsys, Space Mono and Anton as
+  before. Under the OFL 1.1 (`fonts/LICENSES/silkscreen.txt`, `andika.txt`).
+
+Not yet: the designers' dialogs and Settings (still egui's own), today's weekday heading on a
+title strip, and the controls and the resize grip, which are drawn but do nothing.
+
+### 14.18 LEADLIGHT (v2.0.1)
+
+Kai's design from the bold round (Kai joined Michael and Ines for it), which the owner asked to
+see built: "I actually kind of like leadlight. I want to see it implemented." F4 goes Glass →
+PASSE-PARTOUT → BEVEL DELUXE → LEADLIGHT (`trial_skin`: `leadlight`). The app is one leaded-glass
+window over the photograph: free time is clear glass, each planned thing a piece of coloured glass
+held in brass came, and the panels, keys and clock are cut from the same glass; gold is the
+present, and only the present.
+
+- **Its numbers** are Kai's build spec's, for 1920 by 1080 points (`leadlight::Regions`): the
+  transom of keys, the clock's light, and three sashes (the task list, the calendar, the right
+  light), measured from the screen's edges, the calendar centred between the other two. LEADLIGHT
+  lays its board out itself (`show_leaded`) rather than through F8's layouts.
+- **Its parts** are Kai's: 25 pictures in `images/skins/leadlight` with his manifest (the keys,
+  the day jewels, the chips, the "+ n more" plaque, the clock's frame, the roundel, the popup's
+  stations, solder joints, the opal's core and edge, the 28 leaded skies at 28 and 24 points, and
+  four tiles of glass texture). `every_part_is_the_manifests` and
+  `every_part_has_the_manifests_measures` hold the code to it. A tile repeats anchored to the
+  screen, so neighbouring pieces continue one sheet (`Images::tile`,
+  `a_tile_continues_across_pieces`).
+- **The glass** (`leadlight::Kit`) is Kai's recipes with his tints, piece by piece: clear, smoked,
+  opal (the photograph's frost under the colour, a lighter core, hammered and wisped textures, the
+  edge darkening toward the came), reeded (a feed's name), the jewels, and the hovered day's lit
+  glass. The came is painted as his profiles across it, brass, gilt for today and lit for the
+  hovered day (`a_came_is_lit_along_its_middle`); verticals first, horizontals over them, the
+  joints last, the lettering over everything.
+- **The photograph** lies under the whole window, the transom of keys too, which is glass; the
+  panel's fill is under it as under the other skins' photographs, so it is as dark as theirs.
+- **The calendar** has the weather as a frieze across its head: today's and tomorrow's twelve
+  two-hour lights, the hour now on gold glass, the hours gone darker, Kai's leaded skies. Under it
+  the weekday band (today's light gold), then the days. A day is a jewel with its number, a band
+  beside it (TODAY in gold, the month's name on its first day, "+ n more" on a plaque), and up to
+  three cards in fixed slots, so that their lines run level across the week: a time piece and a
+  name piece, opal in the slot's colour, a feed's name on reeded glass. The came between the days
+  is drawn once they are all laid, the month's edge in heavier came, today's gilt box and the
+  hovered day's lit one last (`leadlight::grid_shapes`).
+- **The cells** are 168 by 180 on a 172 by 184 pitch (`Skin::grid`; the owner: "If a skin messes
+  up the rectangles then I simply won't use it"). The animation's code steps a cell's width and
+  the gap less 4 (a day's inner margin, 12, given back less egui's item spacing, 8), so Kai's
+  4-point came across is a gap of 8 (`the_panels_are_where_the_spec_puts_them`). The motion is
+  the animation's, as in every skin.
+- **The cards' colours** are LEADLIGHT's own six slot glasses (smoke, sage, moss, amber, gold-ruby,
+  cobalt; `Skin::palette`, `the_glass_ramps_from_calm_to_pressing`); the feeds keep their own.
+- **The task list**: TASKS and the count over rows of 56 points of glass, each an opal band in
+  the task's colour, the name on smoke in up to two lines, and the chip's cell: a due time on
+  cream glass, overdue on ruby, an estimate (≈ 4h) on smoke. Sixteen rows fill it.
+- **The right light**: Next up (the headline large, what follows under it, three rows of time, a
+  jewel strip in the thing's colour and the name) and the notes under it. While a day is held,
+  Kai's popup is laid in place of both: the day's number on a jewel, a line of what it holds, its
+  sky, the day as a strip of glass, and the list, each thing's station (plan, feed, due, event)
+  on a stem, the following days under their heads.
+- **The keys** are honey glass, Quit ruby, their labels in tracked capitals; a came after each,
+  and clear lights to Quit standing on the calendar's day lines. **The clock** is Kai's frame with
+  its gold jewels, the time right-aligned so that the date stays put.
+- **Type**: Della Respira for the inscriptions (the clock, the numbers, tracked capitals) and News
+  Cycle for reading, both under the OFL 1.1 (`fonts/LICENSES/dellarespira.txt`, `newscycle.txt`);
+  the notes stay in Fixedsys (Kai drew them in Courier Prime). The halos are Kai's, the strong ring, whatever F10 says.
+- **Brightness**, mean luma on the photograph against Kai's reference: the whole screen 55.9 at
+  rest (56.0), the calendar 58.0 (58.3), the task list 57.3 (57.5), the right light 41.0 (40.2);
+  with the popup 57.1 (57.2).
+
+Not yet: the designers' dialogs and Settings (egui's own), the hovered task's ✓ and ✕ (egui's
+buttons), and the planner and the archive, which are drawn as in the other skins.
 
 ---
 
@@ -1354,11 +1856,33 @@ There used to be a third kind, `Deadline`, which existed only because a due time
 *created* but never attached; the due editor (§16.3.4) made it an attribute, and the mode went
 away.
 
-Everything snaps to `SNAP_MINUTES` (15) and is clamped inside the day by `clamp_block`, which is
-shared by create, move, and resize so all three agree on what a legal block is. The board
-runs a client's `create` and `move_block` through the same clamp, and `snap` clamps while the value
-is still a float, so a start or length a body carries as `i32::MIN` or `u32::MAX` becomes a
-whole-day block at midnight rather than an integer overflow.
+Everything snaps to `SNAP_MINUTES` (15) and, for a task's block or a routine, is clamped inside the
+day by `clamp_block`, which is shared by create and move so both agree on what a legal block is: a
+block dragged to a new time stops at the day's end. Lengthening a block never moves its start (the
+owner, v2.0.1), so the resize drag, a drag-out range, and the length picker's `SetEstimate` go
+through `clamp_length` instead: the start is kept and the length is capped so the block ends at
+midnight at the latest. The picker offers a routine only the lengths that end by midnight from its
+start (`block_duration_options`); a task's estimate is not a block and keeps every length.
+
+**An event may run past midnight into the next day** (the owner, v2.0.1). Its stored shape is
+unchanged (`deadline` is its start, `duration_minutes` its length, 15 to 1440 minutes), but it is
+not cut at midnight: `planner::event_span` snaps its start (kept within 0 to 23:45) and its length
+(15 to 1440) with no midnight cap, and `SetEstimate` and `MoveBlock` use it for an event, so
+lengthening keeps the start and moving does not pull it back. `placements_of` gives an event that
+crosses midnight two pieces: on its start day a block from its start to 24:00 with `continues`
+set, and on the next day a block from 00:00 to its end (at least 15 minutes) with `continued` set;
+there is none when it ends exactly at midnight. The end is the start plus the length in local
+time, so a daylight-saving change in between is counted as the clock shows it. The day view draws
+the `continued` piece with a "↳ " before its name and says the event's real span (`22:00–02:00`)
+on both pieces; the `continued` piece is not dragged or resized, and pressing it selects the event
+so the footer acts on the whole event. Resizing an event's start-day piece by its bottom edge
+stays within the day. The footer offers an event every length (`duration_options`) and an "ends"
+field beside it that shows the end time, with "next day" when it falls after midnight; choosing an
+end sets the length to `end − start` (`length_to_end`: an end at or before the start means the next
+day, and the same time again is 1440). The board runs a client's `create` and a task's or
+routine's `move_block` through `clamp_block`, and `snap` clamps while the value is still a float,
+so a start or length a body carries as `i32::MIN` or `u32::MAX` becomes a whole-day block at
+midnight rather than an integer overflow.
 
 The controls live in a footer row rather than inside the block, for two reasons: a
 15-minute block has no room for three buttons, and — more subtly — the block's own drag target
@@ -1463,6 +1987,13 @@ combo box. The three sit under the body size — a timeline is denser than a tas
 puts it on a second line: the time line plus a `PLANNER_NAME_SIZE` name plus the block's margins.
 It is a constant rather than a literal because it is derived from the type scale and has to move
 when that does.
+
+A block at or under it has one row, centred on the block (v2.0.1, `one_row_label`): the name
+first, and the times after it only where both fit; a name wider than the row ends in "…" at its
+edge. Before, the name was right-aligned over the times and ran into them, and a 15-minute block
+(11 points between its margins) cut both. The name is `PLANNER_META_SIZE` on a block tall enough
+for that row, else `PLANNER_FINE_SIZE` (`one_row_name_size`): the planner's font is one em tall, so
+a 13-point row loses a point above and below in a 15-minute block and none of its capitals.
 
 ### 16.3.5 Naming, and undoing an accident
 
@@ -1983,7 +2514,7 @@ Recurrence is the feature most likely to metastasize, so the first cut is crude 
 are the known edges:
 
 - **No blocks across midnight.** A rule is one span inside one day, so sleep 23:00–07:00 cannot be
-  drawn as a single eight-hour block; `clamp_block` truncates it at midnight. A marker at 23:00 —
+  drawn as a single eight-hour block; `clamp_length` truncates it at midnight. A marker at 23:00 —
   which is what the day view mostly wants from it — works, and so do two routines meeting at
   midnight. Supporting a wrap means emitting a head and a tail placement on consecutive days and
   teaching the gestures to map the tail back to the rule.
@@ -3337,6 +3868,12 @@ because reflow already takes anchors and a subscribed hour is exactly one.
 - **The overlay** (`subscriptions::Overlay`) is *derived*. It is what the addresses last said.
   Losing it costs a refresh, not a calendar. It is cached to `subscribed_cache.json` only so a
   restart draws the calendars it drew before rather than an empty week for ten minutes.
+- **What a desktop hides** (`subscriptions::FeedFilters`, v2.0.1) is *its own*: per calendar,
+  series hidden by their exact title (Settings → Calendars offers the titles a calendar repeats
+  on two days or more, the most repeated first) and titles holding a piece of text, both
+  ignoring case. Kept in that desktop's `feed-filters.json`, never on the board, so the PC and
+  the Mac each hide what was chosen on them. Only the month view and the planner leave the
+  events out; the overlay keeps them, so a hidden meeting is still time the planner keeps free.
 
 The URL is usually the credential as well as the address, which is why it lives with the board
 rather than in each machine's `userconfig.toml`, and why the board's folder is the thing to keep

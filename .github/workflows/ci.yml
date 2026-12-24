@@ -4,9 +4,11 @@
 #
 # The `changes` job decides from the event and the changed paths which jobs
 # run (scripts/ci/changes.sh; the rules are in scripts/ci/README.md). Pushes
-# run only Linux jobs. The full matrix (desktop builds on all three systems,
-# the emulator, the stage jobs on all three systems) runs on pull requests,
-# and on any push whose commit message contains "[ci full]". The `gate` job
+# and pull requests run Linux jobs for what changed. The full matrix (the
+# desktop and the stage jobs on all three systems, the emulator) runs nightly
+# and on demand, on a pull request that changes a release path or whose title
+# contains "[ci full]", and on a push whose commit message contains it (the
+# owner's decision of v2.0.1). The `gate` job
 # always runs and passes only if no job failed or was cancelled; it is the
 # check a branch rule requires, and only the pull-request run is named `gate`.
 #
@@ -19,6 +21,10 @@ name: ci
 on:
   push:
   pull_request:
+  # The nightly run: every area on every system.
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -73,6 +79,7 @@ jobs:
           CI_BEFORE: ${{ github.event.before }}
           CI_AFTER: ${{ github.sha }}
           CI_HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          CI_PR_TITLE: ${{ github.event.pull_request.title }}
         run: bash scripts/ci/changes.sh
       # Fails the run (and so gate) when code reads a file whose changes would
       # not run that code's jobs: a path dependency, an include, a symlink.
@@ -99,11 +106,11 @@ jobs:
   desktop:
     name: Desktop · ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.root == 'true' && needs.changes.outputs.wide == 'true'
+    if: needs.changes.outputs.root == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.changes.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -335,6 +342,32 @@ jobs:
         env:
           CI_WIDE: ${{ needs.changes.outputs.wide }}
         run: bash scripts/ci/stage.sh device
+      # v2.0.1, the owner: the desk of the phone test kit for the owner's computer. test-trust keeps keys
+      # in a file, so this binary is for the kit's offline rehearsal only, never for a real board. The
+      # folder holds the desk, the kit's own files and the standby relay with the one module it imports
+      # (relay/relay-core.js), at their repository paths so that the import resolves.
+      - name: Build the testkit desk
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p taskdeck-device --features test-trust --bin taskdeck-devicectl
+          out=dist/taskdeck-testkit
+          rm -rf dist
+          mkdir -p "$out/relay"
+          exe=taskdeck-devicectl
+          if [ "$RUNNER_OS" = Windows ]; then exe=taskdeck-devicectl.exe; fi
+          cp "target/release/$exe" "$out/$exe"
+          cp -R android/testkit/. "$out/"
+          cp relay/standby.js relay/relay-core.js "$out/relay/"
+          find "$out" -type f | sort
+      - name: Keep the testkit desk
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskdeck-testkit-${{ matrix.os }}
+          path: dist/taskdeck-testkit
+          retention-days: 14
+          if-no-files-found: error
 
   recovery:
     name: Stage recovery · ${{ matrix.os }}
@@ -407,6 +440,12 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: bash android/ci.sh rehearsal
+      # v2.0.1, the owner: a phone build to try fully offline (android/testkit/README.md). Debug key,
+      # test-trust, arm64-v8a: never for a real board.
+      - name: Testkit APK
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: bash android/ci.sh testkit
       # Not uploaded for a pull request from a fork (low 34 of the second outsider review): the
       # owner takes these from the branch's own runs.
       # The two APKs the owner installs (SYNC_PLAN.md §6.10 item 7): the unsigned
@@ -426,6 +465,17 @@ jobs:
         with:
           name: taskdeck-rehearsal
           path: android/app/build/outputs/apk/full/rehearsal/app-full-rehearsal.apk
+          retention-days: 14
+          if-no-files-found: error
+      # Kept as the APK itself, not zipped (`archive: false`; the artifact is named after the file,
+      # TaskDeck-test.apk), so that the owner downloads and installs it on the phone in one tap.
+      - name: Keep the testkit APK
+        if: ${{ matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TaskDeck-test.apk
+          path: android/app/build/outputs/apk/full/kit/TaskDeck-test.apk
+          archive: false
           retention-days: 14
           if-no-files-found: error
 

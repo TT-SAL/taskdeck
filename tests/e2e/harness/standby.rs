@@ -6,9 +6,9 @@
 //! `127.0.0.1` (the loopback URLs of device.md §11.1 item 1). Its stderr goes
 //! to a log file that is printed when the test that owns it fails.
 
+use super::ports::{self, Port};
 use super::{find_node, random_hex};
 use std::io::{BufRead, BufReader, Read};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -55,6 +55,9 @@ pub struct Standby {
     clock_file: PathBuf,
     clock_offset: i64,
     standby_js: PathBuf,
+    /// Held while this exists, stopped or not, so that no other server of
+    /// the test process starts on it (`ports.rs`).
+    _port: Port,
     _root: tempfile::TempDir,
 }
 
@@ -85,12 +88,10 @@ impl Standby {
             // The relay origin is what devices sign in their login (relay.md
             // §5.4: `https://` and the host of the address), so it names the
             // port the standby listens on, which port 0 cannot tell the
-            // standby before it starts: the port is reserved first (fit.md h-1).
-            let port = {
-                let probe = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-                probe.local_addr().unwrap().port()
-            };
-            let host = format!("127.0.0.1:{port}");
+            // standby before it starts: the port is reserved first (fit.md h-1),
+            // and held until this is dropped (`ports.rs`).
+            let port = ports::reserve();
+            let host = format!("127.0.0.1:{}", port.number());
             let mut child = launch(&node, &standby_js, &token_key, &create_secret, &data_dir, &clock_file, &log, &host);
             match read_url(&mut child) {
                 Ok(url) => {
@@ -106,6 +107,7 @@ impl Standby {
                         clock_file,
                         clock_offset: 0,
                         standby_js,
+                        _port: port,
                         _root: root,
                     };
                 }

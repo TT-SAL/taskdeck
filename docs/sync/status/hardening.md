@@ -5,6 +5,228 @@
 is in "Deferred, known". Not the exit.** Lead: the session on branch `claude/dreamy-goldberg-ptg7ya`. This file is the stage's
 memory: rewritten as things change, not appended to.
 
+## The v2.0.1 round (2026-12-09, the session on branch `claude/sweet-cori-j1pgz8`)
+
+The owner's list for v2.0.1, taken from "Deferred, known" below; draft notes in
+`hardening/v2.0.1-release-notes.md`.
+
+- **Done, each with a test that failed before:** the import reads an importance above 4 as 4
+  (finding 1; core.md §15.3 step 12); the backups e2e flake (a day's beat after the nightly file;
+  the test starts at 22:00 UTC and the drill writes its file at a settled head); every UI glyph in
+  the fonts (finding 4, a DejaVu fallback; a cmap test); the default photograph embedded, seeded
+  and drawn uncut, a blur slider with default 3, "Open folder" (findings 2, 9, 12); dialogs of a
+  fixed width that wrap (finding 13 and the owner's note; the PC is at 100 %); the phone panel's
+  title (finding 6, bridge.md A-10); per-desktop feed filters (finding 5); one pacing path, the
+  Presentation setting, the counter of presented frames and the frame log (findings 8, 10, 11, 14:
+  measured under Xvfb, a moving pointer ran 214 fps under a cap of 120, now 120; the egui pass is
+  0.4 ms, 1.2 ms with 960 feed events); `scripts/release/update-mac.sh` (one command for a
+  release update on the Mac; tested with throwaway keys). After the owner tried the test builds:
+  cells take the pointer only where they show (a click on Settings over a scrolled calendar opened
+  the planner); the counter says "FPS: idle" while asleep (it held 60); ♻ for Reload again and
+  buttons that do not wrap; a hand-set UI scale to 200% (the fit still to 100%); on macOS only, a
+  redraw before the paced frame is left to it (a cap of 63 ran 380 to 440 fps there; unverified on
+  the Mac yet). The CI trim (pull requests Linux and what changed, every system nightly and on
+  release paths, quick Mac and PC builds for a pull request that changes how the desktop draws):
+  the owner said yes on that condition (H19); it waits for the supply pull request, because a
+  change under `.github/` runs the supply job, red until serde_json 1.0.157.
+- **The owner's decisions:** serde_json waits for the 7-day rule (1.0.157 from 2026-12-14 03:08
+  UTC; RUSTSEC-2026-0659 came on top of -0649 and -0650, none reachable here); feed filters per
+  desktop; vsync on the Mac and low latency elsewhere by default (the owner prefers a high frame
+  rate; Mailbox where offered; the owner's "vsync feels bad" was on the PC, asked for the Mac).
+  **The card animation stays as v2.0.0 has it** ("Don't change any magic values, nor do anything
+  that could negatively affect the animations on windows"): a speed-dependent look-ahead for the
+  rows was taken out again, and `ui.rs` pins the animation's 101 numbers and its code between
+  `card animation` marks (DOCUMENTATION.md §14.3). Changing them needs the owner's word.
+- **After the owner's second tries (2026-12-11):** the cap holds on the Mac; scrolling there still
+  reads too strong to the animation, less through a local mouse than through Jump Desktop, so the
+  frame log now records each wheel event and the animation's speed and intensity per frame, and
+  sums the scrolls up at quit (to compare the Mac and the PC; no animation change). Fixed, each with
+  a test that failed before: on the phone, a new event reached the agenda only after a while (a
+  load overtaken by the next one absorbed the day without drawing it; bridge.md A-11), three dots
+  stood over the sync line after leaving the Day view (A-12), and a short Day-view block cut its
+  name (A-13); on the desktop, a short planner block's name ran into its times or was cut by the
+  block (one row, the name first). The phone test build to try is CI's rehearsal APK
+  (`app.taskdeck.phone.rehearsal`, its own data), never the release APK signed with the owner's
+  key.
+- **The owner's rule (2026-12-11): lengthening never moves the start.** core.md §5.5 gains
+  `fit_length` (the start kept, the length ending at midnight at the latest), taken by `create`,
+  `set_estimate` and a `move_block` asked for at its own start; a move keeps `clamp_block`. The
+  desktop's resize and drag-out ranges keep their start and its length chips offer only what fits;
+  the phone's page does the same (A-14). Events spanning days: the owner is not sure a digital
+  calendar wants them ("in a paper calendar I would just draw something like 'Christmas cabin'"); for
+  now a several-day all-day event in a subscribed calendar shows on each day (core `ics::spread`),
+  and the board's own all-day or multi-day items are for a later round. Events past midnight: below.
+- **Asked by the owner: testing the phone fully offline.** Possible without a relay of the owner's:
+  `relay/standby.js` on the PC or the Mac, the phone over USB (`adb reverse`), and builds with
+  `test-trust` (plain HTTP to loopback only) under their own ids and data folders; today's debug
+  APK has the real app's id. Done on the owner's word (2026-12-11, "a phone test build ASAP"): the
+  `kit` build type (`app.taskdeck.phone.testkit`, label "TaskDeck test", CI's throwaway debug key,
+  arm64 only) and `android/testkit/` (the standby, `taskdeck-devicectl` as the desk, `adb reverse`;
+  bridge.md §12.1); CI artifacts `taskdeck-testkit-apk` and `taskdeck-testkit-<os>`. Each new
+  build has a new key, so the old test app is uninstalled first and the phone pairs again (`p`).
+- **No cable for the phone (the owner, 2026-12-14):** "Having to plug my phone by usb c and then
+  using adb to get the app onto my phone is more of a problem", and "No wifi". The test app is
+  signed with the test kit's own key, `android/app/testkit.p12`, public on purpose, so each build
+  installs over the last and keeps its data (`android/ci.sh testkit` refuses another signer), and
+  CI keeps it unzipped as `TaskDeck-test.apk`, downloaded and installed on the phone itself. A
+  release's phone app goes through a draft release on GitHub that only the owner sees
+  (`scripts/release/phone-draft.sh`, run by `update-mac.sh` unless `--cable`); Android installs it
+  over the app only if the release key signed it. SYNC.md §8 still holds: register the app on a
+  free limited-distribution account before Android's developer verification (January 2027), after
+  which only `adb` installs would otherwise stay allowed. Tests: `test-release-phone-draft.sh`
+  (new), `test-release-update-mac.sh` (`--cable`, `--adb`; both fail on the old script), and the
+  signer check in CI (it fails on the old debug-key builds).
+- **Events past midnight (the owner, 2026-12-11):** an event keeps its start and its length (15
+  minutes to 24 hours, core.md §5.5 `event_span`, no midnight cap) and shows on each day it
+  touches, as two pieces (§14.2; the owner: "just draw it as two events"); the desktop's "Ends"
+  picker and the phone's "Ends" field (A-15).
+- **The owner's tries of the test kit (2026-12-12):** the phone's title bar ("TaskDeck test") is
+  gone (MainActivity's NoActionBar theme); the "Ends" field is no longer squeezed (A-16); each
+  agenda day names its month (A-17); a denser agenda, to see more of the timeline (A-18); the
+  Tasks tabs on one line (A-19). The two Android emulator jobs passed on them. The second try
+  showed the screen "very clearly not using the whole screen": the shell padded the page clear of
+  the bars (two dark bands) and the page padded itself by the same heights again, from the
+  WebView's `env()`. Now the window is drawn under the bars from API 30, the shell pads only the
+  sides and an open keyboard, and hands the page the bars' heights as `--shell-top` and
+  `--shell-bottom`, which win over `env()` (bridge.md §5, A-20); tests: the inset arithmetic (JVM,
+  the first case fails on the old padding), A-20's page test (fails on the old page), and
+  `WholeScreenTest` on the API 36 emulator (the WebView at the window's top, each edge padded once).
+- **The supply update moves to 2026-12-18 (found 2026-12-12).** CI's audit on this pull request also
+  reports owned_ttf_parser 0.25.1 (egui's font stack) yanked; 0.25.2 and 0.25.3 came out on
+  2026-12-11, so the 7-day rule allows them from 2026-12-18. One update then takes serde_json,
+  pin-project-lite and owned_ttf_parser (PR comment 7639640712).
+- **The desktop's trial layouts (the owner, 2026-12-16: "Do it.").** Michael, a designer agent,
+  proposed two concepts for the 1080p main screen (2026-12-14; the owner: "the tasks take up way
+  too much space", the hover tip "only contains one thing"). Both are in the app behind F8 and
+  Settings, Window, "Layout (trial)" (`trial_layout`, today's by default; DOCUMENTATION.md §14.7):
+  compact task rows; A lays the whole hovered day over the weather and adds "Next up"; B shows the
+  next 24 hours of weather and keeps the day list in the column. The day list is `daydock.rs`
+  (tested: the board's and the feeds' things in time order, past midnight, what comes next), and
+  today's hover tip lists the same. The calendar's cells and animation are untouched (its pinned
+  tests pass); Michael's "today" ring is left out. When the owner has chosen, the others go.
+  Then the faces (the owner: "I don't like faculty glyphic", Space Mono "quite decent as a time
+  indicator" but not in the cards, Lexend worth another try): F9 switches the names' and the
+  cards' text between today's, Lexend and Atkinson Hyperlegible Next (§14.8); times stay in Space
+  Mono and the rest in Fixedsys. And the glow (the owner: "the gaussation trick", and on the cards'
+  day numbers, poorly legible on some colours): F10, off, soft or strong (§14.9), a halo behind the
+  cards' text and numbers and the weather's, shadows and a frosted ground under panels; the cards'
+  frames (inside the pinned code) are left as they are. After the owner's tries (2026-12-16: the
+  strong glow loved, the frost under "Next up" "amazing", the popup "a great idea"): the task rows
+  keep their size when hovered (two causes, each in a test that failed before); the hovered day
+  goes at once off the days; B has the fixed two days of weather again; a Medium glow near Strong;
+  the cards' halo a shade of the card and lighter; the weather tiles on frost instead of a shadow;
+  text drawn with light hinting (F12, §14.10: egui's normal hinting narrowed the faces and made
+  them "crunchy"); and "Atkinson + Lexend" in F9. Michael was asked about a larger popup over the
+  note and proposed three options; the owner chose option 2 ("I like option 2"): in A the note
+  moves under the weather and "Next up" to the bottom, and the hovered day covers the weather and
+  the note with the day's weather strip, a third line a row and both routines (§14.7). The
+  trial's clock is kept to the minute: asleep, the app draws one frame at the start of each
+  minute and none besides (the owner: "a singular redraw is essentially free ... a clock that is
+  synced up to the minute"; measured here with the frame log, which is buffered and is read after
+  the app quits). The owner's old problem, "a lot of jittering in the cards when they approach 0":
+  egui snaps text and rectangles to whole pixels and draws the cards' shapes where they fall, so
+  in the slow end of a scroll or of the rows' animation the parts of a card moved apart by up to
+  half a pixel; F7 paints each card from a whole pixel (§14.11). The pinned animation is untouched.
+  The owner then chose Michael's unified panes with "Next up"'s glass, and his neon cards made
+  "punchier ... deeper, darker, and more spread out", each on and off: F5, the task column and the
+  weather each one pane, every pane brought to "Next up"'s ground both ways (§14.12); F6, each card
+  dark glass lit from its edges in its own colour, the bent edge outlined and lit (§14.13). Found
+  on the way: the note's frame painted its shadow over its frost, so the note was darker than any
+  pane (16 against 24); fixed in every layout, with a test that failed before. On the faces ("all
+  of these fonts look extremely similar ... more different options, different styles"): a second
+  batch in F9, one face of each style, each scaled to Plex's x-height (§14.8); and type now comes
+  with each design direction. The owner asked for exploration ("We have usage, that's not a
+  problem ... we can try out extremely different designs"): Michael mocked up three original
+  retro skins in round 4 (Machined, Phosphor, Pixel Forge), and a second designer, Ines, three
+  radically different directions; mockups only, nothing built from them yet. The owner then asked
+  for Ines's PASSE-PARTOUT in the app "to get a feel for it" (F4, §14.14), for raised keys and a
+  big clock at the top right (§14.15), and for two more mockups before anything is built: a
+  "bunker mainframe terminal" (Michael, round 5) and the panels as retro desktop windows (Ines),
+  both see-through: the owner's backdrop is illustrated art that the panels must not cover.
+- **The skin system (2026-12-17, the owner: "a system where I can easily rotate through all of
+  these ... like a Winamp type thing").** The owner liked the round of terminals and windows ("a
+  sort of uniform visual language"; Ines's BEVEL most) and asked for skins, and for more designs
+  "along the lines of extravagant Winamp skins": Michael's round 6 (HI-FI STACK, SPECTRUM, HUD
+  BEZEL) and Ines's round 3 (BEVEL DELUXE, CANDY, CARBON), each with a skin sheet of the same
+  twelve parts and app-ready nine-slice images; mockups only. The groundwork (§14.16): one
+  description a skin (`skin::Skin`), its parts the sheets' parts, each part's ways an enum
+  matched in full where it is drawn; the glass and PASSE-PARTOUT moved onto it and draw what
+  they drew before, to the pixel (fifteen screenshots under a frozen clock, before and after).
+  The owner also loosened the card animation's pin: "you can stop treating the animation as a
+  holy grail. If a skin messes up the rectangles then I simply won't use it", so the cells'
+  frames are the skin's now (§14.3); the motion stays pinned.
+- **BEVEL DELUXE (2026-12-17, the owner's pick of the round to build first, §14.17).** The first
+  skin built on the system: Ines's exported pictures (25 nine-slices and sprite sheets, with the
+  20 weather skies she drew after so that every sky the app shows has one), window chrome, a
+  clock plate hanging from the bar, cells as wells, its own faces (Silkscreen, Andika; OFL 1.1),
+  drawn for layout A. The glass and PASSE-PARTOUT still draw what they drew before, to the pixel
+  (the fifteen screenshots again). The owner's references for a "bunker mainframe" console went to
+  both designers meanwhile: Michael's round 7 (TEAL CONSOLE, AMBER CONSOLE, RACK) and Ines's round
+  4 (BEZEL, CONSOLE DESK, HUD), mockups only.
+- **LEADLIGHT (2026-12-17, the owner: "I actually kind of like leadlight. I want to see it
+  implemented", §14.18).** From the bold round, where the owner found the designs not "grounded"
+  enough (Michael's PLATFORM, Ines's PROOF, and Kai's LEADLIGHT, Kai a third designer): the app as
+  one leaded-glass window. Built to Kai's build spec with his 25 exported parts (keys, jewels,
+  chips, the clock's frame, 28 leaded skies, glass tiles anchored to the screen), its own card
+  colours and its own cells (168 by 180, the skin's grid; the glass keeps v2.0.0's, now pinned by
+  a test of its own), its photograph under the whole window, and its own board, popup and Next up.
+  Its brightness is Kai's reference's to within a point of luma. The glass, PASSE-PARTOUT and
+  BEVEL DELUXE draw what they drew before, to the pixel. Ines's round 6 (four tighter calendars for
+  BEVEL DELUXE) and Michael's round 9 (PLATFORM's layout in a Starfield-like console look) went to
+  the owner as mockups.
+- **The notes stopped saving (the owner, 2026-12-16, on the 2.0.0 desktop, Windows 11).** The
+  notepad said "unsaved" for good, and Settings showed "Notes changed elsewhere" with the owner's
+  own notes on both sides, in boxes that ran behind the settings below. Cause, reproduced: typing
+  on while a save was on its way (or before it was applied) left the draft on its first base, so
+  the next save was this device's own `core/notes_stale`; from then on nothing was saved, and text
+  typed while the merge was open lived in memory only and was gone at the next start. Fixed in the
+  device crate (`device.md` §17.6, DEV-FACADE-012: one save on its way at a time, the typing kept
+  meanwhile follows it, a held draft is written to `draft.tdk`; at open the draft's base decides,
+  not an old refusal) and in the merge view (bounded, scrolling, the versions selectable; the
+  notepad says "not saved · Settings"). Three end-to-end tests and two desktop tests failed before
+  and pass after. The phone saves each sheet from a fresh snapshot and was not affected. One part
+  of the owner's report is not explained yet: the owner saw the board's side as the edited one.
+  Their notes were safe; the owner was told how to keep both versions before choosing.
+- **CI on 2026-12-16, a desktop flow red on a commit of fonts and the top bar:** the headless
+  flow `a_reset_trust_whose_close_timed_out_then_finish_again` had its last edit refused with
+  `engine/clock_unconfirmed`. The flows' manual clocks are moved by `settle`, a whole step (30 s
+  in most waits) each turn, also while the device waits on its relay in real time, and turns come
+  fast while the device changes; on a slow machine the clock ran more than an hour ahead of the
+  relay's, which keeps real time, and the guard blocked composing (`engine.md` §27.2). Here the
+  flows peaked at 17 to 23 minutes ahead, also with the CPU loaded. A wait now moves a clock at
+  most 45 minutes ahead of real time (`LEAD_MS`), past which it follows real time;
+  `a_long_settle_keeps_the_clock_within_an_hour_of_the_relays` (130 turns of 30 s, under a second
+  here) failed before, the clock 72 minutes ahead (without that check, its edit was refused as on
+  CI), and passes after. The device crate's end-to-end
+  harness keeps its own clock (one test moves it 200 days on purpose); its notes tests were paced
+  earlier the same day (`settle_paced`).
+- **CI on 2026-12-12, two jobs red in code this round does not change:** the desktop's headless
+  flow `a_reset_trust_that_failed_halfway_then_a_restart_then_finish` got `relay/unauthorized`
+  where no relay should answer. Its relay was stopped, and the OS gave the freed port to another
+  test's relay starting meanwhile (a bind to port 0; here about 1 in 600 within the next 8 binds),
+  whose create secret differs. The test relays, the Worker and the feed servers now hold their
+  ports until dropped (`tests/e2e/harness/ports.rs`, in the desktop's and the device's harnesses),
+  with a test that fails without it. The phone job failed on Maven Central answering 429 (too
+  many requests) to Gradle and its retries; the push run of the same commit built the app.
+- **The supply update (2026-12-23, #105 and #104).** serde_json 1.0.157 and owned_ttf_parser 0.25.3
+  (with ab_glyph 0.2.33, without which the Linux desktop does not compile against it)
+  went first in #105, a pull request of their own, with `deny.toml`'s `unused-ignored-advisory` at
+  "warn" for that one step: the base commit's gate judges #104 by the rules on `day-planner`, where
+  H29's entry matches nothing once pin-project-lite moves. #104 takes pin-project-lite 0.2.19,
+  removes H29's entry, sets "deny" again and puts `"yanked"` back into `.cargo/audit.toml`: H29 is
+  undone. #104 also takes back the CI trim (7f5bd62, 32de735) and is version 2.0.1 (Android
+  `versionCode` 2).
+- **The designs and the next main screen.** `docs/design/designbook.pdf` holds all 43 designs of
+  the round. A new main screen comes next, in a session of its own; `docs/design/main-screen.md`
+  is what that session should know.
+- **Left:** seed 13982742149086140467 (F) not diagnosed; on the owner's
+  devices: the Presentation setting by feel on 60 and 144 Hz screens, and the frame log on the
+  Mac if the slowness stays. Asked of the owner: the Mac's cap at 63 again with the gate; the
+  cards' slower slide-in on the Mac (likely macOS's wheel acceleration feeding the scroll speed the
+  animation reads; nothing changed without the owner's word); "Uncapped" at 1500 fps on the Mac.
+- **Seen once, not reproduced:** while mapping the old drill by start hour, five runs failed early
+  elsewhere in the backups test (started at 03, 04, 11, 14 and 17 UTC) and passed when run again.
+
 ## The report (2026-11-30)
 
 **Can the cutover go ahead? Yes, once H16 is merged.** Everything the stage was asked to build is
@@ -403,13 +625,112 @@ Each is recorded where it was found; none blocks the cutover; each can come in a
   devices' edits confirmed before a Reset trust's `Fence` stay on the old board.
 - **H24's limits**: an old relay's acknowledgement above `L` at a follow, and one below the chain
   floor, keep the old behaviour.
-- **pin-project-lite** (H29): after 2026-12-09 update it to 0.2.19 or later and undo H29's two
-  config lines.
+- **pin-project-lite** (H29): undone on 2026-12-23 (#104).
 - **Seed 13982742149086140467** (invariants 1 and 2: devices' B at 318 while the reference head is
   225; two entries acknowledged at 197 and 198 accepted nowhere): found by #101's default seeds; fails
   the same at b21778e (before #100) and dc85003, so older than H24. Not diagnosed: the oracle losing
   a move (invariant 1) or a real lost acknowledged entry (invariant 2). Diagnose first in the next
   engine round.
+- **Found during the cutover (2026-12-08), for v2.0.1:** (1) the legacy import refused the owner's
+  real folder with `device/legacy_unreadable (field_range: 0)`: about 250 archived rows from the old
+  app's earlier 1 to 10 importance scale, all with id 0; the old app clamps importance to 4 where it
+  uses it (`src/tasks.rs` `weight_for`, `calendar_item_color`), the importer (core.md §15.3 step 12)
+  refuses above 4. The owner's `archived.jsonl` was clamped to 4 at cutover step 19 (the original kept
+  beside the backup zip); the importer should clamp as the old app does, with a test from such rows.
+  (2) The desktop's background looks blurred on the PC at step 20 (scaling or DPI; to look at).
+  (4) Subscribed events in the desktop's month view are named `◇ <summary>` (`src/ui.rs`, the
+  month preview), and the desktop's font has no `◇`: every feed event shows as `? <summary>`. Use
+  a glyph the font has, with a test that every marker glyph the UI draws is in the bundled fonts.
+  (5) The owner's feeds flood the calendar with recurring events (a daily stand-up, weekly
+  meetings): today a feed can only be shown, hidden (its checkbox) or removed; wanted: hiding one
+  recurring series, or events whose title matches, per feed. (6) Usability and look in general
+  (the owner, after the first day): the phone's unpaired screen has a large "TaskDeck" title; a
+  polish round once the owner has used it daily.
+  (7) **What the desktop's main cards show (the owner's idea, 2026-12-08).** The cards are always in
+  view, so they should hold only what matters now; the desktop's planner and the phone keep showing
+  everything. Wanted: a ranking that chooses the cards' items, as advanced as is worth it, all on the
+  device. A staged plan: (a) rules on what is already known (importance, deadline pressure as
+  `src/tasks.rs` scores it, own items before feed events, a recurring series' later occurrences
+  ranked low, time of day); (b) explicit controls (pin to the cards, hide from the cards, never show
+  this series there), which are also the training signal, synced with the board so every desktop
+  ranks alike; (c) once there is enough of that feedback, a small model trained on the device from
+  it (logistic regression or boosted trees over those features, plus a small local sentence
+  embedding of titles so "Daily" and "Exam" are told apart), never a cloud service. A local large
+  language model is possible but heavy for the gain.
+  (8) **Performance on the Mac (the owner, 2026-12-08):** with the subscribed calendars' events on
+  screen (dozens of cards in the month view), the desktop runs badly on the Mac. To measure before
+  changing anything: frame time with that many cards (egui redraws every frame: the month grid's
+  per-card layout and text shaping, the blurred background, the feeds' overlay gathered per frame,
+  `subscribed_by_day` in `src/ui.rs`), then cache per-day layouts and repaint only on change.
+  (9) **No background photo on a fresh Mac (the owner, 2026-12-08):** the desktop reads its backdrop
+  from the data root's `images/` (`set_background` in `src/ui.rs`); `scripts/mac-bundle.sh` ships only
+  the binary and the icon, so a new Mac has no `images/` and shows the embedded `noback.png`,
+  stretched and blurred (the "smeared" look). The PC had the old app's `images/` with
+  `pexels-francesco-ungaro-1525041.jpg`. Ship the default photo with the Mac bundle (and the Windows
+  release, for a new PC) and seed `images/` from it on first start; make the embedded fallback look
+  right at window size. Worked around on the owner's Mac by copying the photo from the repository.
+  (10) **A possible leak (the owner, 2026-12-08, Mac):** with the frame rate set to uncapped (the
+  default cap follows the display's refresh rate, found automatically), the desktop had fallen to
+  about 80 frames a second after running a while; after a restart, over 300. Either something grows
+  with time (textures from `set_background` or pictures not freed, the feeds' overlay or per-day
+  caches growing, egui's text-layout cache filled with unique strings) or the restart changed the
+  scene (the background photo was added just before). To find out: memory and frame time logged
+  over hours, uncapped, with the same scene. Seen again the same evening: after a while the
+  counter sits at about 80 whether scrolling or not (auto cap, about 210 when fresh). Suspects to
+  rule out first: the feeds' overlay growing at each periodic refresh (events added rather than
+  replaced), memory growth (Activity Monitor over time), the overlay rebuilt every frame. Then:
+  switching to another app and back gives 360 for a few seconds before the slump returns. That
+  points at macOS rather than a leak: on activation the system boosts the app, then App Nap, timer
+  coalescing or a low thread QoS stretch the sleeps the frame pacing relies on. Test: App Nap off
+  for the app (`defaults write app.taskdeck.desktop NSAppSleepDisabled -bool YES`). Fixes to weigh:
+  pace by the display (vsync, a display link) instead of sleeping; mark the render thread
+  user-interactive; hold an activity assertion while the window is visible and awake. The 360 bursts
+  also show the pacing not applied at those moments. And: with Activity Monitor on top of TaskDeck (TaskDeck
+  visible, not focused) the counter stays at 360. So the pacing depends on focus: unfocused, the
+  cap is not applied at all (the ceiling); focused, it drifts down to about 80 over time. Both point
+  at the app's own loop (how focus, occlusion and the idle lock pick the pacing path), not at macOS:
+  one pacing path for every state, slower (never faster) when not focused, and the counter measuring
+  presented frames.
+  (11) **The frame cap and the counter (the owner, 2026-12-08, Mac):** the automatic cap is twice the
+  display's refresh rate by design (`auto_frame_cap` in `src/initialization.rs`), so 240 on the
+  MacBook Pro's 120 Hz screen; the counter still reads 240 to 380 when capped. Find out whether the
+  pacing overshoots the cap or the counter counts something other than presented frames (egui can
+  run more than one pass a frame), and whether twice the refresh rate is still wanted (it doubles
+  the work over the display's own rate). When the 10-second idle lock puts the app to sleep, the
+  counter reads 5 or 0.1: it should say idle, or hold its last value, instead of averaging the sleep
+  in.
+  (12) **A button that opens the images folder (the owner, 2026-12-08):** beside the background
+  setting, open the data root's `images/` in Finder or Explorer (made if missing), so a picture can be
+  dropped in without knowing where the folder lives.
+  (13) **The settings screen turns fat on Windows (the owner, 2026-12-08):** oversized and too wide
+  there, unlike on the Mac. Likely the same cause as the blurred background (2): Windows display
+  scaling (125 or 150 %) against fixed sizes (`SETTINGS_CONTROL_WIDTH` and the rows' widths in
+  `src/ui.rs`). Check egui's pixels-per-point on the PC and lay the settings out in points that
+  follow it.
+  (14) **Jerky scrolling on the Mac (the owner, 2026-12-08):** scrolling, at least in the settings,
+  stutters in a way that looks like tearing. Possibly the frame pacing of (11) against the 120 Hz
+  ProMotion display (a cap of twice the refresh rate, or frames presented off the display's beat),
+  or the trackpad's many small scroll events each moving the view without smoothing. Check with the
+  cap at the display's own rate and vsync on before changing the scroll handling. A clue (the owner, the
+  same evening): while the card feed is scrolled the counter reads 360, exactly `FRAME_CAP_MAX`;
+  still, about 100. So input events seem to run frames outside the cap's pacing, up to that ceiling,
+  and the auto cap may follow the ProMotion screen's variable refresh (lower when still). Frames in
+  bursts rather than on the display's beat would look like this tearing; look first at how input
+  wakes the loop relative to the pacing. More (the owner): with the cap fixed at 120 the
+  counter reads about 110 when still, with auto about 210; scrolling about doubles it under either
+  cap (auto runs into 360). So something adds about one frame per paced frame while scrolling: most
+  likely egui's second pass in a frame (a discard and re-run when the scrolled layout changes),
+  counted by the counter as a frame, or each scroll event waking a frame between paced ones. First
+  make the counter count presented frames, then measure what the extra passes cost.
+  (3) `serde_json` RUSTSEC-2026-0649 and -0650 (2026-12-06): both need its `raw_value` feature, which
+  nothing here enables (only `default`, `std`), so v2.0.0 is not affected; the supply gate fails until
+  `serde_json` is 1.0.157 or later (the 7-day rule allows it from 2026-12-14), with `pin-project-lite`
+  0.2.19 (H29) in the same update.
+- **Down the road (the owner's ideas, 2026-12-08; not for the polish round):** (a) optional sets of
+  public days (Finland's to start: New Year's Day, Mother's Day, Independence Day on 6 December and
+  so on), shown on their days as a colour or a short label rather than as events, each set switched
+  on or off in Settings; (b) the desktop's cards thought through again: the owner likes them, and
+  they could be refined, together with what they show (polish item 7).
 - **The backups e2e** (`backups.rs:328`, "a nightly file at the desk's head") failed on #96 and #101
   and passed on a re-run each time: a timing flake to fix.
 - **H18's leftovers**: `repair_step` does not re-check a halt before a retry; no status line says a
@@ -1877,6 +2198,7 @@ text where it is short, and the report.
 |---|---|---|
 | TT-SAL/taskdeck#101 | H28 (version 2.0.0; Q16, the release notes name a real heading) and H29 (`pin-project-lite` 0.2.17 kept after its yank, the owner's option C). Merged on the owner's decisions with two jobs red: the supply-chain job's base-commit gate, which refuses H29's relaxation by design (the tree's own five checks passed), and the engine's default seeds, whose one failure, 13982742149086140467, fails the same before #100 (H12); the backups e2e flake passed on a re-run | 21d75a3 |
 | TT-SAL/taskdeck#100 | H24 (two engine faults the sweep found: a disproved acknowledgement after a move, a Skip refused under a crash halt), H25 (the runbooks' cross-references after #99), H27 (disk encryption the user's choice, the pre-sync copy deleted after 30 days, the deferred list). Round 1: the Android jobs red on Maven Central's `429`; round 2 (with H27's commit): green | dc85003 |
+| TT-SAL/taskdeck#105 | The supply update's first half (v2.0.1): serde_json 1.0.157, owned_ttf_parser 0.25.3 with ab_glyph 0.2.33; an unused ignore warns until #104 | 4cf413e |
 | TT-SAL/taskdeck#99 | H18 to H22: the reviewers' notes (H18), code owners and the owner's answers (H19), the audited runbooks (H20), the total-loss runbook and a halfway create or Reset trust (H21), the simulator's seeds and a late Append answer (H22); the release notes' heading fix held (Q16). Round 1: the foundation job red on the held line's own check, and the Windows desktop job on a new reset test whose name matched the `local_only` filter (both fixed in c239b0f); round 2: the supply-chain job red on a GitHub download (HTTP 618, a re-run: green on all 29 jobs and the release dry run) | b21778e |
 | TT-SAL/taskdeck#98 | H17-E, "relay, content and phone: the second outsider review's fixes": builder E1's M1, L7, L8 and unverified lows 1, 3, 6 and 31 (5 written); builder E2's H3 (L6 written), M5, L5, L3, L9 and unverified lows 25, 26, 28 and 30. No blocking review finding. Round 1: green; the landing agent's merge call refused by the session's permission check, merged by the lead | 0e58f67 |
 | TT-SAL/taskdeck#97 | H17-S, "engine: a relay's word alone no longer re-seals, halts or duplicates": builder S's H1, M2, M3, L4 and unverified low 20 (M4 written); the reviewer's blocking finding (a replayed own frame at another counter taken as the record's own) fixed in the fix round. Round 1: the macOS device job cancelled after 18 minutes with no failing step (re-run: green) | 23e123a |
