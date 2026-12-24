@@ -17,6 +17,13 @@
 //! limit; span arithmetic is checked; a problem line never quotes the file;
 //! ties in the sort are broken by every field.
 //!
+//! Version 2.0.2 (core.md §14.6, bounds 8 to 11) does the same for memory,
+//! since running out of it is not a panic and no guard catches it: a line
+//! keeps only the two parameters this reads, and its dates share one zone
+//! name; a zone name is at most `MAX_TZID_BYTES`; the zones of one file yield
+//! at most `MAX_FILE_TRANSITIONS` points; and the occurrences of one file
+//! carry at most `MAX_OCCURRENCE_TEXT` bytes of text.
+//!
 //! Reading somebody else's calendar.
 //!
 //! The inverse of `phone::calendar_feed`, and deliberately not its equal. That
@@ -44,6 +51,7 @@
 //! What is deliberately left out is listed on `Recurrence`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike, Utc, Weekday};
 use serde::{Deserialize, Serialize};
@@ -185,6 +193,31 @@ const MAX_OBSERVANCES: usize = 512;
 /// is that many times over and still a small table to search. A zone over
 /// this is read as an undefined zone.
 const MAX_TRANSITIONS: usize = 4_096;
+
+/// Most transition points all the zones of one file yield inside the window
+/// together (core.md §14.6, bound 10).
+///
+/// `MAX_TRANSITIONS` bounds one zone, and a file may define thousands. A
+/// file that carries every zone of the IANA database asks for a few
+/// thousand. A zone that would take the file over this is read as an
+/// undefined zone, and so is every zone after it, whose rules are not walked.
+const MAX_FILE_TRANSITIONS: usize = 65_536;
+
+/// The longest `TZID`, in bytes, that names a zone (core.md §14.6, bound 9).
+///
+/// IANA names stay under 40 bytes and Outlook's display names under 100. A
+/// longer one is a zone the file did not define, so looking a zone up costs
+/// what this parser chose and not what the file wrote.
+const MAX_TZID_BYTES: usize = 255;
+
+/// Most bytes of text (names, places, descriptions) the occurrences of one
+/// file carry together (core.md §14.6, bound 11).
+///
+/// Every day of an event has a copy of its texts, up to 2,480 bytes, so
+/// `max_occurrences` alone allowed 120 MB from a file of 300 KB. A calendar
+/// with 50,000 occurrences and 600 bytes of text on each stays inside; an
+/// overlay shows 5,000 (`overlay::EVENTS_MAX`).
+const MAX_OCCURRENCE_TEXT: usize = 32 * 1024 * 1024;
 
 /// The steps all the rules of one file may take together, as a multiple of
 /// `max_rule_steps` (brief c4, bound 7).
@@ -372,7 +405,13 @@ pub fn parse_until(
     );
 
     let cap = limits.max_occurrences_per_event;
-    let raw: Vec<RawEvent> = harvest.events.iter().map(|lines| read_event(lines, cap)).collect();
+    let mut raw: Vec<RawEvent> = Vec::with_capacity(harvest.events.len());
+    for lines in &harvest.events {
+        if budget.watch.halted() {
+            return Err(PARSE_STOPPED.to_string());
+        }
+        raw.push(read_event(lines, cap));
+    }
     let (series, overrides) = apply_overrides(raw, cap, &mut problems);
     let overrides: BTreeMap<String, Moved> = overrides
         .into_iter()
@@ -380,11 +419,12 @@ pub fn parse_until(
         .collect();
 
     let mut occurrences: Vec<Occurrence> = Vec::new();
+    let mut text_held: usize = 0;
     for event in &series {
         if budget.watch.halted() {
             return Err(PARSE_STOPPED.to_string());
         }
-        if occurrences.len() >= limits.max_occurrences {
+        if occurrences.len() >= limits.max_occurrences || text_held >= MAX_OCCURRENCE_TEXT {
             problems.note(TOO_MANY_OCCURRENCES);
             break;
         }
@@ -393,7 +433,11 @@ pub fn parse_until(
         occurrences.extend(
             occurrences_of(event, moved, &zones, from, until, &limits, &mut budget, &mut problems)
                 .into_iter()
-                .take(room),
+                .take(room)
+                .inspect(|o| {
+                    let bytes = o.name.len() + o.location.len() + o.description.len();
+                    text_held = text_held.saturating_add(bytes);
+                }),
         );
     }
 
@@ -434,8 +478,13 @@ pub fn parse_until(
 struct Line {
     /// Upper-cased, so `dtstart` and `DtStart` are the same property.
     name: String,
-    /// Parameter names upper-cased, values with their quotes taken off.
-    params: Vec<(String, String)>,
+    /// `VALUE=DATE` was among its parameters.
+    is_date: bool,
+    /// The zone its first `TZID` names, shared by every date of the line
+    /// (core.md §14.6, bound 8): a line may hold a thousand of them. `None`
+    /// when the line names none. A name over `MAX_TZID_BYTES` is `""`, which
+    /// no zone of a file is called.
+    tzid: Option<Rc<str>>,
     /// Still escaped. Whether `\n` is a line break depends on whether the
     /// property is TEXT, and only the reader of a given property knows that.
     value: String,
@@ -511,34 +560,44 @@ fn split_line(line: &str) -> Option<Line> {
     let value = line.get(at + 1..).unwrap_or_default().to_string();
 
     // The name runs to the first semicolon outside quotes; the parameters are
-    // what follows, split the same way.
-    let mut parts: Vec<String> = Vec::new();
-    let mut current = String::new();
+    // what follows, split the same way. Of those only `VALUE` and `TZID` are
+    // ever read, and only they are kept: a line may hold millions.
+    let mut out = Line { name: String::new(), is_date: false, tzid: None, value };
+    let mut tzid_seen = false;
+    let mut part = String::new();
+    let mut named = false;
+    let mut take = |part: &str| {
+        if !named {
+            named = true;
+            out.name = part.trim().to_ascii_uppercase();
+            return;
+        }
+        let Some((key, value)) = part.split_once('=') else { return };
+        let (key, value) = (key.trim(), value.trim());
+        if key.eq_ignore_ascii_case("VALUE") {
+            out.is_date |= value.eq_ignore_ascii_case("DATE");
+        } else if key.eq_ignore_ascii_case("TZID") && !tzid_seen {
+            // The first one counts, and an empty one names no zone.
+            tzid_seen = true;
+            if !value.is_empty() {
+                out.tzid = Some(Rc::from(if value.len() <= MAX_TZID_BYTES { value } else { "" }));
+            }
+        }
+    };
     let mut quoted = false;
     for ch in head.chars() {
         match ch {
             '"' => quoted = !quoted,
-            ';' if !quoted => parts.push(std::mem::take(&mut current)),
-            other => current.push(other),
+            ';' if !quoted => {
+                take(&part);
+                part.clear();
+            }
+            other => part.push(other),
         }
     }
-    parts.push(current);
+    take(&part);
 
-    let mut parts = parts.into_iter();
-    let name = parts.next().unwrap_or_default().trim().to_ascii_uppercase();
-    if name.is_empty() {
-        return None;
-    }
-    let params = parts
-        .filter_map(|part| {
-            let (key, value) = part.split_once('=')?;
-            let value = value.trim();
-            let value = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
-            Some((key.trim().to_ascii_uppercase(), value.to_string()))
-        })
-        .collect();
-
-    Some(Line { name, params, value })
+    (!out.name.is_empty()).then_some(out)
 }
 
 /// Reverse RFC 5545 §3.3.11 escaping in a TEXT value — the inverse of
@@ -719,7 +778,10 @@ fn harvest(lines: Vec<Line>, limits: &Limits) -> Result<Harvest, String> {
                     lines.push(line);
                 } else if let Some(zone) = zone.as_mut() {
                     if line.name == "TZID" {
-                        zone.tzid = line.value.trim().to_string();
+                        // A name longer than is read names no zone
+                        // (`MAX_TZID_BYTES`): the definition is not kept.
+                        let name = line.value.trim();
+                        zone.tzid = if name.len() <= MAX_TZID_BYTES { name.to_string() } else { String::new() };
                     }
                 } else if line.name == "X-WR-CALNAME" && out.calendar_name.is_none() {
                     let name = imported_name(&line.value);
@@ -745,7 +807,7 @@ fn read_observance(lines: &[Line]) -> Option<Observance> {
     for line in lines {
         match line.name.as_str() {
             "DTSTART" => {
-                start = match read_time(&line.value, &line.params) {
+                start = match line.time() {
                     Some(IcsTime::Floating(at)) => Some(at),
                     Some(IcsTime::Utc(at)) => Some(at.naive_utc()),
                     Some(IcsTime::Zoned { at, .. }) => Some(at),
@@ -775,7 +837,14 @@ enum IcsTime {
     /// the calendar is read, which for TaskDeck is here.
     Floating(NaiveDateTime),
     /// `TZID=Europe/Helsinki:19980118T230000` — a wall time in a named zone.
-    Zoned { at: NaiveDateTime, tzid: String },
+    Zoned { at: NaiveDateTime, tzid: Rc<str> },
+}
+
+impl Line {
+    /// The line's whole value as one time.
+    fn time(&self) -> Option<IcsTime> {
+        read_time(&self.value, self.is_date, self.tzid.as_ref())
+    }
 }
 
 /// Read a `DTSTART`/`DTEND`/`EXDATE`/`RDATE`/`RECURRENCE-ID` value.
@@ -784,13 +853,8 @@ enum IcsTime {
 /// optional `Z`. A value this parser half-understood would put a meeting at
 /// the wrong hour, and a meeting at the wrong hour is worse than one the
 /// overlay does not show — the overlay's whole job is to be believed.
-fn read_time(value: &str, params: &[(String, String)]) -> Option<IcsTime> {
+fn read_time(value: &str, is_date: bool, tzid: Option<&Rc<str>>) -> Option<IcsTime> {
     let value = value.trim();
-    let is_date = params
-        .iter()
-        .any(|(name, value)| name == "VALUE" && value.eq_ignore_ascii_case("DATE"));
-    let tzid = params.iter().find(|(name, _)| name == "TZID").map(|(_, value)| value.clone());
-
     if is_date || value.len() == 8 {
         return NaiveDate::parse_from_str(value, "%Y%m%d").ok().map(IcsTime::Date);
     }
@@ -800,8 +864,8 @@ fn read_time(value: &str, params: &[(String, String)]) -> Option<IcsTime> {
     }
     let naive = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S").ok()?;
     Some(match tzid {
-        Some(tzid) if !tzid.is_empty() => IcsTime::Zoned { at: naive, tzid },
-        _ => IcsTime::Floating(naive),
+        Some(tzid) => IcsTime::Zoned { at: naive, tzid: Rc::clone(tzid) },
+        None => IcsTime::Floating(naive),
     })
 }
 
@@ -810,7 +874,7 @@ fn read_time(value: &str, params: &[(String, String)]) -> Option<IcsTime> {
 /// value past that, which is then not kept.
 fn read_times_into(line: &Line, out: &mut Vec<IcsTime>, cap: usize) -> bool {
     for part in line.value.split(',') {
-        let Some(time) = read_time(part, &line.params) else { continue };
+        let Some(time) = read_time(part, line.is_date, line.tzid.as_ref()) else { continue };
         if out.len() >= cap {
             return true;
         }
@@ -945,12 +1009,21 @@ impl<'z, Z: Zone + ?Sized> Zones<'z, Z> {
         let from = NaiveDate::from_ymd_opt(first_year.clamp(1, 9999), 1, 1);
         let until = NaiveDate::from_ymd_opt(last_year.clamp(1, 9999), 12, 31);
         let (Some(from), Some(until)) = (from, until) else { return zones };
+        // The points the file's zones may still yield (bound 10).
+        let mut room = MAX_FILE_TRANSITIONS;
 
         for definition in definitions {
             // A zone over either bound is read as an undefined zone (brief c3,
             // bound 2). A later definition of a TZID replaces an earlier one,
             // as today, so an oversized one leaves the TZID undefined.
-            let read = if definition.oversized { None } else { Self::points_of(&definition, from, until, limits, budget, zone) };
+            let read = if definition.oversized || room == 0 {
+                None
+            } else {
+                let most = room.min(MAX_TRANSITIONS);
+                let (read, inside) = Self::points_of(&definition, from, until, most, limits, budget, zone);
+                room = room.saturating_sub(inside);
+                read
+            };
             match read {
                 Some((points, earliest)) => {
                     if let Some(offset) = earliest {
@@ -969,7 +1042,8 @@ impl<'z, Z: Zone + ?Sized> Zones<'z, Z> {
 
     /// One zone's transition points, ascending with no two at the same wall
     /// time, and the offset before the earliest observance; `None` when the
-    /// zone yields more than `MAX_TRANSITIONS` points inside `[from, until]`.
+    /// zone yields more than `most` points inside `[from, until]`. Beside it,
+    /// how many of those the walk made, which `None` made too.
     ///
     /// Today's list, made the same way: every observance's start and the
     /// days its rule falls on, in observance order, and of two points at the
@@ -981,10 +1055,11 @@ impl<'z, Z: Zone + ?Sized> Zones<'z, Z> {
         definition: &ZoneDefinition,
         from: NaiveDate,
         until: NaiveDate,
+        most: usize,
         limits: &Limits,
         budget: &mut StepBudget,
         zone: &Z,
-    ) -> Option<(Points, Option<TimeDelta>)> {
+    ) -> (Option<(Points, Option<TimeDelta>)>, usize) {
         let mut points: BTreeMap<NaiveDateTime, TimeDelta> = BTreeMap::new();
         let mut inside: usize = 0;
         let mut earliest: Option<(NaiveDateTime, TimeDelta)> = None;
@@ -995,7 +1070,7 @@ impl<'z, Z: Zone + ?Sized> Zones<'z, Z> {
                     inside += 1;
                 }
             }
-            inside <= MAX_TRANSITIONS
+            inside <= most
         };
 
         for observance in &definition.observances {
@@ -1004,7 +1079,7 @@ impl<'z, Z: Zone + ?Sized> Zones<'z, Z> {
                 _ => earliest = Some((observance.start, observance.from)),
             }
             if !add(observance.start, observance.to) {
-                return None;
+                return (None, inside);
             }
 
             let Some(rule) = &observance.rule else { continue };
@@ -1015,11 +1090,11 @@ impl<'z, Z: Zone + ?Sized> Zones<'z, Z> {
             let expansion = expand(rule, observance.start.date(), from, until, limits, budget, zone);
             for day in expansion.days {
                 if !add(day.and_time(observance.start.time()), observance.to) {
-                    return None;
+                    return (None, inside);
                 }
             }
         }
-        Some((points.into_iter().collect(), earliest.map(|(_, offset)| offset)))
+        (Some((points.into_iter().collect(), earliest.map(|(_, offset)| offset))), inside)
     }
 
     /// The instant a wall time in `tzid` names, as the caller's zone reads it:
@@ -1125,7 +1200,7 @@ fn read_recurrence(value: &str) -> Option<Recurrence> {
             }
             "INTERVAL" => rule.interval = body.parse::<u32>().ok().filter(|n| *n > 0)?,
             "COUNT" => rule.count = body.parse::<u32>().ok(),
-            "UNTIL" => rule.until = read_time(body, &[]),
+            "UNTIL" => rule.until = read_time(body, false, None),
             "BYDAY" => {
                 for entry in body.split(',') {
                     let entry = entry.trim();
@@ -1594,8 +1669,8 @@ fn read_event(lines: &[Line], cap: usize) -> RawEvent {
             // and short, while the summary runs past a hundred characters.
             "LOCATION" => event.location = bounded_text(&line.value, 120),
             "DESCRIPTION" => event.description = bounded_text(&line.value, 300),
-            "DTSTART" => event.start = read_time(&line.value, &line.params),
-            "DTEND" => event.end = read_time(&line.value, &line.params),
+            "DTSTART" => event.start = line.time(),
+            "DTEND" => event.end = line.time(),
             "DURATION" => event.duration_minutes = read_duration_minutes(&line.value),
             "RRULE" => match read_recurrence(&line.value) {
                 Some(rule) => event.rule = Some(rule),
@@ -1603,7 +1678,7 @@ fn read_event(lines: &[Line], cap: usize) -> RawEvent {
             },
             "EXDATE" => event.dropped_exdates |= read_times_into(line, &mut event.exdates, cap),
             "RDATE" => event.dropped_rdates |= read_times_into(line, &mut event.rdates, cap),
-            "RECURRENCE-ID" => event.recurrence_id = read_time(&line.value, &line.params),
+            "RECURRENCE-ID" => event.recurrence_id = line.time(),
             "STATUS" => event.cancelled = line.value.trim().eq_ignore_ascii_case("CANCELLED"),
             "TRANSP" => event.transparent = line.value.trim().eq_ignore_ascii_case("TRANSPARENT"),
             _ => {}

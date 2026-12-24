@@ -1083,8 +1083,8 @@ impl Runtime {
             return;
         };
         let spawned = std::thread::Builder::new().name("taskdeck-backup".into()).spawn(move || {
-            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-                .unwrap_or_else(|_| Done::Write(Box::new(WriteDone { dests: Vec::new(), ..WriteDone::default() })));
+            let done = crate::unwind::guarded(work)
+                .unwrap_or_else(|| Done::Write(Box::new(WriteDone { dests: Vec::new(), ..WriteDone::default() })));
             let _ = tx.send(Msg::Backup(done));
         });
         match spawned {

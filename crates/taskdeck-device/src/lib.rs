@@ -90,6 +90,7 @@ mod release_key;
 mod runtime;
 pub mod store;
 mod strict_json;
+pub mod unwind;
 
 // ---------- opening (§5, §17.2)
 

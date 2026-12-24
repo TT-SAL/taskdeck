@@ -161,6 +161,72 @@ pub struct Overlay {
     pub covers: Option<Covered>,
 }
 
+/// The events with their strings and minutes bounded, without those that end
+/// before they start, in the overlay's order.
+fn in_order(events: Vec<OverlayEvent>) -> Vec<OverlayEvent> {
+    let mut events: Vec<OverlayEvent> = events
+        .into_iter()
+        .filter(|event| event.end >= event.start)
+        .map(|mut event| {
+            event.start = event.start.clamp(0, planner::DAY_MINUTES);
+            event.end = event.end.clamp(event.start, planner::DAY_MINUTES);
+            event.summary = event.summary.chars().take(SUMMARY_MAX_CHARS).collect();
+            event.location = event.location.chars().take(LOCATION_MAX_CHARS).collect();
+            event.description = event.description.chars().take(DESCRIPTION_MAX_CHARS).collect();
+            event
+        })
+        .collect();
+    // Sorted so a feed free to list its events in a different order each
+    // time does not read as a change. Events that tie on today's key are
+    // ordered by their remaining fields (brief c3, bound 6), so the order
+    // they were handed over in shows nowhere.
+    events.sort_by(|a, b| {
+        (a.day, a.start, a.end, a.subscription, &a.summary, &a.location, &a.description, a.all_day, a.free).cmp(&(
+            b.day,
+            b.start,
+            b.end,
+            b.subscription,
+            &b.summary,
+            &b.location,
+            &b.description,
+            b.all_day,
+            b.free,
+        ))
+    });
+    events
+}
+
+/// The calendars of one round, taken in one after the other (core.md §14.6).
+///
+/// Of each calendar only its earliest `EVENTS_MAX` events are held, which is
+/// all an overlay could ever show of it, so a round of twenty calendars does
+/// not hold every event of every one until its end. `sealed` gives exactly
+/// the overlay `Overlay::sealed` gives for all the events at once
+/// (CORE-OVL-003).
+#[derive(Debug, Default)]
+pub struct Gathered {
+    events: Vec<OverlayEvent>,
+    left_out: std::collections::BTreeMap<u64, usize>,
+}
+
+impl Gathered {
+    /// Takes in the events of one calendar, once for each calendar.
+    pub fn add(&mut self, events: Vec<OverlayEvent>) {
+        let mut events = in_order(events);
+        let Some(subscription) = events.first().map(|event| event.subscription) else { return };
+        if events.len() > EVENTS_MAX {
+            self.left_out.insert(subscription, events.len() - EVENTS_MAX);
+            events.truncate(EVENTS_MAX);
+        }
+        self.events.extend(events);
+    }
+
+    /// The overlay of the calendars taken in.
+    pub fn sealed(self, status: Vec<FetchStatus>) -> Overlay {
+        Overlay::sealed_after(self.events, self.left_out, status)
+    }
+}
+
 /// The events that stay when the calendars together hold more than `cap`, and
 /// how many of each calendar were left out (H17, M5).
 ///
@@ -168,13 +234,21 @@ pub struct Overlay {
 /// does not use goes to the larger ones (the same on every device, whatever
 /// order the calendars arrived in). Within a calendar the earliest events stay
 /// (`events` is sorted, so each calendar's first ones are its earliest).
-fn fair_cut(events: Vec<OverlayEvent>, cap: usize) -> (Vec<OverlayEvent>, std::collections::BTreeMap<u64, usize>) {
+///
+/// `left_out` is how many events of a calendar were left out before
+/// (`Gathered::add`): the shares are those of what the calendars held, and
+/// the counts returned include them.
+fn fair_cut(
+    events: Vec<OverlayEvent>,
+    left_out: std::collections::BTreeMap<u64, usize>,
+    cap: usize,
+) -> (Vec<OverlayEvent>, std::collections::BTreeMap<u64, usize>) {
     use std::collections::BTreeMap;
-    let mut lost = BTreeMap::new();
-    if events.len() <= cap {
-        return (events, lost);
+    if events.len() <= cap && left_out.is_empty() {
+        return (events, left_out);
     }
-    let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut counts = left_out.clone();
+    let mut lost = left_out;
     for event in &events {
         *counts.entry(event.subscription).or_insert(0) += 1;
     }
@@ -242,38 +316,18 @@ impl Overlay {
     /// Bounds the strings and the counts, drops an event that ends before it
     /// starts, and sorts (today's `sealed`).
     pub fn sealed(events: Vec<OverlayEvent>, status: Vec<FetchStatus>) -> Overlay {
-        let mut events: Vec<OverlayEvent> = events
-            .into_iter()
-            .filter(|event| event.end >= event.start)
-            .map(|mut event| {
-                event.start = event.start.clamp(0, planner::DAY_MINUTES);
-                event.end = event.end.clamp(event.start, planner::DAY_MINUTES);
-                event.summary = event.summary.chars().take(SUMMARY_MAX_CHARS).collect();
-                event.location = event.location.chars().take(LOCATION_MAX_CHARS).collect();
-                event.description = event.description.chars().take(DESCRIPTION_MAX_CHARS).collect();
-                event
-            })
-            .collect();
-        // Sorted so a feed free to list its events in a different order each
-        // time does not read as a change. Events that tie on today's key are
-        // ordered by their remaining fields (brief c3, bound 6), so the order
-        // they were handed over in shows nowhere.
-        events.sort_by(|a, b| {
-            (a.day, a.start, a.end, a.subscription, &a.summary, &a.location, &a.description, a.all_day, a.free).cmp(&(
-                b.day,
-                b.start,
-                b.end,
-                b.subscription,
-                &b.summary,
-                &b.location,
-                &b.description,
-                b.all_day,
-                b.free,
-            ))
-        });
+        Self::sealed_after(events, std::collections::BTreeMap::new(), status)
+    }
+
+    fn sealed_after(
+        events: Vec<OverlayEvent>,
+        left_out: std::collections::BTreeMap<u64, usize>,
+        status: Vec<FetchStatus>,
+    ) -> Overlay {
+        let events = in_order(events);
         // The cap (H17, M5): each calendar keeps a fair share of it, so a big
         // feed cannot push the others out; a calendar that lost events says so.
-        let (events, lost) = fair_cut(events, EVENTS_MAX);
+        let (events, lost) = fair_cut(events, left_out, EVENTS_MAX);
         let status = status
             .into_iter()
             .map(|mut status| {

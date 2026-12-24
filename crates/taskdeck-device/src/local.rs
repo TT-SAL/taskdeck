@@ -8,7 +8,6 @@
 //! the change set in today's formats and today's order (§9.3) before the
 //! board is replaced.
 
-use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -452,8 +451,8 @@ impl LocalBoard {
         let Some(command) = compiled.command else { return Ok((compiled.reply, false)) };
         let ctx = Ctx { seq: self.local_seq + 1, device_no: DEVICE_NO, at: now, based_on: self.local_seq };
         let mut clone = self.board.clone();
-        let applied = std::panic::catch_unwind(AssertUnwindSafe(|| apply(&mut clone, &command, &ctx)))
-            .map_err(|_| err("engine/trial_panic"))?
+        let applied = crate::unwind::guarded(|| apply(&mut clone, &command, &ctx))
+            .ok_or_else(|| err("engine/trial_panic"))?
             .map_err(|r| DeviceError { code: r.code, status: None, message: None })?;
         let mut overlay = self.overlay.clone();
         self.write_changes(&clone, &applied.changes, &mut overlay, zone)?;

@@ -5,7 +5,6 @@
 //! limits; the parse under `catch_unwind`. The feed body file's layout
 //! (§6.4.10) is here too.
 
-use std::panic::AssertUnwindSafe;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -149,6 +148,29 @@ fn target(url: Url, raw: Option<String>) -> Result<Target, Code> {
     Ok(Target { url, literal, loopback })
 }
 
+/// Step 4: the target a redirect names. The host counts as written where the
+/// reference writes one (`https://host/`, `//host/`). A reference that writes
+/// none keeps the hop's own; whether it does is asked of the joined URL, not
+/// of the text, because a URL parser reads a host in more forms than those
+/// two: `/\host/x` and `\\host/x` name one as well.
+fn redirected(from: &Target, location: &str) -> Result<Target, Code> {
+    let loc = location.trim();
+    let next = from.url.join(loc).map_err(|_| Code::Insecure)?;
+    if loc.contains("://") {
+        return target(next, raw_host(loc));
+    }
+    if let Some(rest) = loc.strip_prefix("//") {
+        return target(next, raw_host(&format!("x://{rest}")));
+    }
+    let same_host = next.host() == from.url.host();
+    let mut n = target(next, None)?;
+    if same_host {
+        n.literal = from.literal;
+        n.loopback = from.loopback;
+    }
+    Ok(n)
+}
+
 impl Target {
     fn host(&self) -> String {
         match self.url.host() {
@@ -246,17 +268,17 @@ fn fetch_within(
     let text = String::from_utf8_lossy(&bytes).into_owned();
     #[cfg(feature = "test-trust")]
     let boom = cfg.panic_url.as_deref() == Some(url_text);
-    let run = AssertUnwindSafe(|| {
+    let run = || {
         #[cfg(feature = "test-trust")]
         if boom {
             panic!("the test hook's panic");
         }
         parse_body(&text, from, until, zone, stop, parse_time)
-    });
-    match std::panic::catch_unwind(run) {
-        Ok(Ok(parsed)) => Got::Parsed { parsed, fresh: fresh.map(|(e, l)| (e, l, bytes)) },
-        Ok(Err(code)) => Got::Failed(code),
-        Err(_) => Got::Failed(Code::Panic),
+    };
+    match crate::unwind::guarded(run) {
+        Some(Ok(parsed)) => Got::Parsed { parsed, fresh: fresh.map(|(e, l)| (e, l, bytes)) },
+        Some(Err(code)) => Got::Failed(code),
+        None => Got::Failed(Code::Panic),
     }
 }
 
@@ -325,19 +347,7 @@ fn fetch_body(
                 if redirects > REDIRECTS_MAX {
                     return Err(Code::Redirects);
                 }
-                let loc = loc.trim();
-                let next = t.url.join(loc).map_err(|_| Code::Insecure)?;
-                t = if loc.contains("://") {
-                    target(next, raw_host(loc))?
-                } else if let Some(rest) = loc.strip_prefix("//") {
-                    target(next, raw_host(&format!("x://{rest}")))?
-                } else {
-                    // A relative reference keeps the host as written.
-                    let mut n = target(next, None)?;
-                    n.literal = t.literal;
-                    n.loopback = t.loopback;
-                    n
-                };
+                t = redirected(&t, &loc)?;
             }
             (304, _) if cached.is_some() => return Ok(None),
             (200, _) => return Ok(Some((a.etag, a.last_modified, a.body))),
@@ -456,6 +466,24 @@ mod tests {
         assert_eq!(raw_host("https://u:p@Cal.Example:8443/x?y").as_deref(), Some("cal.example"));
         assert_eq!(raw_host("https://0x7f.1/x").as_deref(), Some("0x7f.1"));
         assert_eq!(raw_host("https://[::1]:9/x").as_deref(), Some("[::1]"));
+    }
+
+    /// Step 4, DEV-ICS-003: a redirect to an IP literal is one in every form a URL parser reads a
+    /// host in, and a relative reference keeps the host as it was written.
+    #[test]
+    fn a_redirect_that_names_another_host_is_checked_as_that_host() {
+        let start = |s: &str| target(Url::parse(s).unwrap(), raw_host(s)).unwrap();
+        let from = start("https://cal.example/a/b.ics");
+        let to = |loc: &str| redirected(&from, loc).map(|t| (t.host(), t.literal));
+        for loc in [r"/\8.8.8.8/x", r"\\8.8.8.8/x", r"\/8.8.8.8/x", "//8.8.8.8/x", "https://8.8.8.8/x", " //8.8.8.8/x"] {
+            assert_eq!(to(loc), Ok(("8.8.8.8".to_string(), true)), "{loc}");
+        }
+        for loc in ["/x", "x.ics", "?a=1", "./c/d"] {
+            assert_eq!(to(loc), Ok(("cal.example".to_string(), false)), "{loc}");
+        }
+        assert_eq!(to(r"/\other.example/x"), Ok(("other.example".to_string(), false)));
+        // A host written as a number stays a literal through a relative reference.
+        assert_eq!(redirected(&start("https://0x7f.1/x"), "/y").map(|t| t.literal), Ok(true));
     }
 
     /// Step 1, DEV-NET-001: only `https`; userinfo becomes `Basic` for its origin.

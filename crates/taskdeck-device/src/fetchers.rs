@@ -15,7 +15,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use taskdeck_core::board::{BoardData, Subscription};
 use taskdeck_core::intent::Intent;
-use taskdeck_core::overlay::{Covered, FetchOutcome, FetchStatus, Overlay, OverlayEvent};
+use taskdeck_core::overlay::{Covered, FetchOutcome, FetchStatus, Gathered, Overlay, OverlayEvent};
 use taskdeck_core::time::Instant;
 
 use crate::fetch::ics::{self, FeedBody, Got};
@@ -242,13 +242,13 @@ fn round_with(
     let today = at_of(clock.wall_ms(), zone).date_naive();
     let from = today.checked_sub_signed(chrono::TimeDelta::days(WINDOW_BACK_DAYS)).unwrap_or(today);
     let until = today.checked_add_signed(chrono::TimeDelta::days(WINDOW_FORWARD_DAYS)).unwrap_or(today);
-    let mut events = Vec::new();
+    let mut gathered = Gathered::default();
     let mut status = Vec::new();
     let mut subs = Vec::new();
     let mut read_something = false;
     let previous_of = |id: u64| job.previous.events.iter().filter(move |e| e.subscription == id).cloned();
     for id in &job.keep {
-        events.extend(previous_of(*id));
+        gathered.add(previous_of(*id).collect());
         if let Some(s) = job.previous.status_for(*id) {
             status.push(s.clone());
         }
@@ -269,7 +269,7 @@ fn round_with(
             Got::Parsed { parsed, fresh } => {
                 read_something = true;
                 let count = parsed.occurrences.len();
-                events.extend(parsed.occurrences.into_iter().map(|o| OverlayEvent {
+                let events = parsed.occurrences.into_iter().map(|o| OverlayEvent {
                     subscription: s.id,
                     day: o.day,
                     start: o.start,
@@ -279,7 +279,8 @@ fn round_with(
                     summary: without_repeated_location(&o.name, &o.location),
                     location: o.location,
                     description: o.description,
-                }));
+                });
+                gathered.add(events.collect());
                 let fresh = fresh.map(|(etag, lm, body)| FeedBody {
                     sub_id: s.id,
                     url_hash,
@@ -292,7 +293,7 @@ fn round_with(
                 FetchOutcome::Ok { events: count, problems: parsed.problems, title: parsed.name }
             }
             Got::Failed(code) => {
-                events.extend(previous_of(s.id));
+                gathered.add(previous_of(s.id).collect());
                 subs.push(SubDone { id: s.id, url_hash, ok: false, code: Some(code), fresh: None });
                 FetchOutcome::Failed { why: code.why() }
             }
@@ -301,7 +302,7 @@ fn round_with(
     }
     let covers = if read_something { Some(Covered { from, until }) } else { job.previous.covers };
     status.sort_by_key(|s| s.subscription);
-    RoundDone { overlay: Overlay::sealed(events, status).covering(covers), subs }
+    RoundDone { overlay: gathered.sealed(status).covering(covers), subs }
 }
 
 // ---------------------------------------------------------------- settings

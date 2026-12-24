@@ -50,9 +50,31 @@ fn a_byte_order_mark_does_not_hide_the_begin_line() {
 fn a_colon_inside_a_quoted_parameter_does_not_end_the_property_name() {
     let line = split_line("DTSTART;TZID=\"Europe/Helsinki\":19980118T230000").expect("splits");
     assert_eq!(line.name, "DTSTART");
-    assert_eq!(line.params, vec![("TZID".to_string(), "Europe/Helsinki".to_string())]);
+    assert_eq!(line.tzid.as_deref(), Some("Europe/Helsinki"));
+    assert!(!line.is_date);
     assert_eq!(line.value, "19980118T230000");
     assert!(split_line("no colon here").is_none());
+}
+
+// spec: CORE-READ-007
+#[test]
+fn a_line_keeps_the_two_parameters_that_are_read_as_it_did_when_it_kept_them_all() {
+    let of = |line: &str| {
+        let line = split_line(line).expect("splits");
+        (line.name, line.is_date, line.tzid.map(|z| z.to_string()))
+    };
+    let s = |z: &str| Some(z.to_string());
+    // Any case, any order, spaces around, the quotes gone, unknown ones ignored.
+    assert_eq!(of("dtstart;X=1;value=date;tzid= A B :1"), ("DTSTART".to_string(), true, s("A B")));
+    assert_eq!(of("DTSTART;VALUE=DATE-TIME;VALUE=DATE:1"), ("DTSTART".to_string(), true, None));
+    assert_eq!(of("DTSTART;TZID=\"a;b:c\";VALUE=DATE-TIME:1"), ("DTSTART".to_string(), false, s("a;b:c")));
+    // The first TZID is the line's, an empty one too: that time is a floating one.
+    assert_eq!(of("DTSTART;TZID=A;TZID=B:1").2, s("A"));
+    assert_eq!(of("DTSTART;TZID=;TZID=B:1").2, None);
+    assert!(split_line(";TZID=A:1").is_none(), "a line with no name is no line");
+    // A name of 255 bytes is one; a longer one is no zone a file can have defined.
+    assert_eq!(of(&format!("DTSTART;TZID={}:1", "z".repeat(255))).2, Some("z".repeat(255)));
+    assert_eq!(of(&format!("DTSTART;TZID={}:1", "z".repeat(256))).2, s(""));
 }
 
 #[test]
@@ -370,8 +392,8 @@ fn ten_thousand_yearly_and_monthly_rules_that_ended_long_ago_cost_next_to_nothin
         "FREQ=MONTHLY;BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31;UNTIL=20200101T000000Z",
     ] {
         let (asks, parsed) = asks_of(&hostile_file(10_000, rule), day(2026, 1, 1), day(2027, 2, 5));
-        // One ask per 64 events, and none for a rule's steps: it has none.
-        assert!(asks <= 10_000 / 64 + 1, "{asks} asks: {rule}");
+        // One ask per 64 events read and again expanded, and none for a rule's steps: it has none.
+        assert!(asks <= 2 * 10_000 / 64 + 1, "{asks} asks: {rule}");
         assert!(parsed.occurrences.is_empty());
         assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
     }

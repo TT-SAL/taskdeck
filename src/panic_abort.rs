@@ -1,5 +1,5 @@
-//! Any panic ends the process, as it did under `panic = "abort"`, except on
-//! the device runtime's sync thread.
+//! Any panic ends the process, as it did under `panic = "abort"`, except one
+//! that unwinds to a guard of the device runtime.
 //!
 //! The release profile unwinds (Cargo.toml says why), so without this a panic
 //! on a background thread (a phone worker, the pulse, the weather, the sync
@@ -11,6 +11,13 @@
 //! The sync thread (named [`SYNC_THREAD`]) is the exception: its guards catch
 //! a panic of a local `apply` (`engine/trial_panic`) and of a poison entry
 //! from another device (SYNC.md §4.5), so a panic there unwinds to them.
+//!
+//! The runtime's other threads have guards of their own: around the parse of a
+//! calendar feed (a feed that panics is set aside, DEV-ICS-009), around the
+//! decoding of a picture and around a backup. The hook runs before a panic
+//! unwinds, so it has to know of them: `taskdeck_device::unwind` says whether
+//! this thread is inside one. Without that a feed that panics the parser
+//! would end the app, and again at every start.
 
 use std::panic;
 
@@ -18,12 +25,14 @@ use std::panic;
 pub const SYNC_THREAD: &str = "taskdeck-sync";
 
 /// Install a panic hook that prints the panic as before, then aborts, unless
-/// the panic is on the sync thread, which unwinds to its guards.
+/// the panic is on the sync thread or inside a guard of the device runtime:
+/// those unwind to their guards.
 pub fn abort_on_panic() {
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         previous(info);
-        if std::thread::current().name() != Some(SYNC_THREAD) {
+        let caught = std::thread::current().name() == Some(SYNC_THREAD) || taskdeck_device::unwind::guarded_now();
+        if !caught {
             std::process::abort();
         }
     }));
@@ -126,6 +135,24 @@ mod tests {
                 println!("{OUTLIVED}");
                 return;
             }
+            if mode == "guard" || mode == "after" {
+                // A guard of the device runtime on another of its threads
+                // (DEV-THREAD-010): its panic is caught and the thread goes on.
+                super::abort_on_panic();
+                let after = mode == "after";
+                let worker = thread::Builder::new()
+                    .name("taskdeck-calendars".into())
+                    .spawn(move || {
+                        let caught = taskdeck_device::unwind::guarded(|| panic!("{MESSAGE}"));
+                        // Outside the guard the same thread is any other thread.
+                        assert!(!after, "{MESSAGE}");
+                        caught.is_none()
+                    })
+                    .unwrap();
+                assert!(worker.join().unwrap(), "the guard did not see the panic");
+                println!("{OUTLIVED}");
+                return;
+            }
             let worker = thread::spawn(|| panic!("{MESSAGE}"));
             assert!(worker.join().is_err(), "the worker did not panic");
             println!("{OUTLIVED}");
@@ -148,6 +175,15 @@ mod tests {
         let (status, out, sync_err) = run_child("sync");
         assert!(status.success(), "on the sync thread: {status}\nstdout:\n{out}\nstderr:\n{sync_err}");
         assert!(out.contains(OUTLIVED), "on the sync thread, the child did not outlive the caught panic:\n{out}");
+
+        // So does one inside a guard of the device runtime, on any thread; and
+        // the same thread's next panic, outside the guard, ends the process.
+        let (status, out, guard_err) = run_child("guard");
+        assert!(status.success(), "inside a guard: {status}\nstdout:\n{out}\nstderr:\n{guard_err}");
+        assert!(out.contains(OUTLIVED), "inside a guard, the child did not outlive the caught panic:\n{out}");
+        let (status, out, after_err) = run_child("after");
+        assert!(aborted(status), "after a guard: {status}\nstdout:\n{out}\nstderr:\n{after_err}");
+        assert!(!out.contains(OUTLIVED), "after a guard, the child outlived a panic outside it:\n{out}");
 
         // The hook must print the panic exactly as the default hook does. The
         // line names the thread by its id, which differs between the two runs.
