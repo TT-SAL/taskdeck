@@ -1,0 +1,420 @@
+{
+ "insets_order": "top, right, bottom, left (px)",
+ "columns": [
+  "sev0",
+  "sev1",
+  "sev2",
+  "sev3",
+  "sev4",
+  "event",
+  "team",
+  "club",
+  "holidays"
+ ],
+ "parts": [
+  {
+   "name": "miniwin",
+   "w": 16,
+   "h": 16,
+   "kind": "9slice",
+   "insets": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "grid": null,
+   "note": "V1: a small window's frame (outline, 1 px bevel, 1 px lilac-silver); centre clear, the body tint painted"
+  },
+  {
+   "name": "strip_sev0",
+   "w": 24,
+   "h": 12,
+   "kind": "9slice",
+   "insets": [
+    0,
+    6,
+    0,
+    6
+   ],
+   "grid": null,
+   "note": "V1: the title strip of the owner's own thing, sev0"
+  },
+  {
+   "name": "strip_sev1",
+   "w": 24,
+   "h": 12,
+   "kind": "9slice",
+   "insets": [
+    0,
+    6,
+    0,
+    6
+   ],
+   "grid": null,
+   "note": "V1: the title strip of the owner's own thing, sev1"
+  },
+  {
+   "name": "strip_sev2",
+   "w": 24,
+   "h": 12,
+   "kind": "9slice",
+   "insets": [
+    0,
+    6,
+    0,
+    6
+   ],
+   "grid": null,
+   "note": "V1: the title strip of the owner's own thing, sev2"
+  },
+  {
+   "name": "strip_sev3",
+   "w": 24,
+   "h": 12,
+   "kind": "9slice",
+   "insets": [
+    0,
+    6,
+    0,
+    6
+   ],
+   "grid": null,
+   "note": "V1: the title strip of the owner's own thing, sev3"
+  },
+  {
+   "name": "strip_sev4",
+   "w": 24,
+   "h": 12,
+   "kind": "9slice",
+   "insets": [
+    0,
+    6,
+    0,
+    6
+   ],
+   "grid": null,
+   "note": "V1: the title strip of the owner's own thing, sev4"
+  },
+  {
+   "name": "strip_event",
+   "w": 24,
+   "h": 12,
+   "kind": "9slice",
+   "insets": [
+    0,
+    6,
+    0,
+    6
+   ],
+   "grid": null,
+   "note": "V1: an event's title strip: BEVEL's active gradient, plum to orchid"
+  },
+  {
+   "name": "strip_feed",
+   "w": 24,
+   "h": 12,
+   "kind": "9slice",
+   "insets": [
+    0,
+    6,
+    0,
+    6
+   ],
+   "grid": null,
+   "note": "V1: a feed's title strip: BEVEL's inactive grey (a feed is a window in the background); its colour is the feed icon"
+  },
+  {
+   "name": "glyphs8",
+   "w": 40,
+   "h": 8,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    8,
+    8
+   ],
+   "note": "V1: white glyphs for the strips: plan, due, event, feed, all-day",
+   "order": [
+    "plan",
+    "due",
+    "event",
+    "feed",
+    "allday"
+   ]
+  },
+  {
+   "name": "feedicons",
+   "w": 24,
+   "h": 8,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    8,
+    8
+   ],
+   "note": "V1: a feed window's icon in the feed's own colour: team, club, holidays",
+   "order": [
+    "team",
+    "club",
+    "holidays"
+   ]
+  },
+  {
+   "name": "minbtn",
+   "w": 22,
+   "h": 16,
+   "kind": "9slice",
+   "insets": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "grid": null,
+   "note": "V1: a minimised window on the day's taskbar (the things that did not fit); its glyph is drawn on it in the thing's colour"
+  },
+  {
+   "name": "glyphs8c",
+   "w": 72,
+   "h": 40,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    8,
+    8
+   ],
+   "note": "V1: the glyphs in the things' colours, for the minimised buttons; rows: plan, due, event, feed, all-day; columns: COLS",
+   "order": [
+    "sev0",
+    "sev1",
+    "sev2",
+    "sev3",
+    "sev4",
+    "event",
+    "team",
+    "club",
+    "holidays"
+   ]
+  },
+  {
+   "name": "daykey",
+   "w": 24,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    5,
+    5,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "V2: a day, a raised key: outline, a two-pixel bevel, a see-through lilac face (16 %) a shade lighter at the top"
+  },
+  {
+   "name": "daykey_today",
+   "w": 24,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    5,
+    5,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "V2: today: the key lit, an orchid rim inside the bevel and an orchid face (16 %)"
+  },
+  {
+   "name": "daykey_pressed",
+   "w": 24,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    5,
+    5,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "V2: the hovered day: the key pressed in (the bevel inverted, the face a shade darker); its contents move 1 px down and right"
+  },
+  {
+   "name": "daykey_off",
+   "w": 24,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    5,
+    5,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "V2: a day of the next month: a disabled key, its bevel faint"
+  },
+  {
+   "name": "minikey",
+   "w": 22,
+   "h": 16,
+   "kind": "9slice",
+   "insets": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "grid": null,
+   "note": "V2: the \"+n\" key at a busy day's foot: a small raised lilac-silver key"
+  },
+  {
+   "name": "icons16",
+   "w": 144,
+   "h": 80,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    16,
+    16
+   ],
+   "note": "V2: 16 px pixel icons, rows: plan (a block on a page), due (an hourglass), event (a calendar page), feed (two pages, a diamond), all-day (a pennant); columns: COLS",
+   "order": [
+    "sev0",
+    "sev1",
+    "sev2",
+    "sev3",
+    "sev4",
+    "event",
+    "team",
+    "club",
+    "holidays"
+   ]
+  },
+  {
+   "name": "calicon",
+   "w": 16,
+   "h": 16,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    16,
+    16
+   ],
+   "note": "V3: the calendar window's title icon",
+   "order": [
+    "calicon"
+   ]
+  },
+  {
+   "name": "navcontrols",
+   "w": 36,
+   "h": 48,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    18,
+    16
+   ],
+   "note": "V3: the calendar window's controls, previous and next month; rows: normal, hover, pressed",
+   "order": [
+    "prev",
+    "next"
+   ]
+  },
+  {
+   "name": "groupbox",
+   "w": 16,
+   "h": 16,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "V3: a day: an etched group box (dark line, light line); no top line: draw it with etch_h either side of the date label"
+  },
+  {
+   "name": "groupbox_today",
+   "w": 16,
+   "h": 16,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "V3: today: the group box etched in orchid (no top line: etch_h_today)"
+  },
+  {
+   "name": "etch_h",
+   "w": 1,
+   "h": 2,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    1,
+    2
+   ],
+   "note": "V3: the top line of a group box, 1x2 (dark over light), stretched along x",
+   "order": [
+    "etch_h"
+   ]
+  },
+  {
+   "name": "etch_h_today",
+   "w": 1,
+   "h": 2,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    1,
+    2
+   ],
+   "note": "V3: today's top line, orchid",
+   "order": [
+    "etch_h_today"
+   ]
+  },
+  {
+   "name": "groupbox_hover",
+   "w": 16,
+   "h": 16,
+   "kind": "9slice",
+   "insets": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "grid": null,
+   "note": "V3: the hovered day: the box raised and lit (its label sits on the box's top)"
+  },
+  {
+   "name": "checks",
+   "w": 117,
+   "h": 52,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    13,
+    13
+   ],
+   "note": "V3: check controls, rows: check (a task or plan, sunken, filled with its colour), due (the same with a \"!\"), radio (an event), diamond (a feed, hollow, rimmed in its colour); columns: COLS",
+   "order": [
+    "sev0",
+    "sev1",
+    "sev2",
+    "sev3",
+    "sev4",
+    "event",
+    "team",
+    "club",
+    "holidays"
+   ]
+  }
+ ]
+}

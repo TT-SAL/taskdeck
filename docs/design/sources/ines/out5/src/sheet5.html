@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>PROOF: details</title><link rel="stylesheet" href="proof.css">
+<style>
+  html, body { width: 1920px; height: 1240px; background: #2a2630; }
+  #sheet { position: relative; width: 1920px; height: 1240px; overflow: hidden; }
+  .lab { position: absolute; font: 12px/16px SpaceMono; color: #f4f1ea; white-space: nowrap; }
+  .lab b { font-weight: normal; color: #ffd36b; }
+  .crop { position: absolute; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.7); }
+  .crop img { position: absolute; image-rendering: pixelated; }
+  .cap { position: absolute; font: 11px/14px SpaceMono; white-space: nowrap; color: rgba(240,244,248,.75); }
+</style></head>
+<body>
+<div id="sheet"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="proof.js"></script>
+<script>
+const sheet = document.getElementById('sheet');
+const lab = (x, y, html) => K.el('div', 'lab', sheet, { left: px(x), top: px(y) }, html);
+const crop = (src, sx, sy, w, h, x, y, k = 1) => { const c = K.el('div', 'crop', sheet, { left: px(x), top: px(y), width: px(w * k), height: px(h * k) });
+  K.el('img', '', c, { left: px(-sx * k), top: px(-sy * k), width: px(1920 * k), height: px(1080 * k) }).src = src; };
+(async () => {
+  await K.ready(PR.faces);
+  const R = '../rest-photo.png', P = '../popup-photo.png', S = '../rest-standin.png';
+  K.el('div', 'lab', sheet, { left: '24px', top: '10px', font: '15px/20px SpaceMono' }, '<b>PROOF.</b> Crops are 1:1 unless marked <b>2×</b> (nearest-neighbour).');
+  lab(24, 38, 'top bar: cut film tabs · 1:1'); crop(R, 0, 0, 560, 34, 24, 56);
+  lab(24, 98, 'tabs · <b>2×</b>'); crop(R, 0, 0, 300, 34, 24, 116, 2);
+  lab(640, 38, 'the clock: a folio with a registration target · 1:1'); crop(R, 1540, 0, 380, 116, 640, 56);
+  lab(1040, 38, 'the weather: the proof\'s colour bar · 1:1'); crop(R, 306, 28, 860, 98, 1040, 56);
+  lab(1040, 166, 'three patches, one centred column each · <b>2×</b>'); crop(R, 818, 40, 156, 82, 1040, 184, 2);
+  lab(24, 196, 'task docket · 1:1'); crop(R, 8, 40, 296, 250, 24, 214);
+  lab(340, 196, 'today and Thu 17 · 1:1'); crop(R, 656, 124, 356, 210, 340, 214);
+  lab(1360, 196, 'Next up · 1:1'); crop(R, 1540, 124, 372, 240, 1360, 360 - 146);
+  lab(340, 442, 'today and Thu 17 · <b>2×</b>'); crop(R, 656, 148, 356, 186, 340, 460, 2);
+  lab(1060, 360 + 100, 'colour key · 1:1'); crop(R, 1540, 862, 372, 206, 1060, 478);
+  lab(1452, 466, 'the popup (Thu 17) · 1:1'); crop(P, 1540, 124, 372, 368, 1452, 484);
+  lab(24, 846, 'on the stand-in · 1:1'); crop(S, 0, 520, 640, 350, 24, 864);
+  // the faces, live at 1:1 on clear film over the backdrop
+  const sx = 700, sy = 864, sw = 1196, sh = 350;
+  lab(sx, 846, 'the faces, live at 1:1 on clear film (browser rendering)');
+  const sp = K.el('div', 'crop', sheet, { left: px(sx), top: px(sy), width: px(sw), height: px(sh), background: 'url(../assets/backdrop_photo.png) -500px -480px' });
+  const H = K.halo([0, 0, 0], 0.9);
+  const rows = [
+    ['folios, the clock · Encode Sans Condensed Black 20 / 64 / 78 px', '900 44px EncC', '14  15  16  20:15'],
+    ['headlines, titles, tabs · Encode Sans Condensed Bold 30 px, SemiBold 13–15 px tracked', '700 30px EncC', 'Free for 9 h 44 min   TASKS  NEW EVENT'],
+    ['task names · Encode Sans Semi Condensed 15 px on 19 px rows', '400 15px EncS', 'Fixture task, severity 4: polish the pretend trophy  ·  Il1 0O rn m'],
+    ['card names · Encode Sans Semi Condensed Medium 12.5 px on 13.5 px rows', '500 12.5px EncS', 'Fixture club open day (a twelve-hour span)  ·  Fictional event: tea with the robot'],
+    ['slugs, times, notes · Space Mono 10–16 px', '13px SpaceMono', '06:00  15:15  WED 16 DEC · TODAY   Fixture notes (invented).'],
+  ];
+  let y = 12;
+  rows.forEach(([cap, font, sample]) => { K.el('div', 'cap', sp, { left: '16px', top: px(y) }, cap); K.text(sp, 16, y + 15, sample, font, '#FFFFFF', { textShadow: H }); y += 15 + Math.round(parseFloat(font.match(/([\d.]+)px/)[1]) * 1.3) + 14; });
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

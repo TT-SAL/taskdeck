@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: retro skins (Michael, round 4)</title>
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="../out3/wall.css">
+<link rel="stylesheet" href="skins.css">
+<style>.nm { width: 290px !important; } #screen > .bd { display: none; }</style>
+</head>
+<body>
+<div id="screen"></div>
+<script src="../out3/pop3.js"></script>
+<script src="../out3/wall.js"></script>
+<script src="skins.js"></script>
+<script>
+/* ?skin=machined|phosphor|pixel  &hover=1 (Thu 17 hovered: the popup up) */
+(async () => {
+  const Q = new URLSearchParams(location.search);
+  const skin = Q.get('skin') || 'machined', hover = Q.get('hover') === '1';
+  const F = SK.skins[skin].fonts;
+  const st = document.createElement('style');
+  const files = { ChakraPetch: 'build/fonts-dl/chakrapetch/ChakraPetch-Regular.ttf', DotGothic16: 'build/fonts-dl/dotgothic16/DotGothic16-Regular.ttf', Fixedsys: '../out/assets/fonts/FSEX300.ttf' };
+  st.textContent = `@font-face { font-family: 'Reading'; src: url(${files[F.name]}); }`;   // the popup's names in the skin's own face
+  document.head.appendChild(st);
+  await Promise.all(['16px Anton', '11px SpaceMono', '16px Fixedsys', '12px DejaVu', '20px DSEG7', '20px DSEG14', '9px Michroma', '16px Reading',
+    `${F.nameSize}px ${F.name}`, `${F.cardSize}px ${F.card}`].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  const c = W3.ctx; c.font = '16px Anton'; const m = c.measureText('14'); W3.numH = Math.round(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+  const root = document.getElementById('screen');
+  SK.render(root, skin, hover);
+  await Promise.all(SK.pending);
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

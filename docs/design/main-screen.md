@@ -142,7 +142,7 @@ Seen once and never again: five early failures elsewhere in the backups test.
   photograph), and its popup skips the "now" line the other skins have.
 - LEADLIGHT is drawn for 1920 points across. A wider window centres the calendar; a narrower one has
   not been tried.
-- The designers' working files (their mockup sources, the written specs and the unbuilt parts, such as
-  Kai's 26 pieces for the BEVEL calendars) are not in the repository. The book has the pictures only.
+- The designers' working files (mockup sources, specs and unbuilt parts, such as Kai's 26 pieces for the
+  BEVEL calendars) are in `sources/`; its `README.md` says what is where and what was left out.
 - Simulator seed 13982742149086140467 and the others in `docs/sync/status/hardening.md`, "Deferred,
   known", are untouched by any of this.

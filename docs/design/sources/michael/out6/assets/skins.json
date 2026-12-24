@@ -1,0 +1,320 @@
+{
+ "hifi": {
+  "frame": {
+   "nine": [
+    8,
+    8,
+    8,
+    8
+   ],
+   "band": 5
+  },
+  "title_active": {
+   "nine": [
+    0,
+    18,
+    0,
+    18
+   ],
+   "h": 26
+  },
+  "title_inactive": {
+   "nine": [
+    0,
+    18,
+    0,
+    18
+   ],
+   "h": 26
+  },
+  "buttons": {
+   "nine": [
+    6,
+    10,
+    6,
+    6
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    44,
+    22
+   ]
+  },
+  "quit": {
+   "nine": [
+    6,
+    10,
+    6,
+    6
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    44,
+    22
+   ]
+  },
+  "controls": {
+   "cell": [
+    14,
+    14
+   ],
+   "cols": [
+    "fold",
+    "pin",
+    "close"
+   ],
+   "rows": [
+    "inactive",
+    "active"
+   ]
+  },
+  "clockplate": {
+   "nine": [
+    14,
+    14,
+    14,
+    14
+   ]
+  },
+  "digits_big": {
+   "cell": [
+    28,
+    46
+   ],
+   "chars": "0123456789: "
+  },
+  "digits_small": {
+   "cell": [
+    10,
+    16
+   ],
+   "chars": "0123456789: "
+  },
+  "vu": {
+   "needle": "painted: 1.5 pt (30,20,10), pivot (100,100) off the plate, 0 h at -50\u00b0, 12 h at +50\u00b0"
+  }
+ },
+ "spectrum": {
+  "frame": {
+   "nine": [
+    12,
+    12,
+    12,
+    12
+   ],
+   "band": 4
+  },
+  "title_active": {
+   "nine": [
+    0,
+    40,
+    0,
+    26
+   ],
+   "h": 24
+  },
+  "title_inactive": {
+   "nine": [
+    0,
+    40,
+    0,
+    26
+   ],
+   "h": 24
+  },
+  "buttons": {
+   "nine": [
+    10,
+    11,
+    10,
+    11
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    44,
+    22
+   ]
+  },
+  "quit": {
+   "nine": [
+    10,
+    11,
+    10,
+    11
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    44,
+    22
+   ]
+  },
+  "controls": {
+   "cell": [
+    14,
+    14
+   ],
+   "cols": [
+    "fold",
+    "pin",
+    "close"
+   ],
+   "rows": [
+    "inactive",
+    "active"
+   ]
+  },
+  "clockplate": {
+   "nine": [
+    16,
+    16,
+    16,
+    16
+   ]
+  },
+  "digits_big": {
+   "cell": [
+    28,
+    46
+   ],
+   "chars": "0123456789: "
+  },
+  "digits_small": {
+   "cell": [
+    10,
+    16
+   ],
+   "chars": "0123456789: "
+  }
+ },
+ "hud": {
+  "frame": {
+   "nine": [
+    12,
+    12,
+    12,
+    12
+   ],
+   "band": 4
+  },
+  "title_active": {
+   "nine": [
+    0,
+    104,
+    0,
+    4
+   ],
+   "h": 26,
+   "note": "the tab (0..100) stretches with the title, the rail beyond it"
+  },
+  "title_inactive": {
+   "nine": [
+    0,
+    104,
+    0,
+    4
+   ],
+   "h": 26,
+   "note": "the tab (0..100) stretches with the title, the rail beyond it"
+  },
+  "buttons": {
+   "nine": [
+    6,
+    8,
+    6,
+    8
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    44,
+    22
+   ]
+  },
+  "quit": {
+   "nine": [
+    6,
+    8,
+    6,
+    8
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    44,
+    22
+   ]
+  },
+  "controls": {
+   "cell": [
+    14,
+    14
+   ],
+   "cols": [
+    "fold",
+    "pin",
+    "close"
+   ],
+   "rows": [
+    "inactive",
+    "active"
+   ]
+  },
+  "clockplate": {
+   "nine": [
+    16,
+    16,
+    16,
+    16
+   ]
+  },
+  "digits_big": {
+   "cell": [
+    28,
+    46
+   ],
+   "chars": "0123456789: "
+  },
+  "digits_small": {
+   "cell": [
+    10,
+    16
+   ],
+   "chars": "0123456789: "
+  },
+  "hex": {
+   "tile": [
+    18,
+    31
+   ],
+   "use": "tiled at alpha 0.06\u20130.10"
+  }
+ }
+}

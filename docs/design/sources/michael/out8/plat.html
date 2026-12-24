@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: PLATFORM (Michael, round 8)</title>
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="../out3/wall.css">
+<link rel="stylesheet" href="../out4/skins.css">
+<style>
+@font-face { font-family: 'BarlowMD'; src: url(build/fonts-dl/barlowmd/Barlow-Medium.ttf); }
+@font-face { font-family: 'BarlowSB'; src: url(build/fonts-dl/barlowsb/Barlow-SemiBold.ttf); }
+@font-face { font-family: 'BarlowSCMD'; src: url(build/fonts-dl/barlowscmd/BarlowSemiCondensed-Medium.ttf); }
+@font-face { font-family: 'BarlowSCSB'; src: url(build/fonts-dl/barlowscsb/BarlowSemiCondensed-SemiBold.ttf); }
+@font-face { font-family: 'DotGothic16'; src: url(build/fonts-dl/dotgothic/DotGothic16-Regular.ttf); }
+@font-face { font-family: 'Reading'; src: url(build/fonts-dl/barlowmd/Barlow-Medium.ttf); }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<script src="../out3/pop3.js"></script>
+<script src="../out3/wall.js"></script>
+<script src="../out4/skins.js"></script>
+<script src="plat.js"></script>
+<script>
+/* ?hover=1 (Thu 17 hovered: the timetable up)  &bg=photo|standin */
+(async () => {
+  const Q = new URLSearchParams(location.search);
+  await Promise.all(['16px BarlowMD', '16px BarlowSB', '13px BarlowSCMD', '13px BarlowSCSB', '16px DotGothic16', '16px Reading', '16px Fixedsys', '11px SpaceMono', '12px DejaVu'].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  PL.render(document.getElementById('screen'), Q.get('hover') === '1', Q.get('bg') || 'photo');
+  await new Promise(r => setTimeout(r, 400));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

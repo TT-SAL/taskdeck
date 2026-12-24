@@ -1,0 +1,28 @@
+/* Ines, round 4: console skins. 1 CSS px = 1 egui point at 100 %. */
+@font-face { font-family: 'Fixedsys'; src: url(../fonts/base/FSEX300.ttf); }
+@font-face { font-family: 'SpaceMono'; src: url(../fonts/base/SpaceMono-Regular.ttf); }
+@font-face { font-family: 'Anton'; src: url(../fonts/base/Anton-Regular.ttf); }
+@font-face { font-family: 'DejaVu'; src: url(../fonts/base/DejaVuSans.ttf); }
+@font-face { font-family: 'Tomorrow'; src: url(../fonts/tomorrow/Tomorrow-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Tomorrow'; src: url(../fonts/tomorrow/Tomorrow-Medium.ttf); font-weight: 500; }
+@font-face { font-family: 'Tomorrow'; src: url(../fonts/tomorrow/Tomorrow-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: 'Tomorrow'; src: url(../fonts/tomorrow/Tomorrow-Bold.ttf); font-weight: 700; }
+@font-face { font-family: 'VT323'; src: url(../fonts/vt323/VT323-Regular.ttf); }
+@font-face { font-family: 'PlexMono'; src: url(../fonts/ibmplexmono/IBMPlexMono-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'PlexMono'; src: url(../fonts/ibmplexmono/IBMPlexMono-Medium.ttf); font-weight: 500; }
+@font-face { font-family: 'PlexCond'; src: url(../fonts/ibmplexsanscondensed/IBMPlexSansCondensed-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'PlexCond'; src: url(../fonts/ibmplexsanscondensed/IBMPlexSansCondensed-Medium.ttf); font-weight: 500; }
+@font-face { font-family: 'Electrolize'; src: url(../fonts/electrolize/Electrolize-Regular.ttf); }
+@font-face { font-family: 'Saira'; src: url(../fonts/sairasemicondensed/SairaSemiCondensed-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Saira'; src: url(../fonts/sairasemicondensed/SairaSemiCondensed-Medium.ttf); font-weight: 500; }
+@font-face { font-family: 'Saira'; src: url(../fonts/sairasemicondensed/SairaSemiCondensed-SemiBold.ttf); font-weight: 600; }
+html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+#screen { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.abs { position: absolute; }
+.t { position: absolute; white-space: pre; line-height: normal; }
+.cardw { position: absolute; left: 12px; width: 136px; height: 60px; }
+.num { position: absolute; font: 16px/1 'Anton'; white-space: nowrap; }
+.num.rot { transform: rotate(180deg); }
+.crow { position: absolute; white-space: pre; }
+.wrap { position: absolute; white-space: normal; overflow: hidden; }
+.nine { position: absolute; box-sizing: border-box; border-style: solid; border-color: transparent; }

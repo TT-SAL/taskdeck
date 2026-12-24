@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck, concept A: tighten (Michael)</title>
+<link rel="stylesheet" href="kit.css">
+</head>
+<body>
+<div id="screen"><div class="bg"></div></div>
+<script src="kit.js"></script>
+<script>
+/* Concept A, "Tighten". Same three columns, every one denser; the calendar's cells are untouched
+   and move 44 px left. While a day is hovered, a complete day list is pinned over the weather.
+   Open with ?idle for the resting state (no day hovered). */
+(async () => {
+  await K.ready();
+  const idle = location.search.includes('idle');
+  const root = document.getElementById('screen');
+  K.menu(root);
+
+  // Tasks: 252 px column, one row per task (15 px names, 2 lines at most, due chip, urgency bar)
+  K.tasks(root, { x: 10, y: 28, w: 252 });
+
+  // Calendar: 160x215 cells, 7 a row, 170/225 pitch, as today; x0 320 -> 276
+  K.calendar(root, { x0: 276, todayRing: true, hover: idle ? undefined : 2 });
+
+  // Right column: x 1488, 422 wide (was 1533, 350)
+  const X = 1488, W = 422;
+  const mon = K.WX_MON.map((t, i) => (i === 10 ? [...t, 'now'] : t));
+  K.wxLabel(root, X, 30, W, 'Monday');
+  K.wxGrid(root, { x: X, y: 52, tw: 98, tiles: mon });
+  K.wxLabel(root, X, 322, W, 'Tuesday');
+  K.wxGrid(root, { x: X, y: 344, tw: 98, tiles: K.WX_TUE });
+
+  // Next up: what the phone's masthead says, plus the next three things
+  const nu = K.el('div', 'card', root, { left: `${X}px`, top: '614px', width: `${W}px`, height: '222px' });
+  K.el('div', 'card-head', nu, {}, 'NEXT UP');
+  K.el('div', 'card-head', nu, { left: 'auto', right: '12px', color: 'var(--today)' }, 'MON 14 DEC · 21:40');
+  const m = K.el('div', 'metro', nu, { left: '14px', right: '10px', top: '34px', bottom: '6px' });
+  K.el('div', 'mstatus', m, { paddingBottom: '8px', marginBottom: '2px' },
+    '<div class="ring"></div><div><div class="free">Free for 12 h 20 min</div><div class="then">then ◇ Fixture stand-up at 10:00 tomorrow</div></div>');
+  const h = K.el('div', 'dayhead', m, { paddingTop: '6px', paddingBottom: '6px' });
+  h.innerHTML = '<span>Tuesday, 15 Dec</span><span class="cnt">5</span>';
+  K.DAYS[15].items.slice(0, 3).forEach((it, i) => K.mrow(m, it, { compact: true, last: i === 2 }));
+  m.querySelectorAll('.mrow').forEach(r => { r.style.paddingBottom = '7px'; });
+
+  // Notes: 443 -> 220 px tall, 16 px Fixedsys
+  K.notes(root, { x: X, y: 848, w: W, h: 220 });
+
+  if (!idle) {
+    // The day popup, pinned over the weather: the hovered day complete and in time order
+    K.dock(root, {
+      x: X, y: 26, w: W, h: 580, day: 16, tag: 'IN 2 DAYS', opaque: true,
+      status: '<div class="facts"><b>4</b> things · <b>08:00 → 16:30</b> · <b>1</b> due · <b>1</b> ◇</div>',
+      then: [17],
+    });
+    // annotation markers (in the gutters) and their legend (over the empty half-row)
+    K.mark(root, 228, 896, 'A1');
+    K.mark(root, 1459, 744, 'A2');
+    K.mark(root, 1459, 40, 'A3');
+    K.mark(root, 1459, 626, 'A4');
+    K.mark(root, 1459, 860, 'A5');
+    K.legend(root, 276, 1000, 1180,
+      '<b>A1</b> Tasks: 300 → 252 px, 15 px names, one row each with an urgency bar and a due chip; all 16 fit with room for 3 more (14 are visible today). ' +
+      '<b>A2</b> Calendar cells untouched (160×215, 7 a row, the pinned animation code as is); the calendar only moves 44 px left. ' +
+      '<b>A3</b> Hovering a day pins all of it over the weather, in the same place for every day: Wed 16 lists 4 things and its routines (today\'s popup: 2). ' +
+      '<b>A4</b> Next up, always on. <b>A5</b> Notes 443 → 220 px, 16 px Fixedsys.');
+  }
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

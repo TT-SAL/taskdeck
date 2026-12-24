@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: windows (Ines, round 2)</title>
+<link rel="stylesheet" href="win.css">
+</head>
+<body>
+<div id="screen"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="win.js"></script>
+<script src="varA.js"></script>
+<script src="varB.js"></script>
+<script src="varC.js"></script>
+<script>
+/* ?v=A|B|C  &hover=1 (Thu 17 hovered)  &bg=photo|standin */
+const Q = new URLSearchParams(location.search);
+(async () => {
+  const V = { A: typeof VA !== 'undefined' ? VA : null, B: typeof VB !== 'undefined' ? VB : null, C: typeof VC !== 'undefined' ? VC : null }[Q.get('v') || 'A'];
+  await K.ready(V.faces);
+  const bg = Q.get('bg') === 'standin' ? '../assets/backdrop_standin.png' : '../assets/backdrop_photo.png';
+  W.screen(document.getElementById('screen'), V, Q.get('hover') === '1', bg);
+  await document.fonts.ready;
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+backdrop alone  photo    whole   41.4  body   29.6  title    -    brightest-32px   84.1
+backdrop alone  standin  whole   71.8  body   66.1  title    -    brightest-32px  119.0
+hifi            photo    whole   50.3  body   28.2  title  118.3  brightest-32px  141.2
+hifi            standin  whole   71.5  body   57.3  title  119.2  brightest-32px  143.0
+spectrum        photo    whole   48.6  body   29.6  title   45.3  brightest-32px  115.4
+spectrum        standin  whole   70.7  body   58.8  title   47.7  brightest-32px  137.4
+hud             photo    whole   48.1  body   28.8  title   61.8  brightest-32px  112.3
+hud             standin  whole   69.3  body   57.0  title   63.1  brightest-32px  138.4

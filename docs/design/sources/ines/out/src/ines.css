@@ -1,0 +1,35 @@
+/* Ines, three directions. 1 CSS px = 1 egui point at 100 % on 1920x1080. */
+@font-face { font-family: 'Fixedsys'; src: url(../fonts/base/FSEX300.ttf); }
+@font-face { font-family: 'SpaceMono'; src: url(../fonts/base/SpaceMono-Regular.ttf); }
+@font-face { font-family: 'Anton'; src: url(../fonts/base/Anton-Regular.ttf); }
+@font-face { font-family: 'DejaVu'; src: url(../fonts/base/DejaVuSans.ttf); }
+/* 1 · Riso: Zilla Slab */
+@font-face { font-family: 'Zilla'; src: url(../fonts/zillaslab/ZillaSlab-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Zilla'; src: url(../fonts/zillaslab/ZillaSlab-Medium.ttf); font-weight: 500; }
+@font-face { font-family: 'Zilla'; src: url(../fonts/zillaslab/ZillaSlab-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: 'Zilla'; src: url(../fonts/zillaslab/ZillaSlab-Bold.ttf); font-weight: 700; }
+@font-face { font-family: 'ZillaHi'; src: url(../fonts/zillaslab/ZillaSlabHighlight-Bold.ttf); }
+/* 2 · Linie: Oswald */
+@font-face { font-family: 'Oswald'; src: url(../fonts/oswald/Oswald-Light.ttf); font-weight: 300; }
+@font-face { font-family: 'Oswald'; src: url(../fonts/oswald/Oswald-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Oswald'; src: url(../fonts/oswald/Oswald-Medium.ttf); font-weight: 500; }
+@font-face { font-family: 'Oswald'; src: url(../fonts/oswald/Oswald-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: 'Oswald'; src: url(../fonts/oswald/Oswald-Bold.ttf); font-weight: 700; }
+/* 3 · Passe-partout: Instrument Serif + Source Serif 4 (optical sizes) */
+@font-face { font-family: 'Instrument'; src: url(../fonts/instrumentserif/InstrumentSerif-Regular.ttf); font-style: normal; }
+@font-face { font-family: 'Instrument'; src: url(../fonts/instrumentserif/InstrumentSerif-Italic.ttf); font-style: italic; }
+@font-face { font-family: 'SSText'; src: url(../fonts/sourceserif4/SourceSerif4-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'SSText'; src: url(../fonts/sourceserif4/SourceSerif4-Semibold.ttf); font-weight: 600; }
+@font-face { font-family: 'SSSmall'; src: url(../fonts/sourceserif4/SourceSerif4SmText-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'SSSmall'; src: url(../fonts/sourceserif4/SourceSerif4SmText-Semibold.ttf); font-weight: 600; }
+@font-face { font-family: 'SSCaption'; src: url(../fonts/sourceserif4/SourceSerif4Caption-Regular.ttf); }
+
+html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+#screen { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.abs { position: absolute; }
+.t { position: absolute; white-space: pre; line-height: normal; }
+.cardw { position: absolute; left: 12px; width: 136px; height: 60px; }
+.num { position: absolute; font: 16px/1 'Anton'; white-space: nowrap; }
+.num.rot { transform: rotate(180deg); }
+.crow { position: absolute; white-space: pre; }
+.wrap { position: absolute; white-space: normal; overflow: hidden; }

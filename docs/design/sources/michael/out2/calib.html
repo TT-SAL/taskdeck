@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="kit2.css"></head><body>
+<div id="screen"><img class="base" src="../../desk/shots/n-a-hover.png"></div>
+<script src="pop.js"></script>
+<script>
+(async () => {
+  await P.ready();
+  const root = document.getElementById('screen');
+  const r = { x: 1485, y: 30, w: 422, h: 576 };
+  const lay = P.panel(root, r, { base: 'rgb(12,13,15)' });
+  const fri = { big: '25', wd: 'Friday', mo: 'December 2026', tag: 'IN 9 DAYS', status: '1 thing · 10:00 → 11:00 · 1 ◇',
+    rows: [{ s: '10:00', e: '11:00', k: 'feed', c: P.C.team, n: '◇ Fixture stand-up', d: 'Room 0 (invented)' }],
+    routines: '↻ Example routine: commute 07:45–08:30 · Example routine: sleep 16:00–24:00' };
+  const club = { s: '08:00', e: '20:00', k: 'feed', c: P.C.club, n: '◇ Fixture club open day (a twelve-hour span)', d: 'Room 0 (invented)' };
+  const st = fri.rows[0];
+  P.dayList(lay, r, fri, { ground: 'rgb(12,13,15)', follow: [
+    { h: 'SATURDAY, 26 DEC', rows: [club, st] }, { h: 'SUNDAY, 27 DEC', rows: [st] },
+    { h: 'MONDAY, 28 DEC', rows: [] }, { h: 'TUESDAY, 29 DEC', rows: [] }, { h: 'WEDNESDAY, 30 DEC', rows: [] }, { h: 'THURSDAY, 31 DEC', rows: [st] }] });
+  document.body.dataset.ready = '1';
+})();
+</script></body></html>

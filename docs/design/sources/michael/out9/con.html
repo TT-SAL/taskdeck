@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: CONSOLE (Michael, round 9)</title>
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="../out3/wall.css">
+<link rel="stylesheet" href="../out4/skins.css">
+<style>
+@font-face { font-family: 'KhandSB'; src: url(../out7/build/fonts-dl/khandsb/Khand-SemiBold.ttf); }
+@font-face { font-family: 'KhandMD'; src: url(../out7/build/fonts-dl/khandmd/Khand-Medium.ttf); }
+@font-face { font-family: 'ShareTechMono'; src: url(../out7/build/fonts-dl/sharetechmono/ShareTechMono-Regular.ttf); }
+@font-face { font-family: 'Reading'; src: url(../out7/build/fonts-dl/khandmd/Khand-Medium.ttf); }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<script src="../out3/pop3.js"></script>
+<script src="../out3/wall.js"></script>
+<script src="../out4/skins.js"></script>
+<script src="../out8/plat.js"></script>
+<script src="con.js"></script>
+<script>
+/* ?hover=1  &bg=photo|standin  &c=teal|amber */
+(async () => {
+  const Q = new URLSearchParams(location.search);
+  await Promise.all(['19px KhandSB', '14px KhandMD', '10px ShareTechMono', '16px Reading', '16px Fixedsys', '11px SpaceMono', '12px DejaVu'].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  CO.render(document.getElementById('screen'), Q.get('hover') === '1', Q.get('bg') || 'photo', Q.get('c') || 'teal');
+  await new Promise(r => setTimeout(r, 400));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

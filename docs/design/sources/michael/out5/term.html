@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: bunker mainframe terminal (Michael, round 5)</title>
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="../out3/wall.css">
+<link rel="stylesheet" href="../out4/skins.css">
+<style>
+@font-face { font-family: 'CourierPrime'; src: url(build/fonts-dl/courierprime/CourierPrime-Regular.ttf); }
+@font-face { font-family: 'DSEG7'; src: url(../out4/build/fonts-dl/dseg/DSEG7Classic-Bold.ttf); }
+@font-face { font-family: 'DSEG14'; src: url(../out4/build/fonts-dl/dseg/DSEG14Classic-Bold.ttf); }
+@font-face { font-family: 'Departure'; src: url(../out4/build/fonts-dl/departure/DepartureMono-Regular.otf); }
+@font-face { font-family: 'Michroma'; src: url(../out4/build/fonts-dl/michroma/Michroma-Regular.ttf); }
+@font-face { font-family: 'DotGothic16'; src: url(../out4/build/fonts-dl/dotgothic16/DotGothic16-Regular.ttf); }
+@font-face { font-family: 'ShareTechMono'; src: url(../out4/build/fonts-dl/sharetechmono/ShareTechMono-Regular.ttf); }
+@font-face { font-family: 'VT323'; src: url(../out4/build/fonts-dl/vt323/VT323-Regular.ttf); }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<script src="../out3/pop3.js"></script>
+<script src="../out3/wall.js"></script>
+<script src="../out4/skins.js"></script>
+<script src="term.js"></script>
+<script>
+/* ?v=amber|cyan|green  &hover=1 (Thu 17 hovered)  &bg=photo|standin */
+(async () => {
+  const Q = new URLSearchParams(location.search);
+  const v = TM.V[Q.get('v') || 'amber'], hover = Q.get('hover') === '1', bg = Q.get('bg') || 'photo';
+  const files = { CourierPrime: 'build/fonts-dl/courierprime/CourierPrime-Regular.ttf', DotGothic16: '../out4/build/fonts-dl/dotgothic16/DotGothic16-Regular.ttf', VT323: '../out4/build/fonts-dl/vt323/VT323-Regular.ttf' };
+  const st = document.createElement('style');
+  st.textContent = `@font-face { font-family: 'Reading'; src: url(${files[v.name]}); }`;
+  document.head.appendChild(st);
+  await Promise.all(['16px Anton', '11px SpaceMono', '16px Fixedsys', '12px DejaVu', '20px DSEG7', '20px DSEG14', '9px Michroma', '16px Reading',
+    `${v.nameSize}px ${v.name}`, `${v.cardSize}px ${v.card}`, '20px VT323'].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  const c = W3.ctx; c.font = '16px Anton'; const m = c.measureText('14'); W3.numH = Math.round(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+  TM.render(document.getElementById('screen'), v, hover, bg);
+  await new Promise(r => setTimeout(r, 300));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

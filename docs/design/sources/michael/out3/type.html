@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: faces to try (Michael, round 3)</title>
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="wall.css">
+</head>
+<body>
+<div id="screen"><div class="bd"></div></div>
+<script src="pop3.js"></script>
+<script src="wall.js"></script>
+<script>
+/* Each candidate in its two roles, on option B's glass: names (a task row at its size, a popup row) and the cards' text. */
+const CANDS = [
+  ['1 · Barlow + Barlow Semi Condensed', 'Barlow', 16, 'BarlowSC', 12],
+  ['2 · Mona Sans + Mona Sans SemiCondensed', 'MonaSans', 15, 'MonaSansSC', 11.5],
+  ['3 · IBM Plex Sans + Plex Sans Condensed', 'PlexSans', 15, 'PlexSansCond', 12],
+  ['4 · Space Grotesk', 'SpaceGrotesk', 15, 'SpaceGrotesk', 11.5],
+  ['5 · Fira Sans + Fira Sans Condensed', 'FiraSans', 15, 'FiraSansCond', 12],
+  ['6 · B612', 'B612', 14, 'B612', 10.5],
+  ['today · Atkinson + Lexend', 'Atkinson', 15, 'Lexend', 11],
+];
+(async () => {
+  await Promise.all(CANDS.flatMap(([, a, s, b, t]) => [`${s}px ${a}`, `${t}px ${b}`]).concat(['16px Anton', '11px SpaceMono', '16px Fixedsys']).map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  const c = W3.ctx; c.font = '16px Anton'; const m = c.measureText('14'); W3.numH = Math.round(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+  const root = document.getElementById('screen');
+  const pane = { r: 14, frost: true, ink: [16, 20, 22], a: 0.50, edge: [1, 0.16], sheen: 0.05, shadow: '0 3px 20px 1px rgba(0,0,0,.647)' };
+  const M = { card: { kind: 'stained', T: 60, g: 20, amin: 0.32, amax: 0.78 } };
+  W3.text(root, 24, 14, 'FACES TO TRY · names (task rows 15–16 px, the popup 16 px) and the cards\' text (11–12 px) · times stay Space Mono, the menu and the notes stay Fixedsys · option B\'s glass, Strong halo',
+    '12px SpaceMono', 'rgba(240,195,107,.95)');
+  CANDS.forEach(([label, name, ns, card, cs], i) => {
+    const x = 14 + i * 272, w = 262;
+    const lay = W3.glass(root, { x, y: 40, w, h: 1026 }, pane);
+    W3.text(lay, 12, 12, label.toUpperCase(), '10.5px SpaceMono', i === 6 ? 'rgba(255,255,255,.5)' : 'rgb(240,195,107)', { width: '240px', whiteSpace: 'normal' });
+    let y = 52;
+    // the task column's rows
+    [['Fixture task, severity 4: polish the pretend trophy', 'sev4', '3d'], ['Quick add, renamed: oil the made-up tricycle', 'sev0', ''],
+     ['Fixture plan: draft the moon-garden layout', 'sev1', '~4h'], ['Il1 0O rn m · Quarterly financial review', 'sev2', '']].forEach(([n, h, chip]) => {
+      const ink = W3.inkOf(h);
+      W3.el('div', '', lay, { position: 'absolute', left: '10px', top: px(y + 7), height: '37px', width: '3px', borderRadius: '2px', background: ink || 'transparent', boxShadow: ink ? 'none' : 'inset 0 0 0 1px rgba(255,255,255,.35)' });
+      const cw = chip ? W3.width('12px SpaceMono', chip) + 10 : 0;
+      W3.el('div', 't', lay, { left: '20px', top: px(y + 5), width: px(w - 34), whiteSpace: 'normal', font: `${ns}px ${name}`, lineHeight: '20px', color: 'rgba(255,255,255,.9)', maxHeight: '40px', overflow: 'hidden' },
+        `<span style="float:right;width:${cw}px;height:20px"></span>${W3.esc(n)}`);
+      if (chip) W3.text(lay, w - 12 - W3.width('12px SpaceMono', chip), y + 16, chip, '12px SpaceMono', chip.startsWith('~') ? 'rgba(255,255,255,.5)' : 'rgba(255,255,255,.8)');
+      y += 56;
+      W3.el('div', 'sep', lay, { left: '20px', width: px(w - 34), top: px(y - 3), background: 'rgba(255,255,255,.075)' });
+    });
+    // the popup's rows (Space Mono times, the station, the name)
+    y += 14;
+    [['10:00', '11:00', 'team', '◇ Fixture stand-up', 'ROOM 0 (INVENTED)'], ['15:00', '', 'sev1', 'Fixture task, severity 1: polish the pretend trophy', 'DUE · IN 18H']].forEach(([s, e, h, n, d]) => {
+      W3.text(lay, 10, y, s, '17px SpaceMono', 'rgba(255,255,255,.9)');
+      if (e) W3.text(lay, 18, y + 21, e, '12px SpaceMono', 'rgba(255,255,255,.49)');
+      const col = `rgba(${HUE[h].join(',')},.92)`;
+      W3.el('div', '', lay, { position: 'absolute', left: '76px', top: px(y + 5), width: '10px', height: '10px', borderRadius: '50%', background: h === 'team' ? 'none' : col, boxShadow: h === 'team' ? `inset 0 0 0 2px ${col}` : 'none' });
+      const nm = W3.el('div', 't', lay, { left: '96px', top: px(y), width: px(w - 106), whiteSpace: 'normal', font: `16px ${name}`, lineHeight: 'normal', color: 'rgba(255,255,255,.92)' }, W3.esc(n));
+      W3.text(lay, 96, y + nm.offsetHeight + 2, d, '11px SpaceMono', `rgba(${HUE[h].join(',')},.82)`, { letterSpacing: '1px' });
+      y += nm.offsetHeight + 30;
+    });
+    // the cards, at their own size (136×60), on a strip of the board
+    y += 6;
+    const F = { card, cardSize: cs };
+    const board = W3.el('div', '', lay, { position: 'absolute', left: '50px', top: px(y), width: '160px', height: '400px', borderRadius: '14px', background: 'rgba(16,20,22,.30)', boxShadow: 'inset 0 0 0 1px rgba(255,255,255,.13)' });
+    W3.header(board, 12, '17', false, { n: 'Fixture task, severity 1: polish the pretend trophy', t: '15:00', c: 'sev1' }, M, F);
+    W3.middle(board, 77, { n: 'Fictional event: lantern talk', c: 'event' }, '17:00', M, F);
+    W3.bottom(board, 142, '17', false, { n: '◇ Fixture club open day (a twelve-hour span)', t: '08:00', c: 'club' }, undefined, true, M, F);
+    W3.middle(board, 207, { n: 'Quarterly financial review with the regional office', c: 'team' }, '09:30', M, F);
+    W3.middle(board, 272, { n: 'Fixture event: widget guild meetup', c: 'event' }, '16:30', M, F);
+    W3.middle(board, 337, { n: 'Il1 0O rn m 3h 45m · 12:30', c: 'sev3' }, undefined, M, F);
+    W3.text(lay, 12, y + 410, `names ${ns} px · cards ${cs} px`, '11px SpaceMono', 'rgba(255,255,255,.55)');
+  });
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

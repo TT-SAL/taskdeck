@@ -1,0 +1,31 @@
+/* Ines, round 2: TaskDeck's panels as desktop windows. 1 CSS px = 1 egui point at 100 %. */
+@font-face { font-family: 'Fixedsys'; src: url(../fonts/base/FSEX300.ttf); }
+@font-face { font-family: 'SpaceMono'; src: url(../fonts/base/SpaceMono-Regular.ttf); }
+@font-face { font-family: 'Anton'; src: url(../fonts/base/Anton-Regular.ttf); }
+@font-face { font-family: 'DejaVu'; src: url(../fonts/base/DejaVuSans.ttf); }
+/* A · Gumdrop: M PLUS Rounded 1c */
+@font-face { font-family: 'Rounded'; src: url(../fonts/mplusrounded1c/MPLUSRounded1c-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Rounded'; src: url(../fonts/mplusrounded1c/MPLUSRounded1c-Medium.ttf); font-weight: 500; }
+@font-face { font-family: 'Rounded'; src: url(../fonts/mplusrounded1c/MPLUSRounded1c-Bold.ttf); font-weight: 700; }
+@font-face { font-family: 'Rounded'; src: url(../fonts/mplusrounded1c/MPLUSRounded1c-ExtraBold.ttf); font-weight: 800; }
+@font-face { font-family: 'Rounded'; src: url(../fonts/mplusrounded1c/MPLUSRounded1c-Black.ttf); font-weight: 900; }
+/* B · Bevel: Silkscreen + Andika */
+@font-face { font-family: 'Silk'; src: url(../fonts/silkscreen/Silkscreen-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Silk'; src: url(../fonts/silkscreen/Silkscreen-Bold.ttf); font-weight: 700; }
+@font-face { font-family: 'Andika'; src: url(../fonts/andika/Andika-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Andika'; src: url(../fonts/andika/Andika-Bold.ttf); font-weight: 700; }
+/* C · Bubble: Sniglet + PT Sans */
+@font-face { font-family: 'Sniglet'; src: url(../fonts/sniglet/Sniglet-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Sniglet'; src: url(../fonts/sniglet/Sniglet-ExtraBold.ttf); font-weight: 800; }
+@font-face { font-family: 'PTSans'; src: url(../fonts/ptsans/PT_Sans-Web-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'PTSans'; src: url(../fonts/ptsans/PT_Sans-Web-Bold.ttf); font-weight: 700; }
+
+html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+#screen { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.abs { position: absolute; }
+.t { position: absolute; white-space: pre; line-height: normal; }
+.cardw { position: absolute; left: 12px; width: 136px; height: 60px; }
+.num { position: absolute; font: 16px/1 'Anton'; white-space: nowrap; }
+.num.rot { transform: rotate(180deg); }
+.crow { position: absolute; white-space: pre; }
+.wrap { position: absolute; white-space: normal; overflow: hidden; }

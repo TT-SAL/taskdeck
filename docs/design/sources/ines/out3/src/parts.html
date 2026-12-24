@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>skin parts</title>
+<style>html, body { margin: 0; background: transparent; } #parts { position: relative; width: 1200px; height: 1200px; }</style>
+</head>
+<body>
+<div id="parts"></div>
+<script src="common.js"></script>
+<script src="parts.js"></script>
+<script>
+const skin = new URLSearchParams(location.search).get('skin') || 'bevel';
+const root = document.getElementById('parts');
+let x = 10, y = 10, rowH = 0;
+for (const part of PARTS[skin]) {
+  if (x + part.w + 10 > 1190) { x = 10; y += rowH + 12; rowH = 0; }
+  const box = abs(root, x, y, part.w, part.h, { overflow: 'hidden' });
+  box.dataset.part = part.name;
+  part.draw(box);
+  x += part.w + 12; rowH = Math.max(rowH, part.h);
+}
+(async () => { await document.fonts.ready; await new Promise(r => setTimeout(r, 300)); document.body.dataset.ready = '1'; })();
+</script>
+</body>
+</html>

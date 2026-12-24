@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck windows: details (Ines, round 2)</title>
+<link rel="stylesheet" href="win.css">
+<style>
+  html, body { width: 1920px; height: 1300px; background: #6f6b65; }
+  #sheet { position: relative; width: 1920px; height: 1300px; overflow: hidden; background: #6f6b65; }
+  .lab { position: absolute; font: 12px/16px SpaceMono; color: #f4f1ea; white-space: nowrap; }
+  .lab b { font-weight: normal; color: #ffd36b; }
+  .crop { position: absolute; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+  .crop img { position: absolute; image-rendering: pixelated; }
+  .cap { position: absolute; font: 11px/14px SpaceMono; white-space: nowrap; color: rgba(240,244,248,.75); }
+</style>
+</head>
+<body>
+<div id="sheet"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="win.js"></script>
+<script src="varA.js"></script>
+<script src="varB.js"></script>
+<script src="varC.js"></script>
+<script>
+const Q = new URLSearchParams(location.search), v = Q.get('v') || 'A';
+const V = { A: VA, B: VB, C: VC }[v];
+const FILE = { A: 'varA-gumdrop', B: 'varB-bevel', C: 'varC-bubble' }[v];
+const sheet = document.getElementById('sheet');
+const lab = (x, y, html) => K.el('div', 'lab', sheet, { left: px(x), top: px(y) }, html);
+const crop = (src, sx, sy, w, h, x, y, s = 1) => {
+  const c = K.el('div', 'crop', sheet, { left: px(x), top: px(y), width: px(w * s), height: px(h * s) });
+  K.el('img', '', c, { left: px(-sx * s), top: px(-sy * s), width: px(1920 * s), height: px(1080 * s) }).src = src;
+};
+const SPEC = {
+  A: { body: 'linear-gradient(to bottom, rgba(170,235,225,.20), rgba(140,200,195,.12))', rows: [
+    ['names', '500 15.5px Rounded', 'M PLUS Rounded 1c Medium 15.5 px, rows of 20 px', 'Fixture task, severity 4: polish the pretend trophy'],
+    ['titles', '800 14px Rounded', 'M PLUS Rounded 1c ExtraBold 14 px', 'Tasks   Weather   Notes   Next up'],
+    ['clock', '900 44px Rounded', 'M PLUS Rounded 1c Black 44 px', '20:15'],
+    ['headline, temperatures', '900 28px Rounded', 'M PLUS Rounded 1c Black 28 px / 19 px', 'Free for 9 h 44 min   28°'],
+    ['test', '500 15.5px Rounded', 'M PLUS Rounded 1c Medium 15.5 px', 'Il1 0O rn m  ·  été ☃ ◇ → ·'],
+  ], card: '500 12px Rounded', cardCap: 'M PLUS Rounded 1c Medium 12 px' },
+  B: { body: 'rgba(150,138,180,.20)', rows: [
+    ['names', '400 16px Andika', 'Andika Regular 16 px, rows of 20 px', 'Fixture task, severity 4: polish the pretend trophy'],
+    ['titles', '700 16px Silk', 'Silkscreen Bold 16 px (2 × its 8 px grid)', 'TASKS   WEATHER   NOTES   NEXT UP'],
+    ['clock', '700 40px Silk', 'Silkscreen Bold 40 px (5 × its grid)', '20:15'],
+    ['headline, temperatures', '700 28px Andika', 'Andika Bold 28 px / 19 px', 'Free for 9 h 44 min   28°'],
+    ['test', '400 16px Andika', 'Andika Regular 16 px', 'Il1 0O rn m  ·  été ☃ ◇ → ·'],
+  ], card: '400 12.5px Andika', cardCap: 'Andika Regular 12.5 px' },
+  C: { body: 'repeating-linear-gradient(to bottom, rgba(255,255,255,.055) 0px, rgba(255,255,255,.055) 1px, rgba(255,255,255,0) 1px, rgba(255,255,255,0) 3px), linear-gradient(to bottom, rgba(190,218,245,.17), rgba(170,200,232,.12))', rows: [
+    ['names', '400 16px PTSans', 'PT Sans Regular 16 px, rows of 20 px', 'Fixture task, severity 4: polish the pretend trophy'],
+    ['titles', '800 15px Sniglet', 'Sniglet ExtraBold 15 px', 'Tasks   Weather   Notes   Next up'],
+    ['clock', '800 48px Sniglet', 'Sniglet ExtraBold 48 px', '20:15'],
+    ['headline, temperatures', '800 29px Sniglet', 'Sniglet ExtraBold 29 px / 20 px', 'Free for 9 h 44 min   28°'],
+    ['test', '400 16px PTSans', 'PT Sans Regular 16 px', 'Il1 0O rn m  ·  été ☃ ◇ → ·'],
+  ], card: '400 12.5px PTSans', cardCap: 'PT Sans Regular 12.5 px' },
+}[v];
+(async () => {
+  await K.ready(V.faces);
+  const rest = `../${FILE}-rest.png`, pop = `../${FILE}-popup.png`, sti = `../${FILE}-standin.png`;
+  K.el('div', 'lab', sheet, { left: '24px', top: '12px', font: '15px/20px SpaceMono' },
+    `<b>${v} · ${V.name}.</b> Crops are 1:1 (one screen pixel = one pixel here) unless marked <b>2×</b> (nearest-neighbour).`);
+  // row 1: the chrome
+  lab(24, 42, 'top bar buttons · 1:1'); crop(rest, 0, 0, 460, 26, 24, 60);
+  lab(24, 96, 'top bar buttons · <b>2×</b>'); crop(rest, 0, 0, 300, 26, 24, 114, 2);
+  lab(660, 42, 'the clock, hanging from the top bar · 1:1'); crop(rest, 1478, 0, 436, 72, 660, 60);
+  lab(1120, 42, 'a title bar and its controls · 1:1'); crop(rest, 1478, 66, 436, 40, 1120, 60);
+  lab(1120, 112, 'the controls · <b>2×</b>'); crop(rest, 1780, 70, 132, 30, 1120, 130, 2);
+  lab(1420, 112, 'the task window\'s corner · <b>2×</b>'); crop(rest, 4, 26, 120, 40, 1420, 130, 2);
+  // row 2: content
+  lab(24, 200, 'task rows · 1:1'); crop(rest, 8, 30, 256, 210, 24, 218);
+  lab(300, 200, 'two cards (Wed 16, Thu 17) · 1:1'); crop(rest, 612, 56, 330, 222, 300, 218);
+  lab(650, 200, 'the same cards · <b>2×</b>'); crop(rest, 612, 56, 330, 222, 650, 218, 2);
+  lab(1330, 200, 'the weather, reworked: one axis per slot · 1:1'); crop(rest, 1485, 72, 422, 270, 1330, 218);
+  lab(1330, 500, 'two slots, one axis each · <b>2×</b>'); crop(rest, 1493, 124, 205, 78, 1330, 518, 2);
+  // row 3
+  lab(24, 690, 'Next up · 1:1'); crop(rest, 1485, 842, 422, 223, 24, 708);
+  lab(466, 690, 'the popup\'s top (Thu 17 hovered) · 1:1'); crop(pop, 1485, 72, 422, 380, 466, 708);
+  lab(24, 950, 'over the stand-in illustration · 1:1'); crop(sti, 8, 590, 420, 330, 24, 968);
+  // the faces, live at 1:1 on this variant's window body over the backdrop
+  const sx = 908, sy = 708, sw = 988, sh = 560;
+  lab(sx, 690, 'the faces, set live at 1:1 on this variant\'s window body (the browser\'s rendering, as in the mockups)');
+  const sp = K.el('div', 'crop', sheet, { left: px(sx), top: px(sy), width: px(sw), height: px(sh), background: 'url(../assets/backdrop_photo.png) -700px -500px' });
+  K.box(sp, 0, 0, sw, sh, { background: SPEC.body });
+  let y = 12;
+  SPEC.rows.forEach(([role, font, cap, sample]) => {
+    K.el('div', 'cap', sp, { left: '16px', top: px(y) }, `${role} · ${cap}`);
+    K.el('div', 't', sp, { left: '16px', top: px(y + 15), font, color: '#FFFFFF', textShadow: V.bodyHalo }, K.esc(sample));
+    y += 15 + Math.round(parseFloat(font.match(/([\d.]+)px/)[1]) * 1.35) + 10;
+  });
+  K.el('div', 'cap', sp, { left: '16px', top: px(y) }, `cards · ${SPEC.cardCap}, on the build's 13 px rows, 112 px wide in a 136 px card`);
+  y += 20;
+  ['team', 'event', 'sev4'].forEach((c, k) => {
+    const w = K.box(sp, 16 + k * 150, y, 136, 60, {});
+    K.paintShape(w, K.middleGeom(), V.T.cardLook(c, {}));
+    const look = V.T.cardLook(c, {});
+    K.fitRows(['Fixture task, severity 4: polish the pretend trophy', 'Fictional event: lantern talk at the invented hall', '◇ Fixture club open day (a twelve-hour span)'][k], SPEC.card, [112, 112, 112])
+      .forEach((r, i) => K.el('div', 'crow', w, { left: '12px', top: px(10 + 13 * i), font: SPEC.card, lineHeight: '13px', color: look.text, textShadow: look.textHalo || 'none' }, K.esc(r)));
+  });
+  K.el('div', 'cap', sp, { left: '500px', top: px(y), whiteSpace: 'pre' },
+    'kept from today, as the owner asked:\n  buttons, notepad  Fixedsys 16 px\n  times            Space Mono 17 / 15 / 12 / 11 / 10 px\n  card numbers     Anton 16 px (pinned: the fold is cut around it)');
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

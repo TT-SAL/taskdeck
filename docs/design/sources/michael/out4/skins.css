@@ -1,0 +1,33 @@
+/* TaskDeck retro skins (Michael, round 4). 1 CSS px = 1 egui point = 1 screen pixel at 100 %. */
+@font-face { font-family: 'Fixedsys'; src: url(../out/assets/fonts/FSEX300.ttf); }
+@font-face { font-family: 'SpaceMono'; src: url(../out/assets/fonts/SpaceMono-Regular.ttf); }
+@font-face { font-family: 'Anton'; src: url(../out/assets/fonts/Anton-Regular.ttf); }
+@font-face { font-family: 'DejaVu'; src: url(../out/assets/fonts/DejaVuSans.ttf); }
+@font-face { font-family: 'Atkinson'; src: url(../../fonts-dl/atkinson-hyperlegible-next--AtkinsonHyperlegibleNext-Regular.ttf); }
+@font-face { font-family: 'Lexend'; src: url(../../fonts-dl/lexend--Lexend-Regular.ttf); }
+@font-face { font-family: 'DSEG7'; src: url(build/fonts-dl/dseg/DSEG7Classic-Bold.ttf); }
+@font-face { font-family: 'DSEG14'; src: url(build/fonts-dl/dseg/DSEG14Classic-Bold.ttf); }
+@font-face { font-family: 'Departure'; src: url(build/fonts-dl/departure/DepartureMono-Regular.otf); }
+@font-face { font-family: 'Michroma'; src: url(build/fonts-dl/michroma/Michroma-Regular.ttf); }
+
+html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+#screen { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.abs { position: absolute; }
+.t { position: absolute; white-space: pre; line-height: normal; }
+.layer { position: absolute; inset: 0; }
+.px { image-rendering: pixelated; }
+.wrap { white-space: normal; }
+
+/* the designer's notes */
+.legend { position: absolute; z-index: 89; box-sizing: border-box; padding: 8px 12px; border-radius: 10px;
+  background: rgba(20,16,8,.95); box-shadow: inset 0 0 0 1.5px rgba(240,195,107,.9), 0 6px 20px rgba(0,0,0,.5);
+  font: 12px/17px 'SpaceMono', monospace; color: rgba(255,255,255,.9); }
+.legend b { color: rgb(240,195,107); font-weight: normal; }
+
+/* each skin's own faces (all SIL OFL) */
+@font-face { font-family: 'ChakraPetch'; src: url(build/fonts-dl/chakrapetch/ChakraPetch-Regular.ttf); }
+@font-face { font-family: 'Rajdhani'; src: url(build/fonts-dl/rajdhani/Rajdhani-Regular.ttf); }
+@font-face { font-family: 'ShareTech'; src: url(build/fonts-dl/sharetech/ShareTech-Regular.ttf); }
+@font-face { font-family: 'ShareTechMono'; src: url(build/fonts-dl/sharetechmono/ShareTechMono-Regular.ttf); }
+@font-face { font-family: 'DotGothic16'; src: url(build/fonts-dl/dotgothic16/DotGothic16-Regular.ttf); }
+@font-face { font-family: 'VT323'; src: url(build/fonts-dl/vt323/VT323-Regular.ttf); }

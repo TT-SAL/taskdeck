@@ -1,0 +1,12 @@
+@font-face{font-family:Della;src:url(../fonts/dellarespira/DellaRespira-Regular.ttf)}
+@font-face{font-family:News;src:url(../fonts/newscycle/NewsCycle-Regular.ttf)}
+@font-face{font-family:News;font-weight:700;src:url(../fonts/newscycle/NewsCycle-Bold.ttf)}
+@font-face{font-family:Courier;src:url(../fonts/courierprime/CourierPrime-Regular.ttf)}
+@font-face{font-family:Federo;src:url(../fonts/federo/Federo-Regular.ttf)}
+html,body{margin:0;padding:0}
+body{width:1920px;height:1080px;position:relative;overflow:hidden;background:#000;}
+#bg{position:absolute;left:0;top:0;width:1920px;height:1080px;background-size:1920px 1080px}
+.a{position:absolute}
+.t{position:absolute;white-space:nowrap;line-height:1}
+.w{position:absolute;white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical}
+svg.layer{position:absolute;left:0;top:0;overflow:visible}

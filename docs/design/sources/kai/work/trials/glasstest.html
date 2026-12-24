@@ -1,0 +1,66 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Della;src:url(../fonts/dellarespira/DellaRespira-Regular.ttf)}
+@font-face{font-family:News;src:url(../fonts/newscycle/NewsCycle-Regular.ttf)}
+@font-face{font-family:News;font-weight:700;src:url(../fonts/newscycle/NewsCycle-Bold.ttf)}
+body{margin:0;width:1920px;height:1080px;position:relative;overflow:hidden;background:#000 url(../assets/backdrop_photo.png)}
+body.si{background-image:url(../assets/backdrop_standin.png)}
+.a{position:absolute}
+.opal{background-attachment:fixed !important}
+.t{position:absolute;color:#f3e7cc;font:13px/15px News;}
+</style></head><body>
+<script>
+const si = location.search.includes('standin');
+if (si) document.body.classList.add('si');
+const OPALBG = si ? '../assets/backdrop_standin_opal.png' : '../assets/backdrop_photo_opal.png';
+const B = document.body;
+const box = (x,y,w,h,st={})=>{const d=document.createElement('div');d.className='a';Object.assign(d.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'},st);B.appendChild(d);return d;};
+const SL = {0:[92,87,80],1:[70,100,86],2:[100,97,44],3:[140,78,40],4:[160,48,58],5:[62,84,150],am:[112,70,128]};
+function opal(x,y,w,h,rgb,a=0.78,mode='fixed'){
+  const [r,g,b]=rgb;
+  const d=box(x,y,w,h,{});
+  if(mode==='fixed'){
+    d.style.background=`url(../assets/opal_wisps.png), radial-gradient(120% 90% at 50% 40%, rgba(${r+40},${g+36},${b+30},${a*0.35}) , rgba(${r},${g},${b},0) 70%), linear-gradient(rgba(${r},${g},${b},${a}),rgba(${r*0.8|0},${g*0.8|0},${b*0.8|0},${a})), url(${OPALBG}) fixed`;
+  } else {
+    d.style.backdropFilter='blur(9px)';
+    d.style.background=`url(../assets/opal_wisps.png), linear-gradient(rgba(${r},${g},${b},${a}),rgba(${r*0.8|0},${g*0.8|0},${b*0.8|0},${a}))`;
+  }
+  d.style.boxShadow='inset 0 0 6px rgba(0,0,0,.35)';
+  return d;
+}
+function came(x,y,w,h){ // h or w is the thickness
+  const horiz = w>h;
+  const d=box(x,y,w,h,{background: horiz?'linear-gradient(#8c7354,#3a2c1f 35%,#251b12 70%,#120d08)':'linear-gradient(90deg,#7a6449,#33271b 35%,#211810 70%,#120d08)'});
+  return d;
+}
+// row of slot swatches, fixed-attachment opal
+let x=40;
+for (const k of ['0','1','2','3','4','5','am']) {
+  const c = opal(x,60,150,52,SL[k]);
+  const t=document.createElement('div');t.className='t';t.style.left=(x+8)+'px';t.style.top='66px';t.style.width='136px';t.textContent='slot '+k+' Fixture task, severity 1: polish the';B.appendChild(t);
+  const c2 = opal(x,130,150,52,SL[k],0.78,'bd');
+  const t2=document.createElement('div');t2.className='t';t2.style.left=(x+8)+'px';t2.style.top='136px';t2.style.width='136px';t2.textContent='backdrop-filter '+k+' Fixture stand-up';B.appendChild(t2);
+  x+=170;
+}
+// came grid test
+for (let i=0;i<=4;i++) came(40+i*172, 220, 3, 380);
+for (let j=0;j<=2;j++) came(40, 220+j*190, 691, 4);
+// clear glass panes
+for (let i=0;i<4;i++) for (let j=0;j<2;j++){
+  const p=box(43+i*172,224+j*190,169,186,{background:'url(../assets/antique_draw.png), linear-gradient(rgba(255,240,215,.05),rgba(255,240,215,0) 45%), rgba(24,16,8,.12)'});
+}
+// number jewels
+const jw=(x,y,num,kind)=>{const d=box(x,y,32,24,{});
+ if(kind==='gold'){d.style.background='linear-gradient(135deg,#a8782c,#e9c56f 45%,#c99840 65%,#8e6524)';}
+ else if(kind==='smoke'){d.style.background='rgba(70,64,56,.85)';}
+ else {d.style.background=`url(../assets/opal_wisps.png), linear-gradient(rgba(232,220,192,.92),rgba(214,200,170,.92))`;}
+ d.style.boxShadow='inset 0 0 3px rgba(60,40,20,.5)';
+ d.style.font='18px/24px Della'; d.style.color= kind==='smoke'?'#d8ccb0':'#33251a'; d.style.textAlign='center'; d.textContent=num; return d;};
+jw(46,227,'14');jw(218,227,'16','gold');jw(390,227,'17');jw(562,227,'1','smoke');
+// reeded feed card
+const rd=box(46+36,258,169-36,44,{background:`url(../assets/reed_lit.png), url(../assets/reed_shade.png), rgba(30,22,14,.42)`});
+rd.style.backdropFilter='blur(3px)';
+const tj=box(46,258,34,44,{});tj.style.background=`linear-gradient(rgba(200,120,40,.85),rgba(160,95,30,.85))`;
+const tt=document.createElement('div');tt.className='t';tt.style.left='88px';tt.style.top='262px';tt.style.width='120px';tt.textContent='Fixture stand-up';B.appendChild(tt);
+const tm=document.createElement('div');tm.className='t';tm.style.left='48px';tm.style.top='264px';tm.style.width='30px';tm.style.font='bold 11px/13px News';tm.style.textAlign='center';tm.textContent='10:00';B.appendChild(tm);
+document.body.dataset.ready='1';
+</script></body></html>

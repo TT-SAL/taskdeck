@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}.p{position:absolute;left:0;top:0}</style></head>
+<body><script src="parts.js"></script><script>
+for (const p of PARTS) { const d = document.createElement('div'); d.className = 'p'; d.id = p.name; d.style.width = p.w + 'px'; d.style.height = p.h + 'px'; d.style.display = 'none'; d.innerHTML = p.svg; document.body.appendChild(d); }
+document.body.dataset.ready = '1';
+</script></body></html>

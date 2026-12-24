@@ -1,0 +1,297 @@
+[
+ {
+  "name": "key_normal",
+  "w": 48,
+  "h": 28,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "a top-bar key, normal: honey opal glass with a 3 px ground bevel. Lay the frost under it and the wisps tile over it."
+ },
+ {
+  "name": "key_hover",
+  "w": 48,
+  "h": 28,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "a top-bar key, hover: honey opal glass with a 3 px ground bevel. Lay the frost under it and the wisps tile over it."
+ },
+ {
+  "name": "key_pressed",
+  "w": 48,
+  "h": 28,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "a top-bar key, pressed: honey opal glass with a 3 px ground bevel, inverted. Lay the frost under it and the wisps tile over it."
+ },
+ {
+  "name": "key_active",
+  "w": 48,
+  "h": 28,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "a top-bar key, active: honey opal glass with a 3 px ground bevel, and a gilded rim 5 px in (the mode that is on). Lay the frost under it and the wisps tile over it."
+ },
+ {
+  "name": "quit_normal",
+  "w": 48,
+  "h": 28,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "Quit, normal: gold-ruby opal glass, the same bevel."
+ },
+ {
+  "name": "quit_hover",
+  "w": 48,
+  "h": 28,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "Quit, hover: gold-ruby opal glass, the same bevel."
+ },
+ {
+  "name": "quit_pressed",
+  "w": 48,
+  "h": 28,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "Quit, pressed: gold-ruby opal glass, the same bevel."
+ },
+ {
+  "name": "jewel_cream",
+  "w": 30,
+  "h": 24,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "a day's jewel (this month), 30x24 at the pane's top-left; also the popup's date jewel, 94x92"
+ },
+ {
+  "name": "jewel_smoke",
+  "w": 30,
+  "h": 24,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "a day's jewel in the next month (and the overflow plaque's glass)"
+ },
+ {
+  "name": "jewel_gold",
+  "w": 30,
+  "h": 24,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "today's jewel; also today's weekday light (168x22) and the weather's now light (49x68)"
+ },
+ {
+  "name": "chip_due",
+  "w": 24,
+  "h": 24,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "a due chip: cream opal, the whole chip cell of a task row (50x56)"
+ },
+ {
+  "name": "chip_overdue",
+  "w": 24,
+  "h": 24,
+  "kind": "9slice",
+  "insets": [
+   6,
+   6,
+   6,
+   6
+  ],
+  "note": "the overdue chip: gold-ruby opal (50x56); lay the frost under it"
+ },
+ {
+  "name": "plaque_more",
+  "w": 28,
+  "h": 22,
+  "kind": "9slice",
+  "insets": [
+   6,
+   8,
+   6,
+   8
+  ],
+  "note": "\"+ n more\": drawn at the band's right end, 2 px came included (glass 18 px tall inside)"
+ },
+ {
+  "name": "clock_frame",
+  "w": 64,
+  "h": 64,
+  "kind": "9slice",
+  "insets": [
+   26,
+   26,
+   29,
+   26
+  ],
+  "note": "the clock: the sash (7 px, a 10 px bottom rail), a 9 px border band of clear glass, its 3 px lines, gold 13 px jewels where they cross, and the smoked centre (stretch it). Drawn at 1516,4 396x140."
+ },
+ {
+  "name": "roundel",
+  "w": 20,
+  "h": 20,
+  "kind": "sprite",
+  "grid": [
+   20,
+   20
+  ],
+  "order": [
+   "roundel"
+  ],
+  "note": "Next up's free mark: an empty roundel ringed in gilded came"
+ },
+ {
+  "name": "stations",
+  "w": 80,
+  "h": 20,
+  "kind": "sprite",
+  "grid": [
+   20,
+   20
+  ],
+  "order": [
+   "plan",
+   "feed",
+   "due",
+   "event"
+  ],
+  "note": "the popup's stations: white glass in a dark came; draw with the tint = the thing's glass lifted 12 % (the tint multiplies, so the came stays dark)"
+ },
+ {
+  "name": "wx28",
+  "w": 784,
+  "h": 28,
+  "kind": "sprite",
+  "grid": [
+   28,
+   28
+  ],
+  "order": [
+   "01d",
+   "01n",
+   "02d",
+   "02n",
+   "03d",
+   "03n",
+   "04",
+   "15",
+   "46",
+   "09",
+   "10",
+   "47",
+   "48",
+   "49",
+   "13",
+   "50",
+   "40d",
+   "40n",
+   "05d",
+   "05n",
+   "41d",
+   "41n",
+   "44d",
+   "44n",
+   "45d",
+   "45n",
+   "22",
+   "11"
+  ],
+  "note": "the skies at 28 px (the frieze), one row in the order listed; light = pale cloud and 2 short marks, normal = grey cloud and 3, heavy = slate cloud and 4 long ones"
+ },
+ {
+  "name": "wx24",
+  "w": 672,
+  "h": 24,
+  "kind": "sprite",
+  "grid": [
+   24,
+   24
+  ],
+  "order": [
+   "01d",
+   "01n",
+   "02d",
+   "02n",
+   "03d",
+   "03n",
+   "04",
+   "15",
+   "46",
+   "09",
+   "10",
+   "47",
+   "48",
+   "49",
+   "13",
+   "50",
+   "40d",
+   "40n",
+   "05d",
+   "05n",
+   "41d",
+   "41n",
+   "44d",
+   "44n",
+   "45d",
+   "45n",
+   "22",
+   "11"
+  ],
+  "note": "the skies at 24 px (the popup's twelve lights), one row in the order listed; light = pale cloud and 2 short marks, normal = grey cloud and 3, heavy = slate cloud and 4 long ones"
+ }
+]

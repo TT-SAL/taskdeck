@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck skins (Ines, round 3)</title>
+<link rel="stylesheet" href="skin3.css">
+</head>
+<body>
+<div id="screen"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="parts.js"></script>
+<script src="screen3.js"></script>
+<script src="skins3.js"></script>
+<script>
+/* ?skin=bevel|candy|carbon  &hover=1 (Thu 17 hovered)  &bg=photo|standin */
+const Q = new URLSearchParams(location.search);
+(async () => {
+  const Z = Z3[Q.get('skin') || 'bevel'];
+  await K.ready(Z.faces);
+  const bg = Q.get('bg') === 'standin' ? '../assets/backdrop_standin.png' : '../assets/backdrop_photo.png';
+  S3.screen(document.getElementById('screen'), Z, Q.get('hover') === '1', bg);
+  await document.fonts.ready;
+  await new Promise(r => setTimeout(r, 150));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

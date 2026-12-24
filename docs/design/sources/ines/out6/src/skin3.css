@@ -1,0 +1,26 @@
+/* Ines, round 3: three skins. 1 CSS px = 1 egui point at 100 %. */
+@font-face { font-family: 'Fixedsys'; src: url(../fonts/base/FSEX300.ttf); }
+@font-face { font-family: 'SpaceMono'; src: url(../fonts/base/SpaceMono-Regular.ttf); }
+@font-face { font-family: 'Anton'; src: url(../fonts/base/Anton-Regular.ttf); }
+@font-face { font-family: 'DejaVu'; src: url(../fonts/base/DejaVuSans.ttf); }
+@font-face { font-family: 'Silk'; src: url(../fonts/silkscreen/Silkscreen-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Silk'; src: url(../fonts/silkscreen/Silkscreen-Bold.ttf); font-weight: 700; }
+@font-face { font-family: 'Andika'; src: url(../fonts/andika/Andika-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Andika'; src: url(../fonts/andika/Andika-Bold.ttf); font-weight: 700; }
+@font-face { font-family: 'Mochiy'; src: url(../fonts/mochiypopone/MochiyPopOne-Regular.ttf); }
+@font-face { font-family: 'ZenMaru'; src: url(../fonts/zenmarugothic/ZenMaruGothic-Medium.ttf); font-weight: 500; }
+@font-face { font-family: 'ZenMaru'; src: url(../fonts/zenmarugothic/ZenMaruGothic-Bold.ttf); font-weight: 700; }
+@font-face { font-family: 'Michroma'; src: url(../fonts/michroma/Michroma-Regular.ttf); }
+@font-face { font-family: 'Titillium'; src: url(../fonts/titilliumweb/TitilliumWeb-Regular.ttf); font-weight: 400; }
+@font-face { font-family: 'Titillium'; src: url(../fonts/titilliumweb/TitilliumWeb-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: 'Titillium'; src: url(../fonts/titilliumweb/TitilliumWeb-Bold.ttf); font-weight: 700; }
+html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+#screen { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.abs { position: absolute; }
+.t { position: absolute; white-space: pre; line-height: normal; }
+.cardw { position: absolute; left: 12px; width: 136px; height: 60px; }
+.num { position: absolute; font: 16px/1 'Anton'; white-space: nowrap; }
+.num.rot { transform: rotate(180deg); }
+.crow { position: absolute; white-space: pre; }
+.wrap { position: absolute; white-space: normal; overflow: hidden; }
+.nine { position: absolute; box-sizing: border-box; border-style: solid; border-color: transparent; }

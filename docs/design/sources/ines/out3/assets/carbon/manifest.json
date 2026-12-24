@@ -1,0 +1,308 @@
+{
+ "skin": "carbon",
+ "insets_order": "top, right, bottom, left (px)",
+ "parts": [
+  {
+   "name": "frame",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    8,
+    8,
+    8,
+    8
+   ],
+   "grid": null,
+   "note": "window frame: 5 px of carbon twill between chrome lines, chrome corner caps; centre transparent"
+  },
+  {
+   "name": "title_active",
+   "w": 64,
+   "h": 22,
+   "kind": "9slice",
+   "insets": [
+    0,
+    12,
+    0,
+    12
+   ],
+   "grid": null,
+   "note": "title bar, active: brushed aluminium, chrome edges, a blue anodised accent at the left"
+  },
+  {
+   "name": "title_inactive",
+   "w": 64,
+   "h": 22,
+   "kind": "9slice",
+   "insets": [
+    0,
+    12,
+    0,
+    12
+   ],
+   "grid": null,
+   "note": "title bar, inactive: graphite brushed steel"
+  },
+  {
+   "name": "controls",
+   "w": 54,
+   "h": 54,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    18,
+    18
+   ],
+   "note": "chrome buttons; columns: fold, pin, close; rows: normal, hover, pressed"
+  },
+  {
+   "name": "button_normal",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    6
+   ],
+   "grid": null,
+   "note": "top-bar button, normal"
+  },
+  {
+   "name": "button_hover",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    6
+   ],
+   "grid": null,
+   "note": "top-bar button, hover"
+  },
+  {
+   "name": "button_pressed",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    6
+   ],
+   "grid": null,
+   "note": "top-bar button, pressed"
+  },
+  {
+   "name": "button_active",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    6
+   ],
+   "grid": null,
+   "note": "top-bar button, active: blue anodised"
+  },
+  {
+   "name": "quit_normal",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    6
+   ],
+   "grid": null,
+   "note": "Quit, normal: red anodised"
+  },
+  {
+   "name": "quit_hover",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    6
+   ],
+   "grid": null,
+   "note": "Quit, hover: red anodised"
+  },
+  {
+   "name": "quit_pressed",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    6
+   ],
+   "grid": null,
+   "note": "Quit, pressed: red anodised"
+  },
+  {
+   "name": "strip",
+   "w": 40,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "top bar: carbon twill with a chrome lip below"
+  },
+  {
+   "name": "clockplate",
+   "w": 120,
+   "h": 64,
+   "kind": "9slice",
+   "insets": [
+    4,
+    20,
+    20,
+    20
+   ],
+   "grid": null,
+   "note": "the clock plate: brushed aluminium, chamfered below, a blue anodised inlay"
+  },
+  {
+   "name": "cell",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    8,
+    8,
+    8,
+    8
+   ],
+   "grid": null,
+   "note": "a day cell: a smoked tile, rounded 6, a thin chrome edge"
+  },
+  {
+   "name": "cell_hover",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    8,
+    8,
+    8,
+    8
+   ],
+   "grid": null,
+   "note": "the hovered cell: lighter, a blue anodised rim"
+  },
+  {
+   "name": "cell_today",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    8,
+    8,
+    8,
+    8
+   ],
+   "grid": null,
+   "note": "today: a chrome rim with a blue anodised inlay"
+  },
+  {
+   "name": "tag",
+   "w": 20,
+   "h": 15,
+   "kind": "9slice",
+   "insets": [
+    3,
+    4,
+    3,
+    4
+   ],
+   "grid": null,
+   "note": "the hour tag on a card: a small brushed plate"
+  },
+  {
+   "name": "chip",
+   "w": 24,
+   "h": 19,
+   "kind": "9slice",
+   "insets": [
+    4,
+    9,
+    4,
+    9
+   ],
+   "grid": null,
+   "note": "a task's due chip: brushed chrome"
+  },
+  {
+   "name": "chip_overdue",
+   "w": 24,
+   "h": 19,
+   "kind": "9slice",
+   "insets": [
+    4,
+    9,
+    4,
+    9
+   ],
+   "grid": null,
+   "note": "the overdue chip: red anodised"
+  },
+  {
+   "name": "nowslot",
+   "w": 32,
+   "h": 32,
+   "kind": "9slice",
+   "insets": [
+    8,
+    8,
+    8,
+    8
+   ],
+   "grid": null,
+   "note": "the weather's now slot: blue anodised rim, clear blue glass"
+  },
+  {
+   "name": "wx38",
+   "w": 304,
+   "h": 38,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    38,
+    38
+   ],
+   "note": "weather pictograms at 38 px: 01d, 01n, 02d, 02n, 03d, 04, 46, 03n"
+  },
+  {
+   "name": "wx26",
+   "w": 208,
+   "h": 26,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    26,
+    26
+   ],
+   "note": "weather pictograms at 26 px: 01d, 01n, 02d, 02n, 03d, 04, 46, 03n"
+  }
+ ]
+}
