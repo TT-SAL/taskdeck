@@ -961,6 +961,101 @@ fn a_move_from_a_relay_that_is_gone_sends_its_fence_as_an_append() {
     assert_eq!(a.e.confirmed().0.keys[&50].0, 50);
 }
 
+/// The old relay took an entry of the moving device and acknowledged it, and was gone before the
+/// device had read it back. No log but the old relay's holds it: the acknowledgement went along to
+/// the new relay, whose head lies below it, and the device stopped there for good ("the relay is
+/// behind"), with nothing it could restore. The entry goes out again instead.
+// spec: ENG-MOVE-014
+#[test]
+fn a_move_leaves_behind_an_acknowledgement_only_the_old_relay_could_keep() {
+    const NEW: &str = "relay2.test";
+    let old = super::kit_tests::relay().host;
+    let (mut net, mut a) = board(241);
+    let mut b = pair(&mut net, &mut a, 242, "Laptop", 1);
+    let mut k = 0u64;
+    while net.log_len() < 70 {
+        k += 1;
+        a.set(k, (k % 50) as u8, k as i64);
+        net.settle(&mut [&mut a, &mut b]);
+    }
+    for _ in 0..3 {
+        a.advance(86_400_000);
+        b.advance(86_400_000);
+        net.settle(&mut [&mut a, &mut b]);
+    }
+    net.add_relay(NEW);
+    let l = a.e.status().head.seq;
+    // The edit is sent and acknowledged; what follows of the session is never answered.
+    a.set(60, 60, 60);
+    while let Some(fx) = a.fx.pop_front() {
+        if matches!(fx, Effect::Append { .. }) {
+            assert!(net.answer(&mut a, fx));
+            break;
+        }
+    }
+    a.fx.clear();
+    assert_eq!(net.log_len(), l + 1, "the old relay holds it");
+    assert!(a.e.outbox.iter().any(|r| r.r.ack.is_some_and(|x| x.0 == l + 1) && r.r.seen.is_none()), "acknowledged, not read");
+    assert_eq!(a.e.status().head.seq, l);
+    net.relays.remove(&old).expect("the old relay");
+    a.feed(Event::Disconnected { unreachable: true, paused_until_ms: None });
+    a.feed(Event::Op { ticket: 9, op: Operation::Move { host: NEW.to_owned() } });
+    net.settle(&mut [&mut a]);
+    a.feed(Event::User(crate::UserAction::OldRelayGone));
+    net.settle(&mut [&mut a]);
+    let st = a.e.status();
+    assert_eq!((op_result(&a, 9), st.stops.len(), st.queued), (Some(Ok(())), 0, 0), "{:?} {:?}", st.stops, st.alarms);
+    assert_eq!(st.relay_host, NEW);
+    assert_eq!(a.e.confirmed().0.keys[&60].0, 60, "the edit is on the board, once");
+    let sent = net.relays[NEW].log().values().filter(|r| r.dev == a.dev() && r.seq > l).count();
+    assert_eq!(sent as u64, net.relays[NEW].head().expect("a head").seq - l);
+}
+
+/// The same for a device that follows a move, whose entry the moving device had read: the new
+/// relay holds the frame, answers the repeat as one, and the edit counts once.
+// spec: ENG-MOVE-014
+#[test]
+fn a_follower_sends_an_unread_entry_again_and_it_counts_once() {
+    const NEW: &str = "relay2.test";
+    let (mut net, mut a) = board(251);
+    let mut b = pair(&mut net, &mut a, 252, "Laptop", 1);
+    net.settle(&mut [&mut a, &mut b]);
+    net.add_relay(NEW);
+    let l = b.e.status().head.seq;
+    b.set(60, 60, 60);
+    while let Some(fx) = b.fx.pop_front() {
+        if matches!(fx, Effect::Append { .. }) {
+            assert!(net.answer(&mut b, fx));
+            break;
+        }
+    }
+    b.fx.clear();
+    b.feed(Event::Disconnected { unreachable: true, paused_until_ms: None });
+    assert_eq!((b.e.status().head.seq, net.log_len()), (l, l + 1));
+    net.settle(&mut [&mut a]);
+    assert_eq!(a.e.confirmed().0.keys[&60].0, 60, "the moving device read it");
+    a.feed(Event::Op { ticket: 9, op: Operation::Move { host: NEW.to_owned() } });
+    net.settle(&mut [&mut a]);
+    assert_eq!(op_result(&a, 9), Some(Ok(())));
+    let code = notes_of(&a, |x| match x {
+        crate::Notification::MoveCode { text } => Some(text.clone()),
+        _ => None,
+    })
+    .pop()
+    .expect("the move code");
+    let old = super::kit_tests::relay().host;
+    net.relays.remove(&old).expect("the old relay");
+    let door = net.relays[NEW].door();
+    b.feed(Event::Op { ticket: 32, op: Operation::FollowAddress { host: NEW.into(), door, code } });
+    net.settle(&mut [&mut a, &mut b]);
+    let st = b.e.status();
+    assert_eq!((op_result(&b, 32), st.stops.len(), st.queued), (Some(Ok(())), 0, 0), "{:?} {:?}", st.stops, st.alarms);
+    assert_eq!(a.board_bytes(), b.board_bytes());
+    let mine = |r: &&crate::sim::relay::LogRow| r.dev == b.dev() && r.seq == l + 1;
+    let hash = net.relays[NEW].log().values().find(mine).expect("carried over").hash;
+    assert_eq!(net.relays[NEW].log().values().filter(|r| r.hash == hash).count(), 1, "once in the log");
+}
+
 /// A board of `a` and `b`, moved by `a` to `NEW` while `b` was away (it holds no `Fence`); the
 /// move code, the old relay's host and the new relay's door.
 fn moved_while_away(seed: u64, new: &str) -> (super::rkit_tests::Net, Node, Node, String, String, [u8; 5]) {

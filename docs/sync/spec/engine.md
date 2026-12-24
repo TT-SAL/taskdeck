@@ -1931,6 +1931,7 @@ A move is never followed automatically (SYNC.md §6.7).
 - **ENG-MOVE-011** (engine) While the current relay does not answer, the moving device MUST NOT go on to stage 3 unless the user said the old relay is gone (`UserAction::OldRelayGone`).
 - **ENG-MOVE-012** (engine) The moving device MUST NOT change `meta.relay` to the new relay before that relay has answered that the frame at the seed's `last_seq` is stored: the answer to a `seed` with no tail, the answer to the last `seed-tail`, or a `409 relay/target` or `409 relay/exists` that §28.3 reads as an open board.
 - **ENG-MOVE-013** (engine) When it changes its relay target to a `Fence`'s relay, the engine MUST clear the acknowledgement of every record that is not `seen` and whose acknowledged seq is at or below its log head with a chain value there other than the acknowledged one, MUST keep that record's counter and frame, and MUST resend that frame, identical, after the reconcile on the new relay.
+- **ENG-MOVE-014** (engine) When it changes its relay target, the engine MUST also clear the acknowledgement of every record that is not `seen` and whose acknowledged seq is above its log head, MUST keep that record's counter and frame, and MUST resend that frame, identical, after the reconcile on the new relay: only the old relay's log is known to hold it there, and that relay may be gone. A relay that holds the frame answers `dup`.
 
 ### 28.4 Adding a device (the existing device's part of pairing)
 
