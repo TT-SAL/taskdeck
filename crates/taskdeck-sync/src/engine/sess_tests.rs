@@ -233,6 +233,7 @@ fn a_record_carried_by_an_admin_operation_goes_alone_and_its_late_answer_is_chec
         done: None,
         head: None,
         door: None,
+        devices: None,
     };
     n.feed(Event::AdminResult { req: areq, result: Ok(ok) });
     assert_eq!(n.e.status().alarms[0].kind, AlarmKind::Unechoed);

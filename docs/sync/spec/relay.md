@@ -669,6 +669,7 @@ Each result starts with a status byte:
 | `admin-nonce` | POST | `/v1/b/{board}/admin/nonce` | T1, D, C | 16 | 16 | yes | §12.1 |
 | `admin` | POST | `/v1/b/{board}/admin/{op}` | per operation (§12.1 "Credentials"): `seed` C only; every other `{op}` T1, or T1 and D | per operation, §12.1 | per operation | yes | §12 |
 | `seed-tail` | POST | `/v1/b/{board}/seed/tail` | T1 | 1,049,610 | | yes | §12.7 |
+| `device-list` | GET | `/v1/b/{board}/devices` | T1 | 0 | 0 | yes | §10.10 |
 
 `slot-post` with label `a` and any route with an `{op}` outside the registry, a `{label}` outside the four, or a `{part}` above 63 do not match and are `404 relay/not_found`.
 
@@ -947,6 +948,21 @@ Answered by the front after the gate, with no object call and no row (`X-TD-Rela
 
 - **RELAY-CAPS-001** (relay) The front MUST answer `caps` and `door` after the gate without calling the object, with the fields of §10.9.
 
+### 10.10 `device-list`
+
+The devices whose key the relay takes now, for a member to hold against the membership in the log (`engine.md` §29.4). The relay cannot tell whether a frame that `register` carries or names adds the device it registers (§12.2): a member can register a second key of its own that no entry names, and the row would outlive the member's revocation unseen.
+
+Response (200):
+
+| Field | Type | Required | Constraints | Meaning |
+|---|---|---|---|---|
+| `head` | object | required | `{"seq": integer, "chain": hex32}` | the relay head (§7.3) at the time of the answer: a row's `DeviceAdded` lies at or below it when it has one |
+| `devices` | array | required | at most 16 of `{"dev": hex16, "sign_pk": hex32}`, by `dev` ascending as unsigned bytes | every `devices` row with `role = 1` and `state = 1` |
+
+It writes nothing. A backup-read token and the door do not reach it, and a fenced or seeding board refuses it (§8.1). A relay deployed before 2.0.2 has no such route and answers `404 relay/not_found` from the gate.
+
+- **RELAY-DEVLIST-001** (relay) `device-list` MUST answer every current role-1 row and no other, with the relay head read in the same request, to a role-1 token only, and MUST write no row.
+
 ## 11. The socket
 
 ### 11.1 Upgrade
@@ -1130,7 +1146,7 @@ An admin operation changes what the relay will accept, or deletes what it holds.
 | The relay checks | The relay cannot check (clients do, from the log) |
 |---|---|
 | the admin signature, strictly, under the signer's registered key | whether a matching control entry exists or will be appended (a `revoke` without its `R`-shape entry) |
-| the signer's role and state, and the nonce's freshness and binding | whether the membership in the log agrees with the relay's rows |
+| the signer's role and state, and the nonce's freshness and binding | whether the membership in the log agrees with the relay's rows (a device asks for them, §10.10) |
 | each argument against the relay's own rows (target state, device counts, floors, head, chain) | what any frame contains: its kind, items, acknowledgements or `at_ms` |
 | for `register` and `recovery_register`, that `frame_hash` is the hash of the frame carried or named | whether a `DeviceAdded` names the registered keys |
 | for frames carried by an operation, everything of §9.3 and §9.4 | whether a compaction's keep list names every control entry and recorded Skip target below its bound |
@@ -1485,6 +1501,7 @@ Rows written are exact. Rows read are upper bounds on the platform's counter, wh
 | `blob-put` (part already stored, identical) | 0 | 4 |
 | `blob-put` | 2 (part, blob row) + Σ(1 + `P`) over blobs deleted on completion | 7 + `B` + Σ(2 + `P`) |
 | `blob-list` | 0 | 2 + `B` |
+| `device-list` | 0 | 3 + `D` |
 | `blob-meta` | 0 | 3 |
 | `blob-get` | 0 | 4 |
 | `pair-open` | 1 + `x` | 3 + `t` |

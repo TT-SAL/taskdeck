@@ -362,6 +362,7 @@ impl ModelRelay {
             done: None,
             head: None,
             door: Some(door),
+            devices: None,
         };
         let Some(board) = &self.board else {
             if !good {

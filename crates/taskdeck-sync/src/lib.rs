@@ -41,7 +41,7 @@ pub use model::{
 pub use events::{AppendResult, Effect, Event, Input, LocalReadResult, NewDevice, RelayTarget};
 pub use ops::{OpRecord, Operation};
 pub use receive::{Page, PageEntry};
-pub use session::{AdminOk, AdminRequest, RelayRefusal, SeedDevice, Welcome};
+pub use session::{AdminOk, AdminRequest, RelayRefusal, RelayRow, STRAY_DEVICE, SeedDevice, Welcome};
 pub use snapshots::{BlobMeta, BlobOk, BlobRequest};
 pub use ui::{
     AlarmKind, AlarmRecord, Banner, BannerDetail, BannerKind, Blocker, ClockStatus, DeviceRow, Evidence, ForkSource,

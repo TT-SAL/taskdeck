@@ -672,6 +672,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                     if *dev == self.own {
                         self.set_revoked(true);
                     }
+                    self.rows_after_revocation();
                 }
                 CtlItem::DeviceReinstated { dev } => {
                     banners.push((BannerKind::DeviceReinstated, subject(dev), BannerDetail::None));

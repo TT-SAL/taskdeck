@@ -28,9 +28,9 @@ use taskdeck_core::time::{FixedZone, Instant};
 use taskdeck_seal as seal;
 use taskdeck_seal::{DeviceKeys, Entropy, EpochRoot, GenesisAnchor, Membership, OsEntropy, RecoverySeed};
 use taskdeck_sync::{
-    AppendResult, Bootstrap, Checkpoint, Config, Dev, Effect, Engine, Event, Hash32, HashRecord, Head, Input, Loaded,
+    AdminRequest, AppendResult, Bootstrap, Checkpoint, Config, Dev, Effect, Engine, Event, Hash32, HashRecord, Head, Input, Loaded,
     LocalReadResult, LogRecord, Marker, Meta, NoticeOp, Notification, OutboxOp, Page, PageEntry, PersistOp,
-    RelayTarget, Sealer, StateMachine, Welcome,
+    RelayRefusal, RelayTarget, Sealer, StateMachine, Welcome,
 };
 
 use super::{CoreMachine, GenesisInput, SealSealer};
@@ -552,6 +552,11 @@ impl Relay {
                 Effect::Append { req, frames } => {
                     let results = self.append(&frames);
                     n.feed(Event::AppendResults { req, results });
+                }
+                // A relay deployed before the route of the device rows (engine.md §29.4).
+                Effect::Admin { req, op: AdminRequest::Devices } => {
+                    let refusal = RelayRefusal { status: 404, code: "relay/not_found".into(), until: None, head: None, index: None };
+                    n.feed(Event::AdminResult { req, result: Err(refusal) });
                 }
                 Effect::ScheduleTick { .. } | Effect::Disconnect => {}
                 other => panic!("this flow expects no {other:?}"),

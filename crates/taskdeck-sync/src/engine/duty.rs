@@ -245,6 +245,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.compact_step();
         self.upgrade_step();
         self.purge_step();
+        self.rows_step();
     }
 
     /// Would some duty act if the device were eligible?
@@ -255,6 +256,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             || self.meta.duties.upgrade.is_some()
             // A compaction is a duty only on a day on which there is something to compact.
             || (self.compact_day_open() && self.compact_bound().is_some())
+            || self.rows_pending()
     }
 
     // ------------------------------------------------------------------ beats (§23)

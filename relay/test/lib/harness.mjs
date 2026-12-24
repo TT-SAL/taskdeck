@@ -311,6 +311,7 @@ export class World {
       const [k] = Object.keys(exp);
       // The harness Worker's clock is the case's clock plus the real time that has passed since it was set.
       if (k === '$time') { const want = this.clock + exp.$time + (this.target.realClock ? Date.now() - this.target.setAt : 0); return assert.ok(Math.abs(got - want) <= (this.target.realClock ? 5000 : 0), `${where}: time ${got}, expected ${want}`); }
+      if (k === '$rows') return assert.deepEqual(got, exp.$rows.map((n) => ({ dev: hex(this.dev(bn, n)), sign_pk: hex(this.key(n).pk) })).sort((x, y) => (x.dev < y.dev ? -1 : 1)), where);
       if (k && k.startsWith('$')) { const x = await this.val(exp, bn); return assert.equal(got, x instanceof Uint8Array ? hex(x) : x, where); }
       assert.ok(got !== null && typeof got === 'object', `${where}: not an object`);
       assert.deepEqual(Object.keys(got), Object.keys(exp), `${where}: the fields and their order`);

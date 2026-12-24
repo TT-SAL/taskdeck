@@ -571,3 +571,35 @@ fn reset_trust_whole() {
         assert_eq!(d.shutdown(), 0);
     }
 }
+
+/// `engine.md` §29.4 over the real wire: the relay holds a key that no entry
+/// names, as a member's own `register` leaves it. The desk asks for the rows,
+/// revokes that one, tells its user, and leaves its own alone.
+#[test]
+fn a_key_the_board_does_not_have_is_removed_at_the_relay() {
+    let mut standby = Standby::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = Ctl::start_in(dir.path(), "desk");
+    create(&mut desk, &standby, "desk");
+    drive(&mut standby, &mut [&mut desk], 30_000, Duration::from_secs(60), "genesis", |_, s, _| synced(&s[0], None));
+    let board = desk.status()["engine"]["board_id"].as_str().map(str::to_owned);
+    let board = board.unwrap_or_else(|| standby.query(None, "SELECT board_id FROM board")[0]["board_id"].as_str().unwrap().to_owned());
+    standby.stop();
+    standby.change(
+        &board,
+        "INSERT INTO devices (dev, sign_pk, role, state, gen, last_ctr, last_seq, app_day, app_count, added_at, wraps) \
+         VALUES (x'6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b', x'6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c', 1, 1, 1, 0, 0, 0, 0, 0, NULL)",
+    );
+    standby.restart();
+    let state = |s: &Standby, ghost: bool| -> Vec<i64> {
+        let rows = s.query(None, "SELECT dev, role, state FROM devices");
+        let mine = |r: &&Value| r["role"] == json!(1) && (r["dev"] == json!("6b".repeat(16))) == ghost;
+        rows.iter().filter(mine).map(|r| r["state"].as_i64().unwrap()).collect()
+    };
+    assert_eq!(state(&standby, true), [1], "the key is taken");
+    let told = |st: &Value| st["engine"]["alarms"].as_array().is_some_and(|a| a.iter().any(|x| x["code"] == json!("engine/stray_device")));
+    drive(&mut standby, &mut [&mut desk], 1_800_000, Duration::from_secs(90), "the key removed, the user told", |s, st, _| {
+        synced(&st[0], None) && state(s, true) == [2] && told(&st[0])
+    });
+    assert_eq!(state(&standby, false), [1], "the desk's own stays");
+}

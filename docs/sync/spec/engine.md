@@ -1046,11 +1046,14 @@ pub enum AdminRequest {
     Compact { below_seq: u64, snap_entry_seq: u64, blob_id: [u8; 16], keep: Vec<u64> }, // relay.md §12.8
     RestoreTail { first_seq: u64, chain_before: Hash32, frames: Vec<Vec<u8>> }, // relay.md §12.9
     Purge { before_seq: u64, epoch: u32 },                                    // relay.md §12.10
+    Devices,                                                                  // relay.md §10.10, a read (§29.4)
 }
+pub struct RelayRow { pub dev: Dev, pub sign_pk: Hash32 }
 pub struct SeedDevice { pub dev: Dev, pub sign_pk: Hash32, pub role: u8, pub status: u8, pub last_ctr: u64 }
 pub struct AdminOk { pub seq: Option<u64>, pub chain: Option<Hash32>, pub token: bool, pub deleted: Option<u64>,
                      pub floor: Option<u64>, pub more: Option<bool>, pub purge_floor: Option<u64>,
-                     pub done: Option<u64>, pub head: Option<Head>, pub door: Option<[u8; 5]> }
+                     pub done: Option<u64>, pub head: Option<Head>, pub door: Option<[u8; 5]>,
+                     pub devices: Option<Vec<RelayRow>> }
 pub struct RelayRefusal { pub status: u16, pub code: String, pub until: Option<i64>,
                           pub head: Option<Head>, pub index: Option<u32> }
 ```
@@ -1928,6 +1931,7 @@ A move is never followed automatically (SYNC.md §6.7).
 - **ENG-MOVE-011** (engine) While the current relay does not answer, the moving device MUST NOT go on to stage 3 unless the user said the old relay is gone (`UserAction::OldRelayGone`).
 - **ENG-MOVE-012** (engine) The moving device MUST NOT change `meta.relay` to the new relay before that relay has answered that the frame at the seed's `last_seq` is stored: the answer to a `seed` with no tail, the answer to the last `seed-tail`, or a `409 relay/target` or `409 relay/exists` that §28.3 reads as an open board.
 - **ENG-MOVE-013** (engine) When it changes its relay target to a `Fence`'s relay, the engine MUST clear the acknowledgement of every record that is not `seen` and whose acknowledged seq is at or below its log head with a chain value there other than the acknowledged one, MUST keep that record's counter and frame, and MUST resend that frame, identical, after the reconcile on the new relay.
+- **ENG-MOVE-014** (engine) When it changes its relay target, the engine MUST also clear the acknowledgement of every record that is not `seen` and whose acknowledged seq is above its log head, MUST keep that record's counter and frame, and MUST resend that frame, identical, after the reconcile on the new relay: only the old relay's log is known to hold it there, and that relay may be gone. A relay that holds the frame answers `dup`.
 
 ### 28.4 Adding a device (the existing device's part of pairing)
 
@@ -2012,12 +2016,30 @@ The current devices of the membership the duty names (`M_S` for a snapshot, `M_K
 | restore tail | any device holding more than a rolled-back relay | on `RelayBehind` evidence | §21.3 |
 | rules-upgrade proposal | an eligible device, by rank | when a newer version has no blocker | §25.3 |
 | purge continuation | the purging device | daily until the relay reports done | §28.2 |
+| the relay's rows | every eligible device | daily, and at once after an accepted `DeviceRevoked` | §29.4 |
 | backups | a desktop that is awake (`device.md`) | nightly and monthly | — |
 | the shared picture after a purge | the purging device's runtime | after the purge | §28.2 |
 
 `DutyState` in `Meta`: `snapshot: Option<(u64, i64, u8)>` (seq, `τ_S`, failures), `last_compact_day: i64` (UTC day number of `wall_ms`), `purge: Option<(u64, u32)>` (`before_seq`, epoch), `upgrade: Option<(u32, i64)>`.
 
-### 29.4 A week with only the phone awake
+### 29.4 The relay's device rows
+
+The relay takes the keys in its own rows, and cannot tell whether an entry of the log names them (`relay.md` §12.2). A member can register a second key of its own that no entry names. No device would show it, and it would keep a member's powers at the relay (read, `revoke`, `fence`) after the member is revoked. So each device asks for the rows (`Admin { Devices }`, `relay.md` §10.10) and holds them against `M_K`:
+
+1. **When.** 60,000 ms of `mono_ms` after the device is first eligible in a process (a background run has ended by then), then every 86,400,000 ms; at once when it accepts an entry with a `DeviceRevoked`; and 60,000 ms after each row it removed. Nothing of this is stored.
+2. **What counts.** Only an answer whose `head.seq` is at most `K`, received while the device is eligible; another one is asked for again after 60,000 ms, since the row may stand for a device whose entry comes next.
+3. **An unknown row**: no device of `M_K` has its `dev` with its `sign_pk`. It is revoked at once.
+4. **A revoked device's row**: `M_K` records the device as revoked and the relay still takes its key. It is revoked when it was seen so in two answers at least 600,000 ms apart. The wait leaves room for the recovery tool, which makes the row current before it appends the reinstating entry (`device.md` §15.8 steps 8 and 9), and for a restore, whose repairs follow the entry (§21.3).
+5. **Removing** is `Admin { Revoke { dev } }`, one at a time, and the alarm `RelayProtocol` with `engine/stray_device`, whose request names the `dev`. `409 relay/target` counts as done: another device was first. At most 256 rows in 86,400,000 ms, the most a board can have, and at most 16 alarms: a relay that makes rows up costs no more than that.
+6. A refusal (`404 relay/not_found` from a relay deployed before the route, a spent budget) or an answer that does not parse raises nothing; the device asks again after 86,400,000 ms.
+
+Its own row a device never judges. This needs an honest relay: one that lies about its rows can as well let anyone read the sealed log.
+
+- **ENG-ROWS-001** (engine) An eligible device MUST ask the relay for its device rows daily, and at once after it accepts an entry with a `DeviceRevoked`.
+- **ENG-ROWS-002** (engine) The engine MUST revoke at the relay, and raise `engine/stray_device` for, each row that no device of `M_K` stands for, and each row of a device that `M_K` records as revoked once two answers at least 600,000 ms apart showed it, and MUST NOT act on an answer whose head is above `K`.
+- **ENG-ROWS-003** (engine) The engine MUST NOT remove more than 256 rows nor raise more than 16 of these alarms in 86,400,000 ms, and MUST NOT raise an alarm because the relay has no such route.
+
+### 29.5 A week with only the phone awake
 
 | Duty | What happens |
 |---|---|
@@ -2362,6 +2384,7 @@ Codes the engine returns in `EnqueueRefused`, `OpDone`, `PairFailed`, stops, ref
 | `engine/op_busy` | another operation is running | §28 | wait for it |
 | `engine/op_timeout` | an operation could not proceed for 30 days | §28.8 | start it again |
 | `engine/restore_incomplete` | a restored `DeviceReinstated` or `K`-shape entry needs the recovery identity at the relay | §21.3 | run the recovery tool's reinstate; for a `K`-shape entry, register the new key with the old sheet or move the board (§28.3) |
+| `engine/stray_device` | the relay took the key of a device that is not on the board, or that the board revoked; it was removed | §29.4 | the alarm names the `dev`; the UI says that only a device on the board could have let it in |
 | `engine/rejoin_history` | a snapshot offered to a rejoin contradicts what this device holds: an older epoch, or a control entry missing or changed | §6.1, §19.7 step 3 | the next candidate; the alarm names the writer |
 | `engine/stranded` | a rejoin found no snapshot this device can open and trust | §19.7 | re-pair and resubmit |
 | `engine/rebootstrap` | a Skip or `ResetTo` needs a state this device never held | §19.9 | wait for the next usable snapshot |

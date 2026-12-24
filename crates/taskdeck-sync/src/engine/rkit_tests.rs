@@ -49,6 +49,7 @@ pub(crate) fn admin_name(op: &AdminRequest) -> &'static str {
         AdminRequest::Compact { .. } => "admin:compact",
         AdminRequest::RestoreTail { .. } => "admin:restore_tail",
         AdminRequest::Purge { .. } => "admin:purge",
+        AdminRequest::Devices => "devices",
     }
 }
 

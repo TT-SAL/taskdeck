@@ -51,6 +51,7 @@ Expanded by the harness into bytes, never sent as JSON. `"$last.<field>"` and
 | `{"$admin": {"op", "signer", "nonce", "args", "extra", …}}` | the admin envelope, signed as `seal.md` §16.2; `args` are the registry's named fields |
 | `{"$slot": {"label", "body_len", …}}`, `{"$blob_begin": {…}}`, `{"$part": {"size", "index"}}` | a pairing slot, the `blob-begin` body, a blob part |
 | `{"$hello": {"session"}}`, `{"$sock_append": {"req", "batch"}}`, `{"$sock_read": {"req", "after", "limit"}}` | socket messages |
+| `{"$rows": [names]}` | in an expected `json` only: the rows of `device-list` for these keys, `{"dev", "sign_pk"}`, by `dev` ascending |
 | `{"$chain": seq}`, `{"$chain_from": {"before", "first", "frames"}}` | the chain value the harness computes itself with SEAL-CHAIN-001 |
 | `{"$token": {"key", "gen", "role"}}`, `{"$door": true}` | the token and door the harness computes from the token key |
 

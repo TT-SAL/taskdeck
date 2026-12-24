@@ -153,25 +153,29 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
         self.sess.no_board = false;
         self.sess.fenced_alarmed = false;
         self.sess.w = None;
-        self.clear_disproved_acks();
+        self.clear_acks_of_the_old_relay();
         // ENG-EVID-005: an evidence stop ends when the device follows a Fence to a relay whose
         // log agrees with its own; the welcome there decides, so the alarms are resolved here.
         self.resolve_evidence(|_| true);
     }
 
     /// ENG-MOVE-013: an acknowledgement at a seq the log holds with another chain value (the
-    /// echo check of §11.5 proved it false) is not carried to the new relay. Only the ack goes:
+    /// echo check of §11.5 proved it false) is not carried to the new relay. Nor is one above the
+    /// log head (ENG-MOVE-014): it is the old relay's word about its own log, and an entry nobody
+    /// read back before that relay was gone is in no other. Held against the new relay's head it
+    /// stopped this device there for good, with nothing to restore. Only the ack goes:
     /// the record keeps its counter and frame, rejoins `R` (§10.2 step 1) and is resent,
     /// identical, after the reconcile there; the log then settles it once (§12.4, §24.3), and
-    /// the epoch gate of §24.2 opens. A new counter could apply the edit twice.
-    fn clear_disproved_acks(&mut self) {
+    /// the epoch gate of §24.2 opens. A new counter could apply the edit twice. A relay that holds
+    /// the frame, because the device that moved the board had read it, answers `dup`.
+    fn clear_acks_of_the_old_relay(&mut self) {
         let l = self.l;
         let idx: Vec<usize> = (0..self.outbox.len())
             .filter(|&i| {
                 let r = &self.outbox[i].r;
                 r.seen.is_none()
                     && r.frame.is_some()
-                    && r.ack.is_some_and(|(s, c)| s <= l && self.chain_at(s).is_some_and(|x| x != c))
+                    && r.ack.is_some_and(|(s, c)| s > l || self.chain_at(s).is_some_and(|x| x != c))
             })
             .collect();
         if idx.is_empty() {

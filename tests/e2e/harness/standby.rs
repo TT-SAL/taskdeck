@@ -41,6 +41,12 @@ const rows = db.prepare(process.env.TD_SQL).all().map((r) => Object.fromEntries(
 process.stdout.write(JSON.stringify(rows));
 "#;
 
+/// Runs one statement on a board file.
+const CHANGE: &str = r#"
+import { DatabaseSync } from 'node:sqlite';
+new DatabaseSync(process.env.TD_DB).exec(process.env.TD_SQL);
+"#;
+
 /// Reserving a port and starting on it can lose the race to another process.
 const START_ATTEMPTS: usize = 5;
 
@@ -192,6 +198,19 @@ impl Standby {
             .expect("node");
         assert!(out.status.success(), "query {sql}: {}", String::from_utf8_lossy(&out.stderr));
         serde_json::from_slice(&out.stdout).expect("the rows as JSON")
+    }
+
+    /// Runs `sql` on the file of board `board` (32 hex) while the standby is
+    /// stopped: what a request the devices never send would have left there.
+    pub fn change(&self, board: &str, sql: &str) {
+        assert!(self.child.is_none(), "the standby is running");
+        let out = Command::new(find_node())
+            .args(["--input-type=module", "--no-warnings", "-e", CHANGE])
+            .env("TD_DB", self.data_dir.join(format!("{board}.sqlite")))
+            .env("TD_SQL", sql)
+            .output()
+            .expect("node");
+        assert!(out.status.success(), "change {sql}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
     /// The file the standby's stderr is written to.

@@ -142,6 +142,7 @@ test('the route table is the one of §10.1: a deploy may add to it, never change
     'admin-nonce POST /v1/b/{board}/admin/nonce T1,D,C 16 16 true',
     'admin POST /v1/b/{board}/admin/{op} T1,D,C 1051044 null true',
     'seed-tail POST /v1/b/{board}/seed/tail T1 1049610 null true',
+    'device-list GET /v1/b/{board}/devices T1 0 0 true',
   ]);
   for (const r of core.ROUTES) assert.ok(r.pattern.startsWith('/v1/'), r.name);
   // The admin operations: credentials, cap and fixed length of §12.1, as the gate applies them.

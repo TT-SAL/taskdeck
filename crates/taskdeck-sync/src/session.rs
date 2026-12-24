@@ -40,6 +40,8 @@ pub enum AdminRequest {
     Compact { below_seq: u64, snap_entry_seq: u64, blob_id: [u8; 16], keep: Vec<u64> },
     RestoreTail { first_seq: u64, chain_before: Hash32, frames: Vec<Vec<u8>> },
     Purge { before_seq: u64, epoch: u32 },
+    /// The device rows the relay takes now (relay.md §10.10): a read, unsigned.
+    Devices,
 }
 
 /// A device row of a `Seed` request (engine.md §11.7).
@@ -50,6 +52,16 @@ pub struct SeedDevice {
     pub role: u8,
     pub status: u8,
     pub last_ctr: u64,
+}
+
+/// The code of the alarm about a row the board does not have (engine.md §29.4).
+pub const STRAY_DEVICE: &str = "engine/stray_device";
+
+/// A current device row of the relay (relay.md §10.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelayRow {
+    pub dev: Dev,
+    pub sign_pk: Hash32,
 }
 
 /// A successful admin answer (engine.md §11.7).
@@ -65,6 +77,7 @@ pub struct AdminOk {
     pub done: Option<u64>,
     pub head: Option<Head>,
     pub door: Option<[u8; 5]>,
+    pub devices: Option<Vec<RelayRow>>,
 }
 
 /// A relay refusal (engine.md §11.7, §11.9).

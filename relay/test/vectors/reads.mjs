@@ -20,6 +20,7 @@ export const READS = {
   blobPutSame: 4,
   blobList: (B) => 2 + B,
   blobMeta: 3,
+  deviceList: (D) => 3 + D,
   blobGet: 4,
   blobDelete: (P) => 2 + P,
   pairOpen: (t) => 3 + t,

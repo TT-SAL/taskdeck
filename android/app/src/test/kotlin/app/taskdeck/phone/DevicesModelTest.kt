@@ -104,6 +104,21 @@ class DevicesModelTest {
     }
 
     @Test
+    fun aDeviceTheBoardDoesNotHaveIsNoFaultOfTheRelay() {
+        val alarm = mapOf(
+            "id" to 1L,
+            "kind" to "relay_protocol",
+            "code" to DevicesModel.STRAY_DEVICE,
+            "resolved" to false,
+            "evidence" to mapOf("request" to mapOf("request" to "admin/revoke 6b6b")),
+        )
+        val s = DevicesModel.build(status("alarms" to listOf(alarm), "stops" to emptyList<Any>()), emptyList(), 30, utc)
+        assertTrue(s.any { DevicesModel.STRAY_LINE in it.lines })
+        assertFalse(s.any { section -> section.lines.any { "relay protocol" in it } })
+        assertEquals(listOf(1L), actions(s).filter { it.call == "dismiss_alarm" }.map { it.args["id"] })
+    }
+
+    @Test
     fun acknowledgements() {
         val s = DevicesModel.build(
             status(

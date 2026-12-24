@@ -27,7 +27,7 @@ use std::time::Duration;
 use taskdeck_core::command::LogCommand;
 use taskdeck_seal::{AdminOp, BlobId, Chain, CompactArgs, DevId, DeviceKeys, FrameHash, OsEntropy, SeedArgs, SeedEntry, Signer};
 use taskdeck_sync::{
-    AdminOk, AdminRequest, BlobMeta, BlobOk, BlobRequest, Effect, Event, RelayRefusal, RelayTarget,
+    AdminOk, AdminRequest, BlobMeta, BlobOk, BlobRequest, Effect, Event, RelayRefusal, RelayRow, RelayTarget,
 };
 use zeroize::Zeroizing;
 
@@ -870,8 +870,20 @@ impl Worker {
             w.send(conn, Event::AdminResult { req, result });
         };
         let Some(base) = self.board_path() else { return };
-        // The two unsigned routes.
+        // The three unsigned routes.
         match &op {
+            AdminRequest::Devices => {
+                return match self.get_with_token(format!("{base}/devices"), wire::JSON_MAX) {
+                    Ok(Outcome::Answer(r)) if r.status == 200 => {
+                        deliver(self, parse_devices(&r.body).ok_or_else(|| refusal(0, BAD_ANSWER)))
+                    }
+                    Ok(Outcome::Answer(_)) => deliver(self, Err(refusal(0, BAD_ANSWER))),
+                    Ok(Outcome::Refused(r) | Outcome::Paused(r)) | Err(Outcome::Refused(r) | Outcome::Paused(r)) => {
+                        deliver(self, Err(r))
+                    }
+                    Ok(o) | Err(o) => self.fail(conn, Some(req), o),
+                };
+            }
             AdminRequest::Door { host } => {
                 let Some(secret) = self.create_secret_for(host) else { return deliver(self, Err(refusal(0, NO_SECRET))) };
                 let r = Req {
@@ -993,7 +1005,7 @@ impl Worker {
             AdminRequest::Purge { before_seq, epoch } => {
                 (AdminOp::Purge { before_seq: *before_seq, epoch: *epoch }, Vec::new(), None)
             }
-            AdminRequest::Door { .. } | AdminRequest::SeedTail { .. } => return,
+            AdminRequest::Door { .. } | AdminRequest::SeedTail { .. } | AdminRequest::Devices => return,
         };
         // `seed` goes to the new relay with its create secret; the rest to the session's relay.
         let (host, secret) = match &op {
@@ -1360,7 +1372,28 @@ fn admin_ok() -> AdminOk {
         done: None,
         head: None,
         door: None,
+        devices: None,
     }
+}
+
+/// The current devices of a board at most (relay.md §12.3).
+const ROWS_MAX: usize = 16;
+
+/// `device-list` (relay.md §10.10).
+fn parse_devices(body: &[u8]) -> Option<AdminOk> {
+    let mut o = wire::json_obj(body)?;
+    let head = wire::head_of(o.take("head")?)?;
+    let v = o.take("devices")?;
+    o.finish()?;
+    let rows = v.as_array().filter(|a| a.len() <= ROWS_MAX)?;
+    let row = |v: &serde_json::Value| {
+        let mut o = wire::json_obj(serde_json::to_string(v).ok()?.as_bytes())?;
+        let r = RelayRow { dev: o.hex("dev")?, sign_pk: o.hex("sign_pk")? };
+        o.finish()?;
+        Some(r)
+    };
+    let devices = rows.iter().map(row).collect::<Option<Vec<_>>>()?;
+    Some(AdminOk { head: Some(head), devices: Some(devices), ..admin_ok() })
 }
 
 /// `caps` (relay.md §10.9): `push`, the rest checked.
@@ -1405,8 +1438,28 @@ const BLOB_PART: u64 = 1_048_576;
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_blob_meta, parse_wraps};
+    use super::{parse_blob_meta, parse_devices, parse_wraps};
     use serde_json::json;
+
+    /// The device rows of relay.md §10.10, read strictly and never more than a board can have.
+    #[test]
+    fn a_device_list_parses_strictly() {
+        let row = |n: u8| json!({"dev": format!("{n:02x}").repeat(16), "sign_pk": format!("{n:02x}").repeat(32)});
+        let list = |rows: Vec<serde_json::Value>| json!({"head": {"seq": 7, "chain": "ab".repeat(32)}, "devices": rows});
+        let read = |v: serde_json::Value| parse_devices(v.to_string().as_bytes());
+        let ok = read(list(vec![row(1), row(2)])).expect("a list");
+        assert_eq!(ok.head.map(|h| h.seq), Some(7));
+        assert_eq!(ok.devices.expect("rows").iter().map(|r| (r.dev[0], r.sign_pk[0])).collect::<Vec<_>>(), [(1, 1), (2, 2)]);
+        assert!(read(list(Vec::new())).is_some());
+        assert!(read(list((0..16).map(row).collect())).is_some());
+        assert!(read(list((0..17).map(row).collect())).is_none(), "more than a board has");
+        assert!(read(json!({"devices": []})).is_none(), "no head");
+        assert!(read(list(vec![json!({"dev": "01".repeat(16)})])).is_none(), "no key");
+        let mut more = row(1);
+        more["name"] = json!("x");
+        assert!(read(list(vec![more])).is_none(), "a field nobody knows");
+        assert!(read(list(vec![json!({"dev": "zz", "sign_pk": "01".repeat(32)})])).is_none());
+    }
 
     /// A blob's sizes are the relay's word alone when a device rejoins or pairs: one that names
     /// more parts than a blob can have is no answer, so nothing is reserved or asked for it.
