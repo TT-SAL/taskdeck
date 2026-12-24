@@ -1696,7 +1696,7 @@ impl RecoveryChangeFlow {
                 seed_groups: zeroize::Zeroizing::new(String::new()),
                 relay_address: String::new(),
                 recovery_fp: String::new(),
-                release_fp: String::new(),
+                release_fp: release_key::fingerprint(),
                 date: chrono::NaiveDate::default(),
             },
         }

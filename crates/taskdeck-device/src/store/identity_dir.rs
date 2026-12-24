@@ -172,6 +172,13 @@ pub(crate) struct StoreReader {
 }
 
 impl StoreReader {
+    /// A reader of an empty directory, for the backup thread's own tests.
+    #[cfg(test)]
+    pub(crate) fn of_empty(dir: &Path) -> StoreReader {
+        let key = Arc::new(StorageKey::from_bytes([0; 32]));
+        StoreReader { files: Arc::new(crate::OsFiles), dir: dir.to_path_buf(), board: BoardId([0; 16]), dev: DevId([0; 16]), key }
+    }
+
     fn names(&self) -> Vec<String> {
         let mut v: Vec<String> =
             self.files.list(&self.dir).unwrap_or_default().into_iter().filter_map(|n| n.into_string().ok()).collect();

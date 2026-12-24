@@ -401,7 +401,18 @@ pub(crate) struct WriteJob {
     pub(crate) destinations: Vec<Destination>,
     pub(crate) files: Arc<dyn FileLayer>,
     pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) known: Known,
 }
+
+/// The files of this writer that verified before, by path, with the size and
+/// time of change they had: read again only when one of those changed, so that
+/// a nightly run does not read every backup again (a cloud folder may have to
+/// fetch each). For the life of the process.
+pub(crate) type Known = Arc<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (u64, std::time::SystemTime, FileId)>>>;
+
+/// What tells one written file from another: the header's type, seq and
+/// `written_ms`. A copy of a file under another name has the same.
+type FileId = (u8, u64, i64);
 
 /// One destination's outcome of a run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -598,7 +609,7 @@ pub(crate) fn run_write(job: WriteJob) -> WriteDone {
                 Ok(false) => continue,
                 Ok(true) => {
                     if d.kind == DestinationKind::Offline {
-                        let here = names_in(&*job.files, &d.path).unwrap_or_default();
+                        let here = own_files(&*job.files, &job.known, &d.path, &tag, &sign_pk).unwrap_or_default();
                         if !retention::offline_receives(&file.name, &here) {
                             continue;
                         }
@@ -630,12 +641,13 @@ pub(crate) fn run_write(job: WriteJob) -> WriteDone {
     if let Some((month, last, whole)) = segment_last {
         done.segment = Some((if whole { month } else { String::new() }, last));
     }
+    let tonight = files.iter().find(|(_, nightly)| *nightly).map(|(f, _)| f.name.file_name());
     // Retention in each folder written well (§15.6, DEV-BKP-008), then the
     // offline destinations' missing files from the folders.
     for (i, d) in job.destinations.iter().enumerate() {
         let o = &done.dests[i];
         if d.kind == DestinationKind::Folder && o.attempted && o.error.is_none() {
-            prune(&*job.files, &d.path, &tag);
+            prune(&*job.files, &job.known, &d.path, &tag, &sign_pk, tonight.as_deref());
         }
     }
     if !job.cancel.load(Ordering::Relaxed) {
@@ -649,12 +661,66 @@ pub(crate) fn run_write(job: WriteJob) -> WriteDone {
     done
 }
 
-/// Deletes what the retention of a folder does not keep (§15.6).
-fn prune(files: &dyn FileLayer, dir: &Path, tag: &str) {
+/// What `name` in `dir` holds, when it is a file this device wrote (§15.6,
+/// DEV-BKP-017): a regular file no larger than a backup, whose signature
+/// verifies under this device's key and whose header says what its name says.
+/// The name alone says nothing: the tag is in the name of every file, and
+/// whoever can write to the folder can write names.
+fn verified_own(files: &dyn FileLayer, known: &Known, dir: &Path, name: &str, sign_pk: &[u8; 32]) -> Option<FileId> {
+    let b = BackupName::parse(name)?;
+    let path = dir.join(name);
+    let m = std::fs::symlink_metadata(&path).ok().filter(|m| m.is_file() && m.len() <= SIZE_MAX)?;
+    let changed = m.modified().ok()?;
+    let mut known = known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((len, at, id)) = known.get(&path)
+        && (*len, *at) == (m.len(), changed)
+    {
+        return Some(*id);
+    }
+    let h = files.read(&path).ok().and_then(|b| taskdeck_seal::verify_backup_file(&b, sign_pk).ok())?;
+    // A date in the name is the writer's local one: at most a day from the header's.
+    let day = |d: &Date| NaiveDate::from_ymd_opt(d.year.into(), d.month.into(), d.day.into());
+    let fits = match &b {
+        BackupName::Nightly { date, seq, .. } => {
+            let wrote = chrono::DateTime::from_timestamp_millis(h.written_ms).map(|t| t.date_naive());
+            let near = day(date).zip(wrote).is_some_and(|(a, b)| (a - b).num_days().abs() <= 1);
+            h.file_type == 1 && h.seq == *seq && near
+        }
+        BackupName::Segment { last_seq, .. } => h.file_type == 2 && h.seq == *last_seq,
+    };
+    let id = (h.file_type, h.seq, h.written_ms);
+    fits.then(|| {
+        known.insert(path, (m.len(), changed, id));
+        id
+    })
+}
+
+/// The largest backup file (`seal.md` §21.2).
+const SIZE_MAX: u64 = 268_435_456;
+
+/// The names in `dir` of the files this device wrote, each file once however
+/// many names it has.
+fn own_files(files: &dyn FileLayer, known: &Known, dir: &Path, tag: &str, sign_pk: &[u8; 32]) -> Option<Vec<String>> {
+    let mut seen = std::collections::BTreeSet::new();
+    let names = names_in(files, dir)?.into_iter().filter(|n| BackupName::parse(n).is_some_and(|b| b.tag() == tag));
+    Some(names.filter(|n| verified_own(files, known, dir, n, sign_pk).is_some_and(|id| seen.insert(id))).collect())
+}
+
+/// Deletes what the retention of a folder does not keep (§15.6). Only files
+/// this device wrote are counted and deleted: names others put there used to
+/// take the places of the real files, which were then deleted, tonight's too.
+/// `tonight`, the nightly file of this run, stays whatever the dates say: a
+/// clock that ran ahead leaves files dated after it.
+fn prune(files: &dyn FileLayer, known: &Known, dir: &Path, tag: &str, sign_pk: &[u8; 32], tonight: Option<&str>) {
     let Some(names) = names_in(files, dir) else { return };
+    // Nothing is read while the names alone leave nothing to delete.
+    if retention::retention(RKind::Folder, tag, &names).delete.is_empty() {
+        return;
+    }
+    let Some(names) = own_files(files, known, dir, tag, sign_pk) else { return };
     let r = retention::retention(RKind::Folder, tag, &names);
     let mut any = false;
-    for n in &r.delete {
+    for n in r.delete.iter().filter(|n| Some(n.as_str()) != tonight) {
         any |= files.remove(&dir.join(n)).is_ok();
     }
     if any {
@@ -673,8 +739,8 @@ fn offline_catch_up(job: &WriteJob, tag: &str, sign_pk: &[u8; 32], done: &mut Wr
         }
         let mut candidates: Vec<(BackupName, &Path)> = Vec::new();
         for f in &folders {
-            for n in names_in(&*job.files, &f.path).unwrap_or_default() {
-                if let Some(b) = BackupName::parse(&n).filter(|b| b.tag() == tag)
+            for n in own_files(&*job.files, &job.known, &f.path, tag, sign_pk).unwrap_or_default() {
+                if let Some(b) = BackupName::parse(&n)
                     && !candidates.iter().any(|(c, _)| *c == b)
                 {
                     candidates.push((b, &f.path));
@@ -689,7 +755,7 @@ fn offline_catch_up(job: &WriteJob, tag: &str, sign_pk: &[u8; 32], done: &mut Wr
             if job.cancel.load(Ordering::Relaxed) {
                 return;
             }
-            let here = names_in(&*job.files, &d.path).unwrap_or_default();
+            let here = own_files(&*job.files, &job.known, &d.path, tag, sign_pk).unwrap_or_default();
             if !retention::offline_receives(&b, &here) {
                 continue;
             }
@@ -862,6 +928,7 @@ pub(crate) struct Backups {
     /// `(month, newest base)` for which the thread found no segment due.
     segment_none: Option<(String, u64)>,
     gap: Option<(u64, u64)>,
+    known: Known,
     /// The status shown, as last computed.
     shown: Option<BackupStatus>,
 }
@@ -1071,6 +1138,7 @@ impl Runtime {
             destinations: r.destinations.clone(),
             files: self.files.clone(),
             cancel: cancel.clone(),
+            known: self.backup.known.clone(),
         };
         self.spawn_backup(cancel, None, move || Done::Write(Box::new(run_write(job))));
     }

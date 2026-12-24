@@ -238,3 +238,155 @@ fn delete_before_reads_the_header_dev_bkp_009() {
     left.sort();
     assert_eq!(left, vec!["TaskDeck-20200101-1-deadbeef.tdbk".to_string(), format!("TaskDeck-20200101-8-{tag}.tdbk"), "readme.txt".into()]);
 }
+
+// ------------------------------------------------------------ retention over verified files
+
+/// A desktop of a new board that writes its nightly file for a day.
+struct Writer {
+    board: crate::adapt::seal_sealer::tests::Board,
+    known: Known,
+    empty: tempfile::TempDir,
+}
+
+impl Writer {
+    fn new() -> Writer {
+        Writer { board: crate::adapt::seal_sealer::tests::new_board(), known: Known::default(), empty: tempfile::tempdir().unwrap() }
+    }
+
+    fn tag(&self) -> String {
+        names::writer_tag(&self.board.s.device_keys().unwrap().public().dev)
+    }
+
+    /// The nightly run of `date`, at noon.
+    fn night(&self, date: NaiveDate, destinations: &[Destination]) -> WriteDone {
+        let (b, keys) = (&self.board, self.board.s.device_keys().unwrap());
+        let meta = BackupMeta {
+            app: "test".into(),
+            device_no: 1,
+            home_gen: 1,
+            kind: MetaKind::Nightly,
+            log_floor: 1,
+            relay_door: [0; 5],
+            relay_host: "relay.example".into(),
+            writer_name: "Desk".into(),
+            written_ms: at(date, 12).and_utc().timestamp_millis() as u64,
+            zone_offset_s: 0,
+        };
+        let nightly = NightlyIn {
+            date,
+            membership: b.m.bytes().to_vec(),
+            board: b"the board".to_vec(),
+            head: Head { seq: b.head().seq, chain: Chain(b.head().chain) },
+            state_hash: [0; 32],
+        };
+        run_write(WriteJob {
+            board: b.s.board_id(),
+            dev: keys.public().dev.0,
+            history: b.s.history(),
+            roots: b.s.held_roots(),
+            token: None,
+            pinned: b.recovery.public(),
+            meta,
+            nightly: Some(nightly),
+            segment: None,
+            reader: StoreReader::of_empty(self.empty.path()),
+            destinations: destinations.to_vec(),
+            files: Arc::new(crate::OsFiles),
+            cancel: Arc::new(AtomicBool::new(false)),
+            known: self.known.clone(),
+            keys,
+        })
+    }
+
+    fn name(&self, date: NaiveDate) -> String {
+        format!("TaskDeck-{}-1-{}.tdbk", date.format("%Y%m%d"), self.tag())
+    }
+}
+
+fn folder(path: &Path, kind: DestinationKind) -> Destination {
+    Destination { path: path.to_path_buf(), kind, label: "x".into() }
+}
+
+fn nights(from: NaiveDate, n: usize) -> Vec<NaiveDate> {
+    from.iter_days().take(n).collect()
+}
+
+fn listed(dir: &Path) -> std::collections::BTreeSet<String> {
+    std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
+}
+
+/// DEV-BKP-008, DEV-BKP-017: names in the folder that hold no file of this
+/// device take no place in the retention and are not touched. Before, 30
+/// names of a later date were "the newest 30", and the run deleted every real
+/// backup, the one it had just written included.
+/// spec: DEV-BKP-017
+#[test]
+fn names_that_hold_no_file_of_this_device_take_no_place_dev_bkp_017() {
+    let (w, dir) = (Writer::new(), tempfile::tempdir().unwrap());
+    let dest = [folder(dir.path(), DestinationKind::Folder)];
+    let days = nights(day(2026, 11, 2), 5);
+    for d in &days[..4] {
+        assert_eq!(w.night(*d, &dest).dests[0].error, None);
+    }
+    let real = std::fs::read(dir.path().join(w.name(days[0]))).unwrap();
+    let mut planted: Vec<String> = Vec::new();
+    // No backup at all; and a real one, under the names of later days.
+    for (i, d) in nights(day(2099, 1, 1), 40).into_iter().enumerate() {
+        planted.push(w.name(d));
+        std::fs::write(dir.path().join(w.name(d)), if i % 2 == 0 { b"junk".as_slice() } else { &real }).unwrap();
+    }
+    for last in 100..120 {
+        planted.push(format!("TaskDeck-209901-seg-2-{last}-{}.tdbk", w.tag()));
+        std::fs::write(dir.path().join(planted.last().unwrap()), &real).unwrap();
+    }
+    // One of another writer that names this device's tag: the key decides.
+    let other = Writer::new();
+    let theirs = tempfile::tempdir().unwrap();
+    other.night(day(2099, 3, 1), &[folder(theirs.path(), DestinationKind::Folder)]);
+    planted.push(w.name(day(2099, 3, 1)));
+    std::fs::copy(theirs.path().join(other.name(day(2099, 3, 1))), dir.path().join(planted.last().unwrap())).unwrap();
+    let done = w.night(days[4], &dest);
+    assert_eq!((done.dests[0].error, done.nightly), (None, Some(days[4])));
+    let left = listed(dir.path());
+    for n in days.iter().map(|d| w.name(*d)).chain(planted) {
+        assert!(left.contains(&n), "{n} stays");
+    }
+}
+
+/// DEV-BKP-008: of the files this device did write, exactly the table's stay,
+/// also beside such names and once the files are known; and the file of this
+/// run stays when a clock that ran ahead left 30 later ones.
+/// spec: DEV-BKP-008
+#[test]
+fn the_retention_still_deletes_this_devices_own_files_dev_bkp_008() {
+    let (w, dir) = (Writer::new(), tempfile::tempdir().unwrap());
+    let dest = [folder(dir.path(), DestinationKind::Folder)];
+    let junk = w.name(day(2099, 1, 1));
+    std::fs::write(dir.path().join(&junk), b"junk").unwrap();
+    let days = nights(day(2026, 10, 20), 45);
+    for d in &days {
+        assert_eq!(w.night(*d, &dest).dests[0].error, None);
+    }
+    // The newest 30, and the first of October and of November.
+    let mut kept: std::collections::BTreeSet<String> = days[15..].iter().map(|d| w.name(*d)).collect();
+    kept.extend([junk, w.name(days[0]), w.name(day(2026, 11, 1))]);
+    assert_eq!(listed(dir.path()), kept);
+    // The clock was ahead all along; today it is right again.
+    let today = day(2026, 11, 3);
+    assert_eq!(w.night(today, &dest).dests[0].error, None);
+    assert!(listed(dir.path()).contains(&w.name(today)), "tonight's file stays");
+}
+
+/// §15.6 `offline`: a name on the stick that holds no backup of this device
+/// does not keep the month's backup off it.
+/// spec: DEV-BKP-017
+#[test]
+fn a_name_on_the_stick_keeps_no_backup_off_it_dev_bkp_017() {
+    let (w, dir, usb) = (Writer::new(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let planted = w.name(day(2026, 11, 1));
+    std::fs::write(usb.path().join(&planted), b"junk").unwrap();
+    let dest = [folder(dir.path(), DestinationKind::Folder), folder(usb.path(), DestinationKind::Offline)];
+    let done = w.night(day(2026, 11, 5), &dest);
+    assert_eq!(done.dests[1].error, None);
+    assert_eq!(listed(usb.path()), [planted, w.name(day(2026, 11, 5))].into());
+}

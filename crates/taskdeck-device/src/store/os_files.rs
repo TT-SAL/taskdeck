@@ -23,7 +23,13 @@ impl FileLayer for OsFiles {
     }
 
     fn write_new(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        let mut f = std::fs::File::create(path)?;
+        // A new file, never one behind a link that waits under this name: what
+        // an earlier write left is removed, and the name must then be free.
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
         f.write_all(bytes)
     }
 

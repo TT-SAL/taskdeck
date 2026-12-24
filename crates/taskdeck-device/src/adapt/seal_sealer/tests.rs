@@ -18,18 +18,18 @@ const T0: i64 = 1_700_000_000_000;
 
 /// A board just created: the sealer, the recovery keys, `R_1`'s bytes, the
 /// log (frames and `C_0 ..= C_L`), and `M_L`.
-struct Board {
-    s: SealSealer,
-    recovery: RecoveryKeys,
+pub(crate) struct Board {
+    pub(crate) s: SealSealer,
+    pub(crate) recovery: RecoveryKeys,
     root1: [u8; 32],
     salt: [u8; 16],
     frames: Vec<Vec<u8>>,
     chains: Vec<Hash32>,
-    m: SealMembership,
+    pub(crate) m: SealMembership,
     own: BTreeMap<u64, Hash32>,
 }
 
-fn new_board() -> Board {
+pub(crate) fn new_board() -> Board {
     let recovery = RecoverySeed::generate(&mut OsEntropy).expect("seed").keys();
     let mut salt = [0u8; 16];
     OsEntropy.fill(&mut salt).expect("entropy");
@@ -57,7 +57,7 @@ fn new_board() -> Board {
 }
 
 impl Board {
-    fn head(&self) -> Head {
+    pub(crate) fn head(&self) -> Head {
         Head { seq: self.frames.len() as u64, chain: *self.chains.last().expect("C_0") }
     }
 

@@ -52,6 +52,7 @@ mod tests {
     fn the_sheet_shows_the_builds_value() {
         let sheet = crate::CreateFlow { flow: None }.sheet();
         assert_eq!(sheet.release_fp, fingerprint());
+        assert_eq!(crate::RecoveryChangeFlow { flow: None }.sheet().release_fp, fingerprint());
         match option_env!("TASKDECK_RELEASE_FP") {
             None => assert_eq!(sheet.release_fp, "none"),
             Some(v) => assert_eq!(sheet.release_fp, v.trim()),

@@ -809,7 +809,8 @@ pub(crate) fn activate(rt: &mut Runtime, token: RelayToken, set_aside: bool) -> 
     let now = rt.wall_ms();
     let mut settings = store.settings().clone();
     settings.put_token(token);
-    settings.create_source = None;
+    // `create_source` stays until the identity is active (`start_synced`
+    // clears it): cut here, the create still waits and can be finished.
     // The folder's name is durable with the identity, so that the user is
     // told it until they acknowledge it (§18.2, `ack_set_aside`).
     if set_aside {
