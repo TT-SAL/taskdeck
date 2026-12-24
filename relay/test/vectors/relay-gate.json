@@ -4077,6 +4077,24 @@
     },
     {
      "request": {
+      "route": "device-list",
+      "board": "main",
+      "cred": {
+       "read_token": "alice",
+       "gen": 1
+      }
+     },
+     "expect": {
+      "status": 403,
+      "x_td_relay": "gate",
+      "json": {
+       "error": "relay/forbidden"
+      },
+      "object_called": false
+     }
+    },
+    {
+     "request": {
       "route": "caps",
       "board": "main",
       "cred": {

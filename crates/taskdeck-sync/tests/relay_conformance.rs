@@ -805,6 +805,15 @@ impl World {
                 Ok(v) => Resp::Json(200, json!({"blobs": v.iter().map(blob_json).collect::<Vec<_>>()})),
                 Err(r) => Resp::Json(r.status, error_json(&r, None)),
             },
+            "device-list" => match self.board(bn).relay.device_list(cred).result {
+                Ok(ok) => {
+                    let h = ok.head.expect("head");
+                    let rows = ok.devices.expect("the rows");
+                    let rows: Vec<Value> = rows.iter().map(|d| json!({"dev": hex(&d.dev), "sign_pk": hex(&d.sign_pk)})).collect();
+                    Resp::Json(200, json!({"head": {"seq": h.seq, "chain": hex(&h.chain)}, "devices": rows}))
+                }
+                Err(r) => Resp::Json(r.status, error_json(&r, None)),
+            },
             "seed-tail" => {
                 let mut r = Rd::new(&body);
                 let parsed = (|| {
@@ -1083,6 +1092,16 @@ impl World {
             Value::Object(o) if o.len() == 1 && o.keys().next().is_some_and(|k| k.starts_with('$')) => {
                 if let Some(off) = o.get("$time") {
                     assert_eq!(got.as_i64(), Some(self.clock + off.as_i64().expect("an offset")), "{at}: time");
+                    return;
+                }
+                if let Some(keys) = o.get("$rows").and_then(Value::as_array) {
+                    let row = |k: &Value| {
+                        let k = k.as_str().expect("a key");
+                        json!({"dev": hex(&self.dev(bn, k)), "sign_pk": hex(&self.pk(k))})
+                    };
+                    let mut want: Vec<Value> = keys.iter().map(row).collect();
+                    want.sort_by_key(|r| r["dev"].as_str().map(str::to_owned));
+                    assert_eq!(got, &Value::Array(want), "{at}");
                     return;
                 }
                 if at.ends_with(".token") || at.ends_with(".nonce") {

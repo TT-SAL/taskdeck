@@ -35,6 +35,7 @@ mod ops;
 mod outbox;
 mod recv;
 mod repair;
+mod rows;
 mod replay;
 mod send;
 mod sess;
@@ -55,6 +56,8 @@ mod poison_tests;
 mod reconcile_tests;
 #[cfg(test)]
 mod rejoin_tests;
+#[cfg(test)]
+mod rows_tests;
 #[cfg(test)]
 mod relay_tests;
 #[cfg(test)]
@@ -141,6 +144,8 @@ pub(crate) enum Want {
     RestoreChunk,
     RestoreCall,
     Repair,
+    /// The relay's device rows, or the revocation of one (rows.rs).
+    Rows,
     /// Rejoin and rebootstrap (boot.rs).
     RejoinList,
     RejoinFetch,
@@ -246,6 +251,7 @@ pub struct Engine<SM: StateMachine, S: Sealer> {
     pub(crate) pipe: board::Pipe<SM, S>,
     pub(crate) jobs: replay::Jobs<SM, S>,
     pub(crate) duty: duty::Duty,
+    pub(crate) rows: rows::Rows,
     pub(crate) evid: evid::Evid,
     pub(crate) boot: boot::Boot,
     pub(crate) opx: ops::Ops,
@@ -323,6 +329,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             pipe: board::Pipe::default(),
             jobs: replay::Jobs::default(),
             duty: duty::Duty::default(),
+            rows: rows::Rows::default(),
             evid: evid::Evid::default(),
             boot: boot::Boot::default(),
             opx: ops::Ops::default(),
@@ -801,6 +808,10 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                 self.repair_lost();
                 "admin/restore_tail"
             }
+            Want::Rows => {
+                self.rows_lost();
+                "devices"
+            }
             Want::RejoinList | Want::RejoinFetch => {
                 self.rejoin_lost();
                 "blob"
@@ -858,6 +869,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
             }
             Want::RestoreCall => self.restore_result(result),
             Want::Repair => self.repair_result(result),
+            Want::Rows => self.rows_result(result),
             other => self.op_want_admin(other, result),
         }
     }
@@ -937,6 +949,7 @@ impl<SM: StateMachine, S: Sealer> Engine<SM, S> {
                     if self.meta.duties.purge.is_some() {
                         arm(ahead(sess::next_utc_midnight(wall)));
                     }
+                    arm(self.rows.due.filter(|t| *t > mono));
                     if self.duty.fresh_hello.is_some_and(|t| mono.saturating_sub(t) < lim::POLL_MS) && !self.caught_up() {
                         arm(self.duty.fresh_hello.map(|t| t + lim::POLL_MS));
                     }

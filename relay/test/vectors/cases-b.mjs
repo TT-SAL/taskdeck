@@ -183,6 +183,7 @@ const REG = (key, frame) => ({ dev: key, sign_pk: key, frame_hash: H(frame) });
 const used = (status, code, extra) => ({ ...err(status, code, 'object', extra), rows_written: 1 }); // refused after the nonce: one row
 const FENCE = { host: 'new.relay.test', door: '0102030405', home_gen: 2 };
 const W = { $fill: { len: 192, seed: 'wraps' } };
+const list = (...keys) => ({ $rows: keys }); // the rows of `device-list`
 export const adminF = [
   ad('who may ask for an admin nonce', ['RELAY-ADMIN-001', 'RELAY-ADMIN-004', 'RELAY-OBJ-004'], [
     nonce(T('alice'), 'alice', { status: 200, x_td_relay: 'object', json: { nonce: '$any', expires: { $time: 120000 } }, rows_written: 1, storage: { nonces: [{ purpose: 2, dev: { $dev: 'alice' } }] } }),
@@ -255,6 +256,22 @@ export const adminF = [
     at(NOW + 120001, op('revoke', T('alice'), { signer: 'alice', nonce: '$saved.n', args: { dev: 'bob' } }, { ...err(401, 'relay/no_nonce'), rows_written: 0 })),
     at(NOW + 120000, op('revoke', T('alice'), { signer: 'alice', nonce: '$saved.n', args: { dev: 'bob' } }, { status: 200 })),
   ], { targets: LOCAL }),
+
+  // §10.10
+  ad('the device list names every key the relay takes now, whoever registered it', ['RELAY-DEVLIST-001', 'RELAY-REVOKE-001', 'RELAY-ROWS-001'], [
+    step(req('device-list', T('alice')), { status: 200, x_td_relay: 'object', json: { head: { seq: 2, chain: { $chain: 2 } }, devices: list('alice', 'bob') }, rows_written: 0 }),
+    step(req('device-list', DOOR), gateErr(401, 'relay/unauthorized')),
+    step(req('device-list', RT('alice')), gateErr(403, 'relay/forbidden')),
+    // Bob registers a key naming the genesis: no entry names it, and it is there when bob is not.
+    admin('register', 'bob', T('bob'), REG('carol', F('rec', 1, { fill: 'genesis' })), { status: 200 }, { extra: { $u64: 1 } }),
+    admin('revoke', 'alice', T('alice'), { dev: 'bob' }, { status: 200 }),
+    step(req('device-list', T('bob')), err(403, 'relay/revoked')),
+    step(req('device-list', T('alice')), { status: 200, json: { head: { seq: 2, chain: { $chain: 2 } }, devices: list('alice', 'carol') } }),
+    admin('revoke', 'alice', T('alice'), { dev: 'carol' }, { status: 200 }),
+    step(req('device-list', T('alice')), { status: 200, json: { head: { seq: 2, chain: { $chain: 2 } }, devices: list('alice') } }),
+    admin('fence', 'alice', T('alice'), FENCE, { status: 200 }),
+    step(req('device-list', T('alice')), err(403, 'relay/fenced')),
+  ]),
 
   // §12.3
   ad('register appends the DeviceAdded frame and stores the new key in one transaction', ['RELAY-REG-001', 'RELAY-REG-002', 'RELAY-ROWS-001', 'RELAY-SOCK-008'], [

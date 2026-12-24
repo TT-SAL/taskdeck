@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimConfig {
     /// The number of machines, 2 to 4. Machine 0 creates the board, the last
-    /// one follows the phone pattern of §29.4.
+    /// one follows the phone pattern of §29.5.
     pub devices: u8,
     /// `T_f` in days of virtual time (the workload and the faults run until
     /// then; the settle of 7,200,000 ms follows).

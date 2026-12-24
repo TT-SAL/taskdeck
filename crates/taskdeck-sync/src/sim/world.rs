@@ -1048,7 +1048,7 @@ impl<'a> World<'a> {
         let n = self.machines.len();
         // Desktops sleep and wake on drawn schedules; the phone is awake most of
         // the time, and once every desktop sleeps for a long stretch while the
-        // phone stays awake (§29.4, "a week with only the phone awake", scaled).
+        // phone stays awake (§29.5, "a week with only the phone awake", scaled).
         let phone_only = if n > 2 {
             let start = 4 * HOUR + self.work.below(self.t_f.saturating_sub(10 * HOUR).max(1));
             Some((start, start + 4 * HOUR + self.work.below(2 * HOUR)))

@@ -46,6 +46,7 @@ export const rows = [
   rw('hello and read write nothing', [
     append(T('alice'), range(6, (i) => F('alice', 2 + i)), range(6, (i) => N(3 + i))),
     m(req('hello', T('alice')), 0, READS.hello),
+    m(req('device-list', T('alice')), 0, READS.deviceList(D3)),
     m(req('read', T('alice'), { query: 'after=2' }), 0, READS.read(6)),
     m(req('read', T('alice'), { query: 'after=8' }), 0, READS.read(0)),
   ]),

@@ -112,6 +112,7 @@ export const gate = [
     step(req('blob-put', RT('alice'), { params: { id: '00112233445566778899aabbccddeeff', part: 0 }, body: { $fill: { len: 70, seed: 'x' } } }), gateErr(403, 'relay/forbidden')),
     step(req('admin', RT('alice'), { params: { op: 'purge' }, body: { $fill: { len: 132, seed: 'x' } } }), gateErr(403, 'relay/forbidden')),
     step(req('slot-post', RT('alice'), { params: { tid: '00112233445566778899aabbccddeeff', label: 'c' }, body: { $fill: { len: 100, seed: 'x' } } }), gateErr(403, 'relay/forbidden')),
+    step(req('device-list', RT('alice')), gateErr(403, 'relay/forbidden')),
     step(req('caps', RT('alice')), { status: 200, x_td_relay: 'gate' }),
     step(req('caps', T('mallory')), { status: 200, x_td_relay: 'gate', object_called: false }),
   ], { boards: { main: {}, other: {} } }),

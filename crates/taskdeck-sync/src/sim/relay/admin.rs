@@ -5,7 +5,7 @@
 use super::seq::{new_device, safe};
 use super::util::{self, DAY, DELETE_BUDGET, Fail, MAX_GEN, MIB, refuse, valid_host};
 use super::{BoardRow, BoardState, Cred, ModelRelay, Out, Reply};
-use crate::{AdminOk, AdminRequest, Dev, Hash32, Head, SeedDevice};
+use crate::{AdminOk, AdminRequest, Dev, Hash32, Head, RelayRow, SeedDevice};
 
 /// A successful login (§10.3): the new generation, and the wraps the
 /// device's row stores (`first_epoch`, wraps) while it stores them.
@@ -74,6 +74,7 @@ pub(crate) fn ok0() -> AdminOk {
         done: None,
         head: None,
         door: None,
+        devices: None,
     }
 }
 
@@ -140,6 +141,7 @@ impl ModelRelay {
                 return Reply::ok(AdminOk { door: Some(self.door()), ..ok0() });
             }
             AdminRequest::SeedTail { first, frames, .. } => return self.seed_tail(now, cred, first, &frames),
+            AdminRequest::Devices => return self.device_list(cred),
             AdminRequest::Register { frame, dev, sign_pk } => {
                 AdminOp::Register { dev, sign_pk, frame_hash: util::h(&[&frame]), frame: Some(frame), seq: 0 }
             }
@@ -160,6 +162,16 @@ impl ModelRelay {
             AdminRequest::Purge { before_seq, epoch } => AdminOp::Purge { before_seq, epoch },
         };
         self.op(now, cred, signer, &op)
+    }
+
+    /// `device-list` (§10.10): the current role-1 rows, by `dev` ascending, and the head.
+    pub fn device_list(&self, cred: &Cred) -> Reply<AdminOk> {
+        if let Err(e) = self.token_route(cred, &[Some(BoardState::Open)]) {
+            return Reply::err(e);
+        }
+        let rows = self.devices.values().filter(|d| d.role == 1 && d.state == 1);
+        let devices = rows.map(|d| RelayRow { dev: d.dev, sign_pk: d.sign_pk }).collect();
+        Reply::ok(AdminOk { head: self.head(), devices: Some(devices), ..ok0() })
     }
 
     /// An admin operation (§12.1): the token's row, A1's counts, A2, A3, A5,

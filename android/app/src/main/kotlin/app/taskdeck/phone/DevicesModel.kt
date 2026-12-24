@@ -46,6 +46,11 @@ object DevicesModel {
     const val RESTART = "Close TaskDeck and open it again."
     const val JOIN_LINE = "On a desktop that holds the board, choose Pair a device; then join here with the " +
         "address and the code it shows, and the six digits after."
+    /** `engine.md` §29.4: a key the relay took that the board does not have. */
+    const val STRAY_DEVICE = "engine/stray_device"
+    const val STRAY_LINE = "Alarm: a device that is not on this board could still reach the relay. Its access was removed. " +
+        "Only a device on the board could have let it in: check every device in the list."
+
     const val HEALTH_LINE = "Notifications, exact alarms, battery optimisation and the WebView version."
 
     /** The request count is shown above this many (§13.1). */
@@ -222,7 +227,7 @@ object DevicesModel {
             if (a["resolved"] == true) continue
             val id = long(a["id"]) ?: continue
             val lines = listOfNotNull(
-                "Alarm: ${words(a["kind"])}",
+                if (a["code"] == STRAY_DEVICE) STRAY_LINE else "Alarm: ${words(a["kind"])}",
                 a["evidence"]?.let { "Evidence: ${words(it)}" },
                 (a["code"] as? String)?.let { "Code: $it" },
             )

@@ -1039,6 +1039,21 @@
     },
     {
      "request": {
+      "route": "device-list",
+      "board": "main",
+      "cred": {
+       "token": "alice",
+       "gen": 1
+      }
+     },
+     "expect": {
+      "status": 200,
+      "rows_written": 0,
+      "rows_read_max": 6
+     }
+    },
+    {
+     "request": {
       "route": "read",
       "board": "main",
       "cred": {

@@ -1379,6 +1379,16 @@ pub fn stop_line(stop: &taskdeck_sync::StopView) -> String {
 /// An alarm's line with its evidence (`engine.md` §21.1).
 pub fn alarm_line(alarm: &taskdeck_sync::AlarmRecord, devices: &[taskdeck_sync::DeviceRow]) -> String {
     use taskdeck_sync::AlarmKind;
+    if alarm.kind == AlarmKind::RelayProtocol && alarm.code.as_deref() == Some(taskdeck_sync::STRAY_DEVICE) {
+        // Not the relay's doing: a device of the board gave it the key (`engine.md` §29.4).
+        return format!(
+            "A device that is not on this board could still reach the relay ({}). Its access was removed. \
+             Only a device on the board could have let it in: if one was lost or revoked lately, that was it; if not, \
+             check every device in the list. {}",
+            local_time(alarm.raised_ms),
+            evidence_line(&alarm.evidence, devices)
+        );
+    }
     let what = match alarm.kind {
         AlarmKind::RelayBehind => "The relay is behind what this device saw",
         AlarmKind::Fork => "The relay showed two different histories",
@@ -1668,6 +1678,25 @@ mod tests {
         assert_eq!(destination_line(&d, Some(&st), 120_000), "TaskDeck (removable drive, /mnt/backup/TaskDeck): 3 files, 2.5 MB; last written 2 min ago");
         let failed = taskdeck_device::DestinationStatus { last_error: Some("device/backup_failed"), ..st };
         assert!(destination_line(&d, Some(&failed), 0).ends_with("the last attempt failed (device/backup_failed)"));
+    }
+
+    /// `engine.md` §29.4: the relay did what it was asked; the line says so, and what to do.
+    #[test]
+    fn a_stray_device_is_not_the_relays_fault() {
+        let alarm = |code: &str| taskdeck_sync::AlarmRecord {
+            id: 1,
+            kind: taskdeck_sync::AlarmKind::RelayProtocol,
+            raised_ms: 1_800_000_000_000,
+            seq: None,
+            author: None,
+            code: Some(code.into()),
+            evidence: taskdeck_sync::Evidence::Request { request: "admin/revoke 6b6b".into() },
+            resolved: false,
+        };
+        let line = alarm_line(&alarm(taskdeck_sync::STRAY_DEVICE), &[]);
+        assert!(line.starts_with("A device that is not on this board could still reach the relay"), "{line}");
+        assert!(line.contains("access was removed") && line.contains("6b6b") && !line.contains("broke the protocol"), "{line}");
+        assert!(alarm_line(&alarm("relay/target"), &[]).contains("The relay broke the protocol"));
     }
 
     #[test]

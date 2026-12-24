@@ -363,6 +363,7 @@ export const ROUTES = Object.freeze([
   route('admin-nonce', 'POST', '/v1/b/{board}/admin/nonce', [T1, DOOR, CREATE], 16, 16, true),
   route('admin', 'POST', '/v1/b/{board}/admin/{op}', [T1, DOOR, CREATE], 1051044, null, true),
   route('seed-tail', 'POST', '/v1/b/{board}/seed/tail', [T1], 1049610, null, true),
+  route('device-list', 'GET', '/v1/b/{board}/devices', [T1], 0, 0, true),
 ]);
 
 // The admin operations of §12.1: credentials, body cap, fixed length, who may sign.
@@ -1582,6 +1583,17 @@ const HANDLERS = {
     const out = await c.appendBatch(req.cred, parseBatch(req.body), now, own);
     c.push(out.stored, now);
     return bin(out.status, encodeResults(out.results));
+  },
+
+  // §10.10: whose key the relay takes now, for a member to hold against the log. A member can
+  // register a key that no entry names (§12.2), and the row outlives the member's revocation.
+  'device-list'(c, req) {
+    c.credRow(req.cred, false);
+    const board = c.boardRow();
+    c.need(board, req.cred, 1);
+    const head = c.head(board);
+    const rows = c.all(SQL.devAll).filter((d) => d.role === 1 && d.state === 1).sort((x, y) => cmp(x.dev, y.dev));
+    return json(200, { head: { seq: head.seq, chain: hex(head.chain) }, devices: rows.map((d) => ({ dev: hex(d.dev), sign_pk: hex(d.sign_pk) })) });
   },
 
   // §10.7
