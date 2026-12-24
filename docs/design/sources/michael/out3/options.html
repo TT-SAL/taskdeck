@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: one material (Michael, round 3)</title>
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="wall.css">
+</head>
+<body>
+<div id="screen"><div class="bd"></div></div>
+<script src="pop3.js"></script>
+<script src="wall.js"></script>
+<script>
+/* ?opt=today|A|B|C  &hover=1 (Thu 17 hovered, the popup up)  &font=current|spacegrotesk|barlow|mona|plex|fira|inter|b612  &notes=0 */
+const Q = new URLSearchParams(location.search);
+const STRONG = '0 3px 20px 1px rgba(0,0,0,.647)';          // glow::panel_shadow(Strong)
+const INK = [16, 20, 22];
+const FONTS = {
+  current: { name: '../../fonts-dl/atkinson-hyperlegible-next--AtkinsonHyperlegibleNext-Regular.ttf', card: '../../fonts-dl/lexend--Lexend-Regular.ttf', nameSize: 15, cardSize: 11 },
+  spacegrotesk: { name: 'build/fonts-dl/spacegrotesk/SpaceGrotesk-Regular.ttf', card: 'build/fonts-dl/spacegrotesk/SpaceGrotesk-Regular.ttf', nameSize: 15, cardSize: 11.5 },
+  barlow: { name: 'build/fonts-dl/barlow/Barlow-Regular.ttf', card: 'build/fonts-dl/barlowsc/BarlowSemiCondensed-Regular.ttf', nameSize: 16, cardSize: 12 },
+  mona: { name: 'build/fonts-dl/monasans/MonaSans-Regular.ttf', card: 'build/fonts-dl/monasanssc/MonaSansSemiCondensed-Regular.ttf', nameSize: 15, cardSize: 11.5 },
+  plex: { name: 'build/fonts-dl/plexsans/IBMPlexSans-Regular.ttf', card: 'build/fonts-dl/plexsanscond/IBMPlexSansCondensed-Regular.ttf', nameSize: 15, cardSize: 12 },
+  fira: { name: 'build/fonts-dl/firasans/FiraSans-Regular.ttf', card: 'build/fonts-dl/firasanscond/FiraSansCondensed-Regular.ttf', nameSize: 15, cardSize: 12 },
+  inter: { name: 'local', card: 'local', nameSize: 15, cardSize: 11.5 },
+  b612: { name: 'build/fonts-dl/b612/B612-Regular.ttf', card: 'build/fonts-dl/b612/B612-Regular.ttf', nameSize: 14, cardSize: 10.5 },
+};
+const MATS = {
+  /* the build today (for checking the renderer against u-rest.png) */
+  today: { topbar: 'solid', tasks: 'rows', weather: 'tiles',
+    pane: { r: 15, frost: true, edge: [0.5, 0.59], shadow: STRONG },
+    row: { r: 8, frost: true, ink: [0, 0, 0], a: 0.275, edge: [1, 0.157], shadow: STRONG },
+    tile: { r: 15, frost: true, ink: [0, 0, 0], a: 0.353, edge: [0.5, 0.59] },
+    cell: { r: 14, base: 'rgba(0,0,0,.235)', edge: [1.5, 0.216] },
+    cellHover: { base: 'rgba(160,160,160,.44)', edge: [1.5, 0.39] },
+    popup: { r: 15, frost: true, edge: [0.8, 0.59], shadow: STRONG },
+    card: { kind: 'today' } },
+  /* A · One glass: every surface is the same glass, each still its own tile */
+  A: { topbar: 'glass', tasks: 'rows', weather: 'tiles',
+    pane: { r: 14, frost: true, ink: INK, a: 0.55, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    row: { r: 10, frost: true, ink: INK, a: 0.55, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    tile: { r: 12, frost: true, ink: INK, a: 0.55, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    cell: { r: 14, frost: true, ink: INK, a: 0.55, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    cellHover: { ink: [70, 76, 80], a: 0.62, edge: [1.5, 0.42] },
+    popup: { r: 14, frost: true, ink: INK, a: 0.55, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    card: { kind: 'wash', T: 64, g: 14, amin: 0.30, amax: 0.80 } },
+  /* B · Panes and a board: the side columns are glass panes; the calendar is the board, one step lighter */
+  B: { topbar: 'glass', tasks: 'pane', weather: 'pane',
+    pane: { r: 14, frost: true, ink: INK, a: 0.50, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    cell: { r: 14, ink: INK, a: 0.30, edge: [1, 0.13] },
+    cellHover: { ink: [150, 160, 165], a: 0.20, edge: [1.5, 0.45] },
+    popup: { r: 14, frost: true, ink: INK, a: 0.50, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    card: { kind: 'stained', T: 60, g: 20, amin: 0.32, amax: 0.78 } },
+  /* C · Edge-lit: B's panes and board; the cards become dark glass lit from their edges and fold */
+  C: { topbar: 'glass', tasks: 'pane', weather: 'pane',
+    pane: { r: 14, frost: true, ink: INK, a: 0.50, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    cell: { r: 14, ink: INK, a: 0.30, edge: [1, 0.13] },
+    cellHover: { ink: [150, 160, 165], a: 0.20, edge: [1.5, 0.45] },
+    popup: { r: 14, frost: true, ink: INK, a: 0.50, edge: [1, 0.16], sheen: 0.05, shadow: STRONG },
+    card: { kind: 'edgelit' } },
+};
+(async () => {
+  const opt = Q.get('opt') || 'B', hover = Q.get('hover') === '1', M = MATS[opt];
+  const f = FONTS[Q.get('font') || 'current'];
+  const st = document.createElement('style');
+  st.textContent = (f.name === 'local'
+    ? `@font-face { font-family: 'Reading'; src: local('Inter'); } @font-face { font-family: 'CardFace'; src: local('Inter'); }`
+    : `@font-face { font-family: 'Reading'; src: url(${f.name}); } @font-face { font-family: 'CardFace'; src: url(${f.card}); }`);
+  document.head.appendChild(st);
+  await W3.ready();
+  const F = { name: 'Reading', card: 'CardFace', nameSize: f.nameSize, cardSize: f.cardSize };
+  const root = document.getElementById('screen');
+  W3.menu(root, M);
+  W3.tasks(root, M, F);
+  W3.calendar(root, M, F, hover ? 3 : undefined);
+  W3.weather(root, M);
+  W3.notes(root, M);
+  const nu = { x: 1485, y: 842, w: 422, h: 223 };
+  P.nextUp(W3.glass(root, nu, M.pane), nu);
+  if (hover) {
+    const r = { x: 1485, y: 30, w: 422, h: 799 };
+    const lay = W3.glass(root, r, M.popup);
+    P.dayList(lay, r, P.THU17, { strip: true, expand: true, ground: '#0b0f0f' });
+    P.cursor(root, 850, 222);
+  }
+  const LEG = {
+    A: '<b>A · One glass.</b> Every surface is the same glass, each still its own tile: task rows, cells, weather tiles, the panes, the popup and the top bar. ' +
+       'Black base, the frost at the backdrop\'s tint, ink (16,20,22) α0.55, a 1 pt edge white α0.16, a 5 % sheen, Strong\'s shadow on every one. ' +
+       'Cards keep their shape; their wash alpha comes from the hue\'s lightness, so every card is equally light.',
+    B: '<b>B · Panes and a board (recommended).</b> The side columns are glass panes: the task list becomes one pane with hairlines between rows, the weather one pane with open slots. ' +
+       'The panes, Next up, the notes, the popup and the top bar share one glass (ink α0.50). The calendar is the board: no frost, ink α0.30, no shadow. ' +
+       'Cards become stained glass: even lightness, a sheen, a lit fold, an edge in the hue\'s light; the double number as today.',
+    C: '<b>C · Edge-lit cards.</b> B\'s panes and board. The cards turn into dark glass lit from their edges: a 1.2 pt edge in the hue, a 9 pt inner glow, the fold filled with the hue, ' +
+       'the day numbers with a glow of their hue. The least colour mass on the board; the colour is in the edges, the fold and the glow.',
+  };
+  if (Q.get('legend') !== '0' && LEG[opt]) W3.el('div', 'legend', root, { left: '276px', top: '988px', width: '1166px' }, LEG[opt] + (Q.get('font') && Q.get('font') !== 'current' ? ` <b>Faces:</b> ${Q.get('font')}.` : ''));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

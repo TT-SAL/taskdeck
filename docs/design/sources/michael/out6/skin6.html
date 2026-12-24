@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck skins, round 6 (Michael)</title>
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="../out3/wall.css">
+<link rel="stylesheet" href="../out4/skins.css">
+<style>
+@font-face { font-family: 'Electrolize'; src: url(build/fonts-dl/electrolize/Electrolize-Regular.ttf); }
+@font-face { font-family: 'Audiowide'; src: url(build/fonts-dl/audiowide/Audiowide-Regular.ttf); }
+@font-face { font-family: 'SairaSC'; src: url(build/fonts-dl/sairasc/SairaSemiCondensed-Regular.ttf); }
+@font-face { font-family: 'RussoOne'; src: url(build/fonts-dl/russoone/RussoOne-Regular.ttf); }
+@font-face { font-family: 'Quantico'; src: url(build/fonts-dl/quantico/Quantico-Regular.ttf); }
+@font-face { font-family: 'Michroma'; src: url(build/fonts-dl/michroma/Michroma-Regular.ttf); }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<script src="../out3/pop3.js"></script>
+<script src="../out3/wall.js"></script>
+<script src="../out4/skins.js"></script>
+<script src="../out5/term.js"></script>
+<script src="skin6.js"></script>
+<script>
+/* ?s=hifi|spectrum|hud  &hover=1 (Thu 17 hovered)  &bg=photo|standin */
+(async () => {
+  const Q = new URLSearchParams(location.search);
+  const s = K6.S[Q.get('s') || 'hifi'], hover = Q.get('hover') === '1', bg = Q.get('bg') || 'photo';
+  const files = { Electrolize: 'build/fonts-dl/electrolize/Electrolize-Regular.ttf', SairaSC: 'build/fonts-dl/sairasc/SairaSemiCondensed-Regular.ttf', Quantico: 'build/fonts-dl/quantico/Quantico-Regular.ttf' };
+  const st = document.createElement('style'); st.textContent = `@font-face { font-family: 'Reading'; src: url(${files[s.name]}); }`; document.head.appendChild(st);
+  await Promise.all(['16px Anton', '11px SpaceMono', '16px Fixedsys', '12px DejaVu', '10px Michroma', '12px Audiowide', '14px RussoOne', '16px Reading', `${s.nameSize}px ${s.name}`, `${s.cardSize}px ${s.card}`].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  const c = W3.ctx; c.font = '16px Anton'; const m = c.measureText('14'); W3.numH = Math.round(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+  K6.render(document.getElementById('screen'), s, hover, bg);
+  await new Promise(r => setTimeout(r, 400));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

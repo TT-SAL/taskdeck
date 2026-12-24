@@ -1,0 +1,501 @@
+{
+ "teal": {
+  "frame": {
+   "nine": [
+    16,
+    16,
+    16,
+    16
+   ],
+   "note": "rule 1.5 px; top-right cut 14, bottom-left cut 8; transparent inside",
+   "size": [
+    48,
+    48
+   ]
+  },
+  "title_active": {
+   "nine": [
+    0,
+    40,
+    0,
+    4
+   ],
+   "h": 28,
+   "size": [
+    120,
+    28
+   ]
+  },
+  "title_inactive": {
+   "nine": [
+    0,
+    40,
+    0,
+    4
+   ],
+   "h": 28,
+   "size": [
+    120,
+    28
+   ]
+  },
+  "keys": {
+   "nine": [
+    6,
+    8,
+    6,
+    6
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    48,
+    22
+   ],
+   "label_on_active": "#13262a",
+   "size": [
+    48,
+    88
+   ]
+  },
+  "quit": {
+   "nine": [
+    6,
+    8,
+    6,
+    6
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    48,
+    22
+   ],
+   "label_on_active": "#13262a",
+   "size": [
+    48,
+    88
+   ]
+  },
+  "controls": {
+   "cell": [
+    14,
+    14
+   ],
+   "cols": [
+    "fold",
+    "pin",
+    "close"
+   ],
+   "rows": [
+    "inactive",
+    "active"
+   ],
+   "size": [
+    42,
+    28
+   ]
+  },
+  "clockplate": {
+   "nine": [
+    16,
+    16,
+    16,
+    16
+   ],
+   "size": [
+    64,
+    64
+   ]
+  },
+  "digits_big": {
+   "cell": [
+    28,
+    46
+   ],
+   "chars": "0123456789: -",
+   "size": [
+    364,
+    46
+   ]
+  },
+  "digits_small": {
+   "cell": [
+    10,
+    16
+   ],
+   "chars": "0123456789: -",
+   "size": [
+    130,
+    16
+   ]
+  },
+  "hatch": {
+   "tile": [
+    8,
+    8
+   ],
+   "use": "tinted at load; fills and dividers",
+   "size": [
+    8,
+    8
+   ]
+  },
+  "dots": {
+   "tile": [
+    12,
+    12
+   ],
+   "use": "the screens' dot grid, tinted, alpha 0.20",
+   "size": [
+    12,
+    12
+   ]
+  }
+ },
+ "amber": {
+  "frame": {
+   "nine": [
+    16,
+    16,
+    16,
+    16
+   ],
+   "note": "rule 1.5 px; top-right cut 14, bottom-left cut 8; transparent inside",
+   "size": [
+    48,
+    48
+   ]
+  },
+  "title_active": {
+   "nine": [
+    0,
+    40,
+    0,
+    4
+   ],
+   "h": 28,
+   "size": [
+    120,
+    28
+   ]
+  },
+  "title_inactive": {
+   "nine": [
+    0,
+    40,
+    0,
+    4
+   ],
+   "h": 28,
+   "size": [
+    120,
+    28
+   ]
+  },
+  "keys": {
+   "nine": [
+    6,
+    8,
+    6,
+    6
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    48,
+    22
+   ],
+   "label_on_active": "#2a1a0c",
+   "size": [
+    48,
+    88
+   ]
+  },
+  "quit": {
+   "nine": [
+    6,
+    8,
+    6,
+    6
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    48,
+    22
+   ],
+   "label_on_active": "#2a1a0c",
+   "size": [
+    48,
+    88
+   ]
+  },
+  "controls": {
+   "cell": [
+    14,
+    14
+   ],
+   "cols": [
+    "fold",
+    "pin",
+    "close"
+   ],
+   "rows": [
+    "inactive",
+    "active"
+   ],
+   "size": [
+    42,
+    28
+   ]
+  },
+  "clockplate": {
+   "nine": [
+    16,
+    16,
+    16,
+    16
+   ],
+   "size": [
+    64,
+    64
+   ]
+  },
+  "digits_big": {
+   "cell": [
+    28,
+    46
+   ],
+   "chars": "0123456789: -",
+   "size": [
+    364,
+    46
+   ]
+  },
+  "digits_small": {
+   "cell": [
+    10,
+    16
+   ],
+   "chars": "0123456789: -",
+   "size": [
+    130,
+    16
+   ]
+  },
+  "hatch": {
+   "tile": [
+    8,
+    8
+   ],
+   "use": "tinted at load; fills and dividers",
+   "size": [
+    8,
+    8
+   ]
+  },
+  "dots": {
+   "tile": [
+    12,
+    12
+   ],
+   "use": "the screens' dot grid, tinted, alpha 0.20",
+   "size": [
+    12,
+    12
+   ]
+  }
+ },
+ "rack": {
+  "bezel": {
+   "nine": [
+    12,
+    12,
+    12,
+    12
+   ],
+   "band": 8,
+   "note": "light painted metal 8 px, screws at the corners; the screen sits in the opening",
+   "size": [
+    64,
+    64
+   ]
+  },
+  "title_active": {
+   "nine": [
+    0,
+    32,
+    0,
+    4
+   ],
+   "h": 26,
+   "size": [
+    120,
+    26
+   ]
+  },
+  "title_inactive": {
+   "nine": [
+    0,
+    32,
+    0,
+    4
+   ],
+   "h": 26,
+   "size": [
+    120,
+    26
+   ]
+  },
+  "keys": {
+   "nine": [
+    6,
+    6,
+    6,
+    6
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    48,
+    22
+   ],
+   "label": "#1c2228",
+   "size": [
+    48,
+    88
+   ]
+  },
+  "quit": {
+   "nine": [
+    6,
+    6,
+    6,
+    6
+   ],
+   "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "active"
+   ],
+   "cell": [
+    48,
+    22
+   ],
+   "size": [
+    48,
+    88
+   ]
+  },
+  "controls": {
+   "cell": [
+    14,
+    14
+   ],
+   "cols": [
+    "fold",
+    "pin",
+    "close"
+   ],
+   "rows": [
+    "inactive",
+    "active"
+   ],
+   "size": [
+    42,
+    28
+   ]
+  },
+  "fkey": {
+   "cell": [
+    24,
+    12
+   ],
+   "rows": [
+    "normal",
+    "lit"
+   ],
+   "label": "F1.. in 8px Share Tech Mono under each key",
+   "size": [
+    24,
+    24
+   ]
+  },
+  "clockplate": {
+   "nine": [
+    12,
+    12,
+    12,
+    12
+   ],
+   "size": [
+    64,
+    64
+   ]
+  },
+  "digits_big": {
+   "cell": [
+    28,
+    46
+   ],
+   "chars": "0123456789: -",
+   "size": [
+    364,
+    46
+   ]
+  },
+  "digits_small": {
+   "cell": [
+    10,
+    16
+   ],
+   "chars": "0123456789: -",
+   "size": [
+    130,
+    16
+   ]
+  },
+  "hatch": {
+   "tile": [
+    8,
+    8
+   ],
+   "size": [
+    8,
+    8
+   ]
+  },
+  "dots": {
+   "tile": [
+    12,
+    12
+   ],
+   "size": [
+    12,
+    12
+   ]
+  }
+ }
+}

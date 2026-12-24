@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: details at 1:1 (Ines)</title>
+<link rel="stylesheet" href="ines.css">
+<style>
+  html, body { width: 1920px; height: 1290px; background: #77736d; }
+  #sheet { position: relative; width: 1920px; height: 1290px; overflow: hidden; background: #6f6b65; font: 13px/18px SpaceMono; color: #fff; }
+  .lab { position: absolute; font: 12px/16px SpaceMono; color: #f4f1ea; white-space: nowrap; }
+  .lab b { font-weight: normal; color: #ffd36b; }
+  .crop { position: absolute; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+  .crop img { position: absolute; image-rendering: pixelated; }
+  .spec { position: absolute; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+  .cap { position: absolute; font: 11px/14px SpaceMono; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="sheet"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="dir1.js"></script>
+<script src="dir2.js"></script>
+<script src="dir3.js"></script>
+<script>
+const Q = new URLSearchParams(location.search), dir = Q.get('dir') || '1';
+const D = { 1: D1, 2: D2, 3: D3 }[dir];
+const NAME = { 1: 'RISO, a printed sheet', 2: 'LINIE, a transit network', 3: 'PASSE-PARTOUT, free days are windows' }[dir];
+const sheet = document.getElementById('sheet');
+const lab = (x, y, html) => K.el('div', 'lab', sheet, { left: px(x), top: px(y) }, html);
+/* a crop of a rendered screen, at scale 1 or 2 (nearest neighbour) */
+const crop = (src, sx, sy, w, h, x, y, s = 1) => {
+  const c = K.el('div', 'crop', sheet, { left: px(x), top: px(y), width: px(w * s), height: px(h * s) });
+  const im = K.el('img', '', c, { left: px(-sx * s), top: px(-sy * s), width: px(1920 * s), height: px(1080 * s) });
+  im.src = src;
+  return c;
+};
+/* the type, live, at 1:1, on this direction's ground */
+const SPEC = {
+  1: { ground: 'url(../assets/riso_ghost.png) -300px -620px', ink: '#1F1E1C', dim: '#6E685E', cardFill: '#FF6C2F', cardText: '#1F1E1C', card2: '#3255A4', card2Text: '#FAF7F0',
+    faces: [
+      ['names', '500 17px Zilla', 'Zilla Slab Medium 17 px, rows of 20 px', 'Fixture task, severity 4: polish the pretend trophy'],
+      ['headings', '700 30px Zilla', 'Zilla Slab Bold 30 px', 'Free for 9 h 44 min'],
+      ['labels', '19px ZillaHi', 'Zilla Slab Highlight Bold 19 px', 'TOMORROW  WED'],
+      ['test', '500 17px Zilla', 'Zilla Slab Medium 17 px', 'Il1 0O rn m  ·  été ☃ ◇ → ·'],
+    ], card: '500 13px Zilla', cardCap: 'Zilla Slab Medium 13 px, 13 px rows' },
+  2: { ground: '#17191C', ink: '#F4F4F2', dim: '#9AA0A7', cardFill: '#F07D1A', cardText: '#0B0C0E', card2: '#2F55D4', card2Text: '#F4F4F2',
+    faces: [
+      ['names', '400 18px Oswald', 'Oswald Regular 18 px, rows of 21 px', 'Fixture task, severity 4: polish the pretend trophy'],
+      ['headings', '500 31px Oswald', 'Oswald Medium 31 px', 'Free for 9 h 44 min'],
+      ['labels', '600 13px Oswald', 'Oswald SemiBold 13 px, tracked 2.5 px', 'WEDNESDAY · NEXT UP · TOMORROW'],
+      ['test', '400 18px Oswald', 'Oswald Regular 18 px', 'Il1 0O rn m  ·  été ☃ ◇ → ·'],
+    ], card: '400 12.5px Oswald', cardCap: 'Oswald Regular 12.5 px, 13 px rows', ls: { labels: '2.5px' } },
+  3: { ground: 'url(../assets/mat.png) -300px -620px', ink: 'rgb(241,232,216)', dim: 'rgba(241,232,216,.6)', cardFill: '#D67A2E', cardText: '#241D18', card2: '#3D5DBA', card2Text: 'rgba(248,242,232,.96)',
+    faces: [
+      ['names', '400 16.5px SSText', 'Source Serif 4 (Text) 16.5 px, rows of 20 px', 'Fixture task, severity 4: polish the pretend trophy'],
+      ['headings', '38px Instrument', 'Instrument Serif 38 px', 'Free for 9 h 44 min'],
+      ['display', 'italic 38px Instrument', 'Instrument Serif Italic 38 px', 'Thursday, tomorrow'],
+      ['test', '400 16.5px SSText', 'Source Serif 4 (Text) 16.5 px', 'Il1 0O rn m  ·  été ☃ ◇ → ·'],
+    ], card: '400 12.5px SSSmall', cardCap: 'Source Serif 4 SmText 12.5 px, 13 px rows' },
+}[dir];
+(async () => {
+  await K.ready(D.faces);
+  const rest = `../dir${dir}-rest.png`, hov = `../dir${dir}-hover.png`;
+  K.el('div', 'lab', sheet, { left: '24px', top: '14px', font: '15px/20px SpaceMono' },
+    `<b>Direction ${dir} · ${NAME}.</b> Every crop is 1:1 (one screen pixel = one pixel here) except the one marked 2×, which is nearest-neighbour.`);
+  // row A
+  lab(24, 46, 'task rows · 1:1'); crop(rest, 8, 26, 256, 200, 24, 64);
+  lab(24, 286, 'more rows · 1:1'); crop(rest, 8, 610, 256, 170, 24, 304);
+  lab(300, 46, 'two cards (Wed 16, Thu 17) · 1:1'); crop(rest, 612, 56, 330, 222, 300, 64);
+  lab(650, 46, 'the same cards · <b>2× nearest-neighbour</b>'); crop(rest, 612, 56, 330, 222, 650, 64, 2);
+  lab(1330, 46, 'weather slots · 1:1'); crop(rest, 1485, 26, 422, 200, 1330, 64);
+  lab(1330, 288, 'the pinned board, as it sits · 1:1'); crop(rest, 272, 284, 500, 216, 1330, 306);
+  // row B
+  lab(24, 540, 'Next up · 1:1'); crop(rest, 1485, 842, 422, 223, 24, 558);
+  lab(466, 540, 'the popup\'s top (Thu 17 hovered) · 1:1'); crop(hov, 1485, 30, 422, 420, 466, 558);
+  // the type, live at 1:1
+  const sx = 908, sy = 558, sw = 988, sh = 318;
+  lab(sx, 540, 'the faces, set live at 1:1 on this direction\'s ground (the browser\'s rendering, as in the mockups)');
+  const sp = K.el('div', 'spec', sheet, { left: px(sx), top: px(sy), width: px(sw), height: px(sh), background: SPEC.ground });
+  let y = 12;
+  SPEC.faces.forEach(([role, font, cap, sample]) => {
+    K.el('div', 'cap', sp, { left: '16px', top: px(y), color: SPEC.dim }, `${role} · ${cap}`);
+    const ls = (SPEC.ls || {})[role] || (role === 'labels' && dir === '1' ? '1.5px' : 'normal');
+    const color = role === 'labels' && dir === '1' ? '#FF48B0' : SPEC.ink;
+    K.el('div', 't', sp, { left: '16px', top: px(y + 15), font, color, letterSpacing: ls, mixBlendMode: dir === '1' && role === 'labels' ? 'multiply' : 'normal' }, K.esc(sample));
+    y += 15 + Math.round(parseFloat(font.match(/([\d.]+)px/)[1]) * 1.4) + 9;
+  });
+  // the cards' face, in two real 136 x 60 cards (rows at the build's 13 px pitch), in the right-hand column
+  const cx0 = 560;
+  K.el('div', 'cap', sp, { left: px(cx0), top: '12px', color: SPEC.dim, whiteSpace: 'pre' }, `cards · ${SPEC.cardCap}\n        rows 112 px wide in a 136 px card`);
+  [[SPEC.cardFill, SPEC.cardText, 'Fixture task, severity 4: polish the pretend trophy'], [SPEC.card2, SPEC.card2Text, 'Fictional event: lantern talk at the invented hall']].forEach(([fill, text, n], k) => {
+    const w = K.box(sp, cx0 + k * 150, 50, 136, 60, { background: fill, borderRadius: '6px' });
+    K.fitRows(n, SPEC.card, [112, 112, 112]).forEach((r, i) => K.el('div', 'crow', w, { left: '12px', top: px(10 + 13 * i), font: SPEC.card, lineHeight: '13px', color: text }, K.esc(r)));
+  });
+  K.el('div', 'cap', sp, { left: px(cx0), top: '130px', color: SPEC.dim, whiteSpace: 'pre' },
+    'kept from today, as the owner asked:\n  times    Space Mono 17 / 15 / 12 / 10 px\n  menu     Fixedsys 18 px\n  notepad  Fixedsys 16 px\n  numbers  Anton 16 px on the cards\n           (pinned: the fold is cut around it)');
+  K.el('div', 't', sp, { left: px(cx0), top: '232px', font: '17px SpaceMono', color: SPEC.ink }, '06:00  10:00  20:15');
+  K.el('div', 't', sp, { left: px(cx0), top: '264px', font: '16px Fixedsys', color: SPEC.ink }, 'Fixture notes (invented).');
+  lab(24, 802, 'the notepad · 1:1'); crop(rest, 1485, 614, 422, 219, 24, 820);
+  lab(466, 1000, 'the top bar · 1:1'); crop(rest, 0, 0, 420, 24, 466, 1018);
+  lab(908, 896, 'the popup, further down: the following days · 1:1'); crop(hov, 1485, 440, 422, 375, 908, 914);
+  lab(1350, 896, 'free days and the month mark · 1:1'); crop(rest, 1118, 505, 372, 230, 1350, 914);
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck skins: details (Ines, round 3)</title>
+<link rel="stylesheet" href="skin4.css">
+<style>
+  html, body { width: 1920px; height: 1360px; background: #6f6b65; }
+  #sheet { position: relative; width: 1920px; height: 1360px; overflow: hidden; background: #6f6b65; }
+  .lab { position: absolute; font: 12px/16px SpaceMono; color: #f4f1ea; white-space: nowrap; }
+  .lab b { font-weight: normal; color: #ffd36b; }
+  .crop { position: absolute; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+  .crop img { position: absolute; image-rendering: pixelated; }
+  .cap { position: absolute; font: 11px/14px SpaceMono; white-space: nowrap; color: rgba(240,244,248,.78); }
+  .chk { background-color: #8a8a8a; background-image: linear-gradient(45deg, #6c6c6c 25%, transparent 25%, transparent 75%, #6c6c6c 75%), linear-gradient(45deg, #6c6c6c 25%, transparent 25%, transparent 75%, #6c6c6c 75%); background-size: 8px 8px; background-position: 0 0, 4px 4px; }
+</style>
+</head>
+<body>
+<div id="sheet"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="parts.js"></script>
+<script src="screen4.js"></script>
+<script src="skins4.js"></script>
+<script>
+const s = new URLSearchParams(location.search).get('skin') || 'bezel';
+const Z = Z4[s];
+const sheet = document.getElementById('sheet');
+const lab = (x, y, html) => K.el('div', 'lab', sheet, { left: px(x), top: px(y) }, html);
+const crop = (src, sx, sy, w, h, x, y, k = 1) => {
+  const c = K.el('div', 'crop', sheet, { left: px(x), top: px(y), width: px(w * k), height: px(h * k) });
+  K.el('img', '', c, { left: px(-sx * k), top: px(-sy * k), width: px(1920 * k), height: px(1080 * k) }).src = src;
+};
+const SPEC = {
+  bezel: [['names', Z.F.name, 'Tomorrow Regular 15 px, 20 px rows'], ['cards', Z.F.card, 'Tomorrow Regular 11.5 px, 13 px rows'], ['titles, labels', '600 13px Tomorrow', 'Tomorrow SemiBold 13 px, tracked 1.5 px'],
+    ['clock', '600 40px Tomorrow', 'Tomorrow SemiBold 40 px'], ['headline', '600 24px Tomorrow', 'Tomorrow SemiBold 24 px; temperatures 19 px']],
+  desk: [['names', Z.F.name, 'IBM Plex Mono 13.5 px, 18 px rows'], ['cards', Z.F.card, 'IBM Plex Sans Condensed 12 px, 13 px rows'], ['titles, labels', '22px VT323', 'VT323 22 px (reverse video)'],
+    ['clock', '62px VT323', 'VT323 62 px'], ['headline', '31px VT323', 'VT323 31 px; temperatures 30 px']],
+  hud: [['names', Z.F.name, 'Saira Semi Condensed 16 px, 20 px rows'], ['cards', Z.F.card, 'Saira Semi Condensed 12.5 px, 13 px rows'], ['titles, labels', '13px Electrolize', 'Electrolize 13 px, tracked 2 px'],
+    ['clock', '42px Electrolize', 'Electrolize 42 px'], ['headline', '25px Electrolize', 'Electrolize 25 px; temperatures Saira 19 px']],
+}[s];
+const SAMPLE = { names: 'Fixture task, severity 4: polish the pretend trophy', cards: 'Fixture club open day (a twelve-hour span) · Il1 0O', 'titles, labels': 'Tasks  Weather  Notes  Next up', clock: '20:15', headline: 'Free for 9 h 44 min  28°' };
+(async () => {
+  await K.ready(Z.faces);
+  const rest = `../${s}-rest.png`, pop = `../${s}-popup.png`, sti = `../${s}-standin-rest.png`;
+  K.el('div', 'lab', sheet, { left: '24px', top: '12px', font: '15px/20px SpaceMono' },
+    `<b>${Z.name}.</b> Crops are 1:1 unless marked <b>2×</b> (nearest-neighbour). The last row is the skin's own files, as exported to assets/${s}/.`);
+  // row 1: chrome
+  lab(24, 42, 'top bar · 1:1'); crop(rest, 0, 0, 470, 26, 24, 60);
+  lab(24, 96, 'top bar · <b>2×</b>'); crop(rest, 0, 0, 300, 26, 24, 114, 2);
+  lab(660, 42, 'the clock plate · 1:1'); crop(rest, 1478, 0, 436, 72, 660, 60);
+  lab(1120, 42, 'a title bar and its controls · 1:1'); crop(rest, 1478, 70, 436, 34, 1120, 60);
+  lab(1120, 112, 'controls · <b>2×</b>'); crop(rest, 1780, 74, 132, 28, 1120, 130, 2);
+  lab(1420, 112, 'a window corner · <b>2×</b>'); crop(rest, 4, 26, 120, 40, 1420, 130, 2);
+  // row 2: content
+  lab(24, 200, 'task rows · 1:1'); crop(rest, 8, 30, 256, 210, 24, 218);
+  lab(300, 200, 'two cells, Wed 16 (today) and Thu 17 · 1:1'); crop(rest, 608, 56, 338, 224, 300, 218);
+  lab(660, 200, 'the same · <b>2×</b>'); crop(rest, 608, 56, 338, 224, 660, 218, 2);
+  lab(1352, 200, 'weather · 1:1'); crop(rest, 1485, 72, 422, 268, 1352, 218);
+  lab(1352, 500, 'two slots, one axis each · <b>2×</b>'); crop(rest, 1493, 126, 205, 78, 1352, 518, 2);
+  // row 3
+  lab(24, 690, 'Next up · 1:1'); crop(rest, 1485, 842, 422, 223, 24, 708);
+  lab(466, 690, 'the popup (Thu 17 hovered) · 1:1'); crop(pop, 1485, 72, 422, 360, 466, 708);
+  lab(24, 946, 'on the stand-in · 1:1'); crop(sti, 8, 600, 420, 250, 24, 964);
+  // the faces, live at 1:1 on the window body over the backdrop
+  const sx = 908, sy = 708, sw = 988, sh = 228;
+  lab(sx, 690, 'the faces, live at 1:1 on the window body (browser rendering)');
+  const sp = K.el('div', 'crop', sheet, { left: px(sx), top: px(sy), width: px(sw), height: px(sh), background: 'url(../assets/backdrop_photo.png) -700px -500px' });
+  K.box(sp, 0, 0, sw, sh, { background: Z.win.screen('cyan') });
+  let y = 8;
+  SPEC.forEach(([role, font, cap]) => {
+    K.el('div', 'cap', sp, { left: '14px', top: px(y + 4) }, `${role} · ${cap}`);
+    K.el('div', 't', sp, { left: '400px', top: px(y), font, color: '#FFFFFF', textShadow: Z.halo, lineHeight: '1' }, K.esc(SAMPLE[role]));
+    y += Math.max(26, Math.round(parseFloat(font.match(/([\d.]+)px/)[1]) * 1.15) + 6);
+  });
+  // the skin's files at 1:1, on a checkerboard so their transparency shows
+  lab(450, 1080, `the files (assets/${s}/), 1:1 on a checkerboard; 9-slice insets in the manifest`);
+  let fx = 450, fy = 1100, rowH = 0;
+  for (const p of PARTS[s]) {
+    if (fx + p.w > 1896) { fx = 450; fy += rowH + 22; rowH = 0; }
+    K.el('div', 'cap', sheet, { left: px(fx), top: px(fy), color: 'rgba(240,244,248,.85)' }, p.name);
+    const b = K.el('div', 'abs chk', sheet, { left: px(fx), top: px(fy + 15), width: px(p.w), height: px(p.h) });
+    K.el('img', '', b, { position: 'absolute', left: 0, top: 0, width: px(p.w), height: px(p.h) }).src = `../assets/${s}/${p.name}.png`;
+    fx += Math.max(p.w, K.width('11px SpaceMono', p.name)) + 14; rowH = Math.max(rowH, p.h + 15);
+  }
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

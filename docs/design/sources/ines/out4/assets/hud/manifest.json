@@ -1,0 +1,308 @@
+{
+ "skin": "hud",
+ "insets_order": "top, right, bottom, left (px)",
+ "parts": [
+  {
+   "name": "frame",
+   "w": 64,
+   "h": 64,
+   "kind": "9slice",
+   "insets": [
+    16,
+    16,
+    16,
+    16
+   ],
+   "grid": null,
+   "note": "a window in line art: a red chamfered outline, a green inner line, ticks and a hexagon; no fill"
+  },
+  {
+   "name": "title_active",
+   "w": 48,
+   "h": 18,
+   "kind": "9slice",
+   "insets": [
+    0,
+    12,
+    0,
+    14
+   ],
+   "grid": null,
+   "note": "the header in line art (active): a red underline with an angled end and a hex mark; no fill"
+  },
+  {
+   "name": "title_inactive",
+   "w": 48,
+   "h": 18,
+   "kind": "9slice",
+   "insets": [
+    0,
+    12,
+    0,
+    14
+   ],
+   "grid": null,
+   "note": "the header in line art (inactive): green, dimmer"
+  },
+  {
+   "name": "controls",
+   "w": 48,
+   "h": 42,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    16,
+    14
+   ],
+   "note": "three hexagon marks (fold, pin, close); rows: normal, hover, pressed"
+  },
+  {
+   "name": "button_normal",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    8
+   ],
+   "grid": null,
+   "note": "a key in line art, normal"
+  },
+  {
+   "name": "button_hover",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    8
+   ],
+   "grid": null,
+   "note": "a key in line art, hover"
+  },
+  {
+   "name": "button_pressed",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    8
+   ],
+   "grid": null,
+   "note": "a key in line art, pressed"
+  },
+  {
+   "name": "button_active",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    8
+   ],
+   "grid": null,
+   "note": "a key in line art, active"
+  },
+  {
+   "name": "quit_normal",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    8
+   ],
+   "grid": null,
+   "note": "Quit, normal: red"
+  },
+  {
+   "name": "quit_hover",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    8
+   ],
+   "grid": null,
+   "note": "Quit, hover: red"
+  },
+  {
+   "name": "quit_pressed",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    6,
+    5,
+    8
+   ],
+   "grid": null,
+   "note": "Quit, pressed: red"
+  },
+  {
+   "name": "strip",
+   "w": 40,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "the key rail: a smoked band between a green line above and a red line below"
+  },
+  {
+   "name": "clockplate",
+   "w": 160,
+   "h": 64,
+   "kind": "9slice",
+   "insets": [
+    16,
+    30,
+    16,
+    60
+   ],
+   "grid": null,
+   "note": "the clock in line art: a ring segment at the left, ticks, a chamfered red outline; a light smoke"
+  },
+  {
+   "name": "cell",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    10,
+    10,
+    10,
+    10
+   ],
+   "grid": null,
+   "note": "a day bay: green corner brackets, a faint outline, mid-edge ticks, a light smoke"
+  },
+  {
+   "name": "cell_hover",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    10,
+    10,
+    10,
+    10
+   ],
+   "grid": null,
+   "note": "the hovered bay: bright green brackets and a green wash"
+  },
+  {
+   "name": "cell_today",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    10,
+    10,
+    10,
+    10
+   ],
+   "grid": null,
+   "note": "today: red brackets, a red outline, a hexagon mark"
+  },
+  {
+   "name": "tag",
+   "w": 20,
+   "h": 15,
+   "kind": "9slice",
+   "insets": [
+    3,
+    4,
+    3,
+    4
+   ],
+   "grid": null,
+   "note": "the hour tag: an outlined readout"
+  },
+  {
+   "name": "chip",
+   "w": 24,
+   "h": 19,
+   "kind": "9slice",
+   "insets": [
+    4,
+    5,
+    4,
+    5
+   ],
+   "grid": null,
+   "note": "a due chip: green outline"
+  },
+  {
+   "name": "chip_overdue",
+   "w": 24,
+   "h": 19,
+   "kind": "9slice",
+   "insets": [
+    4,
+    5,
+    4,
+    5
+   ],
+   "grid": null,
+   "note": "the overdue chip: red, lit"
+  },
+  {
+   "name": "nowslot",
+   "w": 32,
+   "h": 32,
+   "kind": "9slice",
+   "insets": [
+    8,
+    8,
+    8,
+    8
+   ],
+   "grid": null,
+   "note": "the weather's now slot: red brackets and a light wash"
+  },
+  {
+   "name": "wx38",
+   "w": 304,
+   "h": 38,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    38,
+    38
+   ],
+   "note": "weather pictograms at 38 px: 01d, 01n, 02d, 02n, 03d, 04, 46, 03n"
+  },
+  {
+   "name": "wx26",
+   "w": 208,
+   "h": 26,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    26,
+    26
+   ],
+   "note": "weather pictograms at 26 px: 01d, 01n, 02d, 02n, 03d, 04, 46, 03n"
+  }
+ ]
+}

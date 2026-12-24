@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>BEVEL DELUXE: four calendars (Ines, round 6)</title><link rel="stylesheet" href="skin3.css"></head>
+<body>
+<div id="screen"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="parts.js"></script>
+<script src="parts6.js"></script>
+<script src="screen3.js"></script>
+<script src="skins3.js"></script>
+<script src="screen6.js"></script>
+<script>
+/* ?v=1|2|3|4  &hover=1  &bg=photo|standin */
+const Q = new URLSearchParams(location.search);
+(async () => {
+  await K.ready(Z.faces);
+  const bg = Q.get('bg') === 'standin' ? '../assets/backdrop_standin.png' : '../assets/backdrop_photo.png';
+  S6.screen(document.getElementById('screen'), Number(Q.get('v') || 1), Q.get('hover') === '1', bg);
+  await document.fonts.ready;
+  await new Promise(r => setTimeout(r, 150));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

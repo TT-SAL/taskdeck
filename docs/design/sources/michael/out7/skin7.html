@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck console skins, round 7 (Michael)</title>
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="../out3/wall.css">
+<link rel="stylesheet" href="../out4/skins.css">
+<style>
+@font-face { font-family: 'KhandSB'; src: url(build/fonts-dl/khandsb/Khand-SemiBold.ttf); }
+@font-face { font-family: 'KhandMD'; src: url(build/fonts-dl/khandmd/Khand-Medium.ttf); }
+@font-face { font-family: 'Sarpanch'; src: url(build/fonts-dl/sarpanch/Sarpanch-SemiBold.ttf); }
+@font-face { font-family: 'Tomorrow'; src: url(build/fonts-dl/tomorrow/Tomorrow-Regular.ttf); }
+@font-face { font-family: 'B612Mono'; src: url(build/fonts-dl/b612mono/B612Mono-Regular.ttf); }
+@font-face { font-family: 'SairaCSB'; src: url(build/fonts-dl/sairacsb/SairaCondensed-SemiBold.ttf); }
+@font-face { font-family: 'SairaSC'; src: url(build/fonts-dl/sairasc/SairaSemiCondensed-Regular.ttf); }
+@font-face { font-family: 'ShareTechMono'; src: url(build/fonts-dl/sharetechmono/ShareTechMono-Regular.ttf); }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<script src="../out3/pop3.js"></script>
+<script src="../out3/wall.js"></script>
+<script src="../out4/skins.js"></script>
+<script src="../out5/term.js"></script>
+<script src="skin7.js"></script>
+<script>
+/* ?s=teal|amber|rack  &hover=1 (Thu 17 hovered)  &bg=photo|standin */
+(async () => {
+  const Q = new URLSearchParams(location.search);
+  const s = K7.S[Q.get('s') || 'teal'], hover = Q.get('hover') === '1', bg = Q.get('bg') || 'photo';
+  const files = { KhandMD: 'build/fonts-dl/khandmd/Khand-Medium.ttf', Tomorrow: 'build/fonts-dl/tomorrow/Tomorrow-Regular.ttf', SairaSC: 'build/fonts-dl/sairasc/SairaSemiCondensed-Regular.ttf' };
+  const st = document.createElement('style'); st.textContent = `@font-face { font-family: 'Reading'; src: url(${files[s.name]}); }`; document.head.appendChild(st);
+  await Promise.all(['16px Anton', '11px SpaceMono', '16px Fixedsys', '12px DejaVu', '16px Reading', `${s.headSize}px ${s.head}`, `${s.nameSize}px ${s.name}`, `${s.cardSize}px ${s.card}`, `10px ${s.code}`].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  const c = W3.ctx; c.font = '16px Anton'; const m = c.measureText('14'); W3.numH = Math.round(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+  K7.render(document.getElementById('screen'), s, hover, bg);
+  await new Promise(r => setTimeout(r, 400));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>BEVEL DELUXE: the other 20 skies</title>
+<style>html, body { margin: 0; background: transparent; } .row { position: absolute; left: 0; }</style>
+</head>
+<body>
+<div id="r38" class="row" style="top:0"></div>
+<div id="r26" class="row" style="top:60px"></div>
+<script src="common.js"></script>
+<script>
+/* The 20 yr-style skies BEVEL DELUXE's first sprite sheet lacks, drawn with the same parts and style
+ * as wx38/wx26 (common.js K.icon: flat fills, a 1.7 dark outline, the same cloud, sun and moon),
+ * on a 48-unit grid scaled to 38 and 26 px. Intensity reads from three cues at once:
+ *   light  = a white cloud, 2–3 short marks;
+ *   normal = a white cloud, 3–4 long marks;
+ *   heavy  = a dark cloud, 4–5 long, thick marks (and a second cloud behind it). */
+const ORDER = ['15', '09', '10', '47', '48', '49', '13', '50', '40d', '40n', '05d', '05n', '41d', '41n', '44d', '44n', '45d', '45n', '22', '11'];
+const S = { sun: '#FFD84A', sunRay: '#FFB43A', moon: '#FFF4C4', cloud: '#F4F1FA', cloudBack: '#B9AFCB', heavy: '#A79DBB', heavyBack: '#7E7496',
+  rain: '#8FD0FF', rainHeavy: '#62B4F4', snow: '#FFFFFF', bolt: '#FFD84A', fog: '#DDD7E8', out: '#2A1F3A', ow: 1.7 };
+const O = (w) => `stroke="${S.out}" stroke-width="${w}" stroke-linejoin="round"`;
+const cloud = (tx, ty, s, col) => `<path transform="translate(${tx} ${ty}) scale(${s})" d="${K.CLOUD}" fill="${col}" ${O(S.ow / s)}/>`;
+const sun = (cx, cy, r) => `<path d="${K.rays(cx, cy, r + 3.2, r + 7.2)}" stroke="${S.out}" stroke-width="${2.4 + 2 * S.ow}" stroke-linecap="round"/><path d="${K.rays(cx, cy, r + 3.2, r + 7.2)}" stroke="${S.sunRay}" stroke-width="2.4" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="${r}" fill="${S.sun}" ${O(S.ow)}/>`;
+const moon = (tx, ty, s) => `<path transform="translate(${tx} ${ty}) scale(${s})" d="${K.MOON}" fill="${S.moon}" ${O(S.ow / s)}/>`;
+const drop = (x, y, len, w, col) => { const dx = -len * 0.4;
+  return `<path d="M${x} ${y} L${x + dx} ${y + len}" stroke="${S.out}" stroke-width="${w + 2 * S.ow}" stroke-linecap="round"/><path d="M${x} ${y} L${x + dx} ${y + len}" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`; };
+const flake = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${S.snow}" ${O(S.ow)}/><path d="M${x - r * 0.45} ${y} H${x + r * 0.45} M${x} ${y - r * 0.45} V${y + r * 0.45}" stroke="#B9AFCB" stroke-width="${r * 0.32}" stroke-linecap="round"/>`;
+const bolt = (x, y, s = 1) => `<path transform="translate(${x} ${y}) scale(${s})" d="M3 0 H10 L6.5 6.5 H11 L1.5 18 L4 9 H0 Z" fill="${S.bolt}" ${O(S.ow / s)}/>`;
+const fogBar = (x1, x2, y) => `<path d="M${x1} ${y} H${x2}" stroke="${S.out}" stroke-width="${3.4 + 2 * S.ow}" stroke-linecap="round"/><path d="M${x1} ${y} H${x2}" stroke="${S.fog}" stroke-width="3.4" stroke-linecap="round"/>`;
+/* the sky above: plain cloud, heavy cloud (dark, with a second behind), or sun/moon behind a cloud */
+const sky = (kind, heavy, dn) => {
+  if (kind === 'shower') return `${dn === 'n' ? moon(-5, -4, 0.68) : sun(16, 16, 5.8)}${heavy ? cloud(10, -3, 0.62, S.heavyBack) : ''}${cloud(4, 1, 0.9, heavy ? S.heavy : S.cloud)}`;
+  return heavy ? `${cloud(7, -8, 0.72, S.heavyBack)}${cloud(0, -4, 1, S.heavy)}` : cloud(0, -5, 1, S.cloud);
+};
+const ICONS = {
+  '15': () => `${cloud(5, -10, 0.8, S.cloud)}${fogBar(9, 37, 28)}${fogBar(13, 41, 35)}${fogBar(8, 32, 42)}`,
+  '09': () => `${sky('', 0)}${[15.5, 22, 28.5, 35].map(x => drop(x, 32.5, 10.5, 2.4, S.rain)).join('')}`,
+  '10': () => `${sky('', 1)}${[13, 19.5, 26, 32.5, 39].map(x => drop(x, 32, 13.5, 3.2, S.rainHeavy)).join('')}`,
+  '47': () => `${sky('', 0)}${drop(20, 33, 7, 2.4, S.rain)}${flake(31, 39, 3)}`,
+  '48': () => `${sky('', 1)}${drop(14.5, 32, 12, 3.2, S.rainHeavy)}${flake(23, 42, 3.3)}${drop(32, 32, 12, 3.2, S.rainHeavy)}${flake(39.5, 41, 3.3)}`,
+  '49': () => `${sky('', 0)}${flake(19, 39.5, 3)}${flake(31, 39.5, 3)}`,
+  '13': () => `${sky('', 0)}${flake(15.5, 38.5, 3.2)}${flake(25, 43, 3.2)}${flake(34.5, 38.5, 3.2)}`,
+  '50': () => `${sky('', 1)}${flake(12.5, 37.5, 3.3)}${flake(22, 39.5, 3.3)}${flake(31.5, 37.5, 3.3)}${flake(17, 45, 3.3)}${flake(36.5, 44.5, 3.3)}`,
+  '40': (dn) => `${sky('shower', 0, dn)}${[23, 31].map(x => drop(x, 36, 6.5, 2.4, S.rain)).join('')}`,
+  '05': (dn) => `${sky('shower', 0, dn)}${[20, 27, 34].map(x => drop(x, 35, 10, 2.4, S.rain)).join('')}`,
+  '41': (dn) => `${sky('shower', 1, dn)}${[17, 23.5, 30, 36.5].map(x => drop(x, 34.5, 12, 3.2, S.rainHeavy)).join('')}`,
+  '44': (dn) => `${sky('shower', 0, dn)}${flake(23, 41, 3)}${flake(33, 41, 3)}`,
+  '45': (dn) => `${sky('shower', 1, dn)}${flake(17.5, 40, 3.3)}${flake(27, 43.5, 3.3)}${flake(36.5, 40, 3.3)}${flake(22, 46.5, 2.8)}`,
+  '22': () => `${sky('', 1)}${bolt(18.5, 28, 1.05)}`,
+  '11': () => `${sky('', 1)}${drop(12, 32, 12, 3.2, S.rainHeavy)}${drop(18, 32, 12, 3.2, S.rainHeavy)}${bolt(21, 28, 1.05)}${drop(36, 32, 12, 3.2, S.rainHeavy)}${drop(42, 32, 11, 3.2, S.rainHeavy)}`,
+};
+const draw = (code) => { const m = code.match(/^(\d\d)([dn]?)$/); return ICONS[m[1]](m[2]); };
+[['r38', 38], ['r26', 26]].forEach(([id, sz]) => {
+  const row = document.getElementById(id);
+  row.style.width = `${sz * ORDER.length}px`; row.style.height = `${sz}px`;
+  row.innerHTML = `<svg width="${sz * ORDER.length}" height="${sz}" viewBox="0 0 ${sz * ORDER.length} ${sz}">${ORDER.map((c, i) => `<g transform="translate(${i * sz} 0) scale(${sz / 48})">${draw(c)}</g>`).join('')}</svg>`;
+});
+window.ORDER = ORDER;
+document.body.dataset.ready = '1';
+</script>
+</body>
+</html>

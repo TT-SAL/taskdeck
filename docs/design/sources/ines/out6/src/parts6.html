@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>new parts</title>
+<style>html, body { margin: 0; background: transparent; } #parts { position: relative; width: 1000px; height: 600px; }</style></head>
+<body><div id="parts"></div>
+<script src="parts6.js"></script>
+<script>
+const root = document.getElementById('parts');
+let x = 10, y = 10, rowH = 0;
+for (const part of NEW) {
+  if (x + part.w + 10 > 990) { x = 10; y += rowH + 12; rowH = 0; }
+  const box = document.createElement('div'); Object.assign(box.style, { position: 'absolute', left: x + 'px', top: y + 'px', width: part.w + 'px', height: part.h + 'px', overflow: 'hidden' });
+  box.dataset.part = part.name; root.appendChild(box); part.draw(box);
+  x += part.w + 12; rowH = Math.max(rowH, part.h);
+}
+document.body.dataset.ready = '1';
+</script></body></html>

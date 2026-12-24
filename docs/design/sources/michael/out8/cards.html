@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../out2/kit2.css">
+<link rel="stylesheet" href="../out3/wall.css">
+<link rel="stylesheet" href="../out4/skins.css">
+<style>
+@font-face { font-family: 'BarlowMD'; src: url(build/fonts-dl/barlowmd/Barlow-Medium.ttf); }
+@font-face { font-family: 'BarlowSB'; src: url(build/fonts-dl/barlowsb/Barlow-SemiBold.ttf); }
+@font-face { font-family: 'BarlowSCMD'; src: url(build/fonts-dl/barlowscmd/BarlowSemiCondensed-Medium.ttf); }
+@font-face { font-family: 'BarlowSCSB'; src: url(build/fonts-dl/barlowscsb/BarlowSemiCondensed-SemiBold.ttf); }
+html, body, #screen { width: 1240px; height: 1010px; }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<script src="../out3/pop3.js"></script>
+<script src="../out3/wall.js"></script>
+<script src="../out4/skins.js"></script>
+<script src="plat.js"></script>
+<script>
+(async () => {
+  await Promise.all(['16px BarlowMD', '16px BarlowSB', '13px BarlowSCMD', '13px BarlowSCSB', '11px SpaceMono'].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  const root = document.getElementById('screen');
+  SK.box(root, { x: 0, y: 0, w: 1240, h: 1010 }, { background: 'url(../out3/build/backdrop.png) -252px -20px' });
+  SK.T(root, 20, 8, 'PLATFORM · two weeks at 1:1 (the fixture board, Mon 14 – Sun 27 December; today is Wed 16)', '13px SpaceMono', 'rgb(240,195,107)', PL.HALO);
+  PL.DATES.slice(0, 14).forEach((d, i) => PL.cell(root, 20 + (i % 7) * 170, 34 + Math.floor(i / 7) * 225, d, { today: i === 2 }));
+  SK.T(root, 20, 500, 'three departures (cards) at 3×: a task due · an event · a feed (a partner line, drawn hollow)', '13px SpaceMono', 'rgb(240,195,107)', PL.HALO);
+  const one = (x, y, it) => {   // one departure, as it sits in a day, at 3x
+    const z = SK.box(root, { x: x / 3, y: y / 3, w: 160, h: 70 }, { zoom: 3, borderRadius: '6px', background: 'rgba(255,255,255,.05)', boxShadow: 'inset 1px 1px 0 rgba(255,255,255,.22), inset -1px -1px 0 rgba(0,0,0,.30)' });
+    const key = 900 + Math.round(x + y); PL.DAYS[key] = [it];
+    const tmp = PL.cell(z, 0, -40, key, {}); tmp.style.background = 'none'; tmp.style.boxShadow = 'none';
+    tmp.querySelectorAll('div').forEach(e => { if (e.textContent === String(key)) e.style.display = 'none'; });
+  };
+  one(20, 530, { t: '15:00', n: 'Fixture task, severity 1: polish the pretend trophy', c: 'sev1', k: 'due' });
+  one(520, 530, { t: '17:00', n: 'Fictional event: lantern talk', c: 'event', k: 'event' });
+  one(20, 770, { t: '10:00', n: 'Fixture stand-up', feed: 'team', k: 'feed' });
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

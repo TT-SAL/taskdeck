@@ -1,0 +1,149 @@
+/* TaskDeck main-screen mockups (Michael). 1 CSS px = 1 egui point at 100% on 1920x1080.
+   Faces are the app's own files: Fixedsys Excelsior (egui Monospace/Body), Space Mono ("space"),
+   Faculty Glyphic ("bungee", the task names), Anton (day numbers), DejaVu Sans (fallback for the diamond). */
+@font-face { font-family: 'Fixedsys'; src: url(assets/fonts/FSEX300.ttf); }
+@font-face { font-family: 'SpaceMono'; src: url(assets/fonts/SpaceMono-Regular.ttf); }
+@font-face { font-family: 'Faculty'; src: url(assets/fonts/FacultyGlyphic-Regular.ttf); }
+@font-face { font-family: 'Anton'; src: url(assets/fonts/Anton-Regular.ttf); }
+@font-face { font-family: 'DejaVu'; src: url(assets/fonts/DejaVuSans.ttf); }
+
+:root {
+  --today: #f0c36b;          /* the phone's today, the planner's "behind" colour */
+  --now: #ff785a;            /* the planner's now-line */
+  --ink: rgba(255,255,255,.92);
+  --ink-2: rgba(255,255,255,.62);
+  --ink-3: rgba(255,255,255,.42);
+  --hair: rgba(255,255,255,.14);
+  --mono: 'SpaceMono', 'DejaVu', monospace;
+  --pixel: 'Fixedsys', 'DejaVu', monospace;
+  --serif: 'Faculty', 'DejaVu', serif;
+}
+html, body { margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0b0d0c; }
+#screen { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.abs { position: absolute; }
+.bg {
+  position: absolute; left: -48px; top: -26px; width: 2016px; height: 1132px;
+  background: url(assets/background.jpg) center / cover no-repeat;
+  filter: blur(15px) brightness(.36) saturate(.95);
+}
+
+/* ── menu bar (unchanged) ── */
+.menubar { position: absolute; left: 0; top: 0; width: 1920px; height: 22px; background: #1b1b1b;
+  font: 18px/22px var(--pixel); color: #c8c8c8; }
+.menubar span { position: absolute; top: 0; }
+
+/* ── calendar (unchanged cells, rebuilt from calendarwidgets.rs) ── */
+.wd { position: absolute; top: 30px; width: 60px; margin-left: -30px; text-align: center;
+  font: 18px/20px var(--pixel); color: rgb(140,140,140); }
+.wd.today { color: var(--today); }
+.cell { position: absolute; width: 160px; height: 215px; border-radius: 14px; box-sizing: border-box;
+  background: rgba(0,0,0,.235); box-shadow: 0 0 0 1.5px rgba(255,255,255,.216); }
+.cell.hover { background: rgba(255,255,255,.216); box-shadow: 0 0 0 1.5px rgba(255,255,255,.39); }
+.cell.today { box-shadow: 0 0 0 1.5px rgba(255,255,255,.216), 0 0 0 3.5px rgba(240,195,107,.9); }
+.cell.today.hover { box-shadow: 0 0 0 1.5px rgba(255,255,255,.39), 0 0 0 3.5px rgba(240,195,107,.9); }
+.w { position: absolute; left: 12px; width: 136px; height: 60px; }
+.w svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.num { position: absolute; font: 16px/1 'Anton'; color: rgb(140,140,140); white-space: nowrap; }
+.num.strong { color: #fff; }
+.num.rot { transform: rotate(180deg); }
+.row { position: absolute; font: 11px/16px var(--mono); color: rgb(150,150,150); white-space: pre; }
+.pill { position: absolute; font: 10px/15px var(--mono); color: rgba(255,255,255,.59); white-space: nowrap;
+  background: rgba(0,0,0,.157); border-radius: 6px; padding: 1.5px 3px; z-index: 3; }
+.more { position: absolute; width: 30px; height: 18px; box-sizing: border-box; border-radius: 4px;
+  border: 1px solid rgba(255,255,255,.5); background: rgba(0,0,0,.3); color: #fff;
+  font: 12px/14px var(--mono); text-align: center; z-index: 3; }
+.monthmark { position: absolute; font: 12px/21px var(--mono); color: rgba(211,215,211,.82); text-align: center; width: 18px; }
+
+/* ── task rows (new) ── */
+.tk-head { position: absolute; font: 12px/16px var(--mono); letter-spacing: .16em; color: var(--ink-3); }
+.tk { position: absolute; box-sizing: border-box; border-radius: 9px; background: rgba(0,0,0,.27);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.10); }
+.tk .bar { position: absolute; left: 6px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; }
+.tk .bar.hair { box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
+.tk .nm { position: absolute; left: 16px; top: 6px; font: 15px/18px var(--serif); color: rgba(255,255,255,.86);
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tk .chip { position: absolute; right: 8px; top: 7px; font: 12px/16px var(--mono); color: rgba(255,255,255,.80);
+  text-align: right; }
+.tk .chip.est { color: rgba(255,255,255,.45); }
+.tk .chip.soon { color: var(--today); }
+
+/* ── weather tile (the app's own, wider) ── */
+.wx-label { position: absolute; text-align: center; font: 14px/16px var(--pixel); color: rgba(255,255,255,.65); }
+.wx { position: absolute; height: 78px; box-sizing: border-box; border-radius: 15px;
+  box-shadow: inset 0 0 0 .5px rgba(255,255,255,.59); }
+.wx.now { box-shadow: inset 0 0 0 1px rgba(255,255,255,.95); }
+.wx .h { position: absolute; left: 10px; top: 7px; font: 13.5px/16px var(--mono); color: rgba(255,255,255,.47); }
+.wx .t { position: absolute; right: 9px; top: 20px; font: 18px/18px var(--pixel); color: rgba(255,255,255,.47); }
+.wx.now .h, .wx.now .t { color: #fff; }
+.wx img { position: absolute; width: 48px; height: 48px; bottom: 2px; }
+.wx .day { position: absolute; right: 9px; top: 6px; font: 10px/12px var(--mono); letter-spacing: .12em;
+  color: var(--ink); background: rgba(255,255,255,.12); border-radius: 4px; padding: 1px 4px; }
+
+/* ── a card on the right (notes, next up, dock) ── */
+.card { position: absolute; box-sizing: border-box; border-radius: 15px; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.59); }
+.card.solid { background: rgba(8,10,11,.62); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22); }
+.card-head { position: absolute; left: 12px; top: 9px; font: 12px/14px var(--mono); letter-spacing: .14em; color: var(--ink-3); }
+.notes { position: absolute; left: 12px; right: 12px; font: 16px/20px var(--pixel); color: rgba(255,255,255,.9); white-space: pre-wrap; }
+
+/* ── the metro list (dock, popup, next up) ── */
+.metro { position: absolute; overflow: hidden; }
+.metro.fade { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 46px), transparent); }
+.mhead { display: flex; align-items: flex-start; gap: 12px; padding: 0 0 10px; }
+.mhead .big { font: 58px/58px 'Anton'; color: #fff; min-width: 64px; text-align: right; }
+.mhead .big.today { color: var(--today); }
+.mhead .wk { font: 24px/28px var(--serif); color: var(--ink); padding-top: 3px; }
+.mhead .mo { font: 13px/18px var(--mono); color: var(--ink-2); letter-spacing: .04em; }
+.mhead .tag { margin-left: auto; font: 11px/14px var(--mono); letter-spacing: .14em; color: var(--ink-3);
+  border: 1px solid rgba(255,255,255,.22); border-radius: 6px; padding: 3px 7px; margin-top: 4px; }
+.mhead .tag.today { color: #1a1406; background: var(--today); border-color: var(--today); }
+.mstatus { display: flex; align-items: baseline; gap: 10px; padding: 0 0 12px 0; margin: 0 0 12px;
+  border-bottom: 1px solid var(--hair); }
+.mstatus .ring { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 2.5px var(--today);
+  flex: 0 0 12px; position: relative; top: 1px; }
+.mstatus .free { font: 20px/24px var(--serif); color: var(--ink); }
+.mstatus .then { font: 13px/18px var(--mono); color: var(--ink-2); }
+.mstatus .facts { font: 13px/18px var(--mono); color: var(--ink-2); letter-spacing: .02em; }
+.mstatus .facts b { color: var(--ink); font-weight: normal; }
+.allday { display: flex; gap: 8px; margin: -4px 0 12px 76px; }
+.allday span { font: 13px/18px var(--mono); padding: 2px 9px; border-radius: 6px; color: var(--ink); }
+
+.dayhead { display: flex; align-items: baseline; gap: 10px; padding: 8px 0 8px 76px;
+  font: 13px/16px var(--mono); letter-spacing: .16em; color: rgba(255,255,255,.55); text-transform: uppercase; }
+.dayhead .cnt { margin-left: auto; color: rgba(255,255,255,.35); padding-right: 4px; }
+.dayhead.free { color: rgba(255,255,255,.40); }
+.dayhead .fr { letter-spacing: .16em; color: rgba(255,255,255,.35); }
+
+.mrow { display: flex; gap: 0; padding: 0 0 12px; position: relative; }
+.mrow .at { flex: 0 0 60px; text-align: right; font: 17px/20px var(--mono); color: var(--ink); }
+.mrow .at .ae { display: block; font: 12px/16px var(--mono); color: rgba(255,255,255,.45); }
+.mrow .route { flex: 0 0 32px; position: relative; }
+.mrow .route::before { content: ""; position: absolute; left: 15px; top: 9px; bottom: -14px; width: 2px;
+  background: rgba(232,230,225,.26); }
+.mrow.last .route::before { display: none; }
+.mrow .dot { position: absolute; left: 10px; top: 4px; width: 12px; height: 12px; border-radius: 50%; }
+.mrow .dot.ring { background: none !important; }
+.mrow .dot.sq { left: 11px; top: 5px; width: 10px; height: 10px; border-radius: 3px; }
+.mrow .body { flex: 1; min-width: 0; padding-right: 8px; }
+.mrow .nm { font: 16px/20px var(--serif); color: var(--ink); }
+.mrow .pl { margin-top: 3px; font: 11px/14px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.mrow.dim { opacity: .55; }
+.mrow.past { opacity: .38; }
+.routine { padding: 0 0 6px 92px; font: 12px/16px var(--mono); color: rgba(255,255,255,.42); letter-spacing: 0; white-space: nowrap; }
+.earlier { padding: 0 0 10px 92px; font: 12px/16px var(--mono); color: rgba(255,255,255,.45); letter-spacing: .08em; }
+.nowline { position: relative; height: 22px; margin: 0 0 6px; }
+.nowline .lbl { position: absolute; left: 0; width: 60px; text-align: right; top: 1px; font: 13px/18px var(--mono); color: var(--now); }
+.nowline .ln { position: absolute; left: 76px; right: 6px; top: 10px; height: 2px; background: var(--now); opacity: .85; }
+.nowline .pt { position: absolute; left: 69px; top: 5px; width: 12px; height: 12px; border-radius: 50%; background: var(--now); }
+
+/* the pinned popup of concept A sits on the weather: it has to hide it, not tint it */
+.card.opaque { background: rgb(14,16,17); box-shadow: inset 0 0 0 1px rgba(255,255,255,.28), 0 10px 30px rgba(0,0,0,.55); }
+
+/* annotations (designer's notes on the mockup) */
+.mark { position: absolute; z-index: 50; font: 11px/16px var(--mono); color: #1a1406; background: rgba(240,195,107,.96);
+  border-radius: 8px; padding: 1px 5px; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
+.legend { position: absolute; z-index: 49; box-sizing: border-box; padding: 7px 12px; border-radius: 10px;
+  background: rgba(20,16,8,.93); box-shadow: inset 0 0 0 1.5px rgba(240,195,107,.9), 0 6px 20px rgba(0,0,0,.5);
+  font: 12px/16px var(--mono); color: rgba(255,255,255,.88); }
+.legend b { color: var(--today); font-weight: normal; }
+.note { position: absolute; font: 12px/15px var(--mono); color: #1a1406; background: rgba(240,195,107,.94);
+  border-radius: 6px; padding: 4px 8px; z-index: 50; white-space: nowrap; box-shadow: 0 2px 10px rgba(0,0,0,.4); }

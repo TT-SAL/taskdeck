@@ -1,0 +1,15 @@
+/* Ines, round 7: three console skins on PLATFORM's layout. Fonts: SIL OFL static TTFs from google/fonts. */
+@font-face { font-family: 'PlexC'; src: url(../fonts/ibmplexsanscondensed/IBMPlexSansCondensed-Regular.ttf); }
+@font-face { font-family: 'PlexCM'; src: url(../fonts/ibmplexsanscondensed/IBMPlexSansCondensed-Medium.ttf); }
+@font-face { font-family: 'PlexCSB'; src: url(../fonts/ibmplexsanscondensed/IBMPlexSansCondensed-SemiBold.ttf); }
+@font-face { font-family: 'VT323'; src: url(../fonts/vt323/VT323-Regular.ttf); }
+@font-face { font-family: 'FiraCSB'; src: url(../fonts/firasanscondensed/FiraSansCondensed-SemiBold.ttf); }
+@font-face { font-family: 'B612'; src: url(../fonts/b612/B612-Regular.ttf); }
+@font-face { font-family: 'B612B'; src: url(../fonts/b612/B612-Bold.ttf); }
+@font-face { font-family: 'Fixedsys'; src: url(../fonts/base/FSEX300.ttf); }
+@font-face { font-family: 'DejaVu'; src: url(../fonts/base/DejaVuSans.ttf); }
+html, body { margin: 0; padding: 0; background: #000; }
+#screen { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.abs { position: absolute; }
+.t { position: absolute; white-space: pre; line-height: normal; }
+.wrap { position: absolute; white-space: normal; overflow: hidden; }

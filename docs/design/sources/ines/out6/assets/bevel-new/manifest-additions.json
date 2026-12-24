@@ -1,0 +1,250 @@
+{
+ "skin": "bevel",
+ "add_to": "out3/assets/bevel/manifest.json → parts",
+ "insets_order": "top, right, bottom, left (px)",
+ "slot_columns": [
+  "sev0",
+  "sev1",
+  "sev2",
+  "sev3",
+  "sev4",
+  "event",
+  "team",
+  "club",
+  "holidays"
+ ],
+ "parts": [
+  {
+   "name": "dateplate",
+   "w": 26,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "the date, once, on a raised plate (all versions)"
+  },
+  {
+   "name": "dateplate_today",
+   "w": 26,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "today's date plate: the active title gradient"
+  },
+  {
+   "name": "dateplate_dim",
+   "w": 26,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "next month's date plate: the inactive grey"
+  },
+  {
+   "name": "row",
+   "w": 40,
+   "h": 22,
+   "kind": "9slice",
+   "insets": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "grid": null,
+   "note": "V1: an item row, a thin raised bevel on a see-through face"
+  },
+  {
+   "name": "lamps",
+   "w": 72,
+   "h": 14,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    8,
+    14
+   ],
+   "note": "V1: the colour lamp at a row's left, one per slot (sev0..sev4, event, team, club, holidays); feeds hollow"
+  },
+  {
+   "name": "minibtn",
+   "w": 30,
+   "h": 14,
+   "kind": "9slice",
+   "insets": [
+    3,
+    3,
+    3,
+    3
+   ],
+   "grid": null,
+   "note": "V1–V3: the small raised \"+n\" button for a full day"
+  },
+  {
+   "name": "groove",
+   "w": 8,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    4,
+    0,
+    4,
+    0
+   ],
+   "grid": null,
+   "note": "V2: the day's line, a sunken groove (stretches vertically)"
+  },
+  {
+   "name": "stations",
+   "w": 108,
+   "h": 36,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    12,
+    12
+   ],
+   "note": "V2: raised bevel stations; columns per slot; rows: square (tasks, plans), disc (events), ring (feeds)"
+  },
+  {
+   "name": "timetab",
+   "w": 32,
+   "h": 38,
+   "kind": "9slice",
+   "insets": [
+    5,
+    5,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "V3: the time tab's raised bevel; its face is painted by code in the slot colour at 55 % (feeds: 32 % plus a 1.5 px ring in the slot colour)"
+  },
+  {
+   "name": "namewell",
+   "w": 40,
+   "h": 38,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "V3: the name's sunken well, see-through"
+  },
+  {
+   "name": "gridframe",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    6,
+    6,
+    6,
+    6
+   ],
+   "grid": null,
+   "note": "V4: the sunken frame around the whole grid; centre transparent"
+  },
+  {
+   "name": "colhead",
+   "w": 40,
+   "h": 22,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "V4: a column header button"
+  },
+  {
+   "name": "colhead_today",
+   "w": 40,
+   "h": 22,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "V4: today's column header, pressed, in the active gradient"
+  },
+  {
+   "name": "selrow",
+   "w": 40,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    0,
+    6,
+    0,
+    6
+   ],
+   "grid": null,
+   "note": "V4: the selected row (the next thing), the active title gradient"
+  },
+  {
+   "name": "icons10",
+   "w": 90,
+   "h": 10,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    10,
+    10
+   ],
+   "note": "V4: small list icons, one per slot; feeds hollow"
+  },
+  {
+   "name": "wxtile",
+   "w": 40,
+   "h": 64,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "V4: a weather tile in the frieze"
+  },
+  {
+   "name": "wxtile_now",
+   "w": 40,
+   "h": 64,
+   "kind": "9slice",
+   "insets": [
+    5,
+    5,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "V4: the now tile, sunken with the orchid rim"
+  }
+ ]
+}

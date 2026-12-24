@@ -1,0 +1,350 @@
+{
+ "skin": "desk",
+ "insets_order": "top, right, bottom, left (px)",
+ "parts": [
+  {
+   "name": "frame",
+   "w": 56,
+   "h": 56,
+   "kind": "9slice",
+   "insets": [
+    14,
+    14,
+    14,
+    14
+   ],
+   "grid": null,
+   "note": "a CRT housing: painted console steel, 6 px, the glass rounded 10 inside, a status lamp top-left; centre transparent"
+  },
+  {
+   "name": "title_active_amber",
+   "w": 48,
+   "h": 18,
+   "kind": "9slice",
+   "insets": [
+    0,
+    8,
+    0,
+    8
+   ],
+   "grid": null,
+   "note": "the header line, reverse video, amber (active)"
+  },
+  {
+   "name": "title_inactive_amber",
+   "w": 48,
+   "h": 18,
+   "kind": "9slice",
+   "insets": [
+    0,
+    8,
+    0,
+    8
+   ],
+   "grid": null,
+   "note": "the header line, amber (inactive): outlined"
+  },
+  {
+   "name": "title_active_cyan",
+   "w": 48,
+   "h": 18,
+   "kind": "9slice",
+   "insets": [
+    0,
+    8,
+    0,
+    8
+   ],
+   "grid": null,
+   "note": "the header line, reverse video, cyan (active)"
+  },
+  {
+   "name": "title_inactive_cyan",
+   "w": 48,
+   "h": 18,
+   "kind": "9slice",
+   "insets": [
+    0,
+    8,
+    0,
+    8
+   ],
+   "grid": null,
+   "note": "the header line, cyan (inactive): outlined"
+  },
+  {
+   "name": "controls",
+   "w": 48,
+   "h": 42,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    16,
+    14
+   ],
+   "note": "three push-lamps on the housing (amber, green, red); rows: normal, hover, pressed"
+  },
+  {
+   "name": "button_normal",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    12,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "a terminal keycap, normal; an amber lamp in the right inset (lit when active)"
+  },
+  {
+   "name": "button_hover",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    12,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "a terminal keycap, hover; an amber lamp in the right inset (lit when active)"
+  },
+  {
+   "name": "button_pressed",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    12,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "a terminal keycap, pressed; an amber lamp in the right inset (lit when active)"
+  },
+  {
+   "name": "button_active",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    12,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "a terminal keycap, active; an amber lamp in the right inset (lit when active)"
+  },
+  {
+   "name": "quit_normal",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    12,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "Quit, normal: a red-lamped keycap"
+  },
+  {
+   "name": "quit_hover",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    12,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "Quit, hover: a red-lamped keycap"
+  },
+  {
+   "name": "quit_pressed",
+   "w": 48,
+   "h": 20,
+   "kind": "9slice",
+   "insets": [
+    5,
+    12,
+    5,
+    5
+   ],
+   "grid": null,
+   "note": "Quit, pressed: a red-lamped keycap"
+  },
+  {
+   "name": "strip",
+   "w": 40,
+   "h": 24,
+   "kind": "9slice",
+   "insets": [
+    4,
+    4,
+    4,
+    4
+   ],
+   "grid": null,
+   "note": "the keyboard deck: painted steel"
+  },
+  {
+   "name": "clockplate",
+   "w": 160,
+   "h": 64,
+   "kind": "9slice",
+   "insets": [
+    14,
+    18,
+    14,
+    18
+   ],
+   "grid": null,
+   "note": "the clock: an amber CRT in a steel housing"
+  },
+  {
+   "name": "housing",
+   "w": 72,
+   "h": 72,
+   "kind": "9slice",
+   "insets": [
+    22,
+    22,
+    22,
+    22
+   ],
+   "grid": null,
+   "note": "the main monitor around the calendar (drawn under the cells): painted steel, 8 px, rounded glass, two lamps"
+  },
+  {
+   "name": "cell",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    10,
+    10,
+    10,
+    10
+   ],
+   "grid": null,
+   "note": "a day bay: a phosphor outline, rounded 8, light smoke"
+  },
+  {
+   "name": "cell_hover",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    10,
+    10,
+    10,
+    10
+   ],
+   "grid": null,
+   "note": "the hovered bay: lit phosphor"
+  },
+  {
+   "name": "cell_today",
+   "w": 40,
+   "h": 40,
+   "kind": "9slice",
+   "insets": [
+    10,
+    10,
+    10,
+    10
+   ],
+   "grid": null,
+   "note": "today: an amber outline and lamp"
+  },
+  {
+   "name": "tag",
+   "w": 20,
+   "h": 15,
+   "kind": "9slice",
+   "insets": [
+    3,
+    4,
+    3,
+    4
+   ],
+   "grid": null,
+   "note": "the hour tag: a tiny amber readout"
+  },
+  {
+   "name": "chip",
+   "w": 24,
+   "h": 19,
+   "kind": "9slice",
+   "insets": [
+    4,
+    5,
+    4,
+    5
+   ],
+   "grid": null,
+   "note": "a due chip: reverse-video amber"
+  },
+  {
+   "name": "chip_overdue",
+   "w": 24,
+   "h": 19,
+   "kind": "9slice",
+   "insets": [
+    4,
+    5,
+    4,
+    5
+   ],
+   "grid": null,
+   "note": "the overdue chip: reverse-video red"
+  },
+  {
+   "name": "nowslot",
+   "w": 32,
+   "h": 32,
+   "kind": "9slice",
+   "insets": [
+    9,
+    9,
+    9,
+    9
+   ],
+   "grid": null,
+   "note": "the weather's now slot: a lit phosphor frame"
+  },
+  {
+   "name": "wx38",
+   "w": 304,
+   "h": 38,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    38,
+    38
+   ],
+   "note": "weather pictograms at 38 px: 01d, 01n, 02d, 02n, 03d, 04, 46, 03n"
+  },
+  {
+   "name": "wx26",
+   "w": 208,
+   "h": 26,
+   "kind": "sprite",
+   "insets": null,
+   "grid": [
+    26,
+    26
+   ],
+   "note": "weather pictograms at 26 px: 01d, 01n, 02d, 02n, 03d, 04, 46, 03n"
+  }
+ ]
+}

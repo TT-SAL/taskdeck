@@ -1,0 +1,6 @@
+backdrop alone   photo    whole   41.4  panel   32.1  sign band   -    cells   33.0  brightest-32px   84.1
+PLATFORM rest    photo    whole   58.2  panel   60.1  sign band  34.4  cells   47.9  brightest-32px  178.8
+PLATFORM popup   photo    whole   55.2
+backdrop alone   standin  whole   71.8  panel   60.8  sign band   -    cells   63.4  brightest-32px  119.0
+PLATFORM rest    standin  whole   83.5  panel   84.6  sign band  40.0  cells   75.9  brightest-32px  187.1
+PLATFORM popup   standin  whole   79.1

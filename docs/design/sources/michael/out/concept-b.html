@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck, concept B: the day dock (Michael)</title>
+<link rel="stylesheet" href="kit.css">
+</head>
+<body>
+<div id="screen"><div class="bg"></div></div>
+<script src="kit.js"></script>
+<script>
+/* Concept B, "The day dock". Same columns as A. The right column becomes: the next 24 hours of
+   weather (the same tiles, one grid), the day dock (the phone's metro line, fixed in place), and
+   a small notepad. Hovering a day puts that day in the dock; at rest the dock is today from now.
+   Open with ?idle for the resting state. */
+(async () => {
+  await K.ready();
+  const idle = location.search.includes('idle');
+  const root = document.getElementById('screen');
+  K.menu(root);
+  K.tasks(root, { x: 10, y: 28, w: 252 });
+  K.calendar(root, { x0: 276, todayRing: true, hover: idle ? undefined : 3 });
+
+  const X = 1488, W = 422;
+  // Weather: the twelve two-hour slots from now (Mon 20:00 .. Tue 18:00), the date change tagged
+  const next24 = [...K.WX_MON.slice(10), ...K.WX_TUE.slice(0, 10)].map((t, i) =>
+    (i === 0 ? [...t, 'now'] : i === 2 ? [...t, 'Tue'] : t));
+  K.wxLabel(root, X, 30, W, 'Next 24 hours');
+  K.wxGrid(root, { x: X, y: 52, tw: 98, tiles: next24 });
+
+  if (idle) {
+    K.dock(root, {
+      x: X, y: 318, w: W, h: 578, day: 14, today: true, idle: true, tag: 'TODAY',
+      status: '<div class="ring"></div><div><div class="free">Free for 12 h 20 min</div><div class="then">then ◇ Fixture stand-up at 10:00 tomorrow</div></div>',
+      then: [15, 16, 17],
+    });
+  } else {
+    K.dock(root, {
+      x: X, y: 318, w: W, h: 578, day: 17, tag: 'IN 3 DAYS',
+      status: '<div class="facts"><b>6</b> things · <b>06:00 → 20:00</b> · <b>1</b> due · <b>2</b> ◇</div>',
+      then: [18, 19],
+    });
+  }
+  K.notes(root, { x: X, y: 908, w: W, h: 160 });
+
+  if (!idle) {
+    K.mark(root, 228, 896, 'B1');
+    K.mark(root, 1459, 744, 'B2');
+    K.mark(root, 1459, 40, 'B3');
+    K.mark(root, 1459, 330, 'B4');
+    K.mark(root, 1459, 920, 'B5');
+    K.legend(root, 276, 1000, 1180,
+      '<b>B1</b> Tasks: 300 → 252 px, 15 px names, one row each with an urgency bar and a due chip; all 16 fit with room for 3 more (14 are visible today). ' +
+      '<b>B2</b> Calendar cells untouched (160×215, 7 a row, the pinned animation code as is); the calendar only moves 44 px left. ' +
+      '<b>B3</b> Weather: the same tiles, one grid of the next 24 h (at 21:40 today, 10 of the 24 tiles show hours already gone). ' +
+      '<b>B4</b> The day dock: the hovered day complete, in time order, then the days after; at rest, today from now. <b>B5</b> Notes 443 → 160 px.');
+  }
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

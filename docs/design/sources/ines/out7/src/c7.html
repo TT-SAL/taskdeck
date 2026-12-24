@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Console skins on PLATFORM (Ines, round 7)</title><link rel="stylesheet" href="con7.css"></head>
+<body>
+<div id="screen"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="core7.js"></script>
+<script src="v1.js"></script>
+<script src="v2.js"></script>
+<script src="v3.js"></script>
+<script src="screen7.js"></script>
+<script>
+const Q = new URLSearchParams(location.search);
+(async () => {
+  await Promise.all(['13px PlexC', '13px PlexCM', '13px PlexCSB', '16px VT323', '13px FiraCSB', '13px B612', '13px B612B', '16px Fixedsys', '12px DejaVu'].map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  S7.screen(document.getElementById('screen'), Number(Q.get('v') || 1), Q.get('hover') === '1');
+  await new Promise(r => setTimeout(r, 200));
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

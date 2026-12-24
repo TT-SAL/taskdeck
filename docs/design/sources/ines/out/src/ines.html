@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: three directions (Ines)</title>
+<link rel="stylesheet" href="ines.css">
+</head>
+<body>
+<div id="screen"></div>
+<script src="common.js"></script>
+<script src="shared.js"></script>
+<script src="dir1.js"></script>
+<script src="dir2.js"></script>
+<script src="dir3.js"></script>
+<script>
+/* ?dir=1|2|3  &hover=1 (Thu 17 hovered, the popup up) */
+const Q = new URLSearchParams(location.search);
+(async () => {
+  const D = { 1: typeof D1 !== 'undefined' ? D1 : null, 2: typeof D2 !== 'undefined' ? D2 : null, 3: typeof D3 !== 'undefined' ? D3 : null }[Q.get('dir') || '1'];
+  await K.ready(D.faces);
+  D.render(document.getElementById('screen'), Q.get('hover') === '1');
+  await document.fonts.ready;
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

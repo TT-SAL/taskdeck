@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TaskDeck: the larger day popup (Michael)</title>
+<link rel="stylesheet" href="kit2.css">
+</head>
+<body>
+<div id="screen"></div>
+<script src="pop.js"></script>
+<script>
+/* ?opt=1  the whole column       popup 1485,30 → 1907,1063 (422×1033)
+   ?opt=2  down over the notes    popup 1485,30 → 1907,829 (422×799); at rest the notes and Next up swap
+   ?opt=2idle  option 2 at rest
+   ?opt=3  day and thing          popup as today 1485,30 → 1907,606; a thing card over the notes 1485,855 → 1907,1063
+   Base: the real app (n-a-hover.png, strong glow) with the hover moved to Thu 17, which the weather covers. */
+(async () => {
+  await P.ready();
+  const opt = new URLSearchParams(location.search).get('opt') || '1';
+  const root = document.getElementById('screen');
+  P.el('img', 'base', root).src = opt === '2idle' ? '../../desk/shots/n-a-idle.png' : 'build/base17.png';
+  await new Promise(r => { const i = root.querySelector('img'); i.complete ? r() : (i.onload = r); });
+  const GLASS = 0.30;      // the popup: a black base, then the frost (the backdrop's tint): 0.30 × the frost
+  const X = 1485, W = 422;
+  const patch = (y) => P.el('div', '', root, { position: 'absolute', left: '1458px', top: `${y}px`, width: '462px', height: `${1080 - y}px`,
+    background: 'url(build/backdrop_est.png) no-repeat', backgroundPosition: `-1458px -${y}px` });
+
+  if (opt === '1') {
+    const r = { x: X, y: 30, w: W, h: 1033 };
+    const lay = P.panel(root, r, { glass: GLASS });
+    P.dayList(lay, r, P.THU17, { strip: true, expand: true, ground: '#0b0f0f' });
+    P.cursor(root, 850, 222);
+    P.mark(root, 1457, 40, 'A'); P.mark(root, 1457, 152, 'B'); P.mark(root, 1457, 262, 'C'); P.mark(root, 1457, 770, 'D');
+    P.legend(root, 276, 985, 1166,
+      '<b>Option 1 · The whole column.</b> <b>A</b> While a day is hovered, the popup covers all of the right column: 1485,30 → 1907,1063 (today 1485,30 → 1907,606). ' +
+      '<b>B</b> The day\'s weather from the forecast, over a ribbon of its 24 hours. <b>C</b> A third line where the data has one: a feed\'s calendar and description, a plan\'s progress, "no time planned". ' +
+      '<b>D</b> The next days, until the panel is full. Hidden while you point: the weather, Next up and the notes.');
+  }
+
+  if (opt === '2' || opt === '2idle') {
+    patch(607);
+    const nu = { x: X, y: 841, w: W, h: 222 };
+    P.nextUp(P.panel(root, nu, { glass: 0.45 }), nu);
+    if (opt === '2') {
+      const r = { x: X, y: 30, w: W, h: 799 };
+      const lay = P.panel(root, r, { glass: GLASS });
+      P.dayList(lay, r, P.THU17, { strip: true, expand: true, ground: '#0b0f0f' });
+      P.cursor(root, 850, 222);
+      P.mark(root, 1457, 40, 'A'); P.mark(root, 1457, 152, 'B'); P.mark(root, 1457, 262, 'C'); P.mark(root, 1457, 851, 'D');
+      P.legend(root, 276, 985, 1166,
+        '<b>Option 2 · Down over the notes (recommended).</b> <b>A</b> The popup grows straight down from where it is today, over the weather and the notes: 1485,30 → 1907,829. ' +
+        '<b>B</b> The day\'s weather strip. <b>C</b> The third lines and the routines in full; then the next days while there is room. ' +
+        '<b>D</b> Next up, which at rest swaps places with the notes, ends the column (1485,841 → 1907,1063) and stays in view while you point.');
+    } else {
+      const no = { x: X, y: 618, w: W, h: 211 };
+      P.notes(P.panel(root, no, { glass: 0.23 }));
+      P.mark(root, 1457, 40, 'A'); P.mark(root, 1457, 628, 'B'); P.mark(root, 1457, 851, 'C');
+      P.legend(root, 276, 1003, 1166,
+        '<b>Option 2 at rest.</b> <b>A</b> The weather, unchanged. <b>B</b> The notes, 1485,618 → 1907,829 (211 px). <b>C</b> Next up, 1485,841 → 1907,1063 (222 px, as today). ' +
+        'Each keeps its frost and shadow. Pointing at a day covers A and B, never C.');
+    }
+  }
+
+  if (opt === '3') {
+    const r = { x: X, y: 30, w: W, h: 576 };
+    const lay = P.panel(root, r, { glass: GLASS });
+    P.dayList(lay, r, P.THU17, { highlight: 1, ground: '#0b0f0f' });
+    // the thing card over the notes: the thing under the pointer, whole
+    const t = { x: X, y: 855, w: W, h: 208 };
+    const c = P.panel(root, t, { glass: GLASS });
+    const G = P.C.club, L = 14;
+    P.text(c, L, 12, '◇ FIXTURE CLUB (RENAMED)', '11px SpaceMono', P.rgba(G, 235), { letterSpacing: '1px' });
+    const when = 'THU 17 DEC · TOMORROW';
+    P.text(c, W - L - P.width('11px SpaceMono', when, 1), 12, when, '11px SpaceMono', P.white(130), { letterSpacing: '1px' });
+    P.el('div', 'nm', c, { left: `${L}px`, top: '34px', width: `${W - 2 * L}px`, font: '20px Faculty', color: P.white(240), WebkitLineClamp: '2' },
+      '◇ Fixture club open day (a twelve-hour span)');
+    P.text(c, L, 92, '08:00 → 20:00', '15px SpaceMono', P.white(230));
+    P.text(c, L + P.width('15px SpaceMono', '08:00 → 20:00') + 10, 95, '12 h', '12px SpaceMono', P.white(150));
+    const room = 'ROOM 0 (INVENTED)';
+    P.text(c, W - L - P.width('11px SpaceMono', room, 1), 96, room, '11px SpaceMono', P.rgba(G, 210), { letterSpacing: '1px' });
+    P.el('div', '', c, { position: 'absolute', left: `${L}px`, width: `${W - 2 * L}px`, top: '122px', height: '0.6px', background: P.white(70) });
+    P.el('div', 'nm', c, { left: `${L}px`, top: '132px', width: `${W - 2 * L}px`, font: '14px Faculty', color: P.white(175), WebkitLineClamp: '3' },
+      'Synthetic description for a fixture event.');
+    P.text(c, L, 182, 'CLICK: THURSDAY 17 IN THE PLANNER', '11px SpaceMono', P.white(105), { letterSpacing: '1px' });
+    P.cursor(root, 850, 222);
+    P.mark(root, 1457, 40, 'A'); P.mark(root, 1457, 262, 'B'); P.mark(root, 1457, 628, 'C'); P.mark(root, 1457, 865, 'D');
+    P.legend(root, 276, 985, 1166,
+      '<b>Option 3 · Day and thing.</b> Nothing moves. <b>A</b> The popup as today, 1485,30 → 1907,606. <b>B</b> The row of the card under the pointer is lit. <b>C</b> Next up stays where it is. ' +
+      '<b>D</b> A thing card over the notes, 1485,855 → 1907,1063: that one thing whole, with its calendar, place, length and description (a feed\'s description is never shown today). ' +
+      'Over a cell\'s empty part the card shows the day\'s weather strip instead.');
+  }
+  document.body.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>
