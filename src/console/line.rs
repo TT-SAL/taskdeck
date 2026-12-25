@@ -12,7 +12,7 @@ use taskdeck_core::time::{event_span, fit_length};
 use super::{clock, count, day_name, duration, plan};
 use crate::plan::edit::{Edit, Routine};
 use crate::plan::typed::{Repeat, Typed, What};
-use crate::plan::{Cadence, DAY, EVERY_DAY, Event, EventId, Horizon, JOB, OWN, Plan, ROUTINES, Span, Task, WEEKDAYS};
+use crate::plan::{ByHand, Cadence, DAY, EVERY_DAY, Event, EventId, Horizon, JOB, JobHours, OWN, Plan, ROUTINES, Span, Task, WEEKDAYS};
 
 /// What the line is open for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub enum For {
     Task(u64),
     Event(u64),
     Routine(u64),
+    /// A piece of the job on one day.
+    Job(i32, u8),
     /// How long was worked on this block, one that waits for an answer.
     Worked(u64),
     /// How far the rest of today is pushed.
@@ -42,7 +44,7 @@ impl For {
 
     /// The item of the board it changes.
     pub fn changes(self) -> bool {
-        matches!(self, For::Task(_) | For::Event(_) | For::Routine(_))
+        matches!(self, For::Task(_) | For::Event(_) | For::Routine(_) | For::Job(..))
     }
 }
 
@@ -75,6 +77,8 @@ pub enum Ink {
     Dim,
     /// What to look at before Enter is pressed.
     Warn,
+    /// A key.
+    Key,
 }
 
 pub type Words = Vec<(Ink, String)>;
@@ -86,8 +90,18 @@ pub struct Made {
     pub says: Words,
     /// As the board shows it.
     pub shown: Option<Would>,
-    /// What Enter does, and what is said after it; or why it does nothing.
-    pub does: Result<(Vec<Edit>, String), String>,
+    pub does: Does,
+}
+
+/// What Enter does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Does {
+    /// It changes the board, and this is said after it.
+    Edit(Vec<Edit>, String),
+    /// These days become off days.
+    Off(Vec<i32>),
+    /// Nothing, for this is what the board does not keep.
+    Nothing(String),
 }
 
 /// Something that is typed, on its day.
@@ -149,6 +163,9 @@ enum Kept {
     Event(Event),
     /// One that runs on past midnight is two, for one ends by it.
     Routine(Routine, Option<Routine>),
+    Job { day: i32, at: u8, piece: JobHours },
+    /// Days on which nothing is planned: a trip, or a rest.
+    Off(i32, i32),
 }
 
 /// What the line makes of the board. `None` while it has no name.
@@ -193,15 +210,21 @@ pub fn made(plan: &Plan, line: &Line, front: i32) -> Option<Made> {
     let be = match (&typed.what, &kept) {
         (_, Ok(Kept::Event(event))) => Some(Be::Hours((event.start, event.end))),
         (_, Ok(Kept::Routine(routine, second))) => Some(Be::Hours((routine.start, second.as_ref().map_or(routine.end, |rest| DAY + rest.end)))),
+        (_, Ok(Kept::Job { piece, .. })) => Some(Be::Hours((piece.start, piece.end))),
         (What::Task { due: Some((_, minute)), .. }, _) => Some(Be::Due(*minute)),
         (What::AllDay { .. }, _) => Some(Be::AllDay),
         _ => None,
     };
-    let shown = be.zip(day_of(&typed)).map(|(be, day)| Would { day, be, title: typed.title.clone(), saves });
-    let does = kept.map(|kept| {
-        let after = after(plan, line.purpose, &typed, &kept);
-        (edits(plan, line.purpose, kept), after)
-    });
+    let on = if let Ok(Kept::Job { day, .. }) = &kept { Some(*day) } else { day_of(&typed) };
+    let shown = be.zip(on).map(|(be, day)| Would { day, be, title: typed.title.clone(), saves });
+    let does = match kept {
+        Ok(Kept::Off(day, days)) => Does::Off((day..day + days).collect()),
+        Ok(kept) => {
+            let after = after(plan, line.purpose, &typed, &kept);
+            Does::Edit(edits(plan, line.purpose, kept), after)
+        }
+        Err(why) => Does::Nothing(why),
+    };
     Some(Made { says, shown, does })
 }
 
@@ -217,6 +240,18 @@ fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Re
         own
     });
     let job = calendar == Some(JOB);
+    if let For::Job(on, at) = purpose {
+        let work = plan.event(EventId::Job(on, at)).and_then(|event| event.job).is_none_or(|piece| piece.work);
+        return match typed.what {
+            What::Event { day, start, end, .. } => {
+                if day != on {
+                    notes.push("the job stays on its day".into());
+                }
+                Ok(Kept::Job { day: on, at, piece: JobHours { title: typed.title.clone(), start, end: end.min(DAY), work } })
+            }
+            _ => Err("a job with hours only, like 10-16".into()),
+        };
+    }
     match typed.what {
         What::Task { estimate, due, horizon, severity, prepares } => {
             let was = if let For::Task(id) = purpose { plan.task(id) } else { None };
@@ -287,6 +322,8 @@ fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Re
             }
             Ok(Kept::Routine(first, rest))
         }
+        What::AllDay { day, days } if typed.title.eq_ignore_ascii_case("off") => Ok(Kept::Off(day, days)),
+        What::AllDay { day, days } if days > 1 => Err(format!("no all-day events yet: off {}-{} leaves those days empty", plan.day_written(day), plan.day_written(day + days - 1))),
         What::AllDay { day, .. } => Err(format!("no all-day events yet: add hours, or by {}", plan.day_written(day))),
     }
 }
@@ -337,6 +374,11 @@ fn describe(plan: &Plan, typed: &Typed, kept: Option<&Kept>) -> (String, String)
             }
             ("TASK".into(), text)
         }
+        (Some(Kept::Job { day, piece, .. }), _) => ("JOB".into(), format!("{title} · {} {} · {} · on this day only", day_said(plan, *day), hours(piece.start, piece.end), calendar(JOB))),
+        (Some(Kept::Off(day, days)), _) => {
+            let until = if *days > 1 { format!(" to {}", day_said(plan, day + days - 1)) } else { String::new() };
+            (if *days > 1 { "OFF DAYS" } else { "OFF DAY" }.into(), format!("{}{until} · nothing is planned there", day_said(plan, *day)))
+        }
         (None, What::AllDay { day, days }) if *days > 1 => (format!("{days} DAYS"), format!("{title} · {} to {}", day_said(plan, *day), day_said(plan, day + days - 1))),
         (None, _) => ("ALL-DAY".into(), format!("{title} · {}", day_of(typed).map_or(String::new(), |day| day_said(plan, day)))),
     }
@@ -359,7 +401,8 @@ fn repeats(weekdays: u8) -> String {
 fn after(plan: &Plan, purpose: For, typed: &Typed, kept: &Kept) -> String {
     let done = if purpose.changes() { "Saved" } else { "Added" };
     let more = match kept {
-        Kept::Task(_) => String::new(),
+        Kept::Task(_) | Kept::Off(..) => String::new(),
+        Kept::Job { day, .. } => format!(" · {}", day_said(plan, *day)),
         Kept::Event(event) => format!(" · {}", day_said(plan, event.day)),
         Kept::Routine(routine, _) if Cadence::of(routine.weekdays) == Cadence::Once => format!(" · {}", day_said(plan, routine.day)),
         Kept::Routine(routine, _) => format!(" · {}{}", repeats(routine.weekdays), if matches!(purpose, For::Routine(_)) { ", from today on" } else { "" }),
@@ -396,6 +439,15 @@ fn edits(plan: &Plan, purpose: For, kept: Kept) -> Vec<Edit> {
             }
             if was_event.as_ref() != Some(&event) {
                 edits.push(Edit::Event { from: was_event, to: Some(event) });
+            }
+        }
+        Kept::Off(..) => {}
+        Kept::Job { day, at, piece } => {
+            let from = plan.by_hand(day);
+            let mut pieces = plan.job_on(day);
+            if let Some(was) = pieces.get_mut(usize::from(at)).filter(|was| **was != piece) {
+                *was = piece;
+                edits.push(Edit::Day { day, to: ByHand { job: Some(pieces), ..from.clone() }, from });
             }
         }
         Kept::Routine(first, rest) => {

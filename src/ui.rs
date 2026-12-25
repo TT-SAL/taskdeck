@@ -1900,8 +1900,8 @@ pub struct TaskAppConfig {
     pub trial_neon: bool,
     /// Today's glass, or PASSE-PARTOUT (v2.0.1).
     pub trial_skin: crate::initialization::TrialSkin,
-    /// The hours every day row of CONSOLE shows (§14.19).
-    pub day_window: [u32; 2],
+    /// The days of CONSOLE (§14.19).
+    pub days: crate::plan::Settings,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -2502,7 +2502,7 @@ impl TaskApp {
             capture_excluded: false,
 
             /* Misc */
-            console: console::ConsoleState::new(config.day_window),
+            console: console::ConsoleState::new(config.days),
 
             use_date_for_addable: true,
         };
@@ -11619,7 +11619,7 @@ mod tests {
             include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
             include_str!("daydock.rs"), include_str!("ui/trial.rs"), include_str!("ui/console.rs"),
             include_str!("ui/console/hands.rs"), include_str!("ui/console/typing.rs"), include_str!("console/line.rs"),
-            include_str!("console/desk.rs"), include_str!("console/write.rs"), include_str!("plan/typed.rs"),
+            include_str!("console/desk.rs"), include_str!("console/offer.rs"), include_str!("console/write.rs"), include_str!("plan/typed.rs"),
             include_str!("plan.rs"), include_str!("console.rs"), include_str!("console/gather.rs"),
             include_str!("skin/console.rs"), include_str!("skin/console/board.rs"), include_str!("skin/console/side.rs"),
         ];

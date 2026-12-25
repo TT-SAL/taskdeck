@@ -35,7 +35,8 @@ pub fn quarter_down(m: i32) -> i32 {
 // ---------------------------------------------------------------- the days
 
 /// What kind of a day it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DayType {
     /// The way there, the office's hours, the way home.
     Office,
@@ -48,6 +49,8 @@ pub enum DayType {
 }
 
 impl DayType {
+    pub const ALL: [DayType; 4] = [DayType::Office, DayType::Remote, DayType::Free, DayType::Off];
+
     pub fn name(self) -> &'static str {
         match self {
             DayType::Office => "Office",
@@ -68,8 +71,30 @@ impl DayType {
     }
 }
 
+/// A piece of the job's day: the work itself, or the way to it and home.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct JobHours {
+    pub title: String,
+    pub start: i32,
+    pub end: i32,
+    pub work: bool,
+}
+
+/// What of one day was settled by hand.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ByHand {
+    /// The kind it was switched to, where that is not its weekday's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DayType>,
+    /// Its job's hours, where they were changed for this day alone. A change of
+    /// the usual hours leaves them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<Vec<JobHours>>,
+}
+
 /// An office day's hours.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Office {
     pub leave: i32,
     pub from: i32,
@@ -78,14 +103,14 @@ pub struct Office {
 }
 
 /// A remote day's: when the daily is, and how long the job runs from there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Remote {
     pub from: i32,
     pub len: i32,
 }
 
 /// The hours at which the screen goes quiet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Night {
     pub on: bool,
     pub from: i32,
@@ -93,7 +118,7 @@ pub struct Night {
 }
 
 /// What this desktop has settled about its days.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     /// The hours a day row shows.
     pub window: (i32, i32),
@@ -189,8 +214,8 @@ pub enum EventId {
     Item(u64),
     /// An event of a subscribed calendar, by what it says of itself.
     Feed(u64),
-    /// A piece of the job's day.
-    Job(u8),
+    /// A piece of the job's day: which day's, and which of its pieces.
+    Job(i32, u8),
 }
 
 /// What became of an event after it had been sorted.
@@ -359,11 +384,13 @@ pub struct Block {
     pub kept: bool,
     pub by_planner: bool,
     pub why: Option<Why>,
+    /// The new plan it came with, by when that was made.
+    pub reset: Option<i64>,
 }
 
 impl Block {
     pub fn new(id: u64, task: u64, day: i32, start: i32, end: i32) -> Block {
-        Block { id, task, gone: None, day, start, end, done: false, kept: false, by_planner: false, why: None }
+        Block { id, task, gone: None, day, start, end, done: false, kept: false, by_planner: false, why: None, reset: None }
     }
 
     pub fn minutes(&self) -> i32 {
@@ -378,6 +405,17 @@ pub struct Arrival {
     pub title: String,
     pub calendar: usize,
     pub due: (i32, i32),
+}
+
+/// What a new plan has replaced, to be brought back later.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldPlan {
+    /// What it is known by: when the new one was made, in milliseconds.
+    pub id: i64,
+    /// The same, as a day counted from today and a minute.
+    pub day: i32,
+    pub minute: i32,
+    pub blocks: Vec<Block>,
 }
 
 // ---------------------------------------------------------------- the plan
@@ -399,8 +437,12 @@ pub struct Plan {
     pub blocks: Vec<Block>,
     pub events: Vec<Event>,
     pub arrivals: Vec<Arrival>,
-    /// Days whose kind is not their weekday's usual one.
+    /// Days whose kind is not their weekday's usual one, and days whose job was
+    /// changed by hand.
     pub switched: HashMap<i32, DayType>,
+    pub own_job: HashMap<i32, Vec<JobHours>>,
+    /// The plans the last resets replaced, the newest first.
+    pub old_plans: Vec<OldPlan>,
     /// The events of each day, by their place in `events`, and the blocks.
     events_of: HashMap<i32, Vec<usize>>,
     blocks_of: HashMap<i32, Vec<usize>>,
@@ -419,6 +461,8 @@ impl Plan {
             events: Vec::new(),
             arrivals: Vec::new(),
             switched: HashMap::new(),
+            own_job: HashMap::new(),
+            old_plans: Vec::new(),
             events_of: HashMap::new(),
             blocks_of: HashMap::new(),
         }
@@ -486,37 +530,64 @@ impl Plan {
         self.switched.get(&day).copied().unwrap_or_else(|| self.usual_type(day))
     }
 
-    /// The pieces of the job on a day of this kind: what they are called,
-    /// from when to when, and whether they are work.
-    pub fn job_pieces(&self, kind: DayType) -> Vec<(&'static str, i32, i32, bool)> {
+    /// What of a day was settled by hand.
+    pub fn by_hand(&self, day: i32) -> ByHand {
+        ByHand { kind: self.switched.get(&day).copied(), job: self.own_job.get(&day).cloned() }
+    }
+
+    /// The pieces of the job on a day of this kind.
+    pub fn job_pieces(&self, kind: DayType) -> Vec<JobHours> {
+        let piece = |title: &str, start, end, work| JobHours { title: title.into(), start, end, work };
         match kind {
             DayType::Office => {
                 let o = self.settings.office;
-                [("To the office", o.leave, o.from, false), ("Office", o.from, o.to, true), ("Way home", o.to, o.home, false)]
-                    .into_iter()
-                    .filter(|(_, start, end, _)| end - start >= 5)
-                    .collect()
+                let pieces = [piece("To the office", o.leave, o.from, false), piece("Office", o.from, o.to, true), piece("Way home", o.to, o.home, false)];
+                pieces.into_iter().filter(|piece| piece.end - piece.start >= 5).collect()
             }
             DayType::Remote => {
                 let r = self.settings.remote;
-                vec![("Daily, then job", r.from, (r.from + r.len).min(DAY), true)]
+                vec![piece("Daily, then job", r.from, (r.from + r.len).min(DAY), true)]
             }
             DayType::Free | DayType::Off => Vec::new(),
         }
     }
 
-    /// Puts the job's hours on each day of `days`, by its kind, in the colour
-    /// of `calendar`.
+    /// Puts the job's hours on each day of `days`, by its kind or as they were
+    /// changed by hand, in the colour of `calendar`.
     pub fn add_job_hours(&mut self, days: std::ops::Range<i32>, calendar: usize) {
         for day in days {
             let of = self.day_type(day);
-            for (n, (title, start, end, work)) in self.job_pieces(of).into_iter().enumerate() {
-                let mut event = Event::new(EventId::Job(n as u8), day, start, end, title, calendar);
+            let pieces = self.own_job.get(&day).cloned().unwrap_or_else(|| self.job_pieces(of));
+            for (n, piece) in pieces.into_iter().enumerate() {
+                let mut event = Event::new(EventId::Job(day, n as u8), day, piece.start, piece.end, piece.title, calendar);
                 event.repeats = true;
-                event.job = Some(JobPiece { of, work });
+                event.job = Some(JobPiece { of, work: piece.work });
                 self.events.push(event);
             }
         }
+    }
+
+    /// The pieces of the job as they are on a day.
+    pub fn job_on(&self, day: i32) -> Vec<JobHours> {
+        let mut pieces: Vec<(u8, &Event)> = self.events_on(day).filter_map(|event| if let EventId::Job(_, at) = event.id { Some((at, event)) } else { None }).collect();
+        pieces.sort_by_key(|(at, _)| *at);
+        let hours = |event: &Event| JobHours { title: event.title.clone(), start: event.start, end: event.end, work: event.job.is_some_and(|piece| piece.work) };
+        pieces.into_iter().map(|(_, event)| hours(event)).collect()
+    }
+
+    /// Settles a day by hand, and gives it its job's hours anew.
+    pub fn settle(&mut self, day: i32, by_hand: &ByHand, calendar: usize) {
+        match by_hand.kind.filter(|kind| *kind != self.usual_type(day)) {
+            Some(kind) => drop(self.switched.insert(day, kind)),
+            None => drop(self.switched.remove(&day)),
+        }
+        match &by_hand.job {
+            Some(job) => drop(self.own_job.insert(day, job.clone())),
+            None => drop(self.own_job.remove(&day)),
+        }
+        self.events.retain(|event| !(event.day == day && event.job.is_some()));
+        self.add_job_hours(day..day + 1, calendar);
+        self.index();
     }
 
     // ---- what is on a day

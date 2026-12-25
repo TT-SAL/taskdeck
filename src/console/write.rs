@@ -139,6 +139,8 @@ impl Desktop<'_> {
             Edit::Task { from: Some(Task { id, .. }), to: None } | Edit::Routine { from: Some(Routine { id, .. }), to: None } => self.unmake(*id)?,
             Edit::Event { from: Some(event), to: None } => self.unmake(item_of(event))?,
             Edit::Task { from: None, to: None } | Edit::Event { from: None, to: None } | Edit::Routine { from: None, to: None } => {}
+            Edit::Day { day, to, .. } => self.marks.settle(date(self.today, *day), to),
+            Edit::Plans { to, .. } => self.marks.keep_plans(to, self.today),
             Edit::Finish(id) => drop(self.deck.apply(Command::Complete { id: *id, at: None })?),
             Edit::Drop(id) => drop(self.deck.apply(Command::Delete { id: *id, at: None })?),
             Edit::Restore(id) => {
@@ -159,7 +161,7 @@ impl Desktop<'_> {
                 let event = feed(*id)?;
                 self.marks.mark_event(&event, |mark| mark.hidden = *on);
             }
-            Edit::Hide(EventId::Item(_), _) | Edit::Star(EventId::Job(_), _) | Edit::Backdrop(EventId::Job(_), _) | Edit::Hide(EventId::Job(_), _) => {
+            Edit::Hide(EventId::Item(_), _) | Edit::Star(EventId::Job(..), _) | Edit::Backdrop(EventId::Job(..), _) | Edit::Hide(EventId::Job(..), _) => {
                 return Err(BoardError { status: 400, message: "Only a calendar's events are hidden.".into() });
             }
         }
@@ -172,7 +174,6 @@ impl Desktop<'_> {
             Some(from) => Some(self.session_of(from).ok_or_else(|| gone("That block"))?),
             None => None,
         };
-        let mark = |block: &Block| OfBlock { done: block.done, kept: block.kept, planner: block.by_planner, why: block.why };
         let session = match (was, to) {
             (Some((_, session)), Some(to)) if from.is_some_and(|from| (from.day, from.start, from.end) == (to.day, to.start, to.end)) => Some(session),
             (Some((at, _)), Some(to)) => {
@@ -195,7 +196,7 @@ impl Desktop<'_> {
             self.marks.clear_block(from.task, was.start);
         }
         if let (Some(to), Some(session)) = (to, session) {
-            marks.push((to.task, session, mark(to)));
+            marks.push((to.task, session, OfBlock::of(to)));
         }
         Ok(())
     }
@@ -361,8 +362,10 @@ fn same_rule(a: &Routine, b: &Routine) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::gather::{self, Gathered, Sources};
+    use super::super::offer::Offer;
     use super::*;
-    use crate::plan::{Horizon, OWN, Plan, Settings, Why};
+    use crate::plan::planner::Redo;
+    use crate::plan::{ByHand, DayType, Horizon, JobHours, OWN, Plan, Settings, Why};
     use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
     use chrono::TimeZone;
 
@@ -403,9 +406,13 @@ mod tests {
         }
 
         fn read(&self) -> Gathered {
+            self.read_at(now())
+        }
+
+        fn read_at(&self, now: DateTime<Local>) -> Gathered {
             let calendar = Subscription { id: 7, name: "Lectures".into(), url: String::new(), color: [1, 2, 3, 255], enabled: true };
             let filters = FeedFilters::default();
-            let sources = Sources { items: &self.deck.items, archive: self.deck.archive.entries(), overlay: &self.overlay, subscriptions: &[calendar], filters: &filters, marks: &self.marks, now: now() };
+            let sources = Sources { items: &self.deck.items, archive: self.deck.archive.entries(), overlay: &self.overlay, subscriptions: &[calendar], filters: &filters, marks: &self.marks, now };
             gather::plan(&sources, Settings::default(), 0)
         }
 
@@ -534,6 +541,64 @@ mod tests {
 
     /// A task keeps the event it prepares for, one of a calendar by what the
     /// calendar says of it; when that is gone, it prepares for nothing.
+    /// What was settled about single days, and the plans that resets have
+    /// replaced, are this desktop's: they stand in its marks by their dates,
+    /// and after a restart two days later the menu still has the old plan.
+    #[test]
+    fn days_and_replaced_plans_are_kept_here() {
+        let mut desk = Desk::new();
+        let (report, essay) = (desk.task("report"), desk.task("essay"));
+        desk.write(&[Edit::Block { from: None, to: Some(Block::new(0, report, 3, 960, 1080)) }]);
+        let mine = desk.read().plan;
+
+        // Tuesday becomes an office day whose way home is late.
+        let hours = |start, end, work| JobHours { title: "Shift".into(), start, end, work };
+        let tuesday = ByHand { kind: Some(DayType::Office), job: Some(vec![hours(600, 1000, true), hours(1000, 1100, false)]) };
+        let day = Edit::Day { day: 4, from: ByHand::default(), to: tuesday.clone() };
+        desk.write(std::slice::from_ref(&day));
+        let plan = desk.read().plan;
+        assert_eq!((plan.by_hand(4), plan.job_on(4)), (tuesday, vec![hours(600, 1000, true), hours(1000, 1100, false)]));
+        assert_eq!(plan.job_minutes(4), 400, "the way is no work");
+
+        // Everything is planned anew, the user's own block with it.
+        let reset = |desk: &mut Desk, made: i64| {
+            let plan = desk.read().plan;
+            let (edits, _) = Offer::reset(&plan, Redo::All, None).unwrap().accept(&plan, made);
+            assert!(desk.write(&edits).refused.is_none());
+            edits
+        };
+        let made = now().timestamp_millis();
+        let edits = reset(&mut desk, made);
+        let planned = desk.read().plan;
+        assert!(planned.blocks.len() > 2 && planned.blocks.iter().all(|block| block.by_planner && block.reset == Some(made) && block.why.is_some()), "{:?}", planned.blocks);
+        // Taken back in one step, and done again.
+        desk.write(&edits.iter().rev().map(Edit::inverse).collect::<Vec<Edit>>());
+        assert_eq!(state(&desk.read().plan).0, state(&mine).0);
+        assert_eq!(desk.read().plan.old_plans, []);
+        reset(&mut desk, made);
+        reset(&mut desk, made + 5);
+        assert_eq!(desk.read().plan.old_plans.iter().map(|old| (old.id, old.blocks.len())).collect::<Vec<_>>(), [(made + 5, planned.blocks.len()), (made, 1)]);
+
+        // The marks are a file; it is read again on Sunday.
+        let folder = tempfile::tempdir().unwrap();
+        desk.marks.save(folder.path()).unwrap();
+        desk.marks = Marks::read(folder.path());
+        let sunday = desk.read_at(now() + chrono::Duration::days(2)).plan;
+        assert_eq!((sunday.day_type(2), sunday.job_on(2).len()), (DayType::Office, 2));
+        assert_eq!(sunday.old_plans.iter().map(|old| (old.day, old.minute)).collect::<Vec<_>>(), [(-2, 793); 2]);
+        let (mut after, back, lost) = sunday.bring_back(made).unwrap();
+        after.key_blocks();
+        assert_eq!((back, lost), (1, 0), "the block from before the first of them");
+        let to_come: Vec<(u64, i32, i32)> = after.blocks.iter().filter(|block| after.to_come(block)).map(|block| (block.task, block.day, block.start)).collect();
+        assert_eq!(to_come, [(report, 1, 960)]);
+        assert!(after.old_plans.is_empty() && after.left(after.task(essay).unwrap()) > 0);
+        let feeds = desk.read_at(now() + chrono::Duration::days(2)).feeds;
+        let today = now().date_naive() + chrono::Duration::days(2);
+        let written = Desktop { deck: &mut desk.deck, marks: &mut desk.marks, feeds: &feeds, today }.carry_out(&sunday.edits_to(&after));
+        assert!(written.refused.is_none());
+        assert_eq!(state(&desk.read_at(now() + chrono::Duration::days(2)).plan).0, state(&after).0);
+    }
+
     #[test]
     fn a_prep_task_keeps_its_event() {
         let mut desk = Desk::new();

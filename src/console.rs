@@ -313,6 +313,16 @@ impl Input<'_> {
         self.acting.hand.as_ref().is_some_and(|hand| hand.from == Some(id))
     }
 
+    /// It makes way for what is proposed.
+    fn makes_way(&self, id: u64) -> bool {
+        self.acting.offer.as_ref().is_some_and(|offer| offer.drops.contains(&id))
+    }
+
+    /// What is proposed on a day, by its place in the preview.
+    fn proposed(&self, day: i32) -> impl Iterator<Item = (usize, &plan::planner::Proposed)> {
+        self.acting.offer.iter().flat_map(|offer| &offer.blocks).enumerate().filter(move |(_, block)| block.day == day)
+    }
+
     fn selected(&self, task: Option<u64>) -> bool {
         task.is_some() && task == self.acting.selected
     }
@@ -404,6 +414,9 @@ pub enum State {
     Done,
     /// An event lies on it.
     Overlapped,
+    /// A block of the preview; and the one under its cursor.
+    Proposed,
+    Marked,
 }
 
 impl Tag {
@@ -423,6 +436,8 @@ impl Tag {
 pub enum Item {
     Event(EventId),
     Block(u64),
+    /// A block of the preview, by its place in it.
+    Proposed(usize),
 }
 
 /// A bar of its exact length, and its whole name under it.
@@ -474,7 +489,7 @@ impl Bar {
     pub fn semibold(&self) -> bool {
         match self.state {
             State::Event | State::Unsorted => self.second.is_some(),
-            State::Planned | State::Running | State::Waiting | State::Overlapped => true,
+            State::Planned | State::Running | State::Waiting | State::Overlapped | State::Proposed | State::Marked => true,
             State::Done | State::Cancelled => false,
         }
     }
@@ -649,6 +664,8 @@ pub struct Label {
     pub planned: String,
     pub share: Option<String>,
     pub over_limit: bool,
+    /// "2h30", of a preview.
+    pub proposed: Option<String>,
     pub free: String,
     pub tight: bool,
     /// "3 items".
@@ -738,6 +755,7 @@ enum Of {
     Event(usize),
     Block(usize),
     Due(usize),
+    Proposed(usize),
 }
 
 /// Deadlines on one minute that share a plate.
@@ -1008,13 +1026,17 @@ impl Build {
             let routine = event.repeats || event.unsorted || titles.often(&event.title);
             items.push(Placed::new(Of::Event(at), event.start, event.end, title, &event.place, if routine { 3 } else { 2 }));
         }
-        for (at, block) in plan.placed_blocks_on(day).filter(|(_, block)| !input.lifted(block.id)) {
+        for (at, block) in input.proposed(day) {
+            let title = plan.task(block.task).map_or("finished task", |task| task.name.as_str());
+            items.push(Placed::new(Of::Proposed(at), block.start, block.end, title.into(), "", 1));
+        }
+        for (at, block) in plan.placed_blocks_on(day).filter(|(_, block)| !input.lifted(block.id) && !input.makes_way(block.id)) {
             let mark = match block_state(plan, block, input.parts) {
                 State::Done => "✓ ",
                 State::Waiting => "? ",
                 State::Running => "▶ ",
                 State::Overlapped => "! ",
-                State::Event | State::Unsorted | State::Cancelled | State::Planned => "",
+                State::Event | State::Unsorted | State::Cancelled | State::Planned | State::Proposed | State::Marked => "",
             };
             items.push(Placed::new(Of::Block(at), block.start, block.end, format!("{mark}{}", block_task(plan, block).0), "", 1));
         }
@@ -1037,7 +1059,8 @@ impl Build {
         let body = y + lanes.max(1) as i32 * lane;
         let before = plan.timed(day).filter(|event| event.end <= scale.from && event.routine.is_none()).count() + plan.running_on(day).count();
         let before = before as i32;
-        let label = if big { 74 + 15 * before } else { 7 + 14 * (1 + i32::from(!all_day.is_empty()) + before) };
+        let proposed = if input.proposed(day).next().is_some() { 14 } else { 0 };
+        let label = if big { 74 + proposed + 15 * before } else { 7 + 14 * (1 + i32::from(!all_day.is_empty()) + before) };
         let least = if front { 236 } else if big { 86 } else { 0 };
         let natural = (if big { body + 21 + if front { 74 } else { 0 } } else { body + 1 }).max(least).max(label) + 3;
         Build { day, mode, big, rest, scale: hours, lanes_top: y, lane, lanes, two_lines, items, dues, lead, all_day, natural, label: (label + 3).max(24) }
@@ -1060,7 +1083,7 @@ impl Placed {
     fn new(of: Of, start: i32, end: i32, title: String, place: &str, rank: u8) -> Placed {
         let line = match of {
             Of::Event(_) => format!("{} {title}", clock(start)),
-            Of::Block(_) => format!("{title} · {}", duration(end - start)),
+            Of::Block(_) | Of::Proposed(_) => format!("{title} · {}", duration(end - start)),
             Of::Due(_) => title.clone(),
         };
         let shown_end = if end > plan::DAY { end - plan::DAY } else { end };
@@ -1166,7 +1189,11 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
     let hand = input.acting.hand.as_ref().filter(|hand| hand.day == day);
     let would = input.acting.would.as_ref().filter(|would| would.day == day);
     let typed_hours = would.and_then(|would| if let line::Be::Hours(span) = would.be { Some(span) } else { None });
-    let gaps = if day < 0 { Vec::new() } else { plan.gaps(day, &lifted, false) };
+    let mut gaps = if day < 0 { Vec::new() } else { plan.gaps(day, &lifted, false) };
+    for (_, block) in input.proposed(day) {
+        let cut = |(from, to): Span| if block.end <= from || block.start >= to { vec![(from, to)] } else { vec![(from, block.start), (block.end, to)].into_iter().filter(|(from, to)| to - from >= 15).collect() };
+        gaps = gaps.into_iter().flat_map(cut).collect();
+    }
     let mut free = Vec::new();
     for (start, end) in gaps {
         let (x, w) = (scale.x(start), scale.x(end) - scale.x(start));
@@ -1304,6 +1331,11 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
             Of::Block(at) => {
                 let block = &plan.blocks[at];
                 (Item::Block(block.id), block_state(plan, block, input.parts), 0, Tag::Severity(block_task(plan, block).1))
+            }
+            Of::Proposed(at) => {
+                let offer = input.acting.offer.as_ref();
+                let task = offer.and_then(|offer| offer.blocks.get(at)).and_then(|block| plan.task(block.task));
+                (Item::Proposed(at), if offer.is_some_and(|offer| offer.at == at) { State::Marked } else { State::Proposed }, 0, Tag::Severity(task.and_then(|task| task.severity)))
             }
             Of::Due(_) => unreachable!("a deadline has a pin"),
         };
@@ -1500,6 +1532,10 @@ fn label(input: &Input, build: &Build) -> Label {
         planned: duration(planned),
         share: (load.pace > 0).then(|| duration(planned + load.pace)),
         over_limit: load.over,
+        proposed: {
+            let minutes: i32 = input.proposed(day).map(|(_, block)| block.minutes()).sum();
+            (minutes > 0).then(|| duration(minutes))
+        },
         free: duration(free.max(0)),
         tight: planned > 0 && planned > 2 * free,
         items: count(plan.items_on(day), "item"),
@@ -1522,6 +1558,9 @@ pub enum LineKind {
     Star,
     /// "+2 more", "2 routines".
     Dim,
+    /// "+ report 2h", of a preview; and the one under its cursor.
+    Proposed,
+    Marked,
 }
 
 /// A line of a cell.
@@ -1548,6 +1587,7 @@ pub enum PieceKind {
     /// The job, a paler band.
     Job(usize),
     Block,
+    Proposed,
     Due(Urgency),
 }
 
@@ -1611,7 +1651,7 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
     for day in first..first + 7 {
         let events: Vec<&plan::Event> = plan.events_on(day).collect();
         let dues: Vec<&Task> = plan.due_on(day).collect();
-        let count_here = plan.items_on(day);
+        let count_here = plan.items_on(day) + input.proposed(day).count() - plan.blocks_on(day).filter(|block| input.makes_way(block.id)).count();
         items += count_here;
         let often = |event: &plan::Event| event.repeats || titles.often(&event.title);
         // Names, the most important first.
@@ -1642,8 +1682,13 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
             let end = if event.change == Some(Change::Cancelled) { " ✕ cancelled" } else { "" };
             name(LineKind::Plain, format!("{moved}{} {}{}{end}", clock(event.start), event.title, if event.unsorted { " ?" } else { "" }));
         }
-        for block in plan.blocks_on(day) {
+        for block in plan.blocks_on(day).filter(|block| !input.makes_way(block.id)) {
             own(LineKind::Plain, format!("■ {} {}", block_task(plan, block).0, duration(block.minutes())), block.task);
+        }
+        let marked = input.acting.offer.as_ref().map(|offer| offer.at);
+        for (at, block) in input.proposed(day) {
+            let name = plan.task(block.task).map_or("", |task| task.name.as_str());
+            own(if marked == Some(at) { LineKind::Marked } else { LineKind::Proposed }, format!("+ {name} {}", duration(block.minutes())), block.task);
         }
         // The selected task's own lines first, so that a full cell never hides
         // them.
@@ -1689,7 +1734,8 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
             .iter()
             .map(|e| Piece { from: part(e.start), to: part(e.end), kind: if e.job.is_some() { PieceKind::Job(e.calendar) } else { PieceKind::Event(e.calendar) } })
             .collect();
-        strip.extend(plan.blocks_on(day).map(|block| Piece { from: part(block.start), to: part(block.end), kind: PieceKind::Block }));
+        strip.extend(plan.blocks_on(day).filter(|block| !input.makes_way(block.id)).map(|block| Piece { from: part(block.start), to: part(block.end), kind: PieceKind::Block }));
+        strip.extend(input.proposed(day).map(|(_, block)| Piece { from: part(block.start), to: part(block.end), kind: PieceKind::Proposed }));
         strip.extend(dues.iter().filter_map(|task| task.due).map(|due| {
             let at = part(due.1).min(0.99);
             Piece { from: at, to: at, kind: PieceKind::Due(urgency(plan, due)) }
@@ -1710,7 +1756,7 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
             strip,
             frame: if selected {
                 CellFrame::Selected
-            } else if input.acting.hand.as_ref().map(|hand| hand.day).or(input.acting.would.as_ref().map(|would| would.day)) == Some(day) {
+            } else if input.acting.hand.as_ref().map(|hand| hand.day).or(input.acting.would.as_ref().map(|would| would.day)) == Some(day) || (input.acting.offer.as_ref().is_some_and(|offer| offer.only.is_none()) && input.proposed(day).any(|(at, _)| marked == Some(at))) {
                 CellFrame::Hand
             } else if input.acting.preview.is_some_and(|(on, _)| on == day) {
                 CellFrame::Preview
@@ -2122,28 +2168,83 @@ pub struct Alert {
     pub figure: String,
     pub head: String,
     pub text: String,
+    /// Something will be missed: a red plate.
+    pub grave: bool,
+    /// What it means and what helps, for the pointer.
+    pub tip: &'static str,
 }
 
-/// The blocks that ended without an answer, or that an event has landed on.
-/// `reflows`: whether there is a key that pushes them on.
-pub fn alert(plan: &Plan, parts: Parts, reflows: bool) -> Option<Alert> {
+/// A moment as the load says it: "Mon 21 Dec 12:00"; the end of a day belongs
+/// to that day, and says no time.
+pub fn moment(plan: &Plan, at: i32) -> String {
+    let (day, minute) = (at.div_euclid(plan::DAY), at.rem_euclid(plan::DAY));
+    let (day, minute) = if minute == 0 { (day - 1, plan::DAY) } else { (day, minute) };
+    let date = day_name(plan, day, true);
+    if minute >= plan.window().1 { date } else { format!("{date} {}", clock(minute)) }
+}
+
+/// What the load has to say before all else: work that cannot be done in time,
+/// blocks after their deadline, or a deadline that has just passed.
+fn load_alert(plan: &Plan, load: &Load) -> Option<Alert> {
+    let near = |minutes: i32| duration((minutes + 7).div_euclid(15) * 15);
+    let name = |id: u64| plan.task(id).map_or(String::new(), |task| task.name.clone());
+    // The largest first, and how many more.
+    let names = |jobs: &[&plan::Job]| {
+        let more = if jobs.len() > 1 { format!(" +{}", jobs.len() - 1) } else { String::new() };
+        jobs.first().map_or(String::new(), |job| format!("{}{more}", name(job.task)))
+    };
+    // Those that are not overdue first, where they are as large.
+    let largest = |wanted: &dyn Fn(&plan::Job) -> bool| {
+        let mut jobs: Vec<&plan::Job> = load.jobs.iter().filter(|job| wanted(job)).collect();
+        jobs.sort_by_key(|job| (std::cmp::Reverse(job.open), job.overdue));
+        jobs
+    };
+    if let Some(miss) = load.miss.filter(|_| load.short > 0) {
+        let jobs = largest(&|job| job.due == miss);
+        let overdue = if load.overdue > 0 { format!(" · {} already overdue", near(load.overdue)) } else { String::new() };
+        return Some(Alert { figure: format!("−{}", near(load.short)), head: "will not fit".into(), text: format!("first miss {} · {}{overdue}", moment(plan, miss), names(&jobs)), grave: true, tip: "Even with every open hour used, up to your daily limit, this much work cannot be done before its deadline. Move a deadline, shorten an estimate, drop something, or raise the limit." });
+    }
+    if let Some((first, _)) = load.late.first() {
+        let more = if load.late.len() > 1 { format!(" +{}", load.late.len() - 1) } else { String::new() };
+        let minutes = load.late.iter().map(|(_, minutes)| minutes).sum();
+        return Some(Alert { figure: near(minutes), head: "planned too late".into(), text: format!("after its deadline · {}{more}", name(*first)), grave: true, tip: "These blocks sit after the deadline of their task, so they do not help to meet it." });
+    }
+    // For the first hour after it.
+    let missed = largest(&|job| job.overdue && plan.task(job.task).and_then(|task| task.due).is_some_and(|(day, minute)| plan.now - plan::abs(day, minute) <= 60));
+    (!missed.is_empty()).then(|| Alert { figure: near(missed.iter().map(|job| job.open).sum()), head: "overdue".into(), text: format!("{} · just passed its deadline", names(&missed)), grave: true, tip: "For the first hour after a deadline passes, the work still to plan shows here. After that it waits at the top of the tasks." })
+}
+
+/// A week of the load, all of it: "Fri 18 Dec – Sun 20 Dec: 1h30 planned + 5h15
+/// to plan, of 16h capacity (at most 7h a day with the job)".
+pub fn week_told(plan: &Plan, week: &plan::WeekLoad) -> String {
+    let limit = if plan.settings.limit >= plan::DAY { "no daily limit".to_string() } else { format!("at most {} a day with the job", duration(plan.settings.limit)) };
+    let (from, to) = (day_name(plan, week.from, true), day_name(plan, week.to, true));
+    format!("{from} – {to}: {} planned + {} to plan, of {} capacity ({limit})", duration(week.placed), duration(week.pace), duration(week.capacity))
+}
+
+/// What stands over the landmarks: what the load has to say, or the blocks that
+/// ended without an answer or that an event has landed on.
+pub fn alert(plan: &Plan, parts: Parts, load: Option<&Load>) -> Option<Alert> {
     let waiting = if parts.follow_up { plan.waiting() } else { Vec::new() };
+    if let Some(mut alert) = load.and_then(|load| load_alert(plan, load)) {
+        if !waiting.is_empty() {
+            alert.text += &format!(" · {} to confirm (c)", count(waiting.len(), "block"));
+        }
+        return Some(alert);
+    }
     let late: Vec<_> = waiting.iter().filter(|block| plan.ended(block)).collect();
     if waiting.is_empty() {
         return None;
     }
     if late.is_empty() {
         let head = if waiting.len() == 1 { "block overlapped" } else { "blocks overlapped" };
-        return Some(Alert { figure: waiting.len().to_string(), head: head.into(), text: "an event now lies on planned time · press c".into() });
+        return Some(Alert { figure: waiting.len().to_string(), head: head.into(), text: "an event now lies on planned time · press c".into(), grave: false, tip: "An event has landed on time you had planned." });
     }
-    let mut text = format!("{} ended without an answer · c answers", count(late.len(), "block"));
-    if reflows {
-        text += ", r reflows";
-    }
+    let mut text = format!("{} ended without an answer · c answers, r reflows", count(late.len(), "block"));
     if waiting.len() > late.len() {
         text += &format!(" · {} overlapped", waiting.len() - late.len());
     }
-    Some(Alert { figure: duration(late.iter().map(|block| block.minutes()).sum()), head: "behind".into(), text })
+    Some(Alert { figure: duration(late.iter().map(|block| block.minutes()).sum()), head: "behind".into(), text, grave: false, tip: "Planned blocks whose time has passed. Say whether you did them, or reflow them past now." })
 }
 
 // ---------------------------------------------------------------- the task list
@@ -2186,6 +2287,8 @@ pub struct TaskRow {
     pub urgency: Urgency,
     /// "overdue 19h" is boxed.
     pub overdue: bool,
+    /// As things stand it will not all be done in time.
+    pub at_risk: bool,
     /// The calendar it belongs to, if it does: a job task's.
     pub calendar: Option<usize>,
     /// On one line, at its end: what is left to plan, or what is planned.
@@ -2310,7 +2413,7 @@ fn ago(minutes: i32) -> String {
 /// The task list: what is overdue, what is still to plan, and what is planned,
 /// each in the order `ranked` gives (the board's own). The first twelve that
 /// need time have two lines.
-pub fn task_list(plan: &Plan, ranked: &[u64]) -> Vec<ListRow> {
+pub fn task_list(plan: &Plan, ranked: &[u64], load: Option<&Load>) -> Vec<ListRow> {
     let tasks: Vec<&Task> = ranked.iter().filter_map(|id| plan.task(*id)).collect();
     let group_of = |task: &Task| if plan.overdue(task) { Group::Overdue } else if plan.fully_planned(task) { Group::Planned } else { Group::ToPlan };
     let groups: Vec<(Group, Vec<&Task>)> = [Group::Overdue, Group::ToPlan, Group::Planned]
@@ -2327,15 +2430,15 @@ pub fn task_list(plan: &Plan, ranked: &[u64]) -> Vec<ListRow> {
         for task in tasks {
             let two = *group != Group::Planned && tall < 12;
             tall += usize::from(two);
-            rows.push(ListRow::Task(task_row(plan, task, two)));
+            rows.push(ListRow::Task(task_row(plan, task, two, load)));
         }
     }
     rows
 }
 
 /// What a search has found, a row each: the tasks, and then the events.
-pub fn found_list(plan: &Plan, found: &line::Found) -> Vec<ListRow> {
-    let tasks = found.tasks.iter().filter_map(|id| plan.task(*id)).enumerate().map(|(n, task)| ListRow::Task(task_row(plan, task, n < 12)));
+pub fn found_list(plan: &Plan, found: &line::Found, load: Option<&Load>) -> Vec<ListRow> {
+    let tasks = found.tasks.iter().filter_map(|id| plan.task(*id)).enumerate().map(|(n, task)| ListRow::Task(task_row(plan, task, n < 12, load)));
     let events = found.events.iter().filter_map(|(id, day)| plan.events_on(*day).find(|event| event.id == *id)).map(|event| {
         let day = match event.day {
             0 => "today".to_string(),
@@ -2347,7 +2450,8 @@ pub fn found_list(plan: &Plan, found: &line::Found) -> Vec<ListRow> {
     tasks.chain(events).collect()
 }
 
-fn task_row(plan: &Plan, task: &Task, tall: bool) -> TaskRow {
+fn task_row(plan: &Plan, task: &Task, tall: bool, load: Option<&Load>) -> TaskRow {
+    let at_risk = load.is_some_and(|load| load.at_risk.contains(&task.id));
     let (planned, left) = (plan.planned(task), plan.left(task));
     let overdue = plan.overdue(task);
     let (before, words, counts) = match task.estimate {
@@ -2368,8 +2472,10 @@ fn task_row(plan: &Plan, task: &Task, tall: bool) -> TaskRow {
         bar: task.estimate.map(|estimate| ((estimate as f32 * 0.16).clamp(6.0, 190.0), (planned as f32 / estimate.max(1) as f32).min(1.0))),
         due: match task.due {
             Some((day, minute)) if overdue => format!("overdue {}", ago(plan.now - plan::abs(day, minute))),
+            _ if at_risk => format!("✕ {}", due_words(plan, task)),
             _ => due_words(plan, task),
         },
+        at_risk,
         urgency: task.due.map_or(Urgency::Far, |due| urgency(plan, due)),
         overdue,
         calendar: plan.calendars.iter().position(|calendar| calendar.work).filter(|_| task.job),
@@ -2378,11 +2484,13 @@ fn task_row(plan: &Plan, task: &Task, tall: bool) -> TaskRow {
     }
 }
 
+pub mod days;
 pub mod desk;
 pub mod gather;
 pub mod hit;
 pub mod line;
 pub mod marks;
+pub mod offer;
 pub mod write;
 
 #[cfg(any(test, debug_assertions))]

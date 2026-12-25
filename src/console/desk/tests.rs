@@ -8,6 +8,18 @@ use crate::plan::{Cadence, Calendar, Change, DayType, Event, Horizon, JobPiece, 
 
 const ALL: Parts = Parts { kinds: true, quiet: true, follow_up: true };
 
+/// What of a board has to be the same again when a change is taken back.
+fn state(plan: &Plan) -> (Vec<String>, Vec<String>, String) {
+    let sorted = |mut list: Vec<String>| {
+        list.sort();
+        list
+    };
+    let blocks = plan.blocks.iter().map(|block| format!("{:?}", Block { id: 0, ..block.clone() }));
+    let days: Vec<ByHand> = (0..plan.days()).map(|day| plan.by_hand(day)).collect();
+    let rest = format!("{:?} {days:?} {:?}", plan.tasks, plan.old_plans);
+    (sorted(blocks.collect()), sorted(plan.events.iter().map(|event| format!("{event:?}")).collect()), rest)
+}
+
 /// A board that is played on: the plan, what is done on it, and the one step
 /// back.
 struct Table {
@@ -30,6 +42,11 @@ impl Table {
             Act::Edit(edits) => {
                 let (before, edits) = (self.plan.clone(), self.plan.numbered(&edits));
                 self.plan.carry_out(&edits);
+                if edits.iter().all(|edit| matches!(edit, Edit::Block { .. } | Edit::Day { .. } | Edit::Plans { .. })) {
+                    let mut back = self.plan.clone();
+                    back.carry_out(&edits.iter().rev().map(Edit::inverse).collect::<Vec<Edit>>());
+                    assert_eq!(state(&back), state(&before), "{edits:?} can be taken back");
+                }
                 self.order.extend(self.plan.tasks.iter().map(|task| task.id).filter(|id| before.task(*id).is_none()));
                 self.desk.carried_out(&edits);
                 self.undo = Some((edits, before, selected));
@@ -49,7 +66,7 @@ impl Table {
     }
 
     fn press(&mut self, key: Press) {
-        let selected = self.desk.selected;
+        let selected = self.desk.returns_to();
         let act = self.desk.press(&Scene { plan: &self.plan, order: &self.order, parts: ALL }, key);
         self.take(act, selected);
     }
@@ -202,6 +219,7 @@ fn played_keys_do_what_they_do_in_the_prototype() {
             let picked = table.desk.picked.map(|item| match item {
                 Item::Event(id) => plan.event(id).map(|event| format!("{}@{}@{}", event.title, event.day, event.start)),
                 Item::Block(id) => plan.block(id).map(|block| format!("{}@{}@{}", named(block.task), block.day, block.start)),
+                Item::Proposed(_) => unreachable!("nobody picks a proposal"),
             });
             let view = table.desk.view;
             let ours = json!([
@@ -223,6 +241,91 @@ fn played_keys_do_what_they_do_in_the_prototype() {
             let mut marks: Vec<String> = real().filter(|e| e.star || e.backdrop).map(|e| format!("{}@{}@{}{}{}", e.title, e.day, e.start, if e.star { "*" } else { "" }, if e.backdrop { "~" } else { "" })).collect();
             marks.sort();
             assert_eq!((json!(marks), json!(real().count())), (state["marks"].clone(), state["events"].clone()), "{at}");
+        }
+    }
+}
+
+/// Ten invented boards on which previews were played with random keys on the
+/// prototype: what is proposed and hidden, what the line says of it and which
+/// keys it names, the days, this week's share, and every block, after each key.
+#[test]
+fn previews_are_what_they_are_in_the_prototype() {
+    let played: Vec<Value> = serde_json::from_str(include_str!("previewed.json")).unwrap();
+    for board in &played {
+        let mut plan = crate::plan::tests::plan_of(board);
+        // The job's hours from the settings, in place of the file's: they are
+        // made anew when a day is switched.
+        plan.calendars.push(Calendar { name: "Job".into(), letters: "JO".into(), colour: [0; 3], work: true });
+        plan.events.retain(|event| event.job.is_none());
+        plan.add_job_hours(0..plan.days(), JOB);
+        plan.key_blocks();
+        let ids: std::collections::HashMap<String, u64> = plan.tasks.iter().map(|task| (task.name.clone(), task.id)).collect();
+        let mut table = Table::new(plan);
+        // Each step has what is another than after the last.
+        let (mut state, mut keys) = (serde_json::Map::new(), Vec::new());
+        for step in board["play"].as_array().unwrap() {
+            let key = step[0].as_str().unwrap();
+            state.extend(step[1].as_object().unwrap().clone());
+            table.order = state["order"].as_array().unwrap().iter().map(|name| ids[name.as_str().unwrap()]).collect();
+            let of = table.desk.offer.as_ref().map(|offer| offer.of.clone());
+            // Ctrl+Z puts any preview away there, and u only some; here u is
+            // Ctrl+Z.
+            if key == "u" && matches!(of, Some(Of::Day { .. })) {
+                table.desk.said = None;
+            } else {
+                table.press(press_named(key));
+            }
+            keys.push(key);
+            if key == "u" || (key == "Escape" && matches!(of, Some(Of::Reset { left: Some(_), .. }))) {
+                // There it is what the preview's cursor was on, here what was
+                // selected before the preview.
+                table.desk.selected = state["sel"].as_str().map(|name| ids[name]);
+            }
+            let (plan, desk) = (&table.plan, &table.desk);
+            let named = |id: u64| plan.task(id).map_or("?", |task| task.name.as_str());
+            let offer = desk.offer.as_ref().map(|offer| {
+                let of = match &offer.of {
+                    Of::Day { fill: Fill::Room, .. } => "limit",
+                    Of::Day { fill: Fill::Replan, .. } => "replan",
+                    Of::Day { fill: Fill::Share, .. } => "share",
+                    Of::Reset { redo: Redo::Planners, .. } => "reset-auto",
+                    Of::Reset { redo: Redo::All, .. } => "reset-all",
+                    Of::Switch { .. } => "switch",
+                };
+                let mut drop: Vec<(i32, i32, &str)> = offer.drops.iter().filter_map(|id| plan.block(*id)).map(|block| (block.day, block.start, named(block.task))).collect();
+                drop.sort_unstable();
+                json!({
+                    "of": of,
+                    "day": offer.day(),
+                    "at": offer.at,
+                    "list": offer.blocks.iter().map(|block| json!([named(block.task), block.day, block.start, block.end])).collect::<Vec<Value>>(),
+                    "drop": drop.iter().map(|(day, start, task)| json!([task, day, start])).collect::<Vec<Value>>(),
+                    "text": offer.says(plan).into_iter().map(|(_, text)| text).collect::<String>(),
+                    "keys": offer.keys(plan).into_iter().map(|(key, does)| format!("|{key}|{does}")).collect::<String>(),
+                })
+            });
+            let mut blocks: Vec<&Block> = plan.blocks.iter().collect();
+            blocks.sort_by_key(|block| (block.day, block.start, named(block.task).to_string(), block.end));
+            // The page that raises the limit does not exist yet.
+            let theirs = state["says"].as_str().unwrap_or("").replace("‖", "·").replace(" · Settings, Workload, raises it", "").replace('\'', "’");
+            let ours = json!({
+                "hand": desk.hand.as_ref().map(|hand| json!([named(hand.task), hand.day, hand.start, hand.end])),
+                "sel": desk.selected.map(named),
+                "front": desk.view.front,
+                "back": desk.view.back,
+                "on": desk.view.weeks_on,
+                "says": Some(table.said()).filter(|said| !said.is_empty()),
+                "offer": offer,
+                "review": desk.review.as_ref().map(|review| json!([review.queue.iter().map(|(id, need)| json!([named(*id), need])).collect::<Vec<Value>>(), review.of])),
+                // The prototype switches the days before it asks; here they are the preview's.
+                "days": desk.draft(plan).as_ref().unwrap_or(plan).switched.iter().map(|(day, kind)| (day.to_string(), json!(kind))).collect::<serde_json::Map<String, Value>>(),
+                "kept": plan.old_plans.iter().map(|old| old.blocks.len()).collect::<Vec<usize>>(),
+                "blocks": blocks.iter().map(|b| json!([named(b.task), b.day, b.start, b.end, if b.by_planner { "p" } else { "" }])).collect::<Vec<Value>>(),
+            });
+            state.insert("says".into(), json!(Some(theirs).filter(|said| !said.is_empty())));
+            for (what, value) in ours.as_object().unwrap() {
+                assert_eq!(*value, state[what], "{}: {what} after {keys:?}", board["id"]);
+            }
         }
     }
 }
@@ -455,7 +558,7 @@ fn an_overlapped_block_is_asked_about() {
     assert_eq!(t.hand(), Some((1, 480, 690)), "on its own day");
     // A job task inside the job's hours is not overlapped by them.
     let mut t = table();
-    let mut job = Event::new(EventId::Job(0), 1, 600, 960, "Office", 2);
+    let mut job = Event::new(EventId::Job(1, 0), 1, 600, 960, "Office", 2);
     job.job = Some(JobPiece { of: DayType::Office, work: true });
     t.plan.events.push(job);
     t.plan.tasks[0].job = true;
@@ -601,7 +704,7 @@ fn the_pointer_reads_all_of_it() {
     t.plan.key_blocks();
     let scene = Scene { plan: &t.plan, order: &t.order, parts: ALL };
     let event = |id| Hit::Event { id, day: 1, minute: 0.0, compact: true };
-    let told = |on| told_of(&scene, on);
+    let told = |on| told_of(scene.plan, None, on);
     assert_eq!(told(Hit::Block { id: t.block(1, 855).id, minute: 0.0, end: None }).unwrap(), "report · 14:15–16:00 · 1h45 · needed on this day to make tomorrow 21:00");
     assert_eq!(told(event(EventId::Feed(12))).unwrap(), "film · Hall 2 · 20:00–22:00 · 2h");
     assert_eq!(told(Hit::Day(1)).unwrap(), "Sat 19 Dec · 4 items · 9h15 free");
@@ -616,6 +719,277 @@ fn a_deadline_is_said_plainly() {
     assert!(too_late(plan, &plan.tasks[0], 1, 1275) && !too_late(plan, &plan.tasks[0], 1, 1260));
     t.plan.tasks[0].due = Some((0, 700));
     assert!(!too_late(&t.plan, &t.plan.tasks[0], 3, 1275), "it is overdue: nothing is left to miss");
+}
+
+// ---------------------------------------------------------------- previews and days
+
+/// The same table with an office day usual on Mondays, and a day row's worth of
+/// blocks on the Saturday: one by the planner, one by hand.
+fn planned_table() -> Table {
+    let mut t = table();
+    let mut settings = Settings::default();
+    settings.week[0] = DayType::Office;
+    t.plan.settings = settings;
+    let block = |task, day, start, end, by_planner| Block { by_planner, ..Block::new(0, task, day, start, end) };
+    t.plan.blocks = vec![block(1, 1, 855, 915, true), block(2, 1, 930, 975, false)];
+    t.plan.add_job_hours(0..t.plan.days(), JOB);
+    t.plan.key_blocks();
+    t
+}
+
+/// `Esc` leaves the board, the days and the step back exactly as they were,
+/// whatever was looked at before it.
+#[test]
+fn a_preview_that_is_put_away_changes_nothing() {
+    let looks: [(&str, &[Press]); 5] = [
+        ("f", &[Press::Key('f'), Press::Tab, Press::Key('f'), Press::Tab, Press::Remove, Press::Key('f')]),
+        ("g", &[Press::Key('g'), Press::Tab, Press::Tab, Press::Remove, Press::Key('g'), Press::Key('g')]),
+        ("d", &[Press::Key('l'), Press::Key('d'), Press::Tab, Press::BackTab]),
+        ("a trip", &[Press::Key('g'), Press::Key('a'), Press::Tab, Press::Key('g')]),
+        ("w", &[Press::Key('w'), Press::Right, Press::Tab]),
+    ];
+    for (what, keys) in looks {
+        let mut t = planned_table();
+        if what == "a trip" {
+            let mut trip = Event::new(EventId::Item(21), 1, 480, 1440, "cabin", 0);
+            (trip.all_day, trip.days) = (true, 2);
+            t.plan.events.push(trip);
+            t.plan.key_blocks();
+        }
+        // Something to take back afterwards.
+        t.type_keys("jx");
+        t.type_keys("u");
+        t.desk.selected = Some(2);
+        t.type_keys("j");
+        let star = |t: &mut Table| t.choose(Item::Event(EventId::Item(11)), Choice::Star);
+        star(&mut t);
+        let (before, selected) = (state(&t.plan), t.desk.selected);
+        t.keys(keys);
+        assert!(matches!(t.desk.mode(), Mode::Offered | Mode::Hand), "{what}: {}", t.said());
+        t.press(Press::Escape);
+        assert_eq!((t.desk.mode(), state(&t.plan)), (Mode::Rest, before), "{what}");
+        if what != "w" {
+            assert_eq!(t.desk.selected, selected, "{what}: what was selected is selected again");
+        }
+        assert!(t.plan.events.iter().any(|event| event.star), "{what}");
+        t.type_keys("u");
+        assert!(!t.plan.events.iter().any(|event| event.star), "{what}: the step back is the one from before it");
+    }
+}
+
+/// A reset is one step: `u` brings the whole old plan back. The menu still has
+/// it after other changes, and brings back what still can be.
+#[test]
+fn a_reset_can_be_taken_back_and_brought_back() {
+    let mut t = planned_table();
+    t.plan.tasks.push(Task { estimate: Some(300), due: Some((9, 900)), ..Task::new(4, "thesis") });
+    t.order.push(4);
+    let before = state(&t.plan);
+    t.type_keys("g");
+    let offer = t.desk.offer.clone().unwrap();
+    assert_eq!((offer.drops.len(), offer.dropped), (1, 60), "only the planner's own is planned anew");
+    assert_eq!(state(&t.plan), before, "nothing is written before Enter");
+    t.press(Press::Enter);
+    assert!(t.said().starts_with("Plan reset: "), "{}", t.said());
+    assert!(t.said().ends_with(" · the menu keeps the old plan"));
+    assert!(t.plan.blocks.iter().filter(|block| block.reset.is_some()).count() > 1);
+    assert_eq!(t.plan.old_plans.iter().map(|old| (old.day, old.minute, old.blocks.len())).collect::<Vec<_>>(), [(0, 793, 1)]);
+    t.type_keys("u");
+    assert_eq!(state(&t.plan), before, "one step");
+
+    // Again, and then more happens: the letters are moved by hand, the thesis
+    // gets a block of the user's own, and everything is planned once more.
+    t.type_keys("g");
+    t.press(Press::Enter);
+    let first = t.plan.old_plans[0].id;
+    t.plan.blocks.push(Block::new(0, 4, 4, 1080, 1140));
+    t.plan.key_blocks();
+    t.type_keys("gg");
+    t.press(Press::Enter);
+    assert_eq!(t.plan.old_plans.len(), 2);
+    assert!(t.plan.old_plans[0].id > first);
+    let act = t.desk.bring_back(&t.plan, first);
+    t.take(act, None);
+    assert_eq!(t.said(), "The plan from before the reset is back: 3 blocks");
+    assert_eq!((t.blocks(1), t.blocks(2), t.blocks(4)), (vec![(1, 855, 915)], vec![(1, 930, 975)], vec![(4, 1080, 1140)]), "the user's own that the later one took, too");
+    assert_eq!(t.plan.old_plans, [], "there is nothing before it");
+    t.type_keys("u");
+    assert_eq!(t.plan.old_plans.len(), 2, "and that is one step as well");
+}
+
+/// Only the last three are kept.
+#[test]
+fn three_replaced_plans_are_kept() {
+    let mut t = planned_table();
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        t.type_keys("gg");
+        t.press(Press::Enter);
+        ids.push(t.plan.old_plans[0].id);
+    }
+    assert_eq!(t.plan.old_plans.iter().map(|old| old.id).collect::<Vec<_>>(), [ids[4], ids[3], ids[2]]);
+    assert!(ids.is_sorted_by(|a, b| a < b), "each is known by a time of its own, also within one minute");
+}
+
+/// A preview means nothing on another board: it is put away with a word, and at
+/// midnight, too. The minutes that pass do not matter.
+#[test]
+fn a_preview_does_not_outlive_its_board() {
+    let mut t = planned_table();
+    t.type_keys("g");
+    t.plan.now += 1;
+    t.take(Act::Nothing, None);
+    assert_eq!(t.desk.mode(), Mode::Offered, "a minute later");
+    // More days are gathered when the weeks are paged.
+    t.plan.events.push(Event::new(EventId::Item(30), t.plan.days() + 3, 600, 660, "far away", 0));
+    t.plan.key_blocks();
+    t.take(Act::Nothing, None);
+    assert_eq!(t.desk.mode(), Mode::Offered);
+    t.plan.tasks[0].name = "the report".into();
+    t.take(Act::Nothing, None);
+    assert_eq!((t.desk.mode(), t.said()), (Mode::Rest, "The board has changed meanwhile, so the preview was put away"));
+
+    t.type_keys("f");
+    assert_eq!(t.desk.mode(), Mode::Offered);
+    t.desk.after_midnight(1);
+    assert_eq!((t.desk.mode(), t.said()), (Mode::Rest, "Midnight: the preview was put away · nothing was changed"));
+}
+
+/// A preview is decided before anything else changes; it can be walked through
+/// with the mouse, and a reset's days looked at.
+#[test]
+fn the_mouse_leaves_an_open_preview_alone() {
+    let mut t = planned_table();
+    t.type_keys("lf");
+    let before = state(&t.plan);
+    let many = t.desk.offer.as_ref().unwrap().blocks.len();
+    assert!(many > 0);
+    for on in [Hit::Task(2), Hit::Event { id: EventId::Item(11), day: 1, minute: 730.0, compact: false }, Hit::Day(2), Hit::Open { day: 1, minute: 1000.0, compact: false, free: Some((1, (985, 1200))) }] {
+        t.click(on);
+        assert_eq!((t.desk.mode(), t.said()), (Mode::Offered, "Enter applies the preview, Esc puts it away"), "{on:?}");
+    }
+    t.click(Hit::Proposed(many - 1));
+    assert_eq!((t.desk.offer.as_ref().unwrap().at, t.said()), (many - 1, ""));
+    assert!(!t.desk.enter_line(), "nor is anything typed");
+    t.press(Press::Escape);
+    t.type_keys("g");
+    assert_eq!(t.desk.shown(&t.plan).front, Some(1), "the day that was in front");
+    t.click(Hit::Day(4));
+    assert_eq!((t.desk.mode(), t.desk.shown(&t.plan).front, state(&t.plan)), (Mode::Offered, Some(4), before));
+    assert!(t.desk.enter_line() || t.desk.offer.is_some());
+}
+
+/// Days get another kind from the keys and the menu; the job's hours follow,
+/// and what is in their way asks where to go.
+#[test]
+fn a_day_gets_another_kind() {
+    let mut t = planned_table();
+    // Tuesday has nothing on it.
+    let act = t.desk.switch(&t.plan, &[4], DayType::Remote);
+    t.take(act, None);
+    assert_eq!((t.said(), t.plan.day_type(4)), ("Tue 22 is now a remote day · 4h left for tasks", DayType::Remote));
+    assert_eq!(t.plan.job_on(4).iter().map(|piece| (piece.title.as_str(), piece.start, piece.end)).collect::<Vec<_>>(), [("Daily, then job", 720, 900)]);
+    let act = t.desk.switch(&t.plan, &[4], DayType::Remote);
+    t.take(act, None);
+    assert_eq!(t.said(), "Tue 22 is already a remote day");
+    let act = t.desk.back_to_usual(&t.plan, 4);
+    t.take(act, None);
+    assert_eq!((t.said(), t.plan.switched.len()), ("Tue 22 is now a no-job day · 3h more for tasks, f fills it", 0));
+    // On the Saturday the job's hours lie on both blocks.
+    t.type_keys("ld");
+    assert_eq!(t.desk.mode(), Mode::Offered);
+    let says: String = t.desk.offer.as_ref().unwrap().says(&t.plan).into_iter().map(|(_, text)| text).collect();
+    assert!(says.starts_with("REMOTE DAY Sat 19 · moves 1 block (1h) · report → Sat 19 "), "{says}");
+    assert_eq!(t.plan.day_type(1), DayType::Free, "not yet");
+    assert_eq!(t.desk.draft(&t.plan).unwrap().day_type(1), DayType::Remote, "but it shows");
+    t.press(Press::Enter);
+    assert_eq!((t.said(), t.plan.day_type(1)), ("Sat 19 is now a remote day · 1 block moved", DayType::Remote));
+    assert!(t.block(1, t.blocks(1)[0].1).by_planner, "it stays whose it was");
+    t.type_keys("u");
+    assert_eq!((t.plan.day_type(1), t.blocks(1)), (DayType::Free, vec![(1, 855, 915)]), "the switch and the moves are one step");
+}
+
+/// The job runs longer on one day, what follows it moves along, and the day
+/// keeps that until it is switched. Its hours can be typed, too.
+#[test]
+fn the_job_of_one_day_is_changed_by_hand() {
+    let mut t = planned_table();
+    let hours = |t: &Table| t.plan.job_on(3).iter().map(|piece| (piece.start, piece.end, piece.work)).collect::<Vec<_>>();
+    assert_eq!(hours(&t), [(570, 600, false), (600, 960, true), (960, 1005, false)]);
+    let office = Item::Event(EventId::Job(3, 1));
+    let choices: Vec<String> = Desk::choices(&t.plan, office).into_iter().map(|(_, name)| name).collect();
+    assert_eq!(choices, ["Edit this day only", "Half an hour longer", "Half an hour shorter", "Make Mon 21 another kind of day…", "No job on this day"]);
+    t.choose(office, Choice::LongerJob);
+    assert_eq!(hours(&t), [(570, 600, false), (600, 990, true), (990, 1035, false)]);
+    assert_eq!(t.said(), "Office until 16:30 on Mon 21 · 30m of the limit left for tasks");
+    // The usual hours change; this day keeps its own.
+    let monday = |t: &Table, week: i32| t.plan.job_on(3 + 7 * week)[1].end;
+    t.plan.settings.office.to = 900;
+    t.plan.events.retain(|event| event.job.is_none());
+    t.plan.add_job_hours(0..t.plan.days(), JOB);
+    t.plan.key_blocks();
+    assert_eq!((monday(&t, 0), monday(&t, 1)), (990, 900));
+    t.choose(office, Choice::Edit);
+    assert_eq!(t.desk.line.text, "\"Office\" 21.12 10:00-16:30 @wk");
+    t.write("Office mon 11-15");
+    assert_eq!(t.line_says(), "JOB Office · Mon 21 Dec 11:00–15:00 · Work · on this day only · replaces the original");
+    t.press(Press::Enter);
+    assert_eq!(hours(&t)[1], (660, 900, true));
+    t.choose(office, Choice::NoJob);
+    assert_eq!((hours(&t).len(), t.plan.day_type(3), t.said()), (0, DayType::Free, "Mon 21 is now a no-job day · 4h more for tasks, f fills it"));
+    let act = t.desk.back_to_usual(&t.plan, 3);
+    t.take(act, None);
+    assert_eq!((hours(&t)[1], t.plan.own_job.len()), ((600, 900, true), 0), "by the usual hours again");
+}
+
+/// Off days: typed, or from an event over several days. Nothing is planned on
+/// them, and what was goes elsewhere.
+#[test]
+fn off_days_are_left_empty() {
+    let mut t = planned_table();
+    t.type_keys("n");
+    t.write("off 21.12-23.12");
+    assert_eq!(t.line_says(), "OFF DAYS Mon 21 Dec to Wed 23 Dec · nothing is planned there");
+    t.press(Press::Enter);
+    assert_eq!((t.said(), [2, 3, 4, 5, 6].map(|day| t.plan.day_type(day))), ("3 days are now off, and nothing will be planned there", [DayType::Free, DayType::Off, DayType::Off, DayType::Off, DayType::Free]));
+    let mut trip = Event::new(EventId::Item(21), 1, 480, 1440, "cabin", 0);
+    (trip.all_day, trip.days) = (true, 2);
+    t.plan.events.push(trip);
+    t.plan.key_blocks();
+    let choices = Desk::choices(&t.plan, Item::Event(EventId::Item(21)));
+    assert!(choices.contains(&(Choice::OffDays, "Off days Sat 19–Sun 20: plan nothing".into())), "{choices:?}");
+    t.choose(Item::Event(EventId::Item(21)), Choice::OffDays);
+    let offer = t.desk.offer.clone().unwrap();
+    assert_eq!(offer.drops.len(), 1, "the planner's block goes, the user's own stays");
+    t.press(Press::Enter);
+    assert_eq!([1, 2].map(|day| t.plan.day_type(day)), [DayType::Off; 2]);
+    assert!(t.plan.blocks_on(1).all(|block| block.task == 2));
+    t.type_keys("f");
+    assert_eq!(t.desk.view.front, None);
+    t.press(Press::Escape);
+    t.type_keys("lf");
+    assert_eq!(t.said(), "Sat 19 is an off day, so nothing is planned on it · its label changes that");
+}
+
+/// `w` goes through this week's share, task by task, with each block in hand.
+#[test]
+fn the_weeks_share_is_gone_through() {
+    let mut t = planned_table();
+    t.plan.blocks.clear();
+    t.plan.key_blocks();
+    t.type_keys("w");
+    assert_eq!((t.desk.mode(), t.desk.hand.as_ref().map(|hand| hand.task)), (Mode::Hand, Some(1)));
+    let says = |t: &Table| t.desk.review.as_ref().and_then(|review| review.says(&t.plan)).unwrap_or_default();
+    assert_eq!(says(&t), "This week’s share · 1 of 2 · report: 2h to plan this week");
+    t.keys(&[Press::Shorter, Press::Shorter, Press::Shorter, Press::Shorter, Press::Enter]);
+    assert_eq!(says(&t), "This week’s share · 1 of 2 · report: 1h to plan this week", "the rest of it");
+    t.press(Press::Enter);
+    assert_eq!(says(&t), "This week’s share · 2 of 2 · letters: 15m to plan this week");
+    t.press(Press::Enter);
+    assert_eq!((t.desk.mode(), t.said()), (Mode::Rest, "This week’s share is planned · 2 tasks"));
+    assert_eq!(t.plan.planned(t.plan.task(1).unwrap()), 120);
+    t.type_keys("w");
+    assert_eq!(t.said(), "This week is on pace: nothing more to plan");
 }
 
 // ---------------------------------------------------------------- the typed line
@@ -700,7 +1074,7 @@ fn what_the_board_cannot_keep_is_said() {
         t.press(Press::Escape);
         says
     };
-    assert_eq!(reads("trip 26.12-28.12"), "no all-day events yet: add hours, or by 26.12 · 3 DAYS trip · Sat 26 Dec to Mon 28 Dec");
+    assert_eq!(reads("trip 26.12-28.12"), "no all-day events yet: off 26.12-28.12 leaves those days empty · 3 DAYS trip · Sat 26 Dec to Mon 28 Dec");
     assert_eq!(reads("holiday mon"), "no all-day events yet: add hours, or by 21.12 · ALL-DAY holiday · Mon 21 Dec");
     assert_eq!(reads("thesis 30h"), "the board keeps at most 24h of a task · TASK thesis · 24h · within a week");
     assert_eq!(reads("mail 5m"), "the board counts from 15m · TASK mail · 15m · within a week");
@@ -712,7 +1086,7 @@ fn what_the_board_cannot_keep_is_said() {
     // Enter does nothing with what cannot be kept, and the words stay.
     t.add("trip 26.12-28.12");
     assert_eq!((t.desk.mode(), t.desk.line.text.as_str(), t.undo.is_none()), (Mode::Typing, "trip 26.12-28.12", true));
-    assert_eq!(t.said(), "The board keeps no all-day events yet: add hours, or by 26.12");
+    assert_eq!(t.said(), "The board keeps no all-day events yet: off 26.12-28.12 leaves those days empty");
     t.write("");
     t.press(Press::Enter);
     assert_eq!((t.desk.mode(), t.said()), (Mode::Typing, ""), "an empty line waits");

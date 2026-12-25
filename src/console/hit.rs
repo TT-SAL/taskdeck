@@ -62,6 +62,7 @@ pub fn hit(board: &Board, scale: &Scale, x: f32, y: f32) -> Option<Hit> {
         }
         return Some(match bar.item {
             Item::Event(id) => Hit::Event { id, day: row.day, minute, compact },
+            Item::Proposed(at) => Hit::Proposed(at),
             Item::Block(id) => {
                 // The ends reach a little past the bar, up and down.
                 let on_bar = inside(bar.x, bar.y - 5, bar.w, bar.h + 10);

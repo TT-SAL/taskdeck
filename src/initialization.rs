@@ -538,19 +538,6 @@ impl TrialSkin {
     }
 }
 
-/// The hours CONSOLE's day rows show when the file does not say (§14.19).
-pub const DAY_WINDOW_DEFAULT: [u32; 2] = [8, 24];
-
-/// The day window from the file's `day_window`, two whole hours: it is at
-/// least six hours long and ends by midnight. Anything else is the default.
-fn day_window_from(text: Option<&str>) -> [u32; 2] {
-    let hours = text.map(|text| text.trim_matches(['[', ']']).split(',').map(|hour| hour.trim().parse::<u32>().ok()).collect::<Vec<_>>());
-    match hours.as_deref() {
-        Some(&[Some(from), Some(to)]) if to <= 24 && from < to && to - from >= 6 => [from, to],
-        _ => DAY_WINDOW_DEFAULT,
-    }
-}
-
 /// The skin from the file's `trial_skin`; missing or unknown is glass.
 pub fn trial_skin_from(text: Option<&str>) -> TrialSkin {
     match text.map(str::trim) {
@@ -924,7 +911,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
         trial_panes: trial_switch_from(extracted.get("trial_panes").map(String::as_str)),
         trial_neon: trial_switch_from(extracted.get("trial_neon").map(String::as_str)),
         trial_skin: trial_skin_from(extracted.get("trial_skin").map(String::as_str)),
-        day_window: day_window_from(extracted.get("day_window").map(String::as_str)),
+        days: crate::console::days::read(|key| extracted.get(key).map(String::as_str)),
     }
 }
 
@@ -1001,7 +988,9 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["trial_panes"] = value(trial_switch_to_file(config.trial_panes));
     doc["trial_neon"] = value(trial_switch_to_file(config.trial_neon));
     doc["trial_skin"] = value(trial_skin_to_file(config.trial_skin));
-    doc["day_window"] = value(toml_edit::Array::from_iter(config.day_window.map(i64::from)));
+    for (key, of_days) in crate::console::days::written(&config.days) {
+        doc[key] = value(of_days);
+    }
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -1055,8 +1044,9 @@ pub struct Config {
     pub trial_neon: bool,
     /// Today's glass, or PASSE-PARTOUT (v2.0.1).
     pub trial_skin: TrialSkin,
-    /// The hours every day row of CONSOLE shows, from and to (§14.19).
-    pub day_window: [u32; 2],
+    /// The days of CONSOLE (§14.19): the hours they show, the usual week, the
+    /// job's hours, and how much work they may hold.
+    pub days: crate::plan::Settings,
 }
 
 #[cfg(feature = "desk")]
@@ -2127,7 +2117,7 @@ mod tests {
             trial_panes: false,
             trial_neon: false,
             trial_skin: TrialSkin::Glass,
-            day_window: DAY_WINDOW_DEFAULT,
+            days: crate::plan::Settings::default(),
         }
     }
 
@@ -2458,20 +2448,19 @@ mod tests {
         assert_eq!(get_check_and_set_config(&path).frame_cap_fps, FRAME_CAP_AUTO, "and reads back as auto");
     }
 
+    /// The days of CONSOLE are keys like the others: read by `console::days`,
+    /// and written back as they are.
     #[test]
-    fn the_day_window_is_two_whole_hours_six_apart() {
-        let read = |text: &str| config_from(&parse_config_text(text)).day_window;
-        assert_eq!(read(""), [8, 24], "missing: 08 to 24");
-        assert_eq!(read("day_window = [6, 22]\n"), [6, 22]);
-        assert_eq!(read("day_window = [0, 24]\n"), [0, 24]);
-        for wrong in ["[10, 15]", "[8, 25]", "[22, 6]", "[-1, 20]", "[8]", "[8.5, 20]", "\"early\"", "[4294967295, 24]"] {
-            assert_eq!(read(&format!("day_window = {wrong}\n")), [8, 24], "{wrong}");
-        }
+    fn the_days_are_in_the_file() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("userconfig.toml");
-        fs::write(&path, "day_window = [7, 23]\n").unwrap();
-        assert_eq!(get_check_and_set_config(&path).day_window, [7, 23]);
-        assert_eq!(get_check_and_set_config(&path).day_window, [7, 23], "and is written back as it is");
+        fs::write(&path, "day_window = [7, 23]\nusual_week = [\"office\", \"free\", \"free\", \"free\", \"free\", \"free\", \"off\"]\ndaily_limit_minutes = 5\n").unwrap();
+        let days = get_check_and_set_config(&path).days;
+        assert_eq!((days.window, days.limit), ((420, 1380), 420), "a limit of five minutes is none");
+        assert_eq!((days.week[0], days.week[6]), (crate::plan::DayType::Office, crate::plan::DayType::Off));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("daily_limit_minutes = 420") && text.contains("office_hours = [\"09:30\", \"10:00\", \"16:00\", \"16:45\"]"), "{text}");
+        assert_eq!(get_check_and_set_config(&path).days, days);
     }
 
     #[test]

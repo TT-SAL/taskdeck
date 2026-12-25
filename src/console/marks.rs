@@ -15,7 +15,9 @@ use std::path::Path;
 use chrono::{DateTime, Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::plan::{Event, EventId, JOB, Why};
+use super::gather;
+use crate::plan::{Block, ByHand, Event, EventId, JOB, OldPlan, Why};
+use crate::planner;
 use crate::tasks::{Active, Session};
 
 /// The file, in the data folder.
@@ -36,6 +38,20 @@ pub struct Marks {
     blocks: Vec<BlockMark>,
     items: BTreeMap<u64, ItemMark>,
     events: Vec<EventMark>,
+    /// Days that were settled by hand.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    days: BTreeMap<NaiveDate, ByHand>,
+    /// What the last resets of the whole plan replaced, the newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    replaced: Vec<Replaced>,
+}
+
+/// A plan that a reset has replaced.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Replaced {
+    /// When, in milliseconds: what it is known by.
+    at: i64,
+    blocks: Vec<BlockMark>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,6 +78,19 @@ pub struct OfBlock {
     pub planner: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
+    /// The reset it came with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reset: Option<i64>,
+}
+
+impl OfBlock {
+    pub fn of(block: &Block) -> OfBlock {
+        OfBlock { done: block.done, kept: block.kept, planner: block.by_planner, why: block.why, reset: block.reset }
+    }
+
+    pub fn put_on(self, block: &mut Block) {
+        (block.done, block.kept, block.by_planner, block.why, block.reset) = (self.done, self.kept, self.planner, self.why, self.reset);
+    }
 }
 
 /// What is known of an item of the board.
@@ -196,6 +225,43 @@ impl Marks {
         }
     }
 
+    /// What of a day was settled by hand.
+    pub fn settle(&mut self, date: NaiveDate, by_hand: &ByHand) {
+        if *by_hand == ByHand::default() {
+            self.days.remove(&date);
+        } else {
+            self.days.insert(date, by_hand.clone());
+        }
+    }
+
+    pub fn settled(&self) -> impl Iterator<Item = (NaiveDate, &ByHand)> {
+        self.days.iter().map(|(date, by_hand)| (*date, by_hand))
+    }
+
+    /// Keeps the plans that resets have replaced. Their days are counted from
+    /// `today`.
+    pub fn keep_plans(&mut self, plans: &[OldPlan], today: NaiveDate) {
+        let kept = |block: &Block| {
+            let start = planner::resolve_on_day(today + Duration::days(i64::from(block.day)), block.start)?;
+            Some(BlockMark { item: block.task, start, minutes: block.minutes().unsigned_abs(), of: OfBlock::of(block) })
+        };
+        self.replaced = plans.iter().map(|plan| Replaced { at: plan.id, blocks: plan.blocks.iter().filter_map(kept).collect() }).collect();
+    }
+
+    pub fn kept_plans(&self, today: NaiveDate) -> Vec<OldPlan> {
+        let plan = |replaced: &Replaced| {
+            let (day, minute) = gather::moment(today, DateTime::from_timestamp_millis(replaced.at)?.with_timezone(&Local));
+            let blocks = replaced.blocks.iter().map(|mark| {
+                let (day, start) = gather::moment(today, mark.start);
+                let mut block = Block::new(0, mark.item, day, start, start + mark.minutes as i32);
+                mark.of.put_on(&mut block);
+                block
+            });
+            Some(OldPlan { id: replaced.at, day, minute, blocks: blocks.collect() })
+        };
+        self.replaced.iter().filter_map(plan).collect()
+    }
+
     /// How many events of the calendars are not shown.
     pub fn hidden(&self) -> usize {
         self.events.iter().filter(|mark| mark.of.hidden).count()
@@ -242,6 +308,7 @@ impl Marks {
             }
         });
         self.events.retain(|mark| mark.event.day > old.date_naive());
+        self.days.retain(|date, _| *date > old.date_naive());
     }
 }
 

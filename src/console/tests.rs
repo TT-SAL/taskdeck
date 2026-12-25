@@ -8,7 +8,7 @@ const ALL: Parts = Parts { kinds: true, quiet: true, follow_up: true };
 const WINDOW: Span = (480, 1440);
 
 /// Nothing is being done.
-static IDLE: Acting = Acting { selected: None, hand: None, preview: None, picked: None, lifted: None, would: None, finds: Vec::new() };
+static IDLE: Acting = Acting { selected: None, hand: None, preview: None, picked: None, lifted: None, would: None, finds: Vec::new(), offer: None };
 
 /// Words as wide as Barlow Semi Condensed sets them on average, for tests
 /// that need no exact widths and no window's fonts.
@@ -281,7 +281,7 @@ fn the_view_keeps_its_days_over_midnight() {
 #[test]
 fn the_list_scrolls_to_what_is_selected() {
     let demo = crowded(100, 0, 793);
-    let rows = task_list(&demo.plan, &demo.ranked);
+    let rows = task_list(&demo.plan, &demo.ranked, Some(&demo.plan.load()));
     let place = |id: u64, scroll: f32, room: f32| {
         let mut top = -scroll;
         for row in &rows {
@@ -311,17 +311,17 @@ fn what_waits_for_an_answer_is_said() {
     let blocks = |list: &[(i32, i32, i32)]| list.iter().map(|(day, start, end)| plan::Block::new(0, 1, *day, *start, *end)).collect::<Vec<_>>();
     demo.plan.blocks = blocks(&[(1, 600, 660)]);
     demo.plan.key_blocks();
-    assert_eq!(alert(&demo.plan, ALL, true), None);
+    assert_eq!(alert(&demo.plan, ALL, None), None);
     demo.plan.blocks = blocks(&[(-1, 885, 930), (0, 600, 660), (1, 600, 660)]);
     demo.plan.events.push(plan::Event::new(EventId::Feed(1), 1, 630, 690, "a call", 3));
     demo.plan.key_blocks();
-    let said = alert(&demo.plan, ALL, true).unwrap();
+    let said = alert(&demo.plan, ALL, None).unwrap();
     assert_eq!((said.figure.as_str(), said.head.as_str(), said.text.as_str()), ("1h45", "behind", "2 blocks ended without an answer · c answers, r reflows · 1 overlapped"));
     demo.plan.blocks = blocks(&[(1, 600, 660)]);
     demo.plan.key_blocks();
-    let said = alert(&demo.plan, ALL, false).unwrap();
+    let said = alert(&demo.plan, ALL, None).unwrap();
     assert_eq!((said.figure.as_str(), said.head.as_str()), ("1", "block overlapped"));
-    assert_eq!(alert(&demo.plan, Parts { follow_up: false, ..ALL }, false), None);
+    assert_eq!(alert(&demo.plan, Parts { follow_up: false, ..ALL }, None), None);
 }
 
 /// The list never scrolls past its end, and the line under it counts what is
@@ -329,7 +329,7 @@ fn what_waits_for_an_answer_is_said() {
 #[test]
 fn the_list_says_how_much_is_below() {
     let demo = Demo::read(None, WINDOW);
-    let rows = task_list(&demo.plan, &demo.ranked);
+    let rows = task_list(&demo.plan, &demo.ranked, Some(&demo.plan.load()));
     let whole: f32 = rows.iter().map(ListRow::height).sum();
     let top = in_sight(&rows, 0.0, 654.0);
     assert_eq!((top.height, top.below), (640.0, 17), "as on the picture");
@@ -342,7 +342,7 @@ fn the_list_says_how_much_is_below() {
 #[test]
 fn the_task_list_says_what_is_left() {
     let demo = Demo::read(None, WINDOW);
-    let rows = task_list(&demo.plan, &demo.ranked);
+    let rows = task_list(&demo.plan, &demo.ranked, Some(&demo.plan.load()));
     let headings: Vec<_> = rows.iter().filter_map(|row| if let ListRow::Heading(group, n) = row { Some((group.name(), *n)) } else { None }).collect();
     assert_eq!(headings, [("Overdue", 1), ("To plan", 30), ("Planned", 6)]);
     let row = |name: &str| rows.iter().find_map(|row| if let ListRow::Task(row) = row { Some(row).filter(|row| row.name.ends_with(name)) } else { None }).unwrap();
@@ -723,7 +723,7 @@ mod measured {
         // The list: tasks on two lines, then the events, each once.
         let found = line::find(&demo.plan, &demo.ranked, &acting.finds);
         assert_eq!(found.said(), "2 tasks · 2 events");
-        let rows = found_list(&demo.plan, &found);
+        let rows = found_list(&demo.plan, &found, None);
         let names: Vec<String> = rows.iter().map(|row| match row {
             ListRow::Task(task) => format!("{} · {}", task.name, task.due),
             ListRow::Event(event) => format!("{} · {}", event.title, event.when),
@@ -744,7 +744,7 @@ mod measured {
             // The list, from its top at 307; the page shows what fits in 640.
             let mut y = 307.0;
             let (mut headings, mut tasks) = (Vec::new(), Vec::new());
-            for row in task_list(&demo.plan, &demo.ranked) {
+            for row in task_list(&demo.plan, &demo.ranked, Some(&demo.plan.load())) {
                 match &row {
                     ListRow::Heading(group, n) => headings.push(Part { x: 1458.0, y, w: 457.0, h: HEADING, text: format!("{}{n}", group.name()) }),
                     ListRow::Task(task) => {

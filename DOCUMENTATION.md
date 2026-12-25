@@ -177,7 +177,7 @@ Files inside `taskdeck_data/`:
 | `subscriptions.json` | JSON array of `subscriptions::Subscription` | `subscriptions::save` (atomic) — the calendars this board subscribes to (§23). Board data: it changes only through `Board::apply` |
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
 | `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
-| `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable` |
+| `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events, days of another kind, and the last three plans a reset replaced; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable` |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -888,6 +888,13 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `present_mode` | string | `"low_latency"` (`"vsync"` on macOS) | `"low_latency"` = Mailbox where the driver offers it, else Immediate: the newest frame at each refresh, paced by the frame cap; `"vsync"` = Fifo: every frame on the display's beat, about a frame of delay, paced by the display (§14.1). Missing or unknown: the platform's default. Settings → Window → Presentation; applied on the next frame |
 | `frame_cap_fps` | u32 | `0` | The fixed cap when `frame_cap_mode = "fixed"`, clamped `FRAME_CAP_MIN..=MAX` (`15..=360`); written `0` for the other two modes |
 | `day_window` | `[int; 2]` | `[8, 24]` | the hours every day row of CONSOLE shows (§14.19), from and to: whole hours, at least six apart, ending by 24; anything else is the default |
+| `usual_week` | `[string; 7]` | `"free"` for all seven | CONSOLE (§14.19): what each weekday usually is, Monday first: `"office"`, `"remote"`, `"free"` (or `"no job"`), or `"off"`, on which nothing is planned. No job is the default, because nobody's week is in the code |
+| `office_hours` | `[string; 4]` | `["09:30", "10:00", "16:00", "16:45"]` | an office day: leaving home, the office from and to, home again; in this order, `HH:MM` |
+| `remote_hours` | `[string; 2]` | `["12:00", "15:00"]` | a remote day's job, from and about until, at least a quarter of an hour |
+| `daily_limit_minutes` | int | `420` | the most work `f` and `g` put on one day, the job included: `60..=1440`; `1440` is no limit |
+| `breathing_room_minutes` | int | `10` | what the planner leaves free around a block: `0..=60` |
+| `quiet_evening_minutes` | int | `180` | how long before the night nothing is planned that can wait: `0..=480` |
+| `night_hours`, `night` | `[string; 2]`, bool | `["22:00", "07:00"]`, `true` | the night; when it begins, the planner's day ends. Of these eight keys, each that cannot be meant is its default |
 | `server_url` | string | `""` | a `taskdeck-server` to keep the board on, `http://host:port`; empty means the board lives here (§22) |
 | `server_token` | string | `""` | that server's `phone_token`. **A credential** |
 
@@ -1766,10 +1773,14 @@ until it is finished the old screen stays as it is, one F4 away.
   this desktop's marks; and from the archive what the last 60 days were spent on. Read only.
 - `src/console/line.rs`: the typed line on this screen: what it is open for, which changes its words
   make, what of them the board would keep otherwise or not at all, and what is said of it meanwhile.
+- `src/console/offer.rs`: a preview: what is proposed, what makes way for it, how its days would be
+  settled, what is said of it, and the changes that Enter makes of it.
 - `src/console/desk.rs`: what the keys and the mouse do: which task is selected, the block in hand, the
-  picked item, the open question, the line. A key goes in with the board as data, and changes come out.
-  Its tests play 920 keys on 20 invented boards as they were played on the prototype
-  (`src/console/desk/played.json`), and compare the state after every one.
+  picked item, the open question, the line, the preview. A key goes in with the board as data, and
+  changes come out. Its tests play 1600 keys on 30 invented boards as they were played on the prototype
+  (`src/console/desk/played.json`, and `previewed.json` for the previews), and compare the state after
+  every one.
+- `src/console/days.rs`: the usual week and the hours in `userconfig.toml` (§11).
 - `src/console/write.rs`: carries those changes out through `Deck::apply`, a command each, and
   `src/console/marks.rs`: what the board has no field for, in this desktop's own file.
 - `src/console.rs`: where everything stands, as functions from that data to positions: the height of
@@ -1856,6 +1867,56 @@ about it is a setting: Settings' picture brightness, blur and colour scheme do n
 - The line under the typed line's place says what the keys act on, and after a change what it did. An
   error is said there, too, not in a window.
 
+**The kinds of day.** Most of a week is decided by what kind of day each day is. The word on a day's
+label says it: *office day*, *remote day*, *no job*, or *off*, on which nothing is planned at all. Each
+weekday has a usual kind, and the kinds have their hours (`usual_week`, `office_hours`, `remote_hours`,
+§11): the way there, the office and the way home, or the daily and the job after it. Without the keys no
+day has a job.
+
+- The job's hours are quiet zones in the job's colour. They are never items: they are not on the board,
+  not on another device, and count in no number of items. They take time, and the work in them counts
+  against the daily limit, once where a meeting lies inside them.
+- A click on the word opens the four kinds with their hours; `d` turns the day in front into a remote
+  day, or a remote one into an office day; `off 24.12-26.12` in the typed line, or the menu of an event
+  over several days, makes off days. What a day is by hand is this desktop's (`desktop-marks.json`), by
+  its date; the menu leads back to the usual.
+- Where the new hours lie on planned blocks, or leave the day over its limit, a preview shows where those
+  go: the same day if it has room, then the nearest days before each deadline. The user's own blocks only
+  move when their time is taken. What finds no place goes back to the list, and the line says so.
+- The right button on the job's hours makes them half an hour longer or shorter on that day, with what
+  follows them, or writes them out as a line. Such a day keeps its hours when the usual ones change.
+- A task marked as the job's (`@work`) may be planned inside those hours. Its time there is the job's own
+  and costs the day nothing.
+
+**Load.** The Load window sets the work with a deadline, or wanted within a time, against the time there
+is for it until then, up to the daily limit: this week and next, planned, still to plan and free. The
+labels say what share of it each day should carry for a steady pace. When it cannot all be done, a red
+plate over the landmarks says how much will not fit, by when, and which task is the first to miss; a task
+that will miss has a `✕` before its deadline. Work planned after its own deadline, and a deadline that
+has just passed, stand there, too. A click on a landmark or on a week of the load brings its day to the
+front.
+
+**Proposals.** Nothing that is planned moves by itself, and nothing is planned by itself (§20.4). On a
+key press the planner makes a proposal, and it is a preview until `Enter`:
+
+- `f` fills the day in front, up to the daily limit; again, it plans the whole day anew; again, only the
+  steady share. `g` plans every day in view anew, keeping the user's own blocks; again, those, too.
+- Proposed blocks are dashed in amber, the one under the cursor solid with a ring, what they replace is
+  hidden, and the label counts them ("+2h30 proposed"). `Tab` goes from one to the next, `Del` leaves one
+  out, `Enter` makes them so, and `Esc` puts everything back: the board, the days, the selection, and
+  what `u` would take back. Meanwhile no other key or click changes anything.
+- When a new plan puts work on a trip, an own event over two days or more, the preview says how much, and
+  `a` leaves those days empty. The board keeps no such event of the user's own yet; for one in a
+  subscribed calendar, which may as well be an exam week, its menu makes the off days.
+- `u` takes a reset back in one step. After other changes, and days later, the menu still has the last
+  three plans that were replaced: "Bring back the plan from before the reset". What the reset set down
+  goes, and the old blocks return where their task is still open and their time still free.
+- `w` walks through this week's share, the nearest deadline first, with each task's block in hand.
+- A preview is worked out for the board as it is. When that changes meanwhile, here or on another device,
+  or at midnight, it is put away with a word.
+- The planner's own blocks are known as such by this desktop's marks; one that is moved, resized or
+  dropped by hand is the user's from then on.
+
 **The typed line.** `n`, or a click into it, opens it; `Enter` makes what it says, `Esc` puts it away.
 One line makes a task, an event or a routine, in words of any order, and the board shows the result on
 its day while it is typed; the line under it says what `Enter` will make, with anything that looks like
@@ -1888,8 +1949,10 @@ typed, as in the New Task dialog.
 
 **What only this desktop knows** is in `desktop-marks.json`: which blocks were done, may lie under an
 event, or were made by the planner; stars; backdrops and hidden events; which tasks and events are the
-job's (`@work`), and which event a task prepares for; and when this screen was first used. A mark names a block by its item, its start and its length. When no block is there any more,
-someone has moved it, and the mark is dropped at the next change. A file that cannot be read is kept
+job's (`@work`), and which event a task prepares for; days whose kind or job was changed by hand; the last
+three plans a reset replaced; and when this screen was first used. A mark names a block by its item, its
+start and its length. When no block is there any more, someone has moved it, and the mark is dropped at
+the next change. A file that cannot be read is kept
 aside once as `desktop-marks.json.unreadable`.
 
 **Moving around:** `l` `h` or `→` `←` bring the next or the previous day to the front, and left of
@@ -1897,16 +1960,17 @@ today the past, a day at a time; `t` goes back to the resting view, and from the
 front; `Esc` goes one step back; `Page Down` and `Page Up`, or the wheel over them, page the far weeks.
 A click on a day's label, a compact row or a week's cell brings that day to the front, and again puts
 it back. The small keys on the title strips do the same, and roll a window up. The TaskDeck window's
-menu has Settings, the archive and Quit, and its strip says how sync stands.
+menu has Settings, the archive, `f` and `g`, the replaced plans and Quit, and its strip says how sync
+stands.
 
 **To compare it with the pictures**, a debug build shows the handover's demo board when it is started
 with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release build has neither the
 demo board nor the switch.
 
-What waits for its step: load, the kinds of day, `f`, `g` and `w`; the cues before a start, the night and
-the pages for settings and the archive, which open as windows until then; the inbox. The planner is
-written and tested, but nothing on the screen calls its proposals yet. What the other screen can do and
-this one cannot yet is one F4 away.
+What waits for its step: the cues before a start, the night, the sheet with all keys, and the pages for
+settings and the archive, which open as windows until then, so that the usual week and the hours are set
+in `userconfig.toml` for now; the inbox. What the other screen can do and this one cannot yet is one F4
+away.
 
 ---
 
@@ -2937,6 +3001,14 @@ asserting the clock, not to assert it more confidently.
 which is what the masthead's separate `routine` figure started (§18.2) — and let an over-booked day
 look over-booked. A planner that quietly accepts sixteen hours of commitments in a day is not
 helping.
+
+**On CONSOLE (§14.19)** both of these are otherwise, by the owner's decision of December 2026: `g` lays
+out every day in view, and `f` fills one. What the two paragraphs warn of is kept out in another way. It
+happens on a key press and never by itself; it is a preview, block by block, until `Enter`, and one step
+back after it; the user's own blocks stay where they are unless they ask otherwise; a daily limit, room
+to breathe and a quiet evening keep a day from being filled to the brim; and what cannot be done in time
+is said, not hidden. Blocks still do not move on their own when the day runs late: `r` does that, when
+asked.
 
 **Treating a slipped plan as a failure.** The scorer already gets this right and it is worth
 keeping: a missed *deadline* escalates, a missed *plan* tops out at the task's own weight (§7.1),

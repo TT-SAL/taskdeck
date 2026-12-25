@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 
 use chrono::NaiveDate;
 
-use super::{Block, Cadence, DAY, Event, EventId, Plan, ROUTINES, Task};
+use super::{Block, ByHand, Cadence, DAY, Event, EventId, JOB, OldPlan, Plan, ROUTINES, Task};
 
 /// A routine as its rule: one record for every day it comes round on.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +40,10 @@ pub enum Edit {
     Event { from: Option<Event>, to: Option<Event> },
     /// A routine, all of its days at once.
     Routine { from: Option<Routine>, to: Option<Routine> },
+    /// A day is settled by hand: its kind, or its job's hours.
+    Day { day: i32, from: ByHand, to: ByHand },
+    /// The plans that are kept to be brought back.
+    Plans { from: Vec<OldPlan>, to: Vec<OldPlan> },
     /// A task that is done leaves the board for the archive.
     Finish(u64),
     /// An item that is dropped, too: a task, or an event of the user's own.
@@ -62,6 +66,8 @@ impl Edit {
             Edit::Task { from, to } => Edit::Task { from: to.clone(), to: from.clone() },
             Edit::Event { from, to } => Edit::Event { from: to.clone(), to: from.clone() },
             Edit::Routine { from, to } => Edit::Routine { from: to.clone(), to: from.clone() },
+            Edit::Day { day, from, to } => Edit::Day { day: *day, from: to.clone(), to: from.clone() },
+            Edit::Plans { from, to } => Edit::Plans { from: to.clone(), to: from.clone() },
             // The archive knows how it left the board.
             Edit::Finish(id) | Edit::Drop(id) => Edit::Restore(*id),
             Edit::Restore(id) => Edit::Drop(*id),
@@ -78,7 +84,12 @@ impl Edit {
             Edit::Task { from, to } => [from, to].into_iter().flatten().filter_map(|task| task.due.as_mut()).for_each(|due| due.0 -= days),
             Edit::Event { from, to } => [from, to].into_iter().flatten().for_each(|event| event.day -= days),
             Edit::Routine { from, to } => [from, to].into_iter().flatten().for_each(|routine| routine.day -= days),
-            _ => {}
+            Edit::Day { day, .. } => *day -= days,
+            Edit::Plans { from, to } => from.iter_mut().chain(to).for_each(|old| {
+                old.day -= days;
+                old.blocks.iter_mut().for_each(|block| block.day -= days);
+            }),
+            Edit::Finish(_) | Edit::Drop(_) | Edit::Restore(_) | Edit::Star(..) | Edit::Backdrop(..) | Edit::Hide(..) => {}
         }
     }
 }
@@ -215,6 +226,8 @@ impl Plan {
                         self.add_routine(to, self.days());
                     }
                 }
+                Edit::Day { day, to, .. } => self.settle(*day, to, JOB),
+                Edit::Plans { to, .. } => self.old_plans = to.clone(),
                 Edit::Block { from, to } => {
                     let at = from.as_ref().and_then(|from| self.blocks.iter().position(|block| block.gone.is_none() && same_time(block, from)));
                     match (at, to) {
@@ -250,6 +263,20 @@ impl Plan {
             }
         }
         self.key_blocks();
+    }
+
+    /// The edits that make this plan `after`: the days that were settled by
+    /// hand, the kept plans, and the blocks.
+    pub fn edits_to(&self, after: &Plan) -> Vec<Edit> {
+        let mut days: Vec<i32> = [self, after].into_iter().flat_map(|plan| plan.switched.keys().chain(plan.own_job.keys())).copied().collect();
+        days.sort_unstable();
+        days.dedup();
+        let mut edits: Vec<Edit> = days.into_iter().map(|day| Edit::Day { day, from: self.by_hand(day), to: after.by_hand(day) }).filter(|edit| !matches!(edit, Edit::Day { from, to, .. } if from == to)).collect();
+        if self.old_plans != after.old_plans {
+            edits.push(Edit::Plans { from: self.old_plans.clone(), to: after.old_plans.clone() });
+        }
+        edits.extend(self.block_edits(after));
+        edits
     }
 
     /// The edits that make this plan's blocks `after`'s: what stays as it is

@@ -55,12 +55,11 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
             for session in &item.sessions {
                 let (on, start) = at(session.start);
                 let minutes = session.minutes.max(planner::MIN_BLOCK_MINUTES);
-                let of = marks.of_block(item.id, session);
                 let mut block = Block::new(0, item.id, on, start, start + minutes as i32);
+                marks.of_block(item.id, session).put_on(&mut block);
                 // Nobody is asked about what was over before this screen was
                 // there to ask.
-                let before = marks.since.is_some_and(|since| session.start + chrono::Duration::minutes(i64::from(minutes)) <= since);
-                (block.done, block.kept, block.by_planner, block.why) = (of.done || before, of.kept, of.planner, of.why);
+                block.done |= marks.since.is_some_and(|since| session.start + chrono::Duration::minutes(i64::from(minutes)) <= since);
                 plan.blocks.push(block);
             }
         }
@@ -79,6 +78,16 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
         }
     }
 
+    // What the days are, and the job's hours on them.
+    for (date, by_hand) in marks.settled() {
+        let Some(day) = i32::try_from((date - today).num_days()).ok().filter(|day| (0..ahead).contains(day)) else { continue };
+        let kind = by_hand.kind.filter(|kind| *kind != plan.usual_type(day));
+        plan.switched.extend(kind.map(|kind| (day, kind)));
+        plan.own_job.extend(by_hand.job.clone().map(|job| (day, job)));
+    }
+    plan.add_job_hours(0..ahead, JOB);
+    plan.old_plans = marks.kept_plans(today);
+
     let feeds = feeds(&mut plan, sources, ahead);
     // Now that the events are there: what a task prepares for.
     for at in 0..plan.tasks.len() {
@@ -94,7 +103,7 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
 }
 
 /// The day of a time, counted from `today`, and its minute.
-fn moment(today: NaiveDate, time: DateTime<Local>) -> (i32, i32) {
+pub(super) fn moment(today: NaiveDate, time: DateTime<Local>) -> (i32, i32) {
     let local = time.naive_local();
     (i32::try_from((local.date() - today).num_days()).unwrap_or(i32::MAX), (local.hour() * 60 + local.minute()) as i32)
 }

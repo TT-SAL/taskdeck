@@ -190,8 +190,8 @@ impl Keyboard {
             ui.ctx().request_repaint();
         }
         // The mouse opens it, too.
-        if response.gained_focus() {
-            on.desk().enter_line();
+        if response.gained_focus() && !on.desk().enter_line() {
+            ui.memory_mut(|memory| memory.surrender_focus(id));
         }
     }
 
@@ -389,6 +389,29 @@ mod tests {
         bench.frames(Vec::new());
         bench.frames(typed("Brunch"));
         assert_eq!(bench.desk.line.text, "Brunch 20.12 10:00-12:30");
+    }
+
+    /// A preview is decided first: a click into the line does not take the
+    /// keyboard from it.
+    #[test]
+    fn the_line_stays_shut_over_a_preview() {
+        let mut bench = Bench::new();
+        let [x, y, w, h] = side::FIELD;
+        let pos = pos2(x + w / 2.0, y + h / 2.0);
+        let click = |bench: &mut Bench| {
+            bench.frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                bench.frames(vec![Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+            }
+        };
+        bench.frames(typed("g"));
+        click(&mut bench);
+        assert_eq!((bench.desk.mode(), bench.desk.line.open, bench.ctx.egui_wants_keyboard_input()), (Mode::Offered, false, false));
+        assert_eq!(bench.desk.said.as_ref().map(|said| said.text.as_str()), Some("Enter applies the preview, Esc puts it away"));
+        bench.frames([typed("nx"), stroke(Key::Tab), stroke(Key::Escape)].concat());
+        assert_eq!((bench.desk.mode(), bench.pressed.last()), (Mode::Rest, Some(&Press::Escape)), "the keys are still the preview's");
+        click(&mut bench);
+        assert!(bench.desk.line.open && bench.ctx.egui_wants_keyboard_input(), "after it the mouse opens the line");
     }
 
     /// What the board refuses is not lost: it stands in the line as it was.

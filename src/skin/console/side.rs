@@ -12,8 +12,8 @@ use super::{
     AMBER, AMBER_LINE, AMBER_TEXT, DIM, ETCHED, ETCHED_LIT, FAINT, Frame, GLASS_NOTES, GLASS_SIDE, GLASS_TOP, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, TEXT, WHITE, WORD, WORD_SEMI, ink, plate, set, strip, strong, ticks, words,
 };
 use crate::console::line::Ink;
-use crate::console::{Alert, EventRow, HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, rough};
-use crate::plan::{Calendar, DAY, Load, Plan};
+use crate::console::{Alert, EventRow, HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, moment, rough};
+use crate::plan::{Calendar, Load, Plan};
 
 /// The windows whose place never changes.
 pub const LANDMARKS: Frame = Frame::new(993.0, 2.0, 456.0, 90.0, 20.0);
@@ -91,6 +91,9 @@ pub enum Piece {
 /// A key and what it does.
 pub type Hint = (&'static str, &'static str);
 
+/// The same, where what it does is worked out.
+pub type HintSaid = (&'static str, std::borrow::Cow<'static, str>);
+
 /// A question about a block, open.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question {
@@ -108,8 +111,10 @@ pub struct Says {
     pub line: Line,
     /// The keys of what is going on, under the line; and under them what can be
     /// written in it.
-    pub hints: Vec<Hint>,
+    pub hints: Vec<HintSaid>,
     pub syntax: bool,
+    /// A line above the keys: how far this week's share is gone through.
+    pub note: Option<String>,
     /// How many blocks wait for an answer, and the question that is open.
     pub waiting: usize,
     pub question: Option<Question>,
@@ -169,7 +174,7 @@ pub fn placed(pen: &Pen, says: &Says) -> Placed {
     let mut y = SAID[1] + SAID[3];
     let mut hints = Vec::new();
     if !says.hints.is_empty() {
-        y += 4.0;
+        y += 4.0 + if says.note.is_some() { HINT_LINE } else { 0.0 };
         let mut x = LINE_LEFT;
         for (key, does) in &says.hints {
             let wide = cap(key) + 3.0 + pen.width(does, plain) + 10.0;
@@ -255,6 +260,9 @@ pub const FIELD_BASE: f32 = 52.0;
 pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
     pen.soften();
     line(pen, &says.line);
+    if let Some(note) = &says.note {
+        pen.cut(LINE_LEFT, SAID[1] + SAID[3] + 18.0, LINE_WIDE, note, strong(11.0), AMBER, Some(Halo::Screen));
+    }
     for ((key, does), (x, y)) in says.hints.iter().zip(&at.hints) {
         let end = key_cap(pen, *x, y + 4.0, 14.0, 5.0, key);
         pen.glass(end + 3.0, y + 14.0, does, words(11.0), DIM, Halo::Screen);
@@ -298,7 +306,7 @@ pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
 }
 
 /// What did not work, and what to look at before Enter.
-const WARNS: Color32 = Color32::from_rgb(255, 159, 125);
+const WARNS: Color32 = Color32::from_rgb(255, 179, 143);
 
 const CARD_TITLE: super::Type = set(LEGEND, 13.0).spaced(2.08);
 
@@ -337,7 +345,11 @@ fn line(pen: &Pen, says: &Line) {
                     Ink::Mode => (set(MONO_SEMI, 11.0).spaced(0.66), LIGHT),
                     Ink::Plain => (words(12.0), TEXT),
                     Ink::Dim => (words(12.0), FAINT),
-                    Ink::Warn => (words(12.0), WARNS),
+                    Ink::Warn => (strong(12.0), WARNS),
+                    Ink::Key => {
+                        at = cap(at, text) + 3.0;
+                        continue;
+                    }
                 };
                 at = pen.cut(at + lead, base, x + wide - at - lead, text.trim(), set, colour, Some(halo)) + tail;
             }
@@ -467,16 +479,45 @@ pub fn next_up(pen: &Pen, frame: &Frame, says: &Headline) {
     }
 }
 
+/// Where the alert's plate is, over the landmarks.
+pub fn alert_plate() -> [f32; 4] {
+    let [x, y, w, _] = LANDMARKS.screen();
+    [x, y, w, 41.0]
+}
+
+/// The day of each landmark that has a row, and where that is; the alert takes
+/// the place of two.
+pub fn landmark_rows(marks: &[Landmark], alerted: bool) -> Vec<(i32, [f32; 4])> {
+    let [x, y, w, _] = LANDMARKS.screen();
+    let (top, shown) = match (alerted, marks.len()) {
+        (true, many) => (y + 42.0, many.min(1)),
+        // The last row says how many more there are.
+        (false, many) if many > 3 => (y, 2),
+        (false, many) => (y, many),
+    };
+    marks.iter().take(shown).enumerate().map(|(row, mark)| (mark.day, [x, top + 21.0 * row as f32, w, 20.0])).collect()
+}
+
+/// Where the load's two weeks are in its window.
+pub fn load_rows(frame: &Frame) -> [[f32; 4]; 2] {
+    let [x, y, w, _] = frame.screen();
+    [0.0, 17.0].map(|down| [x, y + 27.0 + down, w, 17.0])
+}
+
 /// The landmarks, the nearest three: how far off, what, and what is still to
 /// plan for it at which pace. What is wrong takes the place of the first two.
 pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Alert>) {
     let rows = if alert.is_some() { 1 } else { 3 };
-    let shown = if alert.is_some() { marks.len().min(1) } else if marks.len() > rows { rows - 1 } else { marks.len() };
+    let shown = landmark_rows(marks, alert.is_some()).len();
     let count = if shown < marks.len() { format!("{shown} of {}", marks.len()) } else if marks.is_empty() { String::new() } else { marks.len().to_string() };
     window(pen, &LANDMARKS, "Landmarks", "M-03", GLASS_TOP, false, Beside { count: &count, ..Beside::default() });
     let [x, mut top, w, _] = LANDMARKS.screen();
-    if alert.is_some() {
-        pen.fill(x, top, w, 41.0, ink(58, 69, 77, 0.7));
+    if let Some(alert) = alert {
+        if alert.grave {
+            pen.soften();
+            pen.glow(x, top, w, 41.0, 4.5, ink(255, 107, 127, 0.28));
+        }
+        pen.fill(x, top, w, 41.0, if alert.grave { ink(104, 20, 40, 0.72) } else { ink(58, 69, 77, 0.7) });
         top += 42.0;
     }
     for row in 0..marks.len().min(rows) {
@@ -489,10 +530,11 @@ pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Aler
         // The figure ends beside the landmarks' own, a long one further on.
         let set = set(MONO, 24.0).spaced(-0.96);
         let from = (1068.0 - pen.width(&alert.figure, set)).max(1004.0);
-        let end = pen.glass(from, y + 29.0, &alert.figure, set, AMBER, halo).max(1068.0) + 12.0;
-        let room = 1438.0 - end;
-        pen.cut(end, y + 21.5, room, &alert.head, strong(20.0), WHITE, Some(halo));
-        pen.cut(end, y + 36.5, room, &alert.text, words(12.0), Color32::from_rgb(226, 237, 246), Some(halo));
+        let (figure, text) = if alert.grave { (Color32::from_rgb(255, 107, 127), Color32::from_rgb(222, 229, 235)) } else { (AMBER, Color32::from_rgb(226, 237, 246)) };
+        let end = pen.glass(from, y + 29.0, &alert.figure, set, figure, halo).max(1068.0) + 12.0;
+        let room = 1436.0 - end;
+        pen.cut(end, y + 21.5, room, &alert.head, super::set(WORD_SEMI, 20.0), WHITE, Some(halo));
+        pen.cut(end, y + 36.5, room, &alert.text, super::set(WORD, 12.0), text, Some(halo));
     }
     if marks.is_empty() && alert.is_none() {
         pen.glass(x + 12.0, top + 35.0, "Star an event or a deadline, and it counts down here", words(12.0), DIM, halo);
@@ -694,15 +736,6 @@ pub fn load_height(notes: usize) -> f32 {
     93.0 + NOTE * notes as f32
 }
 
-/// A moment as the load says it: "Mon 21 Dec 12:00"; the end of a day belongs
-/// to that day, and says no time.
-fn moment(plan: &Plan, at: i32) -> String {
-    let (day, minute) = (at.div_euclid(DAY), at.rem_euclid(DAY));
-    let (day, minute) = if minute == 0 { (day - 1, DAY) } else { (day, minute) };
-    let date = day_name(plan, day, true);
-    if minute >= plan.window().1 { date } else { format!("{date} {}", at_clock(minute)) }
-}
-
 /// What else is to be said about the load, a line each.
 pub fn load_notes(load: &Load, plan: &Plan) -> Vec<String> {
     let mut notes = Vec::new();
@@ -848,6 +881,7 @@ fn task_row(pen: &Pen, task: &TaskRow, calendars: &[Calendar], x: f32, y: f32, w
         Urgency::Today => Color32::from_rgb(255, 191, 138),
         Urgency::LastHour | Urgency::Final | Urgency::Missed => Color32::from_rgb(255, 138, 148),
     };
+    let due_ink = if task.at_risk { Color32::from_rgb(255, 138, 148) } else { due_ink };
     let near = matches!(task.urgency, Urgency::LastHour | Urgency::Final | Urgency::Missed);
     let mono = set(if near { MONO_SEMI } else { MONO }, 11.0).spaced(-0.11);
     let (right, base) = if task.tall { (x + 451.0, y + 29.5) } else { (x + 401.0, y + 13.0) };
@@ -868,7 +902,7 @@ fn task_row(pen: &Pen, task: &TaskRow, calendars: &[Calendar], x: f32, y: f32, w
         }
         from
     } else {
-        pen.glass_to(right, base, &task.due, mono, if task.settled { DIM } else { due_ink }, halo)
+        pen.glass_to(right, base, &task.due, mono, if task.settled && !task.at_risk { DIM } else { due_ink }, halo)
     };
     if !task.tall {
         let colour = if task.settled { DIM } else { TEXT };
@@ -919,8 +953,12 @@ pub fn notes_text() -> [f32; 4] {
 /// A line of the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuLine {
-    /// A choice, by its place among them.
-    Choice(String),
+    /// A choice, and the key that does the same.
+    Choice(String, &'static str),
+    /// One of several, and whether it is the one that holds.
+    One(bool, String),
+    /// What the menu is about.
+    Info(String),
     Rule,
 }
 
@@ -929,14 +967,21 @@ pub const MENU: [f32; 2] = [1660.0, 26.0];
 
 /// A menu's box from its corner `at`, moved so that all of it is on the stage:
 /// x, y, width, height.
-pub fn menu_box(at: [f32; 2], lines: &[MenuLine]) -> [f32; 4] {
-    let (w, h) = (250.0, 12.0 + lines.iter().map(menu_line).sum::<f32>());
+pub fn menu_box(at: [f32; 2], lines: &[MenuLine], wide: impl Fn(&str) -> f32) -> [f32; 4] {
+    let widest = lines.iter().map(|line| match line {
+        MenuLine::Choice(text, "") | MenuLine::Info(text) => wide(text),
+        // The cap stands at the end of the line.
+        MenuLine::Choice(text, _) => wide(text) + 32.0,
+        MenuLine::One(_, text) => 16.0 + wide(text),
+        MenuLine::Rule => 0.0,
+    });
+    let (w, h) = ((widest.fold(0.0, f32::max) + 28.0).max(250.0).ceil(), 12.0 + lines.iter().map(menu_line).sum::<f32>());
     [at[0].min(super::SIZE.x - w - 4.0), at[1].min(super::SIZE.y - h - 4.0), w, h]
 }
 
 fn menu_line(line: &MenuLine) -> f32 {
     match line {
-        MenuLine::Choice(_) => 25.0,
+        MenuLine::Choice(..) | MenuLine::One(..) | MenuLine::Info(_) => 25.0,
         MenuLine::Rule => 8.0,
     }
 }
@@ -947,7 +992,7 @@ pub fn menu_choices(top: f32, lines: &[MenuLine]) -> Vec<[f32; 2]> {
     let mut y = top + 6.0;
     let mut places = Vec::new();
     for line in lines {
-        if let MenuLine::Choice(_) = line {
+        if let MenuLine::Choice(..) | MenuLine::One(..) = line {
             places.push([y, menu_line(line)]);
         }
         y += menu_line(line);
@@ -962,25 +1007,32 @@ pub fn menu(pen: &Pen, place: [f32; 4], lines: &[MenuLine], under_pointer: Optio
     pen.glow(x, y + 10.0, w, h, 14.0, ink(0, 0, 0, 0.6));
     pen.ring(x, y, w, h, 1.0, ink(200, 212, 224, 0.26));
     pen.fill(x, y, w, h, Color32::from_rgb(14, 17, 21));
-    let (mut at, mut choice) = (y + 6.0, 0);
+    let (mut at, mut choices) = (y + 6.0, 0);
+    // One that can be taken; a sign has a place of its own before the words.
+    let mut choice = |at: f32, sign: Option<&str>, text: &str, key: &str| {
+        let on = under_pointer == Some(choices);
+        choices += 1;
+        if on {
+            pen.fill(x + 3.0, at, w - 6.0, 25.0, ink(184, 203, 224, 0.14));
+        }
+        let colour = if on { Color32::WHITE } else { TEXT };
+        if let Some(sign) = sign {
+            pen.text(x + 15.0, at + 17.0, sign, set(WORD, 12.0), colour);
+        }
+        pen.text(x + if sign.is_some() { 31.0 } else { 15.0 }, at + 17.0, text, words(12.0), colour);
+        if !key.is_empty() {
+            let wide = pen.width(key, set(MONO_SEMI, 10.0)) + 10.0;
+            key_cap(pen, x + w - 13.0 - wide, at + 5.0, 13.0, 4.0, key);
+        }
+    };
     for line in lines {
         match line {
-            MenuLine::Choice(text) => {
-                let on = under_pointer == Some(choice);
-                if on {
-                    pen.fill(x + 3.0, at, w - 6.0, 25.0, ink(184, 203, 224, 0.14));
-                }
-                let colour = if on { Color32::WHITE } else { TEXT };
-                match text.strip_prefix("★ ") {
-                    // A sign has a place of its own before the words.
-                    Some(rest) => {
-                        pen.text(x + 15.0, at + 17.0, "★", set(WORD, 12.0), colour);
-                        pen.text(x + 31.0, at + 17.0, rest, set(WORD, 12.0), colour);
-                    }
-                    None => drop(pen.text(x + 15.0, at + 17.0, text, set(WORD, 12.0), colour)),
-                }
-                choice += 1;
-            }
+            MenuLine::Info(text) => drop(pen.text(x + 15.0, at + 17.0, text, words(12.0), FAINT)),
+            MenuLine::One(holds, text) => choice(at, Some(if *holds { "✓" } else { "" }), text, ""),
+            MenuLine::Choice(text, key) => match text.strip_prefix("★ ") {
+                Some(rest) => choice(at, Some("★"), rest, key),
+                None => choice(at, None, text, key),
+            },
             MenuLine::Rule => {
                 pen.fill(x + 5.0, at + 3.0, w - 10.0, 1.0, ink(0, 0, 0, 0.5));
                 pen.fill(x + 5.0, at + 4.0, w - 10.0, 1.0, ink(254, 255, 255, 0.1));
@@ -1019,12 +1071,15 @@ mod tests {
 
     #[test]
     fn the_menus_choices_stand_in_its_box() {
-        let lines = [MenuLine::Choice("Settings".into()), MenuLine::Choice("Archive".into()), MenuLine::Rule, MenuLine::Choice("Quit".into())];
-        let [_, y, _, h] = menu_box(MENU, &lines);
+        let choice = |text: &str| MenuLine::Choice(text.into(), "");
+        let lines = [MenuLine::Info("Fri 18 Dec".into()), choice("Settings"), MenuLine::One(true, "Office day".into()), MenuLine::Rule, choice("Quit")];
+        let narrow = |text: &str| text.len() as f32 * 5.0;
+        let [_, y, _, h] = menu_box(MENU, &lines, narrow);
         let places = menu_choices(y, &lines);
-        assert_eq!(places, [[32.0, 25.0], [57.0, 25.0], [90.0, 25.0]]);
+        assert_eq!(places, [[57.0, 25.0], [82.0, 25.0], [115.0, 25.0]]);
         assert!(places.iter().all(|[top, tall]| *top >= y && top + tall <= y + h));
-        let [x, y, w, h] = menu_box([1900.0, 1060.0], &lines);
+        assert_eq!(menu_box(MENU, &lines, |_| 300.0)[2], 344.0, "as wide as what is in it");
+        let [x, y, w, h] = menu_box([1900.0, 1060.0], &lines, narrow);
         assert!(x + w <= 1920.0 && y + h <= 1080.0, "all of it is on the stage");
     }
 }

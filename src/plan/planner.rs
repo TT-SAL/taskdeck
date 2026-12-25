@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use super::{Block, DAY, DayType, EventId, Horizon, Plan, Span, Task, Why, abs, job_share, job_take, quarter_down, quarter_up};
+use super::{Block, ByHand, DAY, DayType, EventId, Horizon, OldPlan, Plan, Span, Task, Why, abs, job_share, job_take, quarter_down, quarter_up};
 
 /// The most one task gets of a day, unless a deadline needs more.
 const PER_TASK: i32 = 180;
@@ -487,14 +487,7 @@ impl Plan {
     /// it. `calendar` is the job's.
     pub fn with_day(&self, day: i32, kind: DayType, calendar: usize) -> Plan {
         let mut plan = self.clone();
-        if kind == plan.usual_type(day) {
-            plan.switched.remove(&day);
-        } else {
-            plan.switched.insert(day, kind);
-        }
-        plan.events.retain(|event| !(event.day == day && event.job.is_some()));
-        plan.add_job_hours(day..day + 1, calendar);
-        plan.index();
+        plan.settle(day, &ByHand { kind: Some(kind), job: None }, calendar);
         plan
     }
 
@@ -613,7 +606,7 @@ impl Plan {
     /// The blocks of `drops` go and `blocks` come, each only if its time is
     /// still free; what cannot is counted. With `merge` a new block becomes
     /// one with a block of the same task that it touches.
-    pub fn accept(&mut self, blocks: &[Proposed], drops: &[u64], merge: bool) -> usize {
+    pub fn accept(&mut self, blocks: &[Proposed], drops: &[u64], merge: bool, reset: Option<i64>) -> usize {
         let old: HashMap<u64, Block> = self.blocks.iter().filter(|block| drops.contains(&block.id)).map(|block| (block.id, block.clone())).collect();
         self.blocks.retain(|block| !drops.contains(&block.id));
         self.index();
@@ -627,7 +620,9 @@ impl Plan {
             let key = self.unused_key();
             let mut block = Block::new(key, new.task, new.day, new.start, new.end);
             // A block that only moves stays whose it was.
-            block.by_planner = new.from.and_then(|from| old.get(&from)).is_none_or(|was| was.by_planner);
+            let was = new.from.and_then(|from| old.get(&from));
+            block.by_planner = was.is_none_or(|was| was.by_planner);
+            block.reset = was.map_or(reset, |was| was.reset);
             block.why = Some(new.why);
             self.blocks.push(block);
             self.index();
@@ -655,12 +650,44 @@ impl Plan {
                 block.start = block.start.min(other.start);
                 block.end = block.end.max(other.end);
                 block.by_planner &= other.by_planner;
+                block.reset = block.reset.filter(|reset| other.reset == Some(*reset));
             }
         }
         if let Some(at) = self.blocks.iter().position(|block| block.id == id) {
             self.blocks[at] = block;
         }
         self.index();
+    }
+
+    /// The board as it was before a reset, as far as it can still be so: what
+    /// that one and any later one set down goes, unless it is done or running,
+    /// and the blocks they took away return where their task is still open and
+    /// the time still free. With the kept plans that are left, how many blocks
+    /// came back, and how many could not.
+    pub fn bring_back(&self, id: i64) -> Option<(Plan, usize, usize)> {
+        if !self.old_plans.iter().any(|old| old.id == id) {
+            return None;
+        }
+        let mut plan = self.clone();
+        plan.blocks.retain(|block| !(block.reset.is_some_and(|reset| reset >= id) && self.to_come(block)));
+        plan.index();
+        let (mut back, mut lost) = (0, 0);
+        // Also the user's own that a later reset of all took. What a reset had
+        // made itself was not there before it.
+        let old: Vec<Block> = self.old_plans.iter().filter(|old| old.id >= id).flat_map(|old| &old.blocks).filter(|block| block.reset.is_none_or(|reset| reset < id)).cloned().collect();
+        for block in old {
+            let there = plan.task(block.task).is_some() && (0..plan.days()).contains(&block.day);
+            if !there || plan.fit(block.day, block.start, block.minutes(), &none, plan.is_job(block.task)).is_none_or(|(start, end)| end - start < block.minutes()) {
+                lost += 1;
+                continue;
+            }
+            let key = plan.unused_key();
+            plan.blocks.push(Block { id: key, ..block });
+            plan.index();
+            back += 1;
+        }
+        plan.old_plans.retain(|old: &OldPlan| old.id < id);
+        Some((plan, back, lost))
     }
 
     // ------------------------------------------------------------ r: when the day runs late
@@ -1522,7 +1549,7 @@ mod tests {
         let count = each("accept", |board, case, expect, at| {
             let mut plan = board.plan.clone();
             let proposal = plan.propose(int(&case["day"]), Fill::Room).unwrap();
-            assert_eq!(plan.accept(&proposal.blocks, &proposal.drops, true), 0, "{at}");
+            assert_eq!(plan.accept(&proposal.blocks, &proposal.drops, true, None), 0, "{at}");
             let mut blocks: Vec<&Block> = plan.blocks.iter().collect();
             blocks.sort_by_key(|block| (block.day, block.start));
             let ours: Vec<String> = blocks.iter().map(|b| format!("{} day {} {}-{} {}", board.task(b.task), b.day, b.start, b.end, if b.by_planner { "planner" } else { "you" })).collect();

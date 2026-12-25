@@ -29,6 +29,8 @@ const HAND: [u8; 3] = [255, 200, 87];
 const TOO_LATE: [u8; 3] = [255, 107, 107];
 /// What is typed, and what a search has found.
 const GO: [u8; 3] = [190, 222, 250];
+/// The names of what is proposed.
+const PROPOSED: Color32 = Color32::from_rgb(255, 225, 163);
 
 fn of(colour: [u8; 3], a: f32) -> Color32 {
     ink(colour[0], colour[1], colour[2], a)
@@ -516,7 +518,8 @@ fn glow(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
         State::Planned | State::Done | State::Waiting => (2.5, ink(254, 255, 255, 0.5)),
         State::Running => (7.0, AMBER),
         State::Overlapped => (6.0, Color32::from_rgb(255, 93, 108)),
-        State::Cancelled => return,
+        State::Marked => (4.5, of(HAND, 0.55)),
+        State::Cancelled | State::Proposed => return,
     };
     let light = if day < 0 && matches!(bar.state, State::Event | State::Unsorted) { light.gamma_multiply(0.82) } else { light };
     // The light falls from the bar and its dark outline together.
@@ -555,6 +558,14 @@ fn bar(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
                 pen.ring(x - width, y - width, w + 2.0 * width, h + 2.0 * width, 2.0, AMBER);
             }
         }
+        State::Proposed => {
+            pen.fill(x, y, w, h, of(HAND, 0.2));
+            dashed_box(pen, x, y, w, h, AMBER);
+        }
+        State::Marked => {
+            pen.fill(x, y, w, h, of(HAND, 0.38));
+            pen.inner_line(x - 1.0, y - 1.0, w + 2.0, h + 2.0, 2.0, AMBER);
+        }
         State::Waiting => {
             pen.hatch(x, y, w, h, 4.0, AMBER, ink(10, 8, 4, 0.75));
             spine(pen);
@@ -584,7 +595,8 @@ fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
     let colour = match bar.state {
         State::Event | State::Unsorted => TEXT,
         State::Cancelled | State::Done => DIM,
-        State::Planned | State::Running => WHITE,
+        State::Planned | State::Running | State::Marked => WHITE,
+        State::Proposed => PROPOSED,
         State::Waiting => AMBER,
         State::Overlapped => Color32::from_rgb(255, 154, 164),
     };
@@ -717,6 +729,43 @@ fn aside(pen: &Pen, x: f32, y: f32, w: f32, text: &str, c: [u8; 3], halo: Halo) 
 
 // ---------------------------------------------------------------- the labels
 
+/// How the kind of a day is written, in capitals in a box or as a word.
+fn kind_type(boxed: bool) -> Type {
+    if boxed { set(MONO_SEMI, 10.0).spaced(0.6) } else { set(WORD, 11.0) }
+}
+
+/// How wide it is, with its outline where it has one.
+fn kind_wide(pen: &Pen, kind: DayType, boxed: bool) -> f32 {
+    if boxed {
+        return pen.width(&kind.long_name().to_uppercase(), kind_type(true)) + 12.0;
+    }
+    pen.width(&kind.name().to_lowercase(), kind_type(false)) + if kind == DayType::Office { 8.0 } else { 0.0 }
+}
+
+/// Where a large row's month and kind start, after its number.
+fn beside_number(pen: &Pen, number: u32) -> f32 {
+    13.0 + pen.width(&number.to_string(), set(MONO, 24.0).spaced(-0.96)) + 7.0
+}
+
+/// The day whose kind is written at a point of the stage, on its label or in
+/// its cell: a press there changes it.
+pub fn kind_at(pen: &Pen, board: &crate::console::Board, x: f32, y: f32) -> Option<i32> {
+    let within = |left: f32, top: f32, wide: f32, tall: f32| (left..left + wide).contains(&x) && (top..top + tall).contains(&y);
+    for row in board.days.iter().filter(|row| y >= (BOARD_TOP + row.y) as f32 && y < (BOARD_TOP + row.y + row.h) as f32) {
+        let ((kind, _), top) = (row.label.kind?, (BOARD_TOP + row.y) as f32);
+        let on = if row.mode == crate::console::Mode::Compact {
+            within(56.0, top + 3.5, kind_wide(pen, kind, false), 13.0)
+        } else {
+            within(beside_number(pen, row.label.number), top + 20.0, kind_wide(pen, kind, true), 14.0)
+        };
+        return on.then_some(row.day);
+    }
+    let row = board.weeks.iter().find(|row| !row.short && y >= (BOARD_TOP + row.y) as f32 && y < (BOARD_TOP + row.y + 16) as f32)?;
+    let (at, cell) = row.cells.iter().enumerate().find(|(at, _)| (cell_across(*at).0..cell_across(*at).0 + cell_across(*at).1).contains(&x))?;
+    let (kind, _) = cell.kind?;
+    within(cell_across(at).0 + 7.0 + pen.width(&cell.date, CELL_DATE) + 6.0, (BOARD_TOP + row.y) as f32 + 2.0, kind_wide(pen, kind, false), 13.0).then_some(cell.day)
+}
+
 /// The kind of a day on a large row: an outlined word, lit on an office day.
 fn kind_box(pen: &Pen, x: f32, y: f32, (kind, switched): (DayType, bool), halo: Halo) {
     let (mut text, mut line, ground) = match kind {
@@ -727,26 +776,22 @@ fn kind_box(pen: &Pen, x: f32, y: f32, (kind, switched): (DayType, bool), halo: 
     if switched {
         (text, line) = (Color32::WHITE, ink(236, 244, 252, 0.85));
     }
-    let set = set(MONO_SEMI, 10.0).spaced(0.6);
-    let name = kind.long_name().to_uppercase();
-    let wide = pen.width(&name, set) + 12.0;
+    let wide = kind_wide(pen, kind, true);
     pen.fill(x, y, wide, 14.0, ground);
     pen.inner_line(x, y, wide, 14.0, 1.0, line);
-    pen.glass(x + 6.0, y + 10.0, &name, set, text, halo);
+    pen.glass(x + 6.0, y + 10.0, &kind.long_name().to_uppercase(), kind_type(true), text, halo);
 }
 
 /// The same on a compact row and in a week's cell: a plain word, brighter with
-/// `lit`, and only "office" outlined. Returns where it ends.
-fn kind_word(pen: &Pen, x: f32, y: f32, baseline: f32, kind: DayType, lit: bool) -> f32 {
-    let set = set(WORD, 11.0);
+/// `lit`, and only "office" outlined.
+fn kind_word(pen: &Pen, x: f32, y: f32, baseline: f32, kind: DayType, lit: bool) {
     let name = kind.name().to_lowercase();
     if kind == DayType::Office {
-        let wide = pen.width(&name, set) + 8.0;
-        pen.inner_line(x, y, wide, 13.0, 1.0, ink(226, 236, 248, 0.62));
-        pen.glass(x + 4.0, baseline, &name, set, Color32::from_rgb(244, 248, 252), Halo::Screen);
-        return x + wide;
+        pen.inner_line(x, y, kind_wide(pen, kind, false), 13.0, 1.0, ink(226, 236, 248, 0.62));
+        pen.glass(x + 4.0, baseline, &name, kind_type(false), Color32::from_rgb(244, 248, 252), Halo::Screen);
+    } else {
+        pen.glass(x, baseline, &name, kind_type(false), if lit { Color32::from_rgb(238, 244, 250) } else { DIM }, Halo::Screen);
     }
-    pen.glass(x, baseline, &name, set, if lit { Color32::from_rgb(238, 244, 250) } else { DIM }, Halo::Screen)
 }
 
 fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
@@ -786,9 +831,8 @@ fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
         return;
     }
 
-    let number = set(MONO, 24.0).spaced(-0.96);
-    let x = 13.0 + pen.width(&label.number.to_string(), number) + 7.0;
-    pen.text(13.0, top + 27.5, &label.number.to_string(), number, if row.weekend { Color32::from_rgb(206, 220, 230) } else { WHITE });
+    let x = beside_number(pen, label.number);
+    pen.text(13.0, top + 27.5, &label.number.to_string(), set(MONO, 24.0).spaced(-0.96), if row.weekend { Color32::from_rgb(206, 220, 230) } else { WHITE });
     pen.glass(x, top + 16.0, &format!("{} · {}", label.weekday, label.month).to_uppercase(), bold.spaced(0.88), Color32::from_rgb(205, 213, 220), halo);
     if let (Some(ago), Some(worked)) = (&label.ago, &label.worked) {
         let set = set(MONO_SEMI, 10.0).spaced(0.6);
@@ -814,12 +858,18 @@ fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
     if label.over_limit {
         pen.glass(end, line, " · over limit", plain, LATE, halo);
     }
+    let line = if let Some(proposed) = &label.proposed {
+        pen.glass(13.0, line + 13.0, &format!("+{proposed} proposed"), bold, AMBER, halo);
+        line + 13.0
+    } else {
+        line
+    };
     let ink = if label.tight { LATE } else { TEXT };
     let end = pen.glass(13.0, line + 13.0, &label.free, bold, ink, halo);
     let end = pen.glass(end, line + 13.0, " free ", plain, ink, halo);
     pen.glass(end, line + 13.0, &format!("· {}", label.items), plain, DIM, halo);
     for (n, before) in label.before.iter().enumerate() {
-        aside(pen, 13.0, top + 73.0 + 15.0 * n as f32, 128.0, &before.text, colour(calendars, before.calendar), halo);
+        aside(pen, 13.0, line + 17.0 + 15.0 * n as f32, 128.0, &before.text, colour(calendars, before.calendar), halo);
     }
 }
 
@@ -939,6 +989,7 @@ fn cell_ground(pen: &Pen, row: &WeekRow, at: usize, cell: &Cell, calendars: &[Ca
             PieceKind::Event(calendar) => ((to - from) * wide, of(colour(calendars, *calendar), 1.0)),
             PieceKind::Job(calendar) => ((to - from) * wide, of(colour(calendars, *calendar), 0.36)),
             PieceKind::Block => ((to - from) * wide, PAPER),
+            PieceKind::Proposed => ((to - from) * wide, of(HAND, 0.9)),
             PieceKind::Due(Urgency::Far) => (2.0, Color32::from_rgb(159, 169, 177)),
             PieceKind::Due(urgency) => (2.0, of(urgent(*urgency), 1.0)),
         };
@@ -946,10 +997,13 @@ fn cell_ground(pen: &Pen, row: &WeekRow, at: usize, cell: &Cell, calendars: &[Ca
     }
 }
 
+/// A cell's date.
+const CELL_DATE: Type = set(WORD_SEMI, 11.0).spaced(0.11);
+
 fn cell_words(pen: &Pen, row: &WeekRow, at: usize, cell: &Cell, top: f32) {
     let ((x, w), halo) = (cell_across(at), Halo::Screen);
     let (x, wide) = (x + 7.0, w - 14.0);
-    let date = set(WORD_SEMI, 11.0).spaced(0.11);
+    let date = CELL_DATE;
     const DATE: Color32 = Color32::from_rgb(238, 243, 248);
     let mut y = top + 13.0;
     if !row.short {
@@ -971,10 +1025,13 @@ fn cell_words(pen: &Pen, row: &WeekRow, at: usize, cell: &Cell, top: f32) {
             LineKind::Star => (strong(11.0), WHITE, Halo::Star),
             LineKind::Plain => (super::words(11.0), TEXT, halo),
             LineKind::Dim => (super::words(11.0), DIM, halo),
+            LineKind::Proposed => (super::words(11.0), PROPOSED, halo),
+            LineKind::Marked => (strong(11.0), WHITE, halo),
         };
         let mut from = x;
         if let Some(text) = &line.date {
-            from = pen.glass(x, y, text, Type { even: true, ..date }, if line.lit == Lit::Selected { AMBER } else { DATE }, halo) + pen.width(" ", set(WORD, 11.0));
+            let colour = if line.lit == Lit::Selected || matches!(line.kind, LineKind::Proposed | LineKind::Marked) { colour } else { DATE };
+            from = pen.glass(x, y, text, Type { even: true, ..date }, colour, halo) + pen.width(" ", set(WORD, 11.0));
         }
         pen.cut(from, y, x + wide - from, &line.text, words, colour, Some(halo));
         y += 13.0;

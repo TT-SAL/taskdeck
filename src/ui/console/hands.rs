@@ -56,7 +56,7 @@ impl Keyed for TaskApp {
             return true;
         }
         let held = self.console_followed();
-        let selected = self.console.desk.selected;
+        let selected = self.console.desk.returns_to();
         let act = self.console.desk.press(&self.console_scene(&held), key);
         self.console_act(act, selected)
     }
@@ -116,15 +116,26 @@ impl TaskApp {
                 self.console_take_back();
                 true
             }
-            Act::Window((from, to)) => {
-                self.console.window = (from, to);
-                self.console.held = None;
-                self.persist_config_value("day_window", toml_edit::Array::from_iter([from, to].map(|minute| i64::from(minute / 60))));
+            Act::Window(window) => {
+                self.console_settle(plan::Settings { window, ..self.console.settings });
                 true
             }
         };
         self.console_followed();
         done
+    }
+
+    /// What this desktop has settled about its days is changed, on the screen
+    /// at once and in its file.
+    fn console_settle(&mut self, settings: plan::Settings) {
+        let (before, after) = (crate::console::days::written(&self.console.settings), crate::console::days::written(&settings));
+        self.console.settings = settings;
+        self.console.held = None;
+        for ((key, was), (_, value)) in before.into_iter().zip(after) {
+            if was.to_string() != value.to_string() {
+                self.persist_config_value(key, value);
+            }
+        }
     }
 
     fn console_carry_out(&mut self, edits: &[Edit], selected: Option<u64>) -> bool {
@@ -239,8 +250,8 @@ impl TaskApp {
             ui.ctx().request_repaint();
         } else if let Some(on) = at.and_then(|at| self.console_on(ui, pen, laid, &place, at)) {
             self.console_point(ui, on);
-            let scene = Scene { plan: &laid.held.plan, order: &laid.held.order, parts: laid.held.parts };
-            if let Some(text) = told_of(&scene, on) {
+            // A day that would be of another kind is told of as it would be.
+            if let Some(text) = told_of(&laid.shown().plan, self.console.desk.offer.as_ref(), on) {
                 // All of it, for what the board had no room to say.
                 ui.interact(ui.max_rect(), egui::Id::new(("console_told", &text)), egui::Sense::hover()).on_hover_text_at_pointer(text);
             }
@@ -258,6 +269,9 @@ impl TaskApp {
         if inside(place.list) {
             return self.console_task_at(&laid.held, y - place.list[1]).map(Hit::Task);
         }
+        if let Some(day) = board::kind_at(pen, &laid.board, x, y) {
+            return Some(Hit::Kind(day));
+        }
         hit(&laid.board, &laid.scale, x, y).filter(|_| y >= layout::BOARD_TOP as f32)
     }
 
@@ -269,12 +283,29 @@ impl TaskApp {
             return;
         }
         self.console.desk.said = None;
+        if self.console.desk.offer.is_some() {
+            // It is decided first: a press does at once what little it may, and
+            // no drag begins.
+            let on = self.console_on(ui, pen, laid, place, at);
+            let apart = place.spots.iter().any(|spot| inside(*spot)) || inside(side::NOTES.plate()) || ui.ctx().layer_id_at(at).is_some_and(|layer| layer.order != egui::Order::Background);
+            match on.filter(|on| !matches!(on, Hit::Kind(_))) {
+                Some(on) => {
+                    let held = self.console_followed();
+                    let selected = self.console.desk.returns_to();
+                    let act = self.console.desk.click(&self.console_scene(&held), on);
+                    self.console_act(act, selected);
+                }
+                None if apart => {}
+                None => drop(self.console.desk.undecided()),
+            }
+            return;
+        }
         if self.console.desk.line.open {
             let held = self.console_followed();
             let found = self.console.desk.found(&self.console_scene(&held));
             // A search ends at the row that is pressed.
             let row = found.filter(|_| inside(*place.list)).and_then(|(found, _)| {
-                let rows = found_list(&held.plan, &found);
+                let rows = found_list(&held.plan, &found, held.load.as_ref());
                 Some((row_at(&rows, self.console.found_scroll, y - place.list[1])?, found))
             });
             let_go(ui.ctx(), &self.console.desk.line);
@@ -289,7 +320,7 @@ impl TaskApp {
         }
         if inside(side::SAID) && matches!(self.console.desk.mode(), Mode::Rest | Mode::Picked) {
             let held = self.console_followed();
-            let selected = self.console.desk.selected;
+            let selected = self.console.desk.returns_to();
             let act = self.console.desk.edit_shown(&self.console_scene(&held));
             self.console_act(act, selected);
             return;
@@ -336,10 +367,16 @@ impl TaskApp {
         let Some(grabbed) = self.console.grabbed.take() else { return };
         let held = self.console_followed();
         let scene = Scene { plan: &held.plan, order: &held.order, parts: held.parts };
-        let selected = self.console.desk.selected;
+        let selected = self.console.desk.returns_to();
         let act = match (&grabbed.drag, grabbed.moved) {
             (Some(drag), _) => self.console.desk.release(&scene, drag),
-            (None, false) => self.console.desk.click(&scene, grabbed.on),
+            (None, false) => {
+                if let Hit::Kind(day) = grabbed.on {
+                    self.console.menu = Some(Menu::Day { day, at: grabbed.from.into() });
+                    return;
+                }
+                self.console.desk.click(&scene, grabbed.on)
+            }
             (None, true) => Act::Nothing,
         };
         self.console_act(act, selected);
@@ -348,7 +385,7 @@ impl TaskApp {
     /// The other button opens the small menu of a block or an event, where it
     /// has one.
     fn console_asked(&mut self, ui: &Ui, pen: &Pen, laid: &Laid, place: &Places, at: Pos2) {
-        if self.console.grabbed.is_some() || self.console.desk.hand.is_some() {
+        if self.console.grabbed.is_some() || self.console.desk.hand.is_some() || self.console.desk.undecided() {
             return;
         }
         let (x, y) = pen.on_stage(at);
@@ -385,7 +422,7 @@ impl TaskApp {
         let answer = deck.answers.iter().position(|place| inside(*place));
         let answers = self.console_says(&held).question.map(|question| question.answers).unwrap_or_default();
         let key = answer.and_then(|at| answers.get(at)).and_then(|(key, _)| key.chars().next()).unwrap_or('c');
-        let selected = self.console.desk.selected;
+        let selected = self.console.desk.returns_to();
         let act = self.console.desk.press(&self.console_scene(&held), Press::Key(key));
         self.console_act(act, selected);
         true
@@ -398,6 +435,7 @@ impl TaskApp {
             Hit::Block { end: Some(_), .. } => CursorIcon::ResizeHorizontal,
             Hit::Block { .. } | Hit::Task(_) => CursorIcon::Grab,
             Hit::Open { free: Some(_), .. } if self.console.desk.selected.is_some() => CursorIcon::Copy,
+            Hit::Kind(_) | Hit::Proposed(_) => CursorIcon::PointingHand,
             Hit::Day(day) | Hit::Open { day, compact: true, .. } if day >= 0 => CursorIcon::PointingHand,
             _ => return,
         };

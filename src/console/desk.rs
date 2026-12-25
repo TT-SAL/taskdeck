@@ -1,7 +1,8 @@
 //! What the keys and the mouse do on the main screen (CONSOLE,
 //! DOCUMENTATION.md §14.19): which task is selected, the block that is in
 //! hand, the picked item, the question about a block that has ended, the typed
-//! line (`line`), and what was last said about it all.
+//! line (`line`), a preview that waits for an answer (`offer`), and what was
+//! last said about it all.
 //!
 //! No window and no board in here: a key, or a press of the mouse on something,
 //! goes in with the board as it is, and out come the changes to make
@@ -10,11 +11,13 @@
 
 use std::collections::BTreeMap;
 
-use super::line::{self, For, Found, Ink, Line, Made, Words, Would};
+use super::line::{self, Does, For, Found, Ink, Line, Made, Words, Would};
+use super::offer::{Of, Offer};
 use super::{Item, Parts, Scale, Step, View, clock, day_name, duration, plan};
 use crate::plan::edit::Edit;
+use crate::plan::planner::{Fill, Proposed, Redo};
 use crate::plan::typed::{amount, hours, window};
-use crate::plan::{Block, EventId, Plan, Span, Task, Why, quarter_down, quarter_up};
+use crate::plan::{Block, ByHand, DayType, EventId, JOB, JobHours, Plan, Span, Task, Why, quarter_down, quarter_up};
 
 /// The board as the keys act on it.
 pub struct Scene<'a> {
@@ -67,6 +70,8 @@ pub enum Mode {
     /// The board and the task list.
     Rest,
     Hand,
+    /// A preview.
+    Offered,
     Asking,
     Picked,
 }
@@ -131,6 +136,21 @@ pub struct Acting {
     /// The words that are searched for: what has them stands out, and the rest
     /// steps back.
     pub finds: Vec<String>,
+    pub offer: Option<Offered>,
+}
+
+/// A preview as the board shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Offered {
+    pub blocks: Vec<Proposed>,
+    /// The one under the cursor.
+    pub at: usize,
+    /// The blocks that make way: not shown meanwhile.
+    pub drops: Vec<u64>,
+    /// Only this day is planned, and the others step back.
+    pub only: Option<i32>,
+    /// The days that are settled with it.
+    pub days: Vec<(i32, ByHand)>,
 }
 
 /// The block in hand as its day shows it.
@@ -177,6 +197,31 @@ pub enum Choice {
     Star,
     Backdrop,
     RemoveEvent,
+    /// Of the job on one day: half an hour longer, or shorter, or none.
+    LongerJob,
+    ShorterJob,
+    NoJob,
+    /// The kinds that day can be, in a menu of their own.
+    Kinds,
+    /// The days of an event over several days become off days.
+    OffDays,
+}
+
+/// This week's share, gone through task by task with each block in hand.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Review {
+    /// The tasks that are left, and how much of each belongs to this week.
+    pub queue: Vec<(u64, i32)>,
+    pub of: usize,
+}
+
+impl Review {
+    /// How far it is: "This week's share · 1 of 4 · Renew home insurance: 30m
+    /// to plan this week".
+    pub fn says(&self, plan: &Plan) -> Option<String> {
+        let (id, need) = self.queue.first()?;
+        Some(format!("This week’s share · {} of {} · {}: {} to plan this week", self.of - self.queue.len() + 1, self.of, plan.task(*id)?.name, duration(*need)))
+    }
 }
 
 /// What is being done on the board.
@@ -189,6 +234,8 @@ pub struct Desk {
     /// The question that is open, by its place among those that wait.
     pub asking: Option<usize>,
     pub line: Line,
+    pub offer: Option<Offer>,
+    pub review: Option<Review>,
     pub said: Option<Said>,
     /// The free stretches as they were when the block was taken in hand, each
     /// by its number less one, so that "3" is still "3" after a drop.
@@ -201,6 +248,8 @@ impl Desk {
             Mode::Typing
         } else if self.hand.is_some() {
             Mode::Hand
+        } else if self.offer.is_some() {
+            Mode::Offered
         } else if self.asking.is_some() {
             Mode::Asking
         } else if self.picked.is_some() {
@@ -216,6 +265,8 @@ impl Desk {
         let mut view = self.view;
         if let Some(hand) = &self.hand {
             view.front = Some(hand.day);
+        } else if let Some(day) = self.offer.as_ref().and_then(Offer::day) {
+            view.front = Some(day);
         } else if let Some(day) = self.typed_day(plan).filter(|day| (0..plan.days()).contains(day)) {
             view.front = Some(day);
         }
@@ -225,6 +276,24 @@ impl Desk {
 
     pub fn say(&mut self, text: impl Into<String>) {
         self.said = Some(Said { text: text.into(), undo: false, warns: false });
+    }
+
+    /// The selection that taking the next change back returns to: a preview has
+    /// one of its own while it is open.
+    pub fn returns_to(&self) -> Option<u64> {
+        self.offer.as_ref().map_or(self.selected, |offer| offer.selected)
+    }
+
+    /// Another part of the board is looked at. Where the weeks start then is
+    /// said, for their rows all look alike.
+    pub fn look(&mut self, plan: &Plan, step: Step) {
+        self.view.step(plan, step);
+        if let Step::Weeks(_) = step {
+            self.say(match self.view.weeks_on {
+                0 => "Weeks ahead: back to the nearest five".to_string(),
+                on => format!("Weeks ahead now start {} · {} further on · Esc or t returns", day_name(plan, plan.last_row() + 1 + 7 * on, true), super::count(on as usize, "week")),
+            });
+        }
     }
 
     /// Says why something did not work.
@@ -262,7 +331,19 @@ impl Desk {
             lifted: drag.and_then(Drag::lifted),
             would: self.made(scene.plan).and_then(|made| made.shown),
             finds: self.finds(),
+            offer: self.offer.as_ref().map(|offer| Offered {
+                blocks: offer.blocks.clone(),
+                at: offer.at,
+                drops: offer.drops.clone(),
+                only: if let Of::Day { day, .. } = offer.of { Some(day) } else { None },
+                days: offer.days.clone(),
+            }),
         }
+    }
+
+    /// The board as the preview would settle its days, which show at once.
+    pub fn draft(&self, plan: &Plan) -> Option<Plan> {
+        self.offer.as_ref()?.draft(plan)
     }
 
     /// Where `p` would put the selected task, while nothing else is going on.
@@ -298,6 +379,7 @@ impl Desk {
         let there = match self.line.purpose {
             For::Task(id) => plan.task(id).is_some(),
             For::Event(id) | For::Routine(id) => plan.event(EventId::Item(id)).is_some(),
+            For::Job(day, at) => plan.event(EventId::Job(day, at)).is_some(),
             For::Prepare(id) => plan.event(id).is_some(),
             For::Worked(id) => plan.block(id).is_some(),
             For::New | For::Push | For::Find => true,
@@ -310,9 +392,14 @@ impl Desk {
                 self.warn("It has left the board meanwhile · Enter adds it anew");
             }
         }
+        if self.offer.as_ref().is_some_and(|offer| !offer.holds(plan)) {
+            self.put_away();
+            self.warn("The board has changed meanwhile, so the preview was put away");
+        }
         self.picked = self.picked.filter(|item| match item {
             Item::Event(id) => plan.event(*id).is_some(),
             Item::Block(id) => plan.block(*id).is_some(),
+            Item::Proposed(_) => false,
         });
         let waiting = self.waiting(scene).len();
         self.asking = self.asking.filter(|_| waiting > 0).map(|at| at.min(waiting.saturating_sub(1)));
@@ -331,6 +418,13 @@ impl Desk {
             self.hand = Some(hand);
         }
         self.numbers.clear();
+        if let For::Job(day, _) = &mut self.line.purpose {
+            *day -= days;
+        }
+        if self.offer.is_some() {
+            self.put_away();
+            self.warn("Midnight: the preview was put away · nothing was changed");
+        }
     }
 
     /// The blocks that wait for an answer.
@@ -351,6 +445,7 @@ impl Desk {
         let act = match self.mode() {
             Mode::Typing => self.line_key(scene, key),
             Mode::Hand => self.hand_key(scene, key),
+            Mode::Offered => self.offer_key(scene.plan, key),
             Mode::Asking => self.asking_key(scene, key),
             Mode::Picked => self.picked_key(scene, key),
             Mode::Rest => self.rest_key(scene, key),
@@ -373,7 +468,7 @@ impl Desk {
         let day = self.view.front.unwrap_or(0);
         let place = self.selected.and_then(|id| scene.order.iter().position(|other| *other == id));
         let step = |desk: &mut Desk, step: Step| {
-            desk.view.step(plan, step);
+            desk.look(plan, step);
             Act::Shown
         };
         match key {
@@ -447,6 +542,24 @@ impl Desk {
                 self.open_line(plan, For::New, format!("off {} {}-{until} ", plan.day_written(day), 19.min(until - 1)));
                 Act::Shown
             }
+            Press::Key('f' | 'g') if self.view.back > 0 => {
+                self.say("Earlier days cannot be planned");
+                Act::Shown
+            }
+            Press::Key('f') => {
+                let offer = Offer::fill(plan, day, Fill::Room, self.selected);
+                self.offered(offer)
+            }
+            Press::Key('g') => {
+                let offer = Offer::reset(plan, Redo::Planners, self.selected);
+                self.offered(offer)
+            }
+            Press::Key('d') if self.view.back > 0 => {
+                self.say("Earlier days cannot be switched");
+                Act::Shown
+            }
+            Press::Key('d') => self.switch(plan, &[day], if plan.day_type(day) == DayType::Remote { DayType::Office } else { DayType::Remote }),
+            Press::Key('w') => self.start_review(scene, day),
             Press::Right | Press::Key('l') => step(self, Step::Next),
             Press::Left | Press::Key('h') => step(self, Step::Previous),
             Press::Key('t') => step(self, Step::Today),
@@ -572,7 +685,7 @@ impl Desk {
             }
             Press::Enter => return self.drop_hand(scene),
             Press::Remove => {
-                self.hand = None;
+                (self.hand, self.review) = (None, None);
                 let Some(from) = hand.from else { return Act::Shown };
                 self.view.front = Some(hand.day);
                 return self.told("Removed", vec![Edit::Block { from: Some(from), to: None }]);
@@ -587,11 +700,11 @@ impl Desk {
                 return Act::Shown;
             }
             Press::Escape => {
-                self.hand = None;
+                (self.hand, self.review) = (None, None);
                 return Act::Shown;
             }
             Press::Key('u') => {
-                self.hand = None;
+                (self.hand, self.review) = (None, None);
                 return Act::Undo;
             }
             _ => return Act::Nothing,
@@ -642,6 +755,23 @@ impl Desk {
         }
         let Some(task) = after.task(hand.task) else { return Act::Shown };
         let mut text = format!("Planned {} · {when}", task.name);
+        if let Some(mut review) = self.review.take() {
+            // On with this week's share: the rest of this task's, or the next.
+            if let Some((id, need)) = review.queue.first_mut() {
+                *need -= end - start;
+                let (id, need) = (*id, (*need).min(after.left(task)));
+                if need >= 15 && self.take(&after, id, day, scene.last(&self.view), quarter_up(need), end, false, false) {
+                    self.review = Some(review);
+                    return self.told(text, edits);
+                }
+                review.queue.remove(0);
+            }
+            self.go_on(&after, scene.last(&self.view), review, day);
+            if self.hand.is_none() {
+                text = self.said.take().map_or(text, |said| said.text);
+            }
+            return self.told(text, edits);
+        }
         if !hand.once {
             let left = after.left(task);
             if task.estimate.is_some() && left > 0 {
@@ -733,6 +863,7 @@ impl Desk {
                 Some(block) => self.told("Removed", vec![Edit::Block { from: Some(block.clone()), to: None }]),
                 None => Act::Shown,
             },
+            Item::Proposed(_) => Act::Shown,
             Item::Event(id) => {
                 let event = plan.event(id);
                 let name = event.map_or(String::new(), |event| event.title.clone());
@@ -741,7 +872,7 @@ impl Desk {
                 match id {
                     EventId::Item(own) => self.told(format!("Removed: {name}{all}"), vec![Edit::Drop(own)]),
                     EventId::Feed(_) => self.told(format!("Hidden on this desktop: {name}"), vec![Edit::Hide(id, true)]),
-                    EventId::Job(_) => Act::Shown,
+                    EventId::Job(..) => Act::Shown,
                 }
             }
         }
@@ -866,7 +997,16 @@ impl Desk {
                 choices
             }
             Item::Event(id) => {
-                let Some(event) = plan.event(id).filter(|event| event.job.is_none()) else { return Vec::new() };
+                let Some(event) = plan.event(id) else { return Vec::new() };
+                if let Some(piece) = event.job {
+                    let mut choices = vec![(Choice::Edit, "Edit this day only".to_string())];
+                    if piece.work {
+                        choices.extend([(Choice::LongerJob, "Half an hour longer".to_string()), (Choice::ShorterJob, "Half an hour shorter".to_string())]);
+                    }
+                    choices.push((Choice::Kinds, format!("Make {} another kind of day…", day_name(plan, event.day, false))));
+                    choices.push((Choice::NoJob, "No job on this day".to_string()));
+                    return choices;
+                }
                 if event.routine.is_some() {
                     // The board has a routine as one rule: a day of it cannot be
                     // changed alone.
@@ -882,9 +1022,13 @@ impl Desk {
                 if !event.all_day {
                     choices.push((Choice::Backdrop, if event.backdrop { "Make it block time" } else { "Make it a backdrop" }.to_string()));
                 }
+                if event.all_day && event.days > 1 {
+                    choices.push((Choice::OffDays, format!("Off days {}–{}: plan nothing", day_name(plan, event.day.max(0), false), day_name(plan, event.day + event.days - 1, false))));
+                }
                 choices.push((Choice::RemoveEvent, if matches!(id, EventId::Feed(_)) { "Hide on this desktop" } else { "Remove event" }.to_string()));
                 choices
             }
+            Item::Proposed(_) => Vec::new(),
         }
     }
 
@@ -918,12 +1062,194 @@ impl Desk {
                 self.told(format!("Moved to {} {}–{}", day_name(plan, day, false), clock(place.0), clock(place.1)), plan.block_edits(&after))
             }
             (Choice::RemoveBlock | Choice::RemoveEvent, ..) => self.remove(plan, item),
+            (Choice::LongerJob, Item::Event(id), _) => self.stretch(plan, id, 30),
+            (Choice::ShorterJob, Item::Event(id), _) => self.stretch(plan, id, -30),
+            (Choice::NoJob, Item::Event(EventId::Job(day, _)), _) => self.switch(plan, &[day], DayType::Free),
+            (Choice::OffDays, Item::Event(id), _) => match plan.event(id) {
+                Some(event) => self.switch(plan, &(event.day.max(0)..event.day + event.days).collect::<Vec<i32>>(), DayType::Off),
+                None => Act::Shown,
+            },
             (Choice::Edit, Item::Event(id), _) => self.write_out(plan, id),
             (Choice::Prepare, Item::Event(id), _) => self.prepare_for(plan, id),
             (Choice::Star, Item::Event(id), _) => self.star(plan, id),
             (Choice::Backdrop, Item::Event(id), _) => self.backdrop(plan, id),
             _ => Act::Shown,
         }
+    }
+
+    // ------------------------------------------------------------ a preview
+
+    /// A key as it is meant on the board at rest, from the menu: what is in
+    /// hand, picked or asked is let go first.
+    pub fn from_rest(&mut self, scene: &Scene, key: Press) -> Act {
+        (self.hand, self.review, self.picked, self.asking) = (None, None, None, None);
+        self.leave_line();
+        self.press(scene, key)
+    }
+
+    /// Shows a preview, or says why there is none.
+    fn offered(&mut self, offer: Result<Offer, String>) -> Act {
+        match offer {
+            Ok(offer) => {
+                (self.picked, self.hand, self.review) = (None, None, None);
+                self.selected = offer.task().or(self.selected);
+                self.offer = Some(offer);
+            }
+            Err(why) => self.say(why),
+        }
+        Act::Shown
+    }
+
+    /// A preview is decided before anything else changes, and this says so.
+    pub fn undecided(&mut self) -> bool {
+        if self.offer.is_some() {
+            self.say("Enter applies the preview, Esc puts it away");
+        }
+        self.offer.is_some()
+    }
+
+    /// Puts the preview away: all is as it was.
+    fn put_away(&mut self) {
+        if let Some(offer) = self.offer.take() {
+            self.selected = offer.selected;
+        }
+    }
+
+    fn offer_key(&mut self, plan: &Plan, key: Press) -> Act {
+        let Some(mut offer) = self.offer.clone() else { return Act::Nothing };
+        match key {
+            Press::Enter => {
+                self.put_away();
+                if let Of::Day { day, .. } = offer.of {
+                    // The day that was planned stays in front.
+                    self.view.front = Some(day);
+                }
+                let (edits, text) = offer.accept(plan, moment(plan));
+                return self.told(text, edits);
+            }
+            Press::Escape | Press::Key('u') => {
+                self.put_away();
+                self.say(offer.put_away(plan));
+                return Act::Shown;
+            }
+            Press::Tab => offer.step(true),
+            Press::BackTab => offer.step(false),
+            Press::Remove => {
+                if !offer.leave_out() {
+                    self.put_away();
+                    self.say("Nothing is left in the proposal");
+                    return Act::Shown;
+                }
+            }
+            Press::Key('f') => {
+                let (Of::Day { day, .. }, Some(next)) = (&offer.of, offer.next_fill(plan)) else { return Act::Nothing };
+                let next = Offer::fill(plan, *day, next, offer.selected);
+                return self.offered(next);
+            }
+            Press::Key(key @ ('a' | 'g')) => {
+                let Some(next) = (if key == 'a' { offer.leave_trip(plan) } else { offer.other_redo(plan) }) else { return Act::Nothing };
+                if next.is_err() {
+                    self.put_away();
+                }
+                return self.offered(next);
+            }
+            _ => return Act::Nothing,
+        }
+        self.offered(Ok(offer))
+    }
+
+    /// Days get another kind: at once, or after a preview of where the blocks
+    /// in the way go.
+    pub fn switch(&mut self, plan: &Plan, days: &[i32], kind: DayType) -> Act {
+        match Offer::switch(plan, days, kind, self.selected) {
+            Ok(offer) => self.offered(Ok(offer)),
+            Err(Ok((edits, text))) => self.told(text, edits),
+            Err(Err(why)) => self.offered(Err(why)),
+        }
+    }
+
+    /// A day goes back to its weekday's usual kind and hours.
+    pub fn back_to_usual(&mut self, plan: &Plan, day: i32) -> Act {
+        self.switch(plan, &[day], plan.usual_type(day))
+    }
+
+    /// The job runs longer or shorter on one day, and what comes after it moves
+    /// along.
+    fn stretch(&mut self, plan: &Plan, id: EventId, by: i32) -> Act {
+        let (EventId::Job(day, at), Some(event)) = (id, plan.event(id)) else { return Act::Shown };
+        let end = (event.end + by).clamp(event.start + 15, plan::DAY);
+        let by = end - event.end;
+        let mut pieces = plan.job_on(day);
+        for (n, piece) in pieces.iter_mut().enumerate() {
+            if n == usize::from(at) {
+                piece.end = end;
+            } else if piece.start >= event.end - 5 {
+                (piece.start, piece.end) = ((piece.start + by).min(plan::DAY - 5), (piece.end + by).min(plan::DAY));
+            }
+        }
+        self.job_by_hand(plan, day, pieces, &format!("{} until {}", event.title, clock(end)))
+    }
+
+    /// The job of one day is set by hand.
+    fn job_by_hand(&mut self, plan: &Plan, day: i32, pieces: Vec<JobHours>, what: &str) -> Act {
+        let from = plan.by_hand(day);
+        let to = ByHand { job: Some(pieces), ..from.clone() };
+        let mut after = plan.clone();
+        after.settle(day, &to, JOB);
+        let overlapped = after.blocks_on(day).any(|block| !block.done && block.gone.is_none() && after.overlapped(block));
+        let tail = if overlapped {
+            "a block now overlaps it, c sorts that out".into()
+        } else {
+            format!("{} of the limit left for tasks", duration((after.day_limit(day) - after.day_load(day, &|_| false)).max(0)))
+        };
+        self.told(format!("{what} on {} · {tail}", day_name(plan, day, false)), vec![Edit::Day { day, from, to }])
+    }
+
+    /// Brings back the plan from before a reset.
+    pub fn bring_back(&mut self, plan: &Plan, id: i64) -> Act {
+        self.said = None;
+        let Some((after, back, lost)) = plan.bring_back(id) else { return Act::Shown };
+        let lost = if lost > 0 { format!(" · {lost} could not return (past, done, or that time is taken)") } else { String::new() };
+        self.told(format!("The plan from before the reset is back: {}{lost}", super::count(back, "block")), plan.edits_to(&after))
+    }
+
+    // ------------------------------------------------------------ this week's share
+
+    /// `w`: this week's share of all work with a deadline, the nearest first,
+    /// each block in hand.
+    fn start_review(&mut self, scene: &Scene, day: i32) -> Act {
+        let plan = scene.plan;
+        let load = plan.load();
+        let mut share = load.weeks.first().map_or(0, |week| week.pace);
+        let mut queue = Vec::new();
+        for job in &load.jobs {
+            if share < 15 {
+                break;
+            }
+            let need = ((job.open.min(share) + 7) / 15 * 15).max(15);
+            queue.push((job.task, need));
+            share -= need;
+        }
+        if queue.is_empty() {
+            self.say(if load.weeks.first().is_some_and(|week| week.free < 15) { "No free time is left this week" } else { "This week is on pace: nothing more to plan" });
+            return Act::Shown;
+        }
+        let of = queue.len();
+        self.go_on(plan, scene.last(&self.view), Review { queue, of }, day);
+        Act::Shown
+    }
+
+    /// The first of the tasks that finds room is in hand.
+    fn go_on(&mut self, plan: &Plan, last: i32, mut review: Review, day: i32) {
+        while let Some((id, need)) = review.queue.first().copied() {
+            self.selected = Some(id);
+            if plan.task(id).is_some() && self.take(plan, id, day, last, quarter_up(need), 0, false, false) {
+                self.review = Some(review);
+                return;
+            }
+            review.queue.remove(0);
+        }
+        self.say(format!("This week’s share is planned · {}", super::count(review.of, "task")));
     }
 
     // ------------------------------------------------------------ the typed line
@@ -944,12 +1270,17 @@ impl Desk {
         self.line = Line { opened: self.line.opened, ..Line::default() };
     }
 
-    /// The mouse went into the line: it goes on with what is there.
-    pub fn enter_line(&mut self) {
+    /// The mouse went into the line: it goes on with what is there. `false`
+    /// while a preview waits for its answer.
+    pub fn enter_line(&mut self) -> bool {
+        if self.undecided() {
+            return false;
+        }
         if !self.line.open {
             self.said = None;
             self.line.open = true;
         }
+        true
     }
 
     /// The keys go elsewhere. A half-typed item stays, on the board, too; a
@@ -1098,11 +1429,15 @@ impl Desk {
             return Act::Shown;
         };
         match made.does {
-            Err(why) => {
+            Does::Nothing(why) => {
                 self.warn(format!("The board keeps {why}"));
                 Act::Shown
             }
-            Ok((edits, after)) => {
+            Does::Off(days) => {
+                self.close_line();
+                self.switch(plan, &days, DayType::Off)
+            }
+            Does::Edit(edits, after) => {
                 // The weeks stay where the new thing has landed.
                 self.line.weeks_before = None;
                 self.close_line();
@@ -1127,7 +1462,7 @@ impl Desk {
                 self.picked = Some(Item::Event(id));
                 self.warn(format!("{} is its calendar's and cannot be edited here", event.title));
             }
-            EventId::Job(_) => {}
+            EventId::Job(day, at) => self.open_line(plan, For::Job(day, at), plan.event_line(event)),
         }
         Act::Shown
     }
@@ -1303,6 +1638,19 @@ impl Desk {
             let act = self.drop_hand(scene);
             return self.settle(plan, act);
         }
+        // A preview is decided before anything else changes; it can be walked
+        // through, and the days looked at.
+        if let Some(mut offer) = self.offer.clone() {
+            match on {
+                Hit::Proposed(at) => {
+                    offer.go_to(at);
+                    return self.offered(Ok(offer));
+                }
+                Hit::Day(day) if day >= 0 && !matches!(offer.of, Of::Day { .. }) => drop(self.view.step(plan, Step::Front(day))),
+                _ => drop(self.undecided()),
+            }
+            return Act::Shown;
+        }
         let act = match on {
             Hit::Task(id) => {
                 self.picked = None;
@@ -1390,6 +1738,13 @@ impl Desk {
     }
 }
 
+/// Now, in milliseconds, but later than the last plan that was kept: what a
+/// reset is known by.
+fn moment(plan: &Plan) -> i64 {
+    let now = crate::planner::resolve_on_day(plan.today, plan.now).map_or(0, |now| now.timestamp_millis());
+    plan.old_plans.first().map_or(now, |old| now.max(old.id + 1))
+}
+
 /// The minute a point stands for, on the nearest quarter.
 fn near(minute: f32) -> i32 {
     (minute / 15.0 + 0.5).floor() as i32 * 15
@@ -1453,6 +1808,10 @@ pub enum Hit {
     Open { day: i32, minute: f32, compact: bool, free: Option<(i32, Span)> },
     /// A day's label, or its cell in the weeks.
     Day(i32),
+    /// The word for a day's kind.
+    Kind(i32),
+    /// A block of the preview, by its place in it.
+    Proposed(usize),
 }
 
 /// An end of a bar.
@@ -1612,20 +1971,21 @@ impl Drag {
 
 /// What the pointer reads of something on the board: all of it, also where
 /// the board has no room to say so.
-pub fn told_of(scene: &Scene, on: Hit) -> Option<String> {
-    let plan = scene.plan;
+pub fn told_of(plan: &Plan, offer: Option<&Offer>, on: Hit) -> Option<String> {
     let times = |start: i32, end: i32| format!("{}–{} · {}", clock(start), clock(if end > plan::DAY { end - plan::DAY } else { end }), duration(end - start));
     match on {
         Hit::Block { id, .. } => {
             let block = plan.block(id)?;
             let task = plan.task(block.task);
             let name = block.gone.as_ref().map(|(name, _)| name.as_str()).or(task.map(|task| task.name.as_str())).unwrap_or("finished task");
-            let mut text = format!("{name} · {}", times(block.start, block.end));
-            if let Some(why) = task.and_then(|task| Some(why_said(plan, task, block.why?))) {
-                text += &format!(" · {why}");
-            }
-            Some(text)
+            Some(with_why(plan, task, block.why, format!("{name} · {}", times(block.start, block.end))))
         }
+        Hit::Proposed(at) => {
+            let block = offer?.blocks.get(at)?;
+            let task = plan.task(block.task)?;
+            Some(with_why(plan, Some(task), Some(block.why), format!("{} · {}", task.name, times(block.start, block.end))))
+        }
+        Hit::Kind(day) => Some(super::offer::kind_said(plan, day)),
         Hit::Event { id, .. } => {
             let event = plan.event(id)?;
             let place = if event.place.is_empty() { String::new() } else { format!(" · {}", event.place) };
@@ -1642,7 +2002,14 @@ pub fn told_of(scene: &Scene, on: Hit) -> Option<String> {
     }
 }
 
-/// Why the planner put a block where it is.
+/// What is said of a block, and why the planner put it there, if it did.
+fn with_why(plan: &Plan, task: Option<&Task>, why: Option<Why>, text: String) -> String {
+    match task.zip(why) {
+        Some((task, why)) => format!("{text} · {}", why_said(plan, task, why)),
+        None => text,
+    }
+}
+
 fn why_said(plan: &Plan, task: &Task, why: Why) -> String {
     let due = |else_: &str| task.due.map_or(else_.to_string(), |due| due_said(plan, due));
     match why {
