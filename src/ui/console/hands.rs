@@ -3,10 +3,11 @@
 
 use super::*;
 use crate::console::desk::{Act, Desk, Drag, Grip, Hit, Press, Scene, Under, told_of};
-use crate::console::hit::{hit, under};
-use crate::console::write::{Desktop, Undo};
-use crate::console::{Item, scrolled_to};
+use crate::console::hit::{hit, under, zone};
+use crate::console::write::{Desktop, Stays, Undo, Written};
+use crate::console::{Item, ListRow, found_list, scrolled_to};
 use crate::plan::edit::Edit;
+use typing::{Keyed, let_go};
 
 /// A press of the mouse that is not over yet.
 pub(super) struct Grabbed {
@@ -33,6 +34,39 @@ struct Places<'a> {
 const DRAG_FROM: f32 = 4.0;
 const OPENS_AFTER: f64 = 0.42;
 
+impl Keyed for TaskApp {
+    fn desk(&mut self) -> &mut Desk {
+        &mut self.console.desk
+    }
+
+    fn pressed(&mut self, key: Press) -> bool {
+        if self.console.menu.is_some() {
+            // The topmost open thing owns the keyboard, and any key puts it
+            // away; Escape does nothing else.
+            self.console.menu = None;
+            if key == Press::Escape {
+                return true;
+            }
+        }
+        if let Some(grabbed) = self.console.grabbed.as_mut().filter(|grabbed| grabbed.drag.is_some()) {
+            // During a drag there is only Escape, and it only ends that.
+            if key == Press::Escape {
+                (grabbed.drag, grabbed.moved) = (None, true);
+            }
+            return true;
+        }
+        let held = self.console_followed();
+        let selected = self.console.desk.selected;
+        let act = self.console.desk.press(&self.console_scene(&held), key);
+        self.console_act(act, selected)
+    }
+
+    fn written(&mut self, text: String) {
+        let held = self.console_followed();
+        self.console.desk.typed(&held.plan, text);
+    }
+}
+
 impl TaskApp {
     fn console_scene<'a>(&self, held: &'a super::Held) -> Scene<'a> {
         Scene { plan: &held.plan, order: &held.order, parts: held.parts }
@@ -52,68 +86,66 @@ impl TaskApp {
 
     // ------------------------------------------------------------ the keys
 
-    /// The keys act on the board; nothing answers while a field has the
-    /// keyboard or a window lies over the board.
+    /// The keys act on the board, or write in the typed line; nothing answers
+    /// while the notes have the keyboard or a window lies over the board.
     pub(super) fn console_keys(&mut self, ctx: &Context, covered: bool) {
+        let mut keyboard = std::mem::take(&mut self.console.keyboard);
         // What had the keyboard when the frame began: Escape has let go of the
         // notes by now, and was meant for them.
-        if covered || self.notes_focused || ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        // Tab and the arrows are the board's; egui would give the next field
-        // the keyboard.
-        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-        let pressed: Vec<Press> = ctx.input(|i| i.events.iter().filter_map(press_of).collect());
-        for key in pressed {
-            if self.console.menu.is_some() {
-                // The topmost open thing owns the keyboard, and any key puts it
-                // away; Escape does nothing else.
-                self.console.menu = None;
-                if key == Press::Escape {
-                    continue;
-                }
-            }
-            if let Some(grabbed) = self.console.grabbed.as_mut().filter(|grabbed| grabbed.drag.is_some()) {
-                // During a drag there is only Escape, and it only ends that.
-                if key == Press::Escape {
-                    (grabbed.drag, grabbed.moved) = (None, true);
-                }
-                continue;
-            }
-            let held = self.console_followed();
-            let selected = self.console.desk.selected;
-            let act = self.console.desk.press(&self.console_scene(&held), key);
-            self.console_act(act, selected);
-        }
+        let elsewhere = self.notes_focused;
+        keyboard.keys(self, ctx, covered, elsewhere);
+        self.console.keyboard = keyboard;
+    }
+
+    /// The typed line's own keys, after its field.
+    pub(super) fn console_line_keys(&mut self, ctx: &Context) {
+        let mut keyboard = std::mem::take(&mut self.console.keyboard);
+        keyboard.own(self, ctx);
+        self.console.keyboard = keyboard;
     }
 
     // ------------------------------------------------------------ changes
 
     /// Does what a key or the mouse asked for. `selected` is what was selected
-    /// before it.
-    pub(super) fn console_act(&mut self, act: Act, selected: Option<u64>) {
-        match act {
-            Act::Nothing | Act::Shown => {}
+    /// before it. `false` where the board refused a change.
+    pub(super) fn console_act(&mut self, act: Act, selected: Option<u64>) -> bool {
+        let done = match act {
+            Act::Nothing | Act::Shown => true,
             Act::Edit(edits) => self.console_carry_out(&edits, selected),
-            Act::Undo => self.console_take_back(),
-        }
+            Act::Undo => {
+                self.console_take_back();
+                true
+            }
+            Act::Window((from, to)) => {
+                self.console.window = (from, to);
+                self.console.held = None;
+                self.persist_config_value("day_window", toml_edit::Array::from_iter([from, to].map(|minute| i64::from(minute / 60))));
+                true
+            }
+        };
         self.console_followed();
+        done
     }
 
-    fn console_carry_out(&mut self, edits: &[Edit], selected: Option<u64>) {
+    fn console_carry_out(&mut self, edits: &[Edit], selected: Option<u64>) -> bool {
         let today = self.date.date_naive();
-        let result = if demo() {
+        let Written { done, refused, .. } = if demo() {
+            let edits = self.console_held().plan.numbered(edits);
             self.console.played.extend(edits.iter().cloned());
             self.console.changes += 1;
-            (edits.to_vec(), Ok(()))
+            Written { done: edits, ..Written::default() }
         } else {
             self.console_write(edits)
         };
-        let (done, result) = result;
+        self.console.desk.carried_out(&done);
         self.console.undo = (!done.is_empty()).then(|| Undo { edits: done.iter().rev().map(Edit::inverse).collect(), today, selected });
-        if let Err(error) = result {
-            self.console.desk.hand = None;
-            self.console.desk.warn(format!("Not changed: {}", error.message));
+        match refused {
+            Some(error) => {
+                self.console.desk.hand = None;
+                self.console.desk.warn(format!("Not changed: {}", error.message));
+                false
+            }
+            None => true,
         }
     }
 
@@ -136,8 +168,18 @@ impl TaskApp {
                 self.console.desk.warn("The board has changed since, so this cannot be taken back");
                 return;
             }
-            if let (_, Err(error)) = self.console_write(&undo.edits) {
+            let Written { refused, stays, .. } = self.console_write(&undo.edits);
+            if let Some(error) = refused {
                 self.console.desk.warn(format!("Not taken back: {}", error.message));
+                return;
+            }
+            if let Some(stays) = stays.first() {
+                let what = match stays {
+                    Stays::Length(minutes) => format!("its {} stay: the board cannot clear a length yet", layout::duration(*minutes)),
+                    Stays::Severity(level) => format!("its severity {level} stays: the board cannot clear one yet"),
+                };
+                self.console.desk.selected = undo.selected;
+                self.console.desk.warn(format!("Taken back, but {what}"));
                 return;
             }
         }
@@ -146,7 +188,7 @@ impl TaskApp {
     }
 
     /// Writes edits to the board and to this desktop's marks.
-    fn console_write(&mut self, edits: &[Edit]) -> (Vec<Edit>, Result<(), crate::board::BoardError>) {
+    fn console_write(&mut self, edits: &[Edit]) -> Written {
         let held = self.console_held();
         let today = self.date.date_naive();
         let written = Desktop { deck: &mut self.board, marks: &mut self.console.marks, feeds: &held.feeds, today }.carry_out(edits);
@@ -220,9 +262,36 @@ impl TaskApp {
     }
 
     fn console_pressed(&mut self, ui: &Ui, pen: &Pen, laid: &Laid, place: &Places, at: Pos2) {
-        self.console.desk.said = None;
         let (x, y) = pen.on_stage(at);
-        if self.console_card(place.deck, &|[left, top, w, h]| (left..left + w).contains(&x) && (top..top + h).contains(&y)) {
+        let inside = |[left, top, w, h]: [f32; 4]| (left..left + w).contains(&x) && (top..top + h).contains(&y);
+        if inside(side::FIELD) {
+            // The field takes the keyboard itself.
+            return;
+        }
+        self.console.desk.said = None;
+        if self.console.desk.line.open {
+            let held = self.console_followed();
+            let found = self.console.desk.found(&self.console_scene(&held));
+            // A search ends at the row that is pressed.
+            let row = found.filter(|_| inside(*place.list)).and_then(|(found, _)| {
+                let rows = found_list(&held.plan, &found);
+                Some((row_at(&rows, self.console.found_scroll, y - place.list[1])?, found))
+            });
+            let_go(ui.ctx(), &self.console.desk.line);
+            self.console.desk.leave_line();
+            if let Some((at, found)) = row {
+                self.console.desk.go_to_found(&held.plan, &found, at);
+                return;
+            }
+        }
+        if self.console_card(place.deck, &inside) {
+            return;
+        }
+        if inside(side::SAID) && matches!(self.console.desk.mode(), Mode::Rest | Mode::Picked) {
+            let held = self.console_followed();
+            let selected = self.console.desk.selected;
+            let act = self.console.desk.edit_shown(&self.console_scene(&held));
+            self.console_act(act, selected);
             return;
         }
         self.console.grabbed = self.console_on(ui, pen, laid, place, at).map(|on| Grabbed { on, from: (x, y), drag: None, moved: false, rests: None });
@@ -282,28 +351,27 @@ impl TaskApp {
         if self.console.grabbed.is_some() || self.console.desk.hand.is_some() {
             return;
         }
+        let (x, y) = pen.on_stage(at);
         let item = match self.console_on(ui, pen, laid, place, at) {
             Some(Hit::Block { id, .. }) => Item::Block(id),
             Some(Hit::Event { id, day, .. }) if day >= 0 => Item::Event(id),
+            // Routines are no items to the other button, but they have a menu.
+            Some(Hit::Open { day, .. }) if day >= 0 => match zone(&laid.board, x, y) {
+                Some(id) => Item::Event(id),
+                None => return,
+            },
             _ => return,
         };
         let held = self.console_followed();
         if !Desk::choices(&held.plan, item).is_empty() {
-            let (x, y) = pen.on_stage(at);
             self.console.menu = Some(Menu::Item { item, at: [x, y] });
         }
     }
 
     /// The task whose row is `down` points under the list's upper edge.
     fn console_task_at(&self, held: &super::Held, down: f32) -> Option<u64> {
-        let mut top = -self.console.scroll;
-        for row in &held.tasks {
-            if (top..top + row.height()).contains(&down) {
-                return if let ListRow::Task(task) = row { Some(task.id) } else { None };
-            }
-            top += row.height();
-        }
-        None
+        let row = row_at(&held.tasks, self.console.scroll, down)?;
+        if let ListRow::Task(task) = &held.tasks[row] { Some(task.id) } else { None }
     }
 
     /// A press on the follow-up card opens it, or closes it; one on an answer
@@ -358,23 +426,35 @@ impl TaskApp {
         let selected = self.console.desk.selected;
         if self.console.shown != selected {
             self.console.shown = selected;
-            if let Some(task) = selected {
-                self.console.scroll = scrolled_to(&held.tasks, task, self.console.scroll, room);
+            let row = held.tasks.iter().position(|row| matches!(row, ListRow::Task(task) if Some(task.id) == selected));
+            if let Some(row) = row {
+                self.console.scroll = scrolled_to(&held.tasks, row, self.console.scroll, room);
             }
         }
     }
 }
 
+/// The row of a list that is `down` points under its upper edge.
+fn row_at(rows: &[ListRow], scroll: f32, down: f32) -> Option<usize> {
+    let mut top = -scroll;
+    rows.iter().position(|row| {
+        let here = (top..top + row.height()).contains(&down);
+        top += row.height();
+        here
+    })
+}
+
 /// What a key means to the board. Letters and digits go by the key, signs by
 /// what was typed, for they sit elsewhere on every keyboard. A key that is held
 /// down moves on, but does not change the board again and again.
-fn press_of(event: &egui::Event) -> Option<Press> {
+pub(super) fn press_of(event: &egui::Event) -> Option<Press> {
     let (key, repeat, modifiers) = match event {
         egui::Event::Text(text) => {
             return match text.as_str() {
                 "{" | "[" => Some(Press::Shorter),
                 "}" | "]" => Some(Press::Longer),
                 "*" => Some(Press::Key('*')),
+                "/" => Some(Press::Key('/')),
                 _ => None,
             };
         }

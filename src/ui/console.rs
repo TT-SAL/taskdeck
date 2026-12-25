@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use super::*;
 use chrono::NaiveDateTime;
 use crate::console::desk::{Acting, Choice, Desk, Mode, Scene};
+use crate::console::line::For;
 use crate::console::marks::{FeedEvent, Marks};
 use crate::console::write::Undo;
 use crate::console::{self as layout, Input, Item, ListRow, Parts, Reading, Scale, Step, View, Window as BoardWindow, gather};
@@ -25,8 +26,10 @@ use crate::plan::{self, Plan};
 use crate::skin::console::plates::{Level, Plates};
 use crate::skin::console::{self as look, Frame, Pen, board, side};
 use hands::Grabbed;
+use typing::Keyboard;
 
 mod hands;
+mod typing;
 
 /// What the screen keeps between frames.
 pub(super) struct ConsoleState {
@@ -54,6 +57,11 @@ pub(super) struct ConsoleState {
     /// scrolled for.
     scroll: f32,
     shown: Option<u64>,
+    /// How far what a search has found is scrolled, and what it was last
+    /// scrolled for: the words, and the row that is marked.
+    found_scroll: f32,
+    found_shown: Option<(String, usize)>,
+    keyboard: Keyboard,
     menu: Option<Menu>,
     /// When the wheel last turned a page.
     wheel_at: f64,
@@ -89,6 +97,9 @@ impl ConsoleState {
             played: Vec::new(),
             scroll: 0.0,
             shown: None,
+            found_scroll: 0.0,
+            found_shown: None,
+            keyboard: Keyboard::default(),
             menu: None,
             wheel_at: 0.0,
             window: (from as i32 * 60, to as i32 * 60),
@@ -107,6 +118,8 @@ impl ConsoleState {
         self.laid = None;
         self.menu = None;
         self.grabbed = None;
+        self.desk.leave_line();
+        self.keyboard = Keyboard::default();
     }
 }
 
@@ -209,6 +222,7 @@ impl TaskApp {
         if !under {
             self.console_mouse(ui, &pen, &laid, &deck, &list, &spots);
         }
+        self.console_line_keys(&ctx);
         self.console_menu(ui, &pen, &laid.held, covered);
         pen.lay_soft();
     }
@@ -303,7 +317,7 @@ impl TaskApp {
             tasks,
             finished: self.board.archive.entries().iter().filter(|row| row.outcome == Outcome::Finished && !row.is_event && row.recurrence.is_none()).count(),
             marks: layout::landmarks(&plan),
-            alert: layout::alert(&plan, SO_FAR, false),
+            alert: layout::alert(&plan, SO_FAR, true),
             feeds,
             inbox: 0,
             parts: SO_FAR,
@@ -354,8 +368,10 @@ impl TaskApp {
         for frame in &frames {
             look::plate(pen, frame);
         }
-        // While a block is in hand the days it is not on step back.
-        let steps = ui.ctx().animate_bool_with_time(egui::Id::new("console_steps_back"), laid.acting.hand.is_some(), STEP_BACK);
+        // While a block is in hand, or an item is typed, the days it is not on
+        // step back.
+        let placing = laid.acting.hand.is_some() || laid.acting.would.as_ref().is_some_and(|would| (0..plan.days()).contains(&would.day));
+        let steps = ui.ctx().animate_bool_with_time(egui::Id::new("console_steps_back"), placing, STEP_BACK);
         let strength = |front: bool, after: bool| 1.0 - (1.0 - if front { 1.0 } else if after { 0.82 } else { 0.5 }) * steps;
         for row in &laid.board.days {
             board::day(pen, row, &plan.calendars, &laid.scale, strength(row.in_front, row.after_front));
@@ -367,10 +383,10 @@ impl TaskApp {
         // One lit title: the window the keys act on.
         let mut spots: Vec<Spot> = Vec::new();
         let day = match (view.front, self.console.desk.mode()) {
-            (_, Mode::Rest | Mode::Asking) if view.back > 0 => Some(-view.back),
+            (_, Mode::Typing | Mode::Asking) => None,
+            (_, Mode::Rest) if view.back > 0 => Some(-view.back),
             (None, Mode::Picked) => Some(0),
             (None, Mode::Rest) if laid.acting.selected.is_none() => Some(0),
-            (_, Mode::Asking) => None,
             (front, _) => front,
         };
         let acts = day.map(|day| match day {
@@ -476,54 +492,78 @@ impl TaskApp {
         let waiting = desk.waiting(&scene);
         let mode = desk.mode();
         let named = |id: u64| plan.task(id).map_or("", |task| task.name.as_str());
-        let mut question = None;
+        // It stays open while the answer is typed.
+        let question = desk.asked(&scene).filter(|_| matches!(mode, Mode::Asking | Mode::Typing)).map(|block| {
+            let overlapped = !plan.ended(block);
+            let day = match block.day {
+                _ if overlapped => format!("an event now overlaps it · {}", layout::day_name(plan, block.day, false)),
+                0 => "today".into(),
+                -1 => "yesterday".into(),
+                day => format!("{} days ago", -day),
+            };
+            side::Question {
+                count: format!("{} of {}", desk.asking.unwrap_or(0) + 1, waiting.len()),
+                when: format!("{day} {}–{}", layout::clock(block.start), layout::clock(block.end)),
+                severity: plan.task(block.task).and_then(|task| task.severity),
+                task: format!("{} · {}", named(block.task), layout::duration(block.minutes())),
+                answers: if overlapped {
+                    vec![("n", "plan it again"), ("s", "split around it"), ("d", "keep it there")]
+                } else {
+                    vec![("d", "did it"), ("p", "partly"), ("n", "not done"), ("x", "whole task finished")]
+                },
+            }
+        });
+        let mut syntax = false;
         let (line, hints) = match (mode, desk.hand.as_ref()) {
+            (Mode::Typing, _) => {
+                let enter = match desk.line.purpose {
+                    For::Find => "go to it",
+                    For::Push => "reflow or push",
+                    purpose if purpose.changes() || purpose.asks() => "save",
+                    _ => "add",
+                };
+                let hints = match desk.line.purpose {
+                    For::Find => vec![("↑ ↓", "choose"), ("Enter", enter), ("Esc", "cancel")],
+                    purpose if purpose.asks() => vec![("Enter", enter), ("Esc", "cancel")],
+                    _ => {
+                        syntax = true;
+                        vec![("Enter", enter), ("↑ ↓", "a day earlier / later"), ("Shift ↑ ↓", "15 min"), ("Esc", "cancel")]
+                    }
+                };
+                (Line::Typed(desk.line_says(&scene)), hints)
+            }
             (Mode::Hand, Some(hand)) => (
                 Line::Mode("IN HAND", format!("{} · {} {}–{}", named(hand.task), layout::day_name(plan, hand.day, false), layout::clock(hand.start), layout::clock(hand.end))),
                 vec![("← →", "move"), ("Tab", "next gap"), ("1–9", "that gap"), ("↑ ↓", "day"), ("{ }", "shorter / longer"), ("Enter", "drop"), ("Del", "remove"), ("Esc", "cancel")],
             ),
-            (Mode::Asking, _) => {
-                if let Some(block) = desk.asked(&scene) {
-                    let overlapped = !plan.ended(block);
-                    let day = match block.day {
-                        _ if overlapped => format!("an event now overlaps it · {}", layout::day_name(plan, block.day, false)),
-                        0 => "today".into(),
-                        -1 => "yesterday".into(),
-                        day => format!("{} days ago", -day),
-                    };
-                    question = Some(side::Question {
-                        count: format!("{} of {}", desk.asking.unwrap_or(0) + 1, waiting.len()),
-                        when: format!("{day} {}–{}", layout::clock(block.start), layout::clock(block.end)),
-                        severity: plan.task(block.task).and_then(|task| task.severity),
-                        task: format!("{} · {}", named(block.task), layout::duration(block.minutes())),
-                        answers: if overlapped {
-                            vec![("n", "plan it again"), ("s", "split around it"), ("d", "keep it there")]
-                        } else {
-                            vec![("d", "did it"), ("n", "not done"), ("x", "whole task finished")]
-                        },
-                    });
-                }
-                (Line::Mode("FOLLOW-UP", "what happened to this block?".into()), vec![("j k", "next / previous"), ("u", "take back"), ("Esc", "leave")])
-            }
+            (Mode::Asking, _) => (Line::Mode("FOLLOW-UP", "what happened to this block?".into()), vec![("j k", "next / previous"), ("u", "take back"), ("Esc", "leave")]),
             (Mode::Picked, _) => {
                 let event = if let Some(Item::Event(id)) = desk.picked { plan.event(id) } else { None };
                 let block = if let Some(Item::Block(id)) = desk.picked { plan.block(id) } else { None };
                 let text = event.map(|event| plan.event_line(event)).or_else(|| Some(plan.task_line(plan.task(block?.task)?)));
                 let own = !matches!(desk.picked, Some(Item::Event(plan::EventId::Feed(_))));
-                let mut hints = if event.is_some() { vec![("Del", if own { "remove" } else { "hide" }), ("*", "star"), ("b", "backdrop or blocking")] } else { vec![("Enter", "lift it"), ("x", "done"), ("Del", "remove")] };
+                let mut hints = match (event.is_some(), own) {
+                    (true, true) => vec![("Enter", "edit"), ("Del", "remove"), ("t", "add its prep task"), ("*", "star"), ("b", "backdrop or blocking")],
+                    (true, false) => vec![("Del", "hide"), ("t", "add its prep task"), ("*", "star"), ("b", "backdrop or blocking")],
+                    _ => vec![("Enter", "lift it"), ("x", "done"), ("Del", "remove")],
+                };
                 hints.extend([("Tab", "next item"), ("Esc", "leave")]);
-                (Line::Item(text.unwrap_or_default(), Vec::new()), hints)
+                let edits = if own { vec![Piece::Words(" · ".into()), Piece::Key("e"), Piece::Words(" edits".into())] } else { Vec::new() };
+                (Line::Item(text.unwrap_or_default(), edits), hints)
             }
             _ => {
                 let line = match desk.selected.and_then(|id| plan.task(id)) {
+                    // Something half-typed that was left in the line.
+                    _ if !desk.line.text.is_empty() => Line::Typed(desk.line_says(&scene)),
                     Some(task) => {
-                        let place = desk.preview(&scene).map(|(day, (start, end))| {
+                        let mut after = desk.preview(&scene).map_or(Vec::new(), |(day, (start, end))| {
                             let when = format!(" {} {}–{}", layout::day_name(plan, day, false), layout::clock(start), layout::clock(end));
                             vec![Piece::Words(" · ".into()), Piece::Key("p"), Piece::Words(when)]
                         });
-                        Line::Item(plan.task_line(task), place.unwrap_or_default())
+                        after.extend([Piece::Words(" · ".into()), Piece::Key("e"), Piece::Words(" edits".into())]);
+                        Line::Item(plan.task_line(task), after)
                     }
-                    None => Line::Keys(vec![("j k", "pick a task"), ("Tab", "pick an item"), ("h l", "another day"), ("t", "today")]),
+                    None => Line::Keys(vec![("n", "new"), ("j k", "pick a task"), ("Tab", "pick an item"), ("h l", "another day"), ("/", "find")]),
                 };
                 (line, Vec::new())
             }
@@ -532,7 +572,7 @@ impl TaskApp {
             Some(said) => Line::Said { text: said.text.clone(), undo: said.undo && self.console.undo.is_some(), warns: said.warns },
             None => line,
         };
-        side::Says { line, hints, waiting: waiting.len(), question, inbox: held.inbox, aside: matches!(mode, Mode::Hand | Mode::Picked) }
+        side::Says { line, hints, syntax, waiting: waiting.len(), question, inbox: held.inbox, aside: matches!(mode, Mode::Typing | Mode::Hand | Mode::Picked) }
     }
 
     /// The side column: the typed line, load, the tasks and the notes. Returns
@@ -549,7 +589,7 @@ impl TaskApp {
             words = format!("{words}{}{}", if words.is_empty() { "" } else { " · " }, self.fps_counter.text());
         }
         let room = if lamp.is_some() { side::LAMP_ROOM } else { 0.0 };
-        let (from, end) = side::window(pen, &taskdeck, "TaskDeck", "M-04", look::GLASS_SIDE, mode == Mode::Asking, side::Beside { note: &words, room, keys: Some(side::MENU_KEY[0]), ..Default::default() });
+        let (from, end) = side::window(pen, &taskdeck, "TaskDeck", "M-04", look::GLASS_SIDE, matches!(mode, Mode::Typing | Mode::Asking), side::Beside { note: &words, room, keys: Some(side::MENU_KEY[0]), ..Default::default() });
         if let Some(lamp) = lamp {
             side::sync_lamp(pen, &taskdeck, from, lamp);
             if !covered {
@@ -558,6 +598,7 @@ impl TaskApp {
         }
 
         side::deck(pen, &says, &placed);
+        self.console_field(ui, pen, covered);
         match &held.load {
             Some(says) => side::load(pen, &load, says, &held.plan),
             None => {
@@ -566,15 +607,32 @@ impl TaskApp {
         }
 
         let [x, y, w, room] = tasks.screen();
-        if !covered && over(ui, pen, [x, y, w, room]) {
-            self.console.scroll -= ui.input(|i| i.smooth_scroll_delta.y);
-        }
-        self.console_show_selected(held, room);
-        let sight = layout::in_sight(&held.tasks, self.console.scroll, room);
-        self.console.scroll = sight.scroll;
+        let turned = if !covered && over(ui, pen, [x, y, w, room]) { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
         let desk = &self.console.desk;
+        let found = desk.found(&Scene { plan: &held.plan, order: &held.order, parts: held.parts });
         let lit = mode == Mode::Rest && desk.selected.is_some() && desk.view.front.is_none() && desk.view.back == 0;
-        side::tasks(pen, &tasks, &held.tasks, &sight, &held.plan.calendars, held.finished, desk.selected, lit);
+        let selected = desk.selected;
+        let sight = if let Some((found, marked)) = found {
+            let rows = layout::found_list(&held.plan, &found);
+            let shown = Some((desk.line.text.clone(), marked));
+            let mut scroll = self.console.found_scroll - turned;
+            if self.console.found_shown != shown {
+                self.console.found_shown = shown;
+                scroll = layout::scrolled_to(&rows, marked, scroll, room);
+            }
+            let sight = layout::in_sight(&rows, scroll, room);
+            self.console.found_scroll = sight.scroll;
+            side::tasks(pen, &tasks, &side::List { rows: &rows, sight, finished: held.finished, selected, found: Some((found.said(), marked)), lit: false }, &held.plan.calendars);
+            sight
+        } else {
+            (self.console.found_scroll, self.console.found_shown) = (0.0, None);
+            self.console.scroll -= turned;
+            self.console_show_selected(held, room);
+            let sight = layout::in_sight(&held.tasks, self.console.scroll, room);
+            self.console.scroll = sight.scroll;
+            side::tasks(pen, &tasks, &side::List { rows: &held.tasks, sight, finished: held.finished, selected, found: None, lit }, &held.plan.calendars);
+            sight
+        };
 
         self.console_notes(ui, pen, covered);
         (placed, [x, y, w, sight.height])

@@ -1,7 +1,7 @@
 //! What the keys and the mouse do on the main screen (CONSOLE,
 //! DOCUMENTATION.md §14.19): which task is selected, the block that is in
-//! hand, the picked item, the question about a block that has ended, and what
-//! was last said about it all.
+//! hand, the picked item, the question about a block that has ended, the typed
+//! line (`line`), and what was last said about it all.
 //!
 //! No window and no board in here: a key, or a press of the mouse on something,
 //! goes in with the board as it is, and out come the changes to make
@@ -10,8 +10,10 @@
 
 use std::collections::BTreeMap;
 
+use super::line::{self, For, Found, Ink, Line, Made, Words, Would};
 use super::{Item, Parts, Scale, Step, View, clock, day_name, duration, plan};
 use crate::plan::edit::Edit;
+use crate::plan::typed::{amount, hours, window};
 use crate::plan::{Block, EventId, Plan, Span, Task, Why, quarter_down, quarter_up};
 
 /// The board as the keys act on it.
@@ -50,6 +52,9 @@ pub enum Press {
     /// Page Down and Page Up.
     Further,
     Nearer,
+    /// Shift with ↑ and ↓, in the typed line: a quarter of an hour.
+    Sooner,
+    Later,
     /// A letter, small, a digit or a sign.
     Key(char),
 }
@@ -57,6 +62,8 @@ pub enum Press {
 /// What the keys act on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    /// The typed line.
+    Typing,
     /// The board and the task list.
     Rest,
     Hand,
@@ -75,6 +82,8 @@ pub enum Act {
     Edit(Vec<Edit>),
     /// The last change is to be taken back.
     Undo,
+    /// Every day row is to show these hours, from and to.
+    Window(Span),
 }
 
 /// A block that is held: a new one for a task, or one that was lifted.
@@ -117,6 +126,11 @@ pub struct Acting {
     pub picked: Option<Item>,
     /// The block that is being dragged elsewhere.
     pub lifted: Option<u64>,
+    /// What the typed line would make.
+    pub would: Option<Would>,
+    /// The words that are searched for: what has them stands out, and the rest
+    /// steps back.
+    pub finds: Vec<String>,
 }
 
 /// The block in hand as its day shows it.
@@ -152,6 +166,10 @@ pub struct Said {
 /// A choice of the small menu on an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
+    /// As a line; a routine, all of its days.
+    Edit,
+    /// A task that prepares for it.
+    Prepare,
     Split,
     /// The day after its own.
     NextDay,
@@ -170,6 +188,7 @@ pub struct Desk {
     pub picked: Option<Item>,
     /// The question that is open, by its place among those that wait.
     pub asking: Option<usize>,
+    pub line: Line,
     pub said: Option<Said>,
     /// The free stretches as they were when the block was taken in hand, each
     /// by its number less one, so that "3" is still "3" after a drop.
@@ -178,7 +197,9 @@ pub struct Desk {
 
 impl Desk {
     pub fn mode(&self) -> Mode {
-        if self.hand.is_some() {
+        if self.line.open {
+            Mode::Typing
+        } else if self.hand.is_some() {
             Mode::Hand
         } else if self.asking.is_some() {
             Mode::Asking
@@ -190,11 +211,13 @@ impl Desk {
     }
 
     /// What is in view: the day of the block in hand is in front, whatever was
-    /// there before.
+    /// there before, and so is that of something that is typed.
     pub fn shown(&self, plan: &Plan) -> View {
         let mut view = self.view;
         if let Some(hand) = &self.hand {
             view.front = Some(hand.day);
+        } else if let Some(day) = self.typed_day(plan).filter(|day| (0..plan.days()).contains(day)) {
+            view.front = Some(day);
         }
         view.weeks_on = super::page_for(plan, &view);
         view
@@ -237,6 +260,8 @@ impl Desk {
             preview: if drag.is_some() { None } else { self.preview(scene) },
             picked: self.picked,
             lifted: drag.and_then(Drag::lifted),
+            would: self.made(scene.plan).and_then(|made| made.shown),
+            finds: self.finds(),
         }
     }
 
@@ -251,6 +276,13 @@ impl Desk {
         Some((landing.day, (landing.start, landing.end)))
     }
 
+    /// What was asked for has been done: a task that was just made is the one
+    /// to go on with.
+    pub fn carried_out(&mut self, edits: &[Edit]) {
+        let made = edits.iter().find_map(|edit| if let Edit::Task { from: None, to: Some(task) } = edit { Some(task.id) } else { None });
+        self.selected = made.or(self.selected);
+    }
+
     /// Goes on after the board has changed, here or on another device: what is
     /// no longer there is let go of.
     pub fn follow(&mut self, scene: &Scene) {
@@ -261,6 +293,21 @@ impl Desk {
             if !there {
                 self.hand = None;
                 self.warn("The block in hand has changed elsewhere and was put away");
+            }
+        }
+        let there = match self.line.purpose {
+            For::Task(id) => plan.task(id).is_some(),
+            For::Event(id) | For::Routine(id) => plan.event(EventId::Item(id)).is_some(),
+            For::Prepare(id) => plan.event(id).is_some(),
+            For::Worked(id) => plan.block(id).is_some(),
+            For::New | For::Push | For::Find => true,
+        };
+        if !there {
+            if self.line.purpose.asks() {
+                self.close_line();
+            } else {
+                self.line.purpose = For::New;
+                self.warn("It has left the board meanwhile · Enter adds it anew");
             }
         }
         self.picked = self.picked.filter(|item| match item {
@@ -302,6 +349,7 @@ impl Desk {
     pub fn press(&mut self, scene: &Scene, key: Press) -> Act {
         self.said = None;
         let act = match self.mode() {
+            Mode::Typing => self.line_key(scene, key),
             Mode::Hand => self.hand_key(scene, key),
             Mode::Asking => self.asking_key(scene, key),
             Mode::Picked => self.picked_key(scene, key),
@@ -372,6 +420,33 @@ impl Desk {
                 Act::Shown
             }
             Press::Key('u') => Act::Undo,
+            // Always a new line, never the rest of a change that was left.
+            Press::Key('n') => {
+                if self.line.purpose == For::New && !self.line.text.is_empty() {
+                    self.line.open = true;
+                } else {
+                    self.open_line(plan, For::New, String::new());
+                }
+                Act::Shown
+            }
+            Press::Key('e') => {
+                let Some(task) = self.selected.and_then(|id| plan.task(id)) else { return Act::Nothing };
+                self.open_line(plan, For::Task(task.id), plan.task_line(task));
+                Act::Shown
+            }
+            Press::Key('/') => {
+                self.open_line(plan, For::Find, String::new());
+                Act::Shown
+            }
+            Press::Key('r') => {
+                self.open_line(plan, For::Push, String::new());
+                Act::Shown
+            }
+            Press::Key('o') => {
+                let until = plan.window().1 / 60;
+                self.open_line(plan, For::New, format!("off {} {}-{until} ", plan.day_written(day), 19.min(until - 1)));
+                Act::Shown
+            }
             Press::Right | Press::Key('l') => step(self, Step::Next),
             Press::Left | Press::Key('h') => step(self, Step::Previous),
             Press::Key('t') => step(self, Step::Today),
@@ -628,6 +703,8 @@ impl Desk {
                 }
                 Act::Shown
             }
+            (Press::Enter | Press::Key('e' | 'p'), Item::Event(id)) => self.write_out(plan, id),
+            (Press::Key('t'), Item::Event(id)) => self.prepare_for(plan, id),
             (Press::Remove, _) => self.remove(plan, item),
             (Press::Key('x'), Item::Block(id)) => match plan.block(id) {
                 Some(block) => self.confirm(plan, block),
@@ -657,9 +734,12 @@ impl Desk {
                 None => Act::Shown,
             },
             Item::Event(id) => {
-                let name = plan.event(id).map_or(String::new(), |event| event.title.clone());
+                let event = plan.event(id);
+                let name = event.map_or(String::new(), |event| event.title.clone());
+                // A routine goes with all of its days.
+                let all = if event.is_some_and(|event| event.routine.is_some() && event.repeats) { ", every day" } else { "" };
                 match id {
-                    EventId::Item(own) => self.told(format!("Removed: {name}"), vec![Edit::Drop(own)]),
+                    EventId::Item(own) => self.told(format!("Removed: {name}{all}"), vec![Edit::Drop(own)]),
                     EventId::Feed(_) => self.told(format!("Hidden on this desktop: {name}"), vec![Edit::Hide(id, true)]),
                     EventId::Job(_) => Act::Shown,
                 }
@@ -723,6 +803,7 @@ impl Desk {
                 return self.told(format!("Not done: {length} is back on {}", task.name), edits);
             }
             Press::Key('s') if overlapped => return self.split_around(plan, &block, &task.name),
+            Press::Key('p') if !overlapped => self.open_line(plan, For::Worked(block.id), String::new()),
             Press::Key('x') if !overlapped => {
                 let done = Block { done: true, ..block.clone() };
                 self.selected = self.selected.filter(|id| *id != task.id);
@@ -785,8 +866,19 @@ impl Desk {
                 choices
             }
             Item::Event(id) => {
-                let Some(event) = plan.event(id).filter(|event| !event.is_zone()) else { return Vec::new() };
-                let mut choices = vec![(Choice::Star, if event.star { "Remove star" } else { "★ Star as landmark" }.to_string())];
+                let Some(event) = plan.event(id).filter(|event| event.job.is_none()) else { return Vec::new() };
+                if event.routine.is_some() {
+                    // The board has a routine as one rule: a day of it cannot be
+                    // changed alone.
+                    let names = if event.repeats { ["Edit the routine, every day", "Remove the routine, every day"] } else { ["Edit as text", "Remove"] };
+                    return [Choice::Edit, Choice::RemoveEvent].into_iter().zip(names.map(String::from)).collect();
+                }
+                let mut choices = Vec::new();
+                if matches!(id, EventId::Item(_)) {
+                    choices.push((Choice::Edit, "Edit as text".to_string()));
+                }
+                choices.push((Choice::Prepare, "Add its prep task".to_string()));
+                choices.push((Choice::Star, if event.star { "Remove star" } else { "★ Star as landmark" }.to_string()));
                 if !event.all_day {
                     choices.push((Choice::Backdrop, if event.backdrop { "Make it block time" } else { "Make it a backdrop" }.to_string()));
                 }
@@ -826,10 +918,352 @@ impl Desk {
                 self.told(format!("Moved to {} {}–{}", day_name(plan, day, false), clock(place.0), clock(place.1)), plan.block_edits(&after))
             }
             (Choice::RemoveBlock | Choice::RemoveEvent, ..) => self.remove(plan, item),
+            (Choice::Edit, Item::Event(id), _) => self.write_out(plan, id),
+            (Choice::Prepare, Item::Event(id), _) => self.prepare_for(plan, id),
             (Choice::Star, Item::Event(id), _) => self.star(plan, id),
             (Choice::Backdrop, Item::Event(id), _) => self.backdrop(plan, id),
             _ => Act::Shown,
         }
+    }
+
+    // ------------------------------------------------------------ the typed line
+
+    /// Opens the line for something, with these words in it.
+    fn open_line(&mut self, plan: &Plan, purpose: For, text: String) {
+        self.close_line();
+        self.line = Line { purpose, text, open: true, opened: self.line.opened + 1, ..Line::default() };
+        self.turn_page(plan);
+    }
+
+    /// Puts the line away with all that is in it. The weeks go back to where
+    /// they were.
+    fn close_line(&mut self) {
+        if let Some(weeks) = self.line.weeks_before {
+            self.view.weeks_on = weeks;
+        }
+        self.line = Line { opened: self.line.opened, ..Line::default() };
+    }
+
+    /// The mouse went into the line: it goes on with what is there.
+    pub fn enter_line(&mut self) {
+        if !self.line.open {
+            self.said = None;
+            self.line.open = true;
+        }
+    }
+
+    /// The keys go elsewhere. A half-typed item stays, on the board, too; a
+    /// question does not.
+    pub fn leave_line(&mut self) {
+        self.line.open = false;
+        if self.line.purpose.asks() || self.line.text.trim().is_empty() {
+            self.close_line();
+        }
+    }
+
+    /// The words in the line have changed.
+    pub fn typed(&mut self, plan: &Plan, text: String) {
+        self.said = None;
+        (self.line.text, self.line.moved, self.line.chosen) = (text, (0, 0), 0);
+        self.turn_page(plan);
+    }
+
+    /// A date beyond the weeks in view takes them there, and only as long as it
+    /// is typed.
+    fn turn_page(&mut self, plan: &Plan) {
+        let day = self.typed_day(plan).filter(|day| *day > plan.last_row());
+        let before = self.line.weeks_before.unwrap_or(self.view.weeks_on);
+        match day {
+            Some(day) => {
+                self.view.weeks_on = super::page_for(plan, &View { front: Some(day), ..self.view });
+                self.line.weeks_before = Some(before);
+            }
+            None => (self.view.weeks_on, self.line.weeks_before) = (before, None),
+        }
+    }
+
+    /// The words read, unless the line asks for something else. What names no
+    /// day is on the one in front.
+    fn read(&self, plan: &Plan) -> Option<plan::typed::Typed> {
+        if self.line.text.is_empty() || self.line.purpose.asks() || window(&self.line.text).is_some() {
+            return None;
+        }
+        line::typed(plan, &self.line, self.view.front.unwrap_or(0))
+    }
+
+    fn typed_day(&self, plan: &Plan) -> Option<i32> {
+        line::day_of(&self.read(plan)?)
+    }
+
+    /// What the line makes, once there is a name in it.
+    pub fn made(&self, plan: &Plan) -> Option<Made> {
+        self.read(plan)?;
+        line::made(plan, &self.line, self.view.front.unwrap_or(0))
+    }
+
+    /// What is said of the words in the line, or of the line while it is empty.
+    pub fn line_says(&self, scene: &Scene) -> Words {
+        let plan = scene.plan;
+        let text = self.line.text.trim();
+        if self.line.purpose.asks() {
+            return line::asks(plan, scene.order, &self.line);
+        }
+        if let Some(hours) = window(text) {
+            return match hours {
+                Some(_) => vec![(Ink::Mode, "SETTING".into()), (Ink::Plain, " the hours every day row shows · Enter applies".into())],
+                None => vec![(Ink::Warn, "the day window needs two whole hours, like window 7-24".into())],
+            };
+        }
+        match self.made(plan) {
+            Some(made) => made.says,
+            None if text.is_empty() => vec![(Ink::Dim, "a task, or an event if it has hours".into())],
+            None => vec![(Ink::Dim, "needs a name".into())],
+        }
+    }
+
+    /// The words that are searched for.
+    fn finds(&self) -> Vec<String> {
+        if self.line.purpose == For::Find { line::words(&self.line.text) } else { Vec::new() }
+    }
+
+    /// What a search has found, once there is a word to search for; and which
+    /// of it is marked.
+    pub fn found(&self, scene: &Scene) -> Option<(Found, usize)> {
+        let words = self.finds();
+        (!words.is_empty()).then(|| (line::find(scene.plan, scene.order, &words), self.line.chosen))
+    }
+
+    /// The keys that are the line's own; all others write in it.
+    fn line_key(&mut self, scene: &Scene, key: Press) -> Act {
+        let plan = scene.plan;
+        let step = match key {
+            Press::Escape => {
+                self.close_line();
+                return Act::Shown;
+            }
+            Press::Enter => {
+                return match self.line.purpose {
+                    For::Find => self.go_to(scene),
+                    For::Push => self.run_late(plan),
+                    For::Worked(id) => self.partly(scene, id),
+                    _ => self.add_or_save(plan),
+                };
+            }
+            Press::Up => (-1, 0),
+            Press::Down => (1, 0),
+            Press::Sooner => (0, -15),
+            Press::Later => (0, 15),
+            _ => return Act::Nothing,
+        };
+        if self.line.purpose == For::Find {
+            if let (Some((found, at)), true) = (self.found(scene).filter(|(found, _)| !found.is_empty()), step.0 != 0) {
+                self.line.chosen = (at as i32 + step.0).rem_euclid(found.len() as i32) as usize;
+            }
+            return Act::Shown;
+        }
+        let before = self.read(plan);
+        let moved = self.line.moved;
+        self.line.moved = (moved.0 + step.0, moved.1 + step.1);
+        // At today, and at the ends of a day, it goes no further.
+        if self.read(plan) == before {
+            self.line.moved = moved;
+        }
+        self.turn_page(plan);
+        Act::Shown
+    }
+
+    /// Enter: what the line says is made, or takes its item's place.
+    fn add_or_save(&mut self, plan: &Plan) -> Act {
+        if let Some(hours) = window(&self.line.text) {
+            return match hours {
+                Some((from, to)) if to <= 24 && to - from >= 6 => {
+                    self.close_line();
+                    self.say(format!("Day window is now {}–{}", clock(from * 60), clock(to * 60)));
+                    Act::Window((from * 60, to * 60))
+                }
+                Some(_) => {
+                    self.warn("A day window needs at least six hours and ends by 24, like  window 7-24");
+                    Act::Shown
+                }
+                None => {
+                    self.warn("The day window needs two whole hours, like  window 7-24");
+                    Act::Shown
+                }
+            };
+        }
+        let Some(made) = self.made(plan) else {
+            if !self.line.text.trim().is_empty() {
+                self.warn("It needs a name");
+            }
+            return Act::Shown;
+        };
+        match made.does {
+            Err(why) => {
+                self.warn(format!("The board keeps {why}"));
+                Act::Shown
+            }
+            Ok((edits, after)) => {
+                // The weeks stay where the new thing has landed.
+                self.line.weeks_before = None;
+                self.close_line();
+                if edits.is_empty() {
+                    self.say("Nothing has changed");
+                    return Act::Shown;
+                }
+                self.told(after, edits)
+            }
+        }
+    }
+
+    /// An event or a routine as a line, to be written over.
+    fn write_out(&mut self, plan: &Plan, id: EventId) -> Act {
+        let Some(event) = plan.event(id) else { return Act::Shown };
+        match id {
+            EventId::Item(own) => match plan.routine(own) {
+                Some(routine) => self.open_line(plan, For::Routine(own), plan.routine_line(&routine)),
+                None => self.open_line(plan, For::Event(own), plan.event_line(event)),
+            },
+            EventId::Feed(_) => {
+                self.picked = Some(Item::Event(id));
+                self.warn(format!("{} is its calendar's and cannot be edited here", event.title));
+            }
+            EventId::Job(_) => {}
+        }
+        Act::Shown
+    }
+
+    /// A line for the task that prepares for an event.
+    fn prepare_for(&mut self, plan: &Plan, id: EventId) -> Act {
+        if let Some(event) = plan.event(id) {
+            self.open_line(plan, For::Prepare(id), format!("\"Prepare for {}\" ", event.title.replace('"', "'")));
+        }
+        Act::Shown
+    }
+
+    /// The selected or the picked item as a line, for a click on it.
+    pub fn edit_shown(&mut self, scene: &Scene) -> Act {
+        let plan = scene.plan;
+        self.said = None;
+        match self.picked.take() {
+            Some(Item::Event(id)) => self.write_out(plan, id),
+            picked => {
+                let block = picked.and_then(|item| if let Item::Block(id) = item { plan.block(id) } else { None });
+                if let Some(task) = block.map(|block| block.task).or(self.selected).and_then(|id| plan.task(id)) {
+                    self.open_line(plan, For::Task(task.id), plan.task_line(task));
+                }
+                Act::Shown
+            }
+        }
+    }
+
+    /// Part of a block was done: that stays, and the rest is in hand.
+    fn partly(&mut self, scene: &Scene, id: u64) -> Act {
+        let plan = scene.plan;
+        let (Some(block), Some(minutes)) = (plan.block(id).cloned(), amount(&self.line.text)) else {
+            if !self.line.text.trim().is_empty() {
+                self.warn("A length, like 20 or 1h");
+            }
+            return Act::Shown;
+        };
+        let whole = block.minutes();
+        let done = line::worked(minutes, whole);
+        self.close_line();
+        let edits = vec![Edit::Block { from: Some(block.clone()), to: Some(Block { end: block.start + done, done: true, ..block.clone() }) }];
+        if whole - done >= 15 {
+            let mut after = plan.clone();
+            after.carry_out(&edits);
+            self.take(&after, block.task, 0, scene.last(&self.view), quarter_up(whole - done), 0, false, true);
+        }
+        let name = plan.task(block.task).map_or("", |task| task.name.as_str());
+        self.told(format!("Done {} of {} on {name}", duration(done), duration(whole)), edits)
+    }
+
+    /// The day runs late: what is behind moves to now, or all that is left of
+    /// today is pushed by an amount.
+    fn run_late(&mut self, plan: &Plan) -> Act {
+        let by = amount(&self.line.text).map(line::near_quarter);
+        if by.is_none() && !self.line.text.trim().is_empty() {
+            self.warn("A length, like 30 or 1h; or nothing, and Enter moves what is behind to now");
+            return Act::Shown;
+        }
+        self.close_line();
+        let late = match by {
+            Some(by) => plan.push(by),
+            None => match plan.reflow() {
+                Some(late) => late,
+                None => {
+                    self.say("Nothing is behind. To push the rest of today later, press r and type how far, like 30");
+                    return Act::Shown;
+                }
+            },
+        };
+        if late.put.is_empty() && late.back.is_empty() {
+            self.say("Nothing planned is left today to push");
+            return Act::Shown;
+        }
+        let mut after = plan.clone();
+        after.blocks.retain(|block| !late.back.contains(&block.id));
+        for (id, start, end) in &late.put {
+            if let Some(block) = after.blocks.iter_mut().find(|block| block.id == *id) {
+                block.kept &= block.start == *start;
+                (block.start, block.end) = (*start, *end);
+            }
+        }
+        let edits = plan.block_edits(&after);
+        let moved = late.put.iter().filter(|(id, start, end)| plan.block(*id).is_some_and(|block| (block.start, block.end) != (*start, *end))).count();
+        let moved = if moved == 1 { "1 block moved".to_string() } else { format!("{moved} blocks moved") };
+        let mut text = match by {
+            Some(by) => format!("Pushed the rest of today by {}: {moved}", duration(by)),
+            None => format!("Reflowed: {moved}"),
+        };
+        match late.back.len() {
+            0 => {}
+            1 => text += " · 1 no longer fits today and went back to the list",
+            more => text += &format!(" · {more} no longer fit today and went back to the list"),
+        }
+        if let (Some(by), true) = (by, late.short > 0) {
+            text += &format!(" · the running block could only grow {}", duration(by - late.short));
+        }
+        if edits.is_empty() {
+            self.say(text);
+            return Act::Shown;
+        }
+        self.told(text, edits)
+    }
+
+    /// The search ends at what is marked: a task is selected, an event's day
+    /// comes to the front.
+    fn go_to(&mut self, scene: &Scene) -> Act {
+        let plan = scene.plan;
+        let Some((found, at)) = self.found(scene) else {
+            self.close_line();
+            return Act::Shown;
+        };
+        self.go_to_found(plan, &found, at);
+        Act::Shown
+    }
+
+    /// The same for one of the list that is clicked.
+    pub fn go_to_found(&mut self, plan: &Plan, found: &Found, at: usize) {
+        self.close_line();
+        self.picked = None;
+        if let Some(task) = found.tasks.get(at).and_then(|id| plan.task(*id)) {
+            self.selected = Some(task.id);
+            self.say(format!("Selected: {} · p plans it, e edits it", task.name));
+            return;
+        }
+        let event = at.checked_sub(found.tasks.len()).and_then(|at| found.events.get(at)).and_then(|(id, day)| Some((plan.events_on(*day).find(|event| event.id == *id)?, *day)));
+        let Some((event, day)) = event else { return self.warn("Nothing by that name") };
+        (self.view.front, self.view.back) = (Some(day), 0);
+        self.view.weeks_on = super::page_for(plan, &self.view);
+        self.picked = Some(Item::Event(event.id)).filter(|_| event.takes_time());
+        let when = match day {
+            0 => "today".into(),
+            1 => "tomorrow".into(),
+            _ => day_name(plan, day, true),
+        };
+        let time = if event.all_day { String::new() } else { format!(" {}", clock(event.start)) };
+        self.say(format!("{} · {when}{time} · Esc goes back to today", event.title));
     }
 
     // ------------------------------------------------------------ the mouse
@@ -937,6 +1371,13 @@ impl Desk {
                 let edits = plan.block_edits(&after);
                 if edits.is_empty() { Act::Shown } else { self.told(format!("Now {}, {}", when(day, place), duration(place.1 - place.0)), edits) }
             }
+            // Nothing selected: the line opens with the day and the hours, and
+            // only the name is left to type.
+            (Grip::Open { task: None, .. }, Some((day, (start, end)))) => {
+                self.open_line(plan, For::New, format!(" {} {}", plan.day_written(day), hours(start, end)));
+                self.line.name_first = true;
+                Act::Shown
+            }
             (Grip::Task { id } | Grip::Open { task: Some(id), .. }, Some((day, place))) => {
                 self.selected = Some(*id);
                 match plan.task(*id) {
@@ -1031,7 +1472,8 @@ pub enum Grip {
     End { block: Block },
     /// A task from the list.
     Task { id: u64 },
-    /// Open time, from a minute of a day on, for the selected task.
+    /// Open time, from a minute of a day on, for the selected task or for
+    /// something new.
     Open { day: i32, from: i32, task: Option<u64> },
 }
 
@@ -1141,11 +1583,11 @@ impl Drag {
                 }
                 self.wide = 170.0;
                 let named = task.and_then(|id| plan.task(id));
-                if end - start >= 15 && named.is_some() {
+                if end - start >= 15 {
                     self.target = Some((*day, (start, end)));
-                    self.says = format!("{} · {}", named.map_or("", |task| task.name.as_str()), says(*day, (start, end)));
+                    self.says = format!("{} · {}", named.map_or("new", |task| task.name.as_str()), says(*day, (start, end)));
                 } else {
-                    self.says = if named.is_some() { "busy here" } else { "select a task, then drag across the hours" }.into();
+                    self.says = if named.is_some() { "busy here" } else { "drag across the hours" }.into();
                 }
             }
         }

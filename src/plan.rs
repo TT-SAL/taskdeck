@@ -129,6 +129,12 @@ impl Default for Settings {
 
 // ---------------------------------------------------------------- what is on them
 
+/// The calendars every board has, by their places in `Plan::calendars`: the
+/// user's own, the routines', and the job's. The subscribed ones follow.
+pub const OWN: usize = 0;
+pub const ROUTINES: usize = 1;
+pub const JOB: usize = 2;
+
 /// A calendar: the user's own, one that is subscribed to, or the routines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Calendar {
@@ -150,6 +156,22 @@ pub enum Cadence {
     Weekly,
     /// On this day only.
     Once,
+}
+
+/// Every weekday, and Monday to Friday, as a routine's weekdays: bit 0 is
+/// Monday.
+pub const EVERY_DAY: u8 = 0b111_1111;
+pub const WEEKDAYS: u8 = 0b1_1111;
+
+impl Cadence {
+    /// How often a routine on these weekdays comes round.
+    pub fn of(weekdays: u8) -> Cadence {
+        match weekdays & EVERY_DAY {
+            0 => Cadence::Once,
+            EVERY_DAY | WEEKDAYS => Cadence::Daily,
+            _ => Cadence::Weekly,
+        }
+    }
 }
 
 /// A piece of the job's day.

@@ -3,6 +3,7 @@
 
 use super::desk::{End, Hit, Under};
 use super::{BOARD_TOP, Board, CELL, Item, LABEL, Mode, Scale, TIME};
+use crate::plan::EventId;
 
 /// The side column starts here.
 pub const SIDE: f32 = 1458.0;
@@ -88,12 +89,37 @@ pub fn hit(board: &Board, scale: &Scale, x: f32, y: f32) -> Option<Hit> {
     Some(Hit::Open { day: row.day, minute, compact, free })
 }
 
+/// The routine, or the piece of the job's day, that is at a point of a day's
+/// hours: time that is spoken for lies under everything else.
+pub fn zone(board: &Board, x: f32, y: f32) -> Option<EventId> {
+    let (across, down) = (x - LEFT, y - BOARD_TOP as f32);
+    let row = board.days.iter().find(|row| down >= row.y as f32 && down < (row.y + row.h) as f32)?;
+    row.zones.iter().rev().find(|zone| (zone.x as f32..(zone.x + zone.w) as f32).contains(&across)).map(|zone| zone.id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::demo::Demo;
     use super::super::desk::Acting;
     use super::super::{Input, Parts, View, board};
     use super::*;
+
+    /// The other button finds a routine under the open hours.
+    #[test]
+    fn a_zone_is_found_under_the_hours() {
+        let demo = Demo::read(None, (480, 1440));
+        let measure = |text: &str, size: f32, _: bool| text.chars().count() as f32 * size * 0.45;
+        let (view, acting) = (View { front: Some(2), ..View::default() }, Acting::default());
+        let input = Input { plan: &demo.plan, view, parts: Parts { kinds: true, quiet: true, follow_up: true }, load: None, weather: [&[], &[]], measure: &measure, acting: &acting };
+        let board = board(&input);
+        let row = board.days.iter().find(|row| row.day == 2).unwrap();
+        assert!(!row.zones.is_empty());
+        for shown in &row.zones {
+            let (x, y) = (LEFT + shown.x as f32 + shown.w as f32 / 2.0, (BOARD_TOP + row.y + row.h - 6) as f32);
+            assert_eq!(zone(&board, x, y), Some(shown.id));
+        }
+        assert_eq!(zone(&board, LEFT + 700.0, 20.0), None);
+    }
 
     /// Whatever is drawn is what the pointer finds there, on every row of the
     /// demo board with each of the first days in front.

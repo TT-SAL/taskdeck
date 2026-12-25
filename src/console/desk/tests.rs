@@ -28,8 +28,10 @@ impl Table {
     fn take(&mut self, act: Act, selected: Option<u64>) {
         match act {
             Act::Edit(edits) => {
-                let before = self.plan.clone();
+                let (before, edits) = (self.plan.clone(), self.plan.numbered(&edits));
                 self.plan.carry_out(&edits);
+                self.order.extend(self.plan.tasks.iter().map(|task| task.id).filter(|id| before.task(*id).is_none()));
+                self.desk.carried_out(&edits);
                 self.undo = Some((edits, before, selected));
             }
             Act::Undo => match self.undo.take() {
@@ -40,6 +42,7 @@ impl Table {
                 }
                 None => self.desk.say("Nothing to take back"),
             },
+            Act::Window(hours) => self.plan.settings.window = hours,
             Act::Shown | Act::Nothing => {}
         }
         self.desk.follow(&Scene { plan: &self.plan, order: &self.order, parts: ALL });
@@ -57,6 +60,28 @@ impl Table {
 
     fn type_keys(&mut self, keys: &str) {
         keys.chars().for_each(|key| self.press(Press::Key(key)));
+    }
+
+    /// Writes in the line that is open, in place of what is in it.
+    fn write(&mut self, text: &str) {
+        assert_eq!(self.desk.mode(), Mode::Typing, "the line is open");
+        self.desk.typed(&self.plan, text.into());
+    }
+
+    /// Opens a new line, writes in it, and presses Enter.
+    fn add(&mut self, text: &str) {
+        self.press(Press::Key('n'));
+        self.write(text);
+        self.press(Press::Enter);
+    }
+
+    /// The line under the typed line, without its inks.
+    fn line_says(&self) -> String {
+        self.desk.line_says(&Scene { plan: &self.plan, order: &self.order, parts: ALL }).into_iter().map(|(_, text)| text).collect()
+    }
+
+    fn event(&self, title: &str) -> &Event {
+        self.plan.events.iter().find(|event| event.title == title).unwrap_or_else(|| panic!("an event called {title}"))
     }
 
     fn click(&mut self, on: Hit) {
@@ -524,9 +549,9 @@ fn the_small_menu_offers_what_can_be_done() {
     let item = Item::Block(t.block(1, 855).id);
     assert_eq!(names(&t, item), ["Split in two", "Move to Sun 20", "Remove block"]);
     assert_eq!(names(&t, Item::Block(t.block(0, 930).id)), ["Move to Sat 19", "Remove block"], "a quarter has no halves");
-    assert_eq!(names(&t, Item::Event(EventId::Item(11))), ["★ Star as landmark", "Make it a backdrop", "Remove event"]);
-    assert_eq!(names(&t, Item::Event(EventId::Feed(12))), ["★ Star as landmark", "Make it a backdrop", "Hide on this desktop"]);
-    assert!(names(&t, Item::Event(EventId::Item(13))).is_empty(), "a routine is no single event");
+    assert_eq!(names(&t, Item::Event(EventId::Item(11))), ["Edit as text", "Add its prep task", "★ Star as landmark", "Make it a backdrop", "Remove event"]);
+    assert_eq!(names(&t, Item::Event(EventId::Feed(12))), ["Add its prep task", "★ Star as landmark", "Make it a backdrop", "Hide on this desktop"]);
+    assert_eq!(names(&t, Item::Event(EventId::Item(13))), ["Edit the routine, every day", "Remove the routine, every day"], "a routine is no single event");
     t.choose(item, Choice::Split);
     assert_eq!(t.blocks(1), [(1, 855, 915), (1, 915, 960)]);
     t.choose(Item::Block(t.block(1, 855).id), Choice::NextDay);
@@ -591,4 +616,412 @@ fn a_deadline_is_said_plainly() {
     assert!(too_late(plan, &plan.tasks[0], 1, 1275) && !too_late(plan, &plan.tasks[0], 1, 1260));
     t.plan.tasks[0].due = Some((0, 700));
     assert!(!too_late(&t.plan, &t.plan.tasks[0], 3, 1275), "it is overdue: nothing is left to miss");
+}
+
+// ---------------------------------------------------------------- the typed line
+
+/// One line makes a task, an event, a routine or time off, and says so before
+/// and after.
+#[test]
+fn a_line_makes_what_it_says() {
+    let mut t = table();
+    t.type_keys("n");
+    assert_eq!((t.desk.mode(), t.line_says().as_str()), (Mode::Typing, "a task, or an event if it has hours"));
+    t.write("Essay draft 3h by wed 12 !4 *");
+    assert_eq!(t.line_says(), "TASK Essay draft · 3h · due Wed 23 Dec 12:00 · severity 4 · ★ landmark");
+    t.press(Press::Enter);
+    assert_eq!((t.desk.mode(), t.said()), (Mode::Rest, "Added: Essay draft"));
+    let task = t.plan.task(t.desk.selected.unwrap()).unwrap().clone();
+    assert_eq!((task.name.as_str(), task.estimate, task.due, task.severity, task.star), ("Essay draft", Some(180), Some((5, 720)), Some(4), true));
+    t.type_keys("u");
+    assert_eq!((t.plan.tasks.len(), t.desk.selected), (3, None), "taken back");
+
+    // Without a date it has no severity unless one is typed, as in the app's
+    // own dialogs.
+    t.add("read the news ~days @work");
+    let task = t.plan.task(t.desk.selected.unwrap()).unwrap();
+    assert_eq!((task.due, task.horizon, task.severity, task.job, task.estimate), (None, Horizon::Days, None, true, None));
+
+    t.type_keys("n");
+    t.write("Swim sun 9-10.30");
+    assert_eq!(t.line_says(), "EVENT Swim · Sun 20 Dec 09:00–10:30 · Mine");
+    assert_eq!(t.desk.shown(&t.plan).front, Some(2), "its day comes to the front");
+    t.press(Press::Enter);
+    assert_eq!((t.said(), t.desk.shown(&t.plan).front), ("Added: Swim · Sun 20 Dec", None));
+    let swim = t.event("Swim");
+    assert_eq!((swim.day, swim.start, swim.end, swim.calendar), (2, 540, 630, plan::OWN));
+
+    t.type_keys("n");
+    t.write("Gym 18-19 every tue");
+    assert_eq!(t.line_says(), "ROUTINE Gym · Tue 22 Dec 18:00–19:00 · Routines · every Tue");
+    t.press(Press::Enter);
+    assert_eq!(t.said(), "Added: Gym · every Tue");
+    let gym = t.plan.events.iter().filter(|event| event.title == "Gym").map(|event| event.day).take(3).collect::<Vec<_>>();
+    assert_eq!((gym, t.event("Gym").routine), (vec![4, 11, 18], Some(Cadence::Weekly)));
+
+    // `o` begins a line for time off on the day in front.
+    t.type_keys("lo");
+    assert_eq!(t.desk.line.text, "off 19.12 19-24 ");
+    t.press(Press::Enter);
+    let off = t.plan.events.iter().find(|event| event.title == "Off").unwrap();
+    assert_eq!((off.day, off.start, off.end, off.routine, off.repeats), (1, 1140, 1440, Some(Cadence::Once), false));
+}
+
+/// A routine ends by midnight, so one that goes on is two, and the morning
+/// after is on the next weekday.
+#[test]
+fn a_night_is_two_routines() {
+    let mut t = table();
+    t.type_keys("n");
+    t.write("off 22-7 daily");
+    assert_eq!(t.line_says(), "read “22-7” as a time · \"quote\" the name to keep it · kept as two, until midnight and after it · ROUTINE Off · today 22:00–07:00 next day · Routines · daily");
+    t.press(Press::Enter);
+    let hours = |t: &Table, day: i32, name: &str| t.plan.events_on(day).filter(|event| event.title == name).map(|event| (event.start, event.end)).collect::<Vec<_>>();
+    assert_eq!(hours(&t, 3, "Off"), [(1320, 1440), (0, 420)]);
+    t.type_keys("u");
+    assert!(hours(&t, 3, "Off").is_empty(), "both go");
+    t.add("Late shift 22-2 every sat");
+    assert_eq!((hours(&t, 1, "Late shift"), hours(&t, 2, "Late shift")), (vec![(1320, 1440)], vec![(0, 120)]));
+    t.add("Shift 22-2 weekdays");
+    assert_eq!((hours(&t, 1, "Shift"), hours(&t, 3, "Shift")), (vec![(0, 120)], vec![(1320, 1440)]), "Saturday has Friday's morning after, Monday none");
+}
+
+/// What the board cannot keep is said while it is typed: as it will be, or
+/// that it will not.
+#[test]
+fn what_the_board_cannot_keep_is_said() {
+    let mut t = table();
+    let calendar = Calendar { name: "Lectures".into(), letters: "LE".into(), colour: [0; 3], work: false };
+    t.plan.calendars.push(calendar);
+    let mut reads = |line: &str| {
+        t.type_keys("n");
+        t.write(line);
+        let says = t.line_says();
+        t.press(Press::Escape);
+        says
+    };
+    assert_eq!(reads("trip 26.12-28.12"), "no all-day events yet: add hours, or by 26.12 · 3 DAYS trip · Sat 26 Dec to Mon 28 Dec");
+    assert_eq!(reads("holiday mon"), "no all-day events yet: add hours, or by 21.12 · ALL-DAY holiday · Mon 21 Dec");
+    assert_eq!(reads("thesis 30h"), "the board keeps at most 24h of a task · TASK thesis · 24h · within a week");
+    assert_eq!(reads("mail 5m"), "the board counts from 15m · TASK mail · 15m · within a week");
+    assert_eq!(reads("call 10:05-10:20"), "the board keeps quarters of an hour · EVENT call · today 10:00–10:15 · Mine");
+    assert_eq!(reads("seminar mon 10-12 @lectures"), "“Lectures” is only read, so it is yours · EVENT seminar · Mon 21 Dec 10:00–12:00 · Mine");
+    assert_eq!(reads("walk 8-9 daily *"), "a routine is no landmark · ROUTINE walk · today 08:00–09:00 · Routines · daily");
+    assert_eq!(reads("meet 2.3 9.75 !4"), "not read as a time or date: 9.75 · TASK meet 9.75 · no estimate · due Tue 2 Mar · severity 4 · the weeks ahead have moved to it");
+    assert!(reads("pages 2.3").starts_with("read “2.3” as a date · \"quote\" the name to keep it · no all-day events yet"));
+    // Enter does nothing with what cannot be kept, and the words stay.
+    t.add("trip 26.12-28.12");
+    assert_eq!((t.desk.mode(), t.desk.line.text.as_str(), t.undo.is_none()), (Mode::Typing, "trip 26.12-28.12", true));
+    assert_eq!(t.said(), "The board keeps no all-day events yet: add hours, or by 26.12");
+    t.write("");
+    t.press(Press::Enter);
+    assert_eq!((t.desk.mode(), t.said()), (Mode::Typing, ""), "an empty line waits");
+    t.write("9-10");
+    assert_eq!(t.line_says(), "needs a name");
+}
+
+/// `e` writes the selected task out; what is typed over it is saved, and only
+/// what differs is changed.
+#[test]
+fn a_task_is_written_over() {
+    let mut t = table();
+    t.type_keys("je");
+    assert_eq!(t.desk.line.text, "\"report\" 2h by 19.12 21:00");
+    assert_eq!(t.line_says(), "TASK report · 2h · due tomorrow 21:00 · replaces the original");
+    t.press(Press::Enter);
+    assert_eq!((t.said(), t.undo.is_none()), ("Nothing has changed", true));
+    t.type_keys("e");
+    t.write("\"report\" 3h by mon 12 !5");
+    t.press(Press::Enter);
+    let task = t.plan.task(1).unwrap();
+    assert_eq!((task.estimate, task.due, task.severity, t.said()), (Some(180), Some((3, 720)), Some(5), "Saved: report"));
+    // A length cannot be cleared, and a date can.
+    t.type_keys("e");
+    t.write("\"report\" ~month !5");
+    assert_eq!(t.line_says(), "its 3h stay: the board cannot clear a length yet · TASK report · 3h · within a month · severity 5 · replaces the original");
+    t.press(Press::Enter);
+    let task = t.plan.task(1).unwrap();
+    assert_eq!((task.estimate, task.due, task.horizon), (Some(180), None, Horizon::Month));
+    // `n` begins anew, and does not go on with a change that was left.
+    t.type_keys("e");
+    t.desk.leave_line();
+    assert!(!t.desk.line.text.is_empty(), "what is half-typed stays");
+    t.type_keys("n");
+    assert_eq!((t.desk.line.text.as_str(), t.desk.line.purpose), ("", For::New));
+    t.write("half a na");
+    t.desk.leave_line();
+    t.type_keys("n");
+    assert_eq!(t.desk.line.text, "half a na", "a new one is gone on with");
+}
+
+/// An event of one's own is edited where it stands, a routine as its rule, and
+/// a calendar's event not at all.
+#[test]
+fn events_and_routines_are_written_over() {
+    let mut t = table();
+    t.keys(&[Press::Key('l'), Press::Tab, Press::Enter]);
+    assert_eq!(t.desk.line.text, "\"market\" 19.12 12:00-14:00 @me");
+    t.write("\"market\" 19.12 13-15 @work *");
+    t.press(Press::Enter);
+    let market = t.event("market");
+    assert_eq!((market.id, market.start, market.end, market.calendar, market.star), (EventId::Item(11), 780, 900, plan::JOB, true));
+    assert_eq!(t.said(), "Saved: market · tomorrow");
+
+    t.keys(&[Press::Tab, Press::Tab, Press::Key('e')]);
+    assert_eq!((t.desk.mode(), t.said()), (Mode::Picked, "film is its calendar's and cannot be edited here"));
+
+    let sleep = Item::Event(EventId::Item(13));
+    assert_eq!(Desk::choices(&t.plan, sleep), [(Choice::Edit, "Edit the routine, every day".to_string()), (Choice::RemoveEvent, "Remove the routine, every day".to_string())]);
+    // The invented one is on a single day here; as a rule it is every Saturday's.
+    t.choose(sleep, Choice::Edit);
+    assert_eq!(t.desk.line.text, "\"sleep\" 23:00-24:00 every sat");
+    t.write("\"sleep\" 22:30-24:00 daily");
+    assert_eq!(t.line_says(), "ROUTINE sleep · tomorrow 22:30–24:00 · Routines · daily · replaces the original");
+    t.press(Press::Enter);
+    assert_eq!(t.said(), "Saved: sleep · daily, from today on");
+    assert!((0..7).all(|day| t.plan.events_on(day).any(|event| (event.id, event.start) == (EventId::Item(13), 1350))));
+    // Its days stay when the line names none.
+    t.choose(sleep, Choice::Edit);
+    t.write("\"nap\" 13-14");
+    t.press(Press::Enter);
+    assert_eq!((t.said(), t.plan.routine(13).unwrap().weekdays), ("Saved: nap · daily, from today on", plan::EVERY_DAY));
+    t.choose(sleep, Choice::RemoveEvent);
+    assert_eq!((t.said(), t.plan.event(EventId::Item(13))), ("Removed: nap, every day", None));
+}
+
+/// What is written over as something else takes the old one's place.
+#[test]
+fn a_task_with_hours_becomes_an_event() {
+    let mut t = table();
+    t.type_keys("je");
+    t.write("\"report\" mon 9-11");
+    assert_eq!(t.line_says(), "EVENT report · Mon 21 Dec 09:00–11:00 · Mine · replaces the original");
+    t.press(Press::Enter);
+    assert_eq!((t.plan.task(1), t.event("report").day), (None, 3));
+    assert_eq!(t.undo.as_ref().unwrap().0[0], Edit::Drop(1), "the task goes to the archive");
+    // And an event into time off, a routine of one day.
+    t.keys(&[Press::Key('l'), Press::Tab, Press::Enter]);
+    t.write("off market 19.12 12-14");
+    t.press(Press::Enter);
+    assert_eq!((t.plan.event(EventId::Item(11)), t.event("market").routine), (None, Some(Cadence::Once)));
+}
+
+/// `t` on an event makes the task that prepares for it: due when it starts,
+/// also when it is moved. What is prepared for is a landmark.
+#[test]
+fn a_prep_task_belongs_to_its_event() {
+    let mut t = table();
+    t.keys(&[Press::Key('l'), Press::Tab, Press::Key('t')]);
+    assert_eq!((t.desk.line.text.as_str(), t.desk.line.purpose), ("\"Prepare for market\" ", For::Prepare(EventId::Item(11))));
+    t.write("\"Prepare for market\" 45m");
+    assert_eq!(t.line_says(), "TASK Prepare for market · 45m · due tomorrow 12:00 · severity 3 · prep for market · new");
+    t.press(Press::Enter);
+    let prep = t.desk.selected.unwrap();
+    assert_eq!((t.plan.task(prep).unwrap().prepares, t.event("market").star), (Some(EventId::Item(11)), true));
+    t.keys(&[Press::Tab, Press::Enter]);
+    t.write("\"market\" 20.12 10-12 @me *");
+    t.press(Press::Enter);
+    assert_eq!(t.plan.task(prep).unwrap().due, Some((2, 600)), "it follows");
+    // `for:` finds the event by a word, and says so when there is none.
+    t.type_keys("n");
+    t.write("popcorn for:film 15m");
+    assert_eq!(t.line_says(), "TASK popcorn · 15m · due tomorrow 20:00 · severity 3 · prep for film");
+    t.write("popcorn for:cinema 15m");
+    assert_eq!(t.line_says(), "TASK popcorn · 15m · within a week · nothing matches cinema");
+}
+
+/// The arrow keys move what is typed, by days and by quarters; at today and at
+/// the ends of the day they stop, and one press leads back.
+#[test]
+fn arrow_keys_move_what_is_typed() {
+    let mut t = table();
+    t.type_keys("n");
+    t.write("Swim tom 9-10");
+    let place = |t: &Table| {
+        let would = t.desk.made(&t.plan).unwrap().shown.unwrap();
+        (would.day, would.be)
+    };
+    t.keys(&[Press::Down, Press::Later, Press::Later]);
+    assert_eq!(place(&t), (2, line::Be::Hours((570, 630))));
+    t.keys(&[Press::Up; 5]);
+    assert_eq!(place(&t).0, 0, "not into the past");
+    t.press(Press::Down);
+    assert_eq!(place(&t).0, 1, "and back with one");
+    t.write("essay by tom");
+    assert_eq!(place(&t), (1, line::Be::Due(1440)), "typing begins anew");
+    t.press(Press::Sooner);
+    assert_eq!(place(&t), (1, line::Be::Due(1425)));
+    t.press(Press::Later);
+    assert_eq!(place(&t), (1, line::Be::Due(1440)), "the end of the day again");
+    t.write("essay by 15.12.2026");
+    assert_eq!(place(&t).0, -3, "a day that was typed stays, also a past one");
+    t.write("essay 2h");
+    t.press(Press::Down);
+    assert_eq!(t.desk.line.moved, (0, 0), "one without a date is nowhere");
+}
+
+/// A date beyond the weeks in view takes them there while it is typed, and
+/// they stay there when something has landed.
+#[test]
+fn a_far_date_turns_the_page() {
+    let mut t = table();
+    t.press(Press::Further);
+    let weeks = t.desk.view.weeks_on;
+    assert_eq!(weeks, 5);
+    t.type_keys("n");
+    t.write("Concert 1.6");
+    let far = t.desk.view.weeks_on;
+    assert!(far > 15, "{far} weeks on");
+    assert_eq!(t.desk.shown(&t.plan).front, None, "no row that far on");
+    t.write("Concert 1.6.");
+    t.press(Press::Escape);
+    assert_eq!(t.desk.view.weeks_on, weeks, "back again");
+    t.type_keys("n");
+    t.write("Concert 1.6 19-22");
+    t.write("Concert 1.6 19-23");
+    t.press(Press::Enter);
+    assert_eq!((t.desk.view.weeks_on, t.said()), (far, "Added: Concert · Tue 1 Jun"));
+    t.type_keys("n");
+    t.write("Concert 1.6 19-22");
+    assert_eq!(t.line_says(), "EVENT Concert · Tue 1 Jun 19:00–22:00 · Mine · the weeks ahead have moved to it");
+    t.type_keys("n");
+    t.write("Concert 1.1.2040 19-22");
+    assert_eq!(t.desk.view.weeks_on, 95, "as far as they go");
+    assert!(t.line_says().contains("Sun 1 Jan 2040"));
+}
+
+/// The search goes through tasks and events by parts of their names and of
+/// their calendars', and Enter goes there.
+#[test]
+fn a_search_goes_to_what_it_finds() {
+    let mut t = table();
+    let scene = |t: &Table| t.desk.found(&Scene { plan: &t.plan, order: &t.order, parts: ALL });
+    t.type_keys("/");
+    assert!(scene(&t).is_none());
+    t.write("ma");
+    assert_eq!(t.line_says(), "FIND 0 tasks · 1 event · Enter goes to market");
+    assert_eq!(t.desk.acting(&Scene { plan: &t.plan, order: &t.order, parts: ALL }, None).finds, ["ma"]);
+    t.write("e");
+    let (found, _) = scene(&t).unwrap();
+    assert_eq!((found.tasks.clone(), found.events.len()), (vec![1, 2, 3], 2), "routines are left out");
+    t.keys(&[Press::Up]);
+    assert_eq!(t.line_says(), "FIND 3 tasks · 2 events · Enter goes to film", "round from the first to the last");
+    t.press(Press::Enter);
+    assert_eq!((t.desk.view.front, t.desk.picked, t.said()), (Some(1), Some(Item::Event(EventId::Feed(12))), "film · tomorrow 20:00 · Esc goes back to today"));
+    t.type_keys("/");
+    t.write("LET ter");
+    t.press(Press::Enter);
+    assert_eq!((t.desk.selected, t.desk.line.open), (Some(2), false));
+    t.type_keys("/");
+    t.write("nowhere");
+    assert_eq!(t.line_says(), "FIND nothing by that name");
+    t.desk.leave_line();
+    assert_eq!(t.desk.line.text, "", "a search is over when the line is left");
+}
+
+/// Part of a block was done: that much stays, and the rest is back in hand.
+#[test]
+fn a_block_was_partly_done() {
+    let mut t = table();
+    t.plan.blocks = vec![Block::new(1, 1, 0, 600, 690)];
+    t.plan.key_blocks();
+    t.type_keys("cp");
+    assert_eq!((t.desk.mode(), t.desk.asking), (Mode::Typing, Some(0)));
+    t.write("40");
+    assert_eq!(t.line_says(), "MINUTES DONE 45m of 1h30 · 45m is back in hand · Enter");
+    t.write("a while");
+    t.press(Press::Enter);
+    assert_eq!((t.desk.mode(), t.said()), (Mode::Typing, "A length, like 20 or 1h"));
+    t.write("40 min");
+    t.press(Press::Enter);
+    assert_eq!((t.blocks(1), t.hand(), t.said()), (vec![(0, 600, 645)], Some((0, 795, 840)), "Done 45m of 1h30 on report"));
+    assert!(t.block(0, 600).done);
+    t.press(Press::Escape);
+    t.type_keys("u");
+    assert_eq!(t.blocks(1), [(0, 600, 690)]);
+    t.type_keys("cp");
+    t.write("3h");
+    t.press(Press::Enter);
+    assert_eq!((t.blocks(1), t.hand()), (vec![(0, 600, 690)], None), "no more than there was");
+}
+
+/// `r` alone moves what is behind to now; with an amount all that is left of
+/// today goes that much later. Every block stays on whole quarters.
+#[test]
+fn a_late_day_is_moved_on() {
+    let mut t = table();
+    let odd = Event::new(EventId::Feed(20), 0, 885, 910, "call", 0);
+    t.plan.events.push(odd);
+    t.plan.blocks = vec![Block::new(1, 1, 0, 660, 720), Block::new(2, 2, 0, 840, 885), Block::new(3, 3, 0, 1380, 1440)];
+    t.plan.key_blocks();
+    t.type_keys("r");
+    assert_eq!(t.line_says(), "REFLOW Enter moves what is behind to now · or type how far to push today, like 30");
+    t.press(Press::Enter);
+    let today = |t: &Table| {
+        let mut all: Vec<_> = t.plan.blocks_on(0).map(|block| (block.task, block.start, block.end)).collect();
+        all.sort_by_key(|block| block.1);
+        all
+    };
+    assert_eq!(today(&t), [(1, 795, 855), (2, 915, 960), (3, 1380, 1440)], "behind the call, on a quarter");
+    assert_eq!(t.said(), "Reflowed: 2 blocks moved");
+    t.type_keys("r");
+    t.press(Press::Enter);
+    assert_eq!(t.said(), "Nothing is behind. To push the rest of today later, press r and type how far, like 30");
+    t.type_keys("r");
+    t.write("40m");
+    assert_eq!(t.line_says(), "PUSH 45m 2 blocks move, the last ends 17:00 · 1 will not fit today · Enter");
+    t.press(Press::Enter);
+    assert_eq!(today(&t), [(1, 915, 975), (2, 975, 1020)]);
+    assert_eq!(t.said(), "Pushed the rest of today by 45m: 2 blocks moved · 1 no longer fits today and went back to the list");
+    assert!(t.plan.blocks.iter().all(|block| block.start % 15 == 0 && block.end % 15 == 0));
+    t.type_keys("u");
+    assert_eq!(today(&t).len(), 3);
+}
+
+/// The hours of the day rows are a line, too.
+#[test]
+fn the_day_window_is_a_line() {
+    let mut t = table();
+    t.type_keys("n");
+    t.write("window 7-22");
+    assert_eq!(t.line_says(), "SETTING the hours every day row shows · Enter applies");
+    t.press(Press::Enter);
+    assert_eq!((t.plan.window(), t.said()), ((420, 1320), "Day window is now 07:00–22:00"));
+    for (line, why) in [("window 7", "The day window needs two whole hours, like  window 7-24"), ("window 20-24", "A day window needs at least six hours and ends by 24, like  window 7-24")] {
+        t.type_keys("n");
+        t.write(line);
+        t.press(Press::Enter);
+        assert_eq!((t.desk.mode(), t.said()), (Mode::Typing, why));
+        t.press(Press::Escape);
+    }
+}
+
+/// With nothing selected a drag across open time opens the line with the day
+/// and the hours: only the name is left to type.
+#[test]
+fn a_drag_across_open_time_asks_for_a_name() {
+    let mut t = table();
+    let from = Hit::Open { day: 2, minute: 600.0, compact: false, free: None };
+    let drag = t.drag(from, 750, Under::Row { day: 2, compact: false });
+    assert_eq!(drag.says, "new · Sun 20 10:00–12:30 · 2h30");
+    assert_eq!((t.desk.mode(), t.desk.line.text.as_str(), t.desk.line.name_first), (Mode::Typing, " 20.12 10:00-12:30", true));
+    assert_eq!(t.line_says(), "needs a name");
+    t.write("Brunch 20.12 10:00-12:30");
+    t.press(Press::Enter);
+    assert_eq!((t.event("Brunch").day, t.event("Brunch").start), (2, 600));
+}
+
+/// What is being written over may leave the board meanwhile; then the line
+/// makes it anew.
+#[test]
+fn a_line_outlives_its_item() {
+    let mut t = table();
+    t.type_keys("je");
+    t.write("\"report\" 2h by 19.12 21:00 !4");
+    t.plan.carry_out(&[Edit::Finish(1)]);
+    t.order.retain(|id| *id != 1);
+    t.desk.follow(&Scene { plan: &t.plan, order: &t.order, parts: ALL });
+    assert_eq!((t.desk.line.purpose, t.said()), (For::New, "It has left the board meanwhile · Enter adds it anew"));
+    t.press(Press::Enter);
+    assert_eq!((t.said(), t.plan.tasks.len()), ("Added: report", 3));
 }

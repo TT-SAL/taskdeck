@@ -317,6 +317,17 @@ impl Input<'_> {
         task.is_some() && task == self.acting.selected
     }
 
+    /// How something with this name stands out: by the selection, or while a
+    /// search goes on, by whether it is found.
+    fn lit(&self, name: &str, selected: bool) -> Lit {
+        match &self.acting.finds[..] {
+            [] if selected => Lit::Selected,
+            [] => Lit::No,
+            words if line::has(name, words) => Lit::Found,
+            _ => Lit::Faint,
+        }
+    }
+
     fn windows_of(&self, day: i32) -> Window {
         match day {
             ..0 => Window::Earlier,
@@ -441,17 +452,20 @@ pub struct Bar {
     pub lit: Lit,
 }
 
-/// How a bar stands out while something is done on the board.
+/// How something stands out while something is done on the board.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lit {
     #[default]
     No,
-    /// A block of the selected task.
+    /// The selected task, a block or the deadline of it.
     Selected,
     /// The item cursor is on it.
     Picked,
     /// It is being dragged elsewhere: this is where it came from.
     Lifted,
+    /// A search has found it, or goes past it.
+    Found,
+    Faint,
 }
 
 impl Bar {
@@ -487,9 +501,9 @@ pub struct Plate {
     pub severity: Option<Option<u8>>,
     pub text: String,
     pub size: f32,
-    /// The task it belongs to, if it is one; and whether that is selected.
+    /// The task it belongs to, if it is one.
     pub task: Option<u64>,
-    pub selected: bool,
+    pub lit: Lit,
 }
 
 /// A deadline's line, in the pieces between the words it would cross.
@@ -499,7 +513,7 @@ pub struct Pin {
     pub pieces: Vec<(f32, f32)>,
     pub urgency: Urgency,
     pub task: Option<u64>,
-    pub selected: bool,
+    pub lit: Lit,
 }
 
 /// Time that is spoken for.
@@ -537,13 +551,15 @@ pub struct Free {
     pub after_flag: bool,
 }
 
-/// The block in hand, on its day.
+/// The block in hand, on its day; or the hours that are being typed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Held {
     pub x: i32,
     pub w: i32,
     /// It ends after its task's deadline.
     pub late: bool,
+    /// It is not in hand, but typed.
+    pub typed: bool,
     /// What it says where the row has room for more than a bar.
     pub words: Option<HeldWords>,
 }
@@ -557,6 +573,20 @@ pub struct HeldWords {
     pub name: String,
     /// The line under the name, its parts; those that count are set stronger.
     pub detail: Vec<(String, bool)>,
+}
+
+/// A deadline that is being typed, or an all-day event: a plate that says what
+/// it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Typed {
+    /// Where it starts, a deadline's at its minute, and its top; near the end
+    /// of the hours it ends there.
+    pub x: i32,
+    pub y: i32,
+    pub ends: bool,
+    /// Its name, and what comes after it.
+    pub name: String,
+    pub more: String,
 }
 
 /// The now line of today's row.
@@ -674,6 +704,7 @@ pub struct DayRow {
     /// Where `p` would put the selected task: from, how wide.
     pub preview: Option<(i32, i32)>,
     pub held: Option<Held>,
+    pub typed: Option<Typed>,
 }
 
 /// An item on its way into a lane.
@@ -1133,11 +1164,13 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
     // Free time, with its length written in it, and with a block in hand its
     // number; but nothing where that one is.
     let hand = input.acting.hand.as_ref().filter(|hand| hand.day == day);
+    let would = input.acting.would.as_ref().filter(|would| would.day == day);
+    let typed_hours = would.and_then(|would| if let line::Be::Hours(span) = would.be { Some(span) } else { None });
     let gaps = if day < 0 { Vec::new() } else { plan.gaps(day, &lifted, false) };
     let mut free = Vec::new();
     for (start, end) in gaps {
         let (x, w) = (scale.x(start), scale.x(end) - scale.x(start));
-        let under = hand.is_some_and(|hand| hand.start < end && hand.end > start);
+        let under = hand.map(|hand| (hand.start, hand.end)).into_iter().chain(typed_hours).any(|(from, to)| from < end && to > start);
         let number = hand.filter(|_| big && !under).and_then(|hand| hand.number_of((start, end))).filter(|number| *number <= 9);
         let room = if number.is_some() { 20 } else { 0 };
         let text = (big && !under && w > 34 + room).then(|| format!("{}{}", duration(end - start), if w > 84 + room { " free" } else { "" }));
@@ -1235,9 +1268,9 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         if let Of::Due(at) = item.of {
             let due = &build.dues[at];
             // A pin costs no height, so it stays also when its name does not.
-            let selected = input.selected(due.task);
-            pins.push(Pin { x: item.x.min(scale.width - 1), pieces: between(&words, item.x, pins_from as f32, h as f32), urgency: due.urgency, task: due.task, selected });
-            if hidden && !selected {
+            let lit = input.lit(&due.title, input.selected(due.task));
+            pins.push(Pin { x: item.x.min(scale.width - 1), pieces: between(&words, item.x, pins_from as f32, h as f32), urgency: due.urgency, task: due.task, lit });
+            if hidden && !input.selected(due.task) {
                 more += 1;
                 continue;
             }
@@ -1254,7 +1287,7 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
                 text: due.title.clone(),
                 size: due_size(build.mode, rest),
                 task: due.task,
-                selected,
+                lit,
             });
             continue;
         }
@@ -1280,10 +1313,8 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
             Lit::Picked
         } else if block.is_some_and(|block| acting.lifted == Some(block.id)) {
             Lit::Lifted
-        } else if input.selected(block.filter(|block| block.gone.is_none()).map(|block| block.task)) {
-            Lit::Selected
         } else {
-            Lit::No
+            input.lit(&item.title, input.selected(block.filter(|block| block.gone.is_none()).map(|block| block.task)))
         };
         bars.push(Bar {
             lit,
@@ -1346,7 +1377,50 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         later,
         open: input.acting.selected.is_some() || input.acting.hand.is_some(),
         preview: input.acting.preview.filter(|(on, _)| *on == day).map(|(_, (start, end))| (scale.within(start), (scale.within(end) - scale.within(start)).max(3))),
-        held: hand.map(|hand| held(plan, &scale, hand, h)),
+        held: hand.map(|hand| held(plan, &scale, hand, h)).or_else(|| Some(typed_event(plan, &scale, would?, typed_hours?, h))),
+        typed: would.and_then(|would| typed_mark(&scale, would, build.scale, h)),
+    }
+}
+
+/// How far a stretch of `day` is from what comes before it and after it:
+/// where, how wide, how long. `own` is left out of what is taken.
+fn around(plan: &Plan, scale: &Scale, day: i32, (start, end): Span, own: Option<u64>, job: bool) -> Vec<(i32, i32, String)> {
+    let taken = plan.busy(day, &|id| own == Some(id), job);
+    let before = taken.iter().filter(|span| span.1 <= start).map(|span| span.1).fold(plan.day_start(day), i32::max);
+    let after = taken.iter().filter(|span| span.0 >= end).map(|span| span.0).fold(scale.to, i32::min);
+    [(before, start), (end, after)]
+        .into_iter()
+        .map(|(from, to)| (scale.within(from), scale.within(to) - scale.within(from), to - from))
+        .filter(|(_, w, minutes)| *minutes >= 5 && *w > 26)
+        .map(|(x, w, minutes)| (x, w, duration(minutes)))
+        .collect()
+}
+
+/// An event that is being typed, on a row `h` points high.
+fn typed_event(plan: &Plan, scale: &Scale, would: &line::Would, (start, end): Span, h: i32) -> Held {
+    let (x, right) = (scale.within(start), scale.within(end));
+    let until = clock(if end > plan::DAY { end - plan::DAY } else { end });
+    let words = (h >= 100).then(|| HeldWords {
+        times: [clock(start), until.clone()],
+        around: around(plan, scale, would.day, (start, end), None, false),
+        name: would.title.clone(),
+        detail: vec![(format!("{}–{until} · ", clock(start)), false), (duration(end - start), true), (format!(" · {}", enter(would)), false)],
+    });
+    Held { x, w: (right - x).max(3), late: false, typed: true, words }
+}
+
+fn enter(would: &line::Would) -> &'static str {
+    if would.saves { "Enter saves it" } else { "Enter adds it" }
+}
+
+/// A deadline or an all-day event that is being typed.
+fn typed_mark(scale: &Scale, would: &line::Would, tape: i32, h: i32) -> Option<Typed> {
+    match would.be {
+        line::Be::Hours(_) => None,
+        line::Be::Due(minute) => {
+            Some(Typed { x: scale.within(minute), y: (h - 50).max(tape + 2), ends: minute > 1000, name: format!("▲ {} {}", clock(minute), would.title), more: String::new() })
+        }
+        line::Be::AllDay => Some(Typed { x: 4, y: tape + 4, ends: false, name: would.title.clone(), more: format!(" · all day · {}", enter(would)) }),
     }
 }
 
@@ -1357,16 +1431,7 @@ fn held(plan: &Plan, scale: &Scale, hand: &desk::InHand, h: i32) -> Held {
     let task = plan.task(hand.task);
     let late = task.is_some_and(|task| desk::too_late(plan, task, day, end));
     let words = (h >= 100).then(|| {
-        // How far it is from what comes before and after it.
-        let taken = plan.busy(day, &|id| hand.from == Some(id), plan.is_job(hand.task));
-        let before = taken.iter().filter(|span| span.1 <= start).map(|span| span.1).fold(plan.day_start(day), i32::max);
-        let after = taken.iter().filter(|span| span.0 >= end).map(|span| span.0).fold(scale.to, i32::min);
-        let around = [(before, start), (end, after)]
-            .into_iter()
-            .map(|(from, to)| (scale.within(from), scale.within(to) - scale.within(from), to - from))
-            .filter(|(_, w, minutes)| *minutes >= 5 && *w > 26)
-            .map(|(x, w, minutes)| (x, w, duration(minutes)))
-            .collect();
+        let around = around(plan, scale, day, (start, end), hand.from, plan.is_job(hand.task));
         let mut detail = vec![(format!("{}–{} · ", clock(start), clock(end)), false), (duration(end - start), true)];
         let mut say = |text: String| detail.push((text, false));
         let was = hand.from.and_then(|id| plan.block(id)).map(plan::Block::minutes);
@@ -1388,7 +1453,7 @@ fn held(plan: &Plan, scale: &Scale, hand: &desk::InHand, h: i32) -> Held {
         }
         HeldWords { times: [clock(start), clock(end)], around, name: task.map_or(String::new(), |task| task.name.clone()), detail }
     });
-    Held { x, w: (right - x).max(3), late, words }
+    Held { x, w: (right - x).max(3), late, typed: false, words }
 }
 
 /// A zone's name, where it says something: on compact rows a routine of every
@@ -1464,8 +1529,7 @@ pub enum LineKind {
 pub struct CellLine {
     pub text: String,
     pub kind: LineKind,
-    /// It is the selected task's.
-    pub selected: bool,
+    pub lit: Lit,
     /// On a short row the date stands before the first name.
     pub date: Option<String>,
 }
@@ -1598,8 +1662,8 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
         let more = names.len() - shown;
         let date = plan.date(day);
         let date_text = if date.day() == 1 || day == first { format!("{} {}", date.day(), MONTHS[date.month0() as usize]) } else { date.day().to_string() };
-        let line = |text: String, kind: LineKind| CellLine { text, kind, selected: false, date: None };
-        let mut lines: Vec<CellLine> = names.into_iter().take(shown).map(|(kind, text, selected)| CellLine { selected, ..line(text, kind) }).collect();
+        let line = |text: String, kind: LineKind| CellLine { lit: input.lit(&text, false), text, kind, date: None };
+        let mut lines: Vec<CellLine> = names.into_iter().take(shown).map(|(kind, text, selected)| CellLine { lit: input.lit(&text, selected), ..line(text, kind) }).collect();
         if more > 0 {
             lines.push(line(format!("+{more} more"), LineKind::Dim));
         }
@@ -1646,7 +1710,7 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
             strip,
             frame: if selected {
                 CellFrame::Selected
-            } else if input.acting.hand.as_ref().is_some_and(|hand| hand.day == day) {
+            } else if input.acting.hand.as_ref().map(|hand| hand.day).or(input.acting.would.as_ref().map(|would| would.day)) == Some(day) {
                 CellFrame::Hand
             } else if input.acting.preview.is_some_and(|(on, _)| on == day) {
                 CellFrame::Preview
@@ -1710,7 +1774,7 @@ enum What {
 pub fn page_for(plan: &Plan, view: &View) -> i32 {
     let Some(front) = view.front.filter(|front| *front > plan.last_row()) else { return view.weeks_on };
     let week = (front - plan.last_row() - 1).div_euclid(7);
-    if week < view.weeks_on || week > view.weeks_on + 4 { (week - 1).max(0) } else { view.weeks_on }
+    if week < view.weeks_on || week > view.weeks_on + 4 { (week - 1).clamp(0, WEEKS_ON) } else { view.weeks_on }
 }
 
 /// `rowList` and `layout`: every row at its place. Each asks for the height
@@ -2129,11 +2193,21 @@ pub struct TaskRow {
     pub settled: bool,
 }
 
-/// A row of the list: a group's heading, or a task.
+/// An event in the list of what a search has found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventRow {
+    pub title: String,
+    pub calendar: usize,
+    /// "tomorrow 12:00".
+    pub when: String,
+}
+
+/// A row of the list: a group's heading, or a task; or of a search, an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListRow {
     Heading(Group, usize),
     Task(TaskRow),
+    Event(EventRow),
 }
 
 /// How tall the list's rows are.
@@ -2146,7 +2220,7 @@ impl ListRow {
         match self {
             ListRow::Heading(..) => HEADING,
             ListRow::Task(row) if row.tall => TALL_ROW,
-            ListRow::Task(_) => SHORT_ROW,
+            ListRow::Task(_) | ListRow::Event(_) => SHORT_ROW,
         }
     }
 }
@@ -2180,12 +2254,12 @@ pub fn in_sight(rows: &[ListRow], scroll: f32, room: f32) -> InSight {
     InSight { scroll, height: room - LINE, below }
 }
 
-/// How far the list has to be scrolled for a task to be in sight, if it is not
-/// already: a group's heading stays at the top, so a row stops below it.
-pub fn scrolled_to(rows: &[ListRow], task: u64, scroll: f32, room: f32) -> f32 {
+/// How far the list has to be scrolled for its row `at` to be in sight, if it
+/// is not already: a group's heading stays at the top, so a row stops below it.
+pub fn scrolled_to(rows: &[ListRow], at: usize, scroll: f32, room: f32) -> f32 {
     let mut top = 0.0;
-    for row in rows {
-        if matches!(row, ListRow::Task(row) if row.id == task) {
+    for (n, row) in rows.iter().enumerate() {
+        if n == at {
             let bottom = top + row.height();
             let above = if matches!(rows.first(), Some(ListRow::Heading(..))) { HEADING } else { 0.0 };
             let sight = in_sight(rows, scroll, room);
@@ -2218,7 +2292,7 @@ pub fn due_words(plan: &Plan, task: &Task) -> String {
         1 => "tmrw".to_string(),
         _ => day_name(plan, day, !(0..=6).contains(&day)),
     };
-    if minute == plan.window().1 { when } else { format!("{when} {}", clock(minute)) }
+    if minute == plan::DAY { when } else { format!("{when} {}", clock(minute)) }
 }
 
 /// How long ago, roughly.
@@ -2259,6 +2333,20 @@ pub fn task_list(plan: &Plan, ranked: &[u64]) -> Vec<ListRow> {
     rows
 }
 
+/// What a search has found, a row each: the tasks, and then the events.
+pub fn found_list(plan: &Plan, found: &line::Found) -> Vec<ListRow> {
+    let tasks = found.tasks.iter().filter_map(|id| plan.task(*id)).enumerate().map(|(n, task)| ListRow::Task(task_row(plan, task, n < 12)));
+    let events = found.events.iter().filter_map(|(id, day)| plan.events_on(*day).find(|event| event.id == *id)).map(|event| {
+        let day = match event.day {
+            0 => "today".to_string(),
+            1 => "tomorrow".to_string(),
+            day => day_name(plan, day, true),
+        };
+        ListRow::Event(EventRow { title: event.title.clone(), calendar: event.calendar, when: if event.all_day { day } else { format!("{day} {}", clock(event.start)) } })
+    });
+    tasks.chain(events).collect()
+}
+
 fn task_row(plan: &Plan, task: &Task, tall: bool) -> TaskRow {
     let (planned, left) = (plan.planned(task), plan.left(task));
     let overdue = plan.overdue(task);
@@ -2293,6 +2381,7 @@ fn task_row(plan: &Plan, task: &Task, tall: bool) -> TaskRow {
 pub mod desk;
 pub mod gather;
 pub mod hit;
+pub mod line;
 pub mod marks;
 pub mod write;
 

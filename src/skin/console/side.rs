@@ -11,7 +11,8 @@ use super::soft::Halo;
 use super::{
     AMBER, AMBER_LINE, AMBER_TEXT, DIM, ETCHED, ETCHED_LIT, FAINT, Frame, GLASS_NOTES, GLASS_SIDE, GLASS_TOP, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, TEXT, WHITE, WORD, WORD_SEMI, ink, plate, set, strip, strong, ticks, words,
 };
-use crate::console::{Alert, HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, rough};
+use crate::console::line::Ink;
+use crate::console::{Alert, EventRow, HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, rough};
 use crate::plan::{Calendar, DAY, Load, Plan};
 
 /// The windows whose place never changes.
@@ -77,6 +78,8 @@ pub enum Line {
     Item(String, Vec<Piece>),
     /// What a change did, or why there was none.
     Said { text: String, undo: bool, warns: bool },
+    /// What is being typed makes, in pieces.
+    Typed(Vec<(Ink, String)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,8 +106,10 @@ pub struct Question {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Says {
     pub line: Line,
-    /// The keys of what is going on, under the line.
+    /// The keys of what is going on, under the line; and under them what can be
+    /// written in it.
     pub hints: Vec<Hint>,
+    pub syntax: bool,
     /// How many blocks wait for an answer, and the question that is open.
     pub waiting: usize,
     pub question: Option<Question>,
@@ -120,8 +125,10 @@ pub struct Says {
 pub struct Placed {
     /// How tall the window is.
     pub height: f32,
-    /// Each key's cap: where it starts, and its line's top.
+    /// Each key's cap: where it starts, and its line's top; and the same of
+    /// what can be written.
     hints: Vec<(f32, f32)>,
+    syntax: Vec<(f32, f32)>,
     /// The cards: their tops and heights.
     pub follow_up: Option<(f32, f32)>,
     pub inbox: Option<(f32, f32)>,
@@ -131,11 +138,29 @@ pub struct Placed {
 
 const LINE_LEFT: f32 = 1466.0;
 const LINE_WIDE: f32 = 441.0;
+/// The typed line's box, and how far its words are in from its sides.
+pub const FIELD: [f32; 4] = [LINE_LEFT, 31.0, LINE_WIDE, 30.0];
+pub const FIELD_IN: f32 = 10.0;
+/// What the typed line says is written in this light.
+const LIGHT: Color32 = Color32::from_rgb(190, 222, 250);
+/// What may be written in it, and how, for a look while it is typed.
+const SYNTAX: [Hint; 9] = [
+    ("day", "tom fri 14.1"),
+    ("hours", "9-13 15.30"),
+    ("length", "2h 30m"),
+    ("due", "by fri 15"),
+    ("repeat", "every tue"),
+    ("severity", "!4"),
+    ("sometime", "~week"),
+    ("calendar", "@work"),
+    ("star", "*"),
+];
 /// The line's box, under the typed line.
 pub const SAID: [f32; 4] = [LINE_LEFT, 65.0, LINE_WIDE, 16.0];
 const CARD: f32 = 31.0;
 const OPEN_CARD: f32 = 72.0;
 const HINT_LINE: f32 = 19.0;
+const SYNTAX_LINE: f32 = 16.0;
 
 /// Places the window's parts under each other.
 pub fn placed(pen: &Pen, says: &Says) -> Placed {
@@ -156,32 +181,75 @@ pub fn placed(pen: &Pen, says: &Says) -> Placed {
         }
         y += HINT_LINE;
     }
+    let mut syntax = Vec::new();
+    if says.syntax {
+        y += 3.0;
+        let mut x = LINE_LEFT;
+        for (what, how) in SYNTAX {
+            let wide = pen.width(what, plain) + pen.width(" ", plain) + pen.width(how, set(MONO, 11.0));
+            if x > LINE_LEFT && x + wide > LINE_LEFT + LINE_WIDE {
+                (x, y) = (LINE_LEFT, y + SYNTAX_LINE);
+            }
+            syntax.push((x, y));
+            x += wide + 13.0;
+        }
+        y += SYNTAX_LINE;
+    }
     // How tall it is with its cards closed: what the window keeps while they
     // step aside.
     let card = |shown: bool| if shown { 5.0 + CARD } else { 0.0 };
     let rest = SAID[1] + SAID[3] + card(says.waiting > 0) + card(says.inbox > 0);
     let (mut follow_up, mut inbox, mut answers) = (None, None, Vec::new());
+    if says.waiting > 0 && (says.question.is_some() || !says.aside) {
+        let tall = if says.question.is_some() { OPEN_CARD } else { CARD };
+        follow_up = Some((y + 5.0, tall));
+        let mut x = LINE_LEFT + 10.0;
+        for (key, does) in says.question.iter().flat_map(|question| &question.answers) {
+            let wide = cap(key) + 3.0 + pen.width(does, plain);
+            answers.push([x, y + 5.0 + 48.0, wide, 18.0]);
+            x += wide + 10.0;
+        }
+        y += 5.0 + tall;
+    }
+    if says.inbox > 0 && !says.aside {
+        inbox = Some((y + 5.0, CARD));
+        y += 5.0 + CARD;
+    }
     if says.aside {
         y = y.max(rest);
-    } else {
-        if says.waiting > 0 {
-            let tall = if says.question.is_some() { OPEN_CARD } else { CARD };
-            follow_up = Some((y + 5.0, tall));
-            let mut x = LINE_LEFT + 10.0;
-            for (key, does) in says.question.iter().flat_map(|question| &question.answers) {
-                let wide = cap(key) + 3.0 + pen.width(does, plain);
-                answers.push([x, y + 5.0 + 48.0, wide, 18.0]);
-                x += wide + 10.0;
-            }
-            y += 5.0 + tall;
+    }
+    Placed { height: y + 6.0 + 3.0 - 2.0, hints, syntax, follow_up, inbox, answers }
+}
+
+/// The typed line's box. Its words are a field's, laid into it.
+pub fn field(pen: &Pen, open: bool) {
+    let [x, y, w, h] = FIELD;
+    pen.fill(x, y, w, h, ink(6, 8, 12, if open { 0.86 } else { 0.62 }));
+    if open {
+        // Its light falls around the box, not on the ground in it.
+        let reach = 14.0;
+        for [x, y, w, h] in [[x - reach, y - reach, w + 2.0 * reach, reach], [x - reach, y + h, w + 2.0 * reach, reach], [x - reach, y, reach, h], [x + w, y, reach, h]] {
+            let side = pen.within(pen.rect(x, y, w, h));
+            side.soften();
+            let [x, y, w, h] = FIELD;
+            side.glow(x, y, w, h, 4.5, ink(255, 170, 50, 0.3));
         }
-        if says.inbox > 0 {
-            inbox = Some((y + 5.0, CARD));
-            y += 5.0 + CARD;
+        pen.inner_line(x, y, w, h, 1.0, AMBER);
+    } else {
+        let (near, far) = (Color32::from_rgb(11, 15, 17), ink(255, 255, 255, 0.28));
+        for (x, y, w, h, colour) in [(x, y + h - 1.0, w, 1.0, far), (x + w - 1.0, y, 1.0, h, far), (x, y, w, 1.0, near), (x, y, 1.0, h, near)] {
+            pen.fill(x, y, w, h, colour);
         }
     }
-    Placed { height: y + 6.0 + 3.0 - 2.0, hints, follow_up, inbox, answers }
 }
+
+/// What an empty line shows: how to begin.
+pub fn field_hint(pen: &Pen, text: &str) {
+    pen.text(FIELD[0] + FIELD_IN, FIELD_BASE, text, words(15.0), Color32::from_rgb(163, 173, 183));
+}
+
+/// Where the words in the box stand.
+pub const FIELD_BASE: f32 = 52.0;
 
 /// The line, the keys and the cards of the TaskDeck window.
 pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
@@ -190,6 +258,10 @@ pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
     for ((key, does), (x, y)) in says.hints.iter().zip(&at.hints) {
         let end = key_cap(pen, *x, y + 4.0, 14.0, 5.0, key);
         pen.glass(end + 3.0, y + 14.0, does, words(11.0), DIM, Halo::Screen);
+    }
+    for ((what, how), (x, y)) in SYNTAX.iter().zip(&at.syntax) {
+        let end = pen.glass(*x, y + 12.0, what, words(11.0), DIM, Halo::Screen) + pen.width(" ", words(11.0));
+        pen.glass(end, y + 12.0, how, set(MONO, 11.0), Color32::from_rgb(238, 243, 248), Halo::Screen);
     }
     if let Some((y, tall)) = at.follow_up {
         card(pen, y, tall, if says.question.is_some() { AMBER } else { ink(255, 200, 87, 0.4) });
@@ -225,6 +297,9 @@ pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
     }
 }
 
+/// What did not work, and what to look at before Enter.
+const WARNS: Color32 = Color32::from_rgb(255, 159, 125);
+
 const CARD_TITLE: super::Type = set(LEGEND, 13.0).spaced(2.08);
 
 /// A card's ground.
@@ -249,8 +324,26 @@ fn line(pen: &Pen, says: &Line) {
                 x = pen.glass(end + 3.0, base, does, words(12.0), Color32::from_rgb(219, 226, 233), halo) + 12.0;
             }
         }
+        Line::Typed(pieces) => {
+            let mut at = x;
+            for (ink, text) in pieces {
+                if at >= x + wide {
+                    break;
+                }
+                // Spaces at a piece's ends keep it from the next.
+                let gap = pen.width(" ", words(12.0));
+                let (lead, tail) = (if text.starts_with(' ') { gap } else { 0.0 }, if text.ends_with(' ') { gap } else { 0.0 });
+                let (set, colour) = match ink {
+                    Ink::Mode => (set(MONO_SEMI, 11.0).spaced(0.66), LIGHT),
+                    Ink::Plain => (words(12.0), TEXT),
+                    Ink::Dim => (words(12.0), FAINT),
+                    Ink::Warn => (words(12.0), WARNS),
+                };
+                at = pen.cut(at + lead, base, x + wide - at - lead, text.trim(), set, colour, Some(halo)) + tail;
+            }
+        }
         Line::Mode(mode, text) => {
-            let end = pen.glass(x, base, mode, set(MONO_SEMI, 11.0).spaced(0.66), Color32::from_rgb(190, 222, 250), halo) + pen.width(" ", words(12.0));
+            let end = pen.glass(x, base, mode, set(MONO_SEMI, 11.0).spaced(0.66), LIGHT, halo) + pen.width(" ", words(12.0));
             pen.cut(end, base, x + wide - end, text, words(12.0), TEXT, Some(halo));
         }
         Line::Item(text, after) => {
@@ -277,7 +370,7 @@ fn line(pen: &Pen, says: &Line) {
             let tail = "· u takes it back";
             let gap = pen.width(" ", words(12.0));
             let room = if *undo { pen.width(tail, words(12.0)) + gap } else { 0.0 };
-            let end = pen.cut(x, base, wide - room, text, words(12.0), if *warns { Color32::from_rgb(255, 159, 125) } else { AMBER }, Some(halo));
+            let end = pen.cut(x, base, wide - room, text, words(12.0), if *warns { WARNS } else { AMBER }, Some(halo));
             if *undo {
                 pen.glass(end + gap, base, tail, words(12.0), FAINT, halo);
             }
@@ -400,6 +493,9 @@ pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Aler
         let room = 1438.0 - end;
         pen.cut(end, y + 21.5, room, &alert.head, strong(20.0), WHITE, Some(halo));
         pen.cut(end, y + 36.5, room, &alert.text, words(12.0), Color32::from_rgb(226, 237, 246), Some(halo));
+    }
+    if marks.is_empty() && alert.is_none() {
+        pen.glass(x + 12.0, top + 35.0, "Star an event or a deadline, and it counts down here", words(12.0), DIM, halo);
     }
     for (row, mark) in marks.iter().take(rows).enumerate() {
         let y = top + 21.0 * row as f32;
@@ -630,29 +726,54 @@ pub fn load_notes(load: &Load, plan: &Plan) -> Vec<String> {
 
 // ---------------------------------------------------------------- the tasks
 
-/// The task list in `frame`, whose heading says how many there are; `lit` when
-/// the keys act on it.
-#[allow(clippy::too_many_arguments)]
-pub fn tasks(pen: &Pen, frame: &Frame, rows: &[ListRow], sight: &InSight, calendars: &[Calendar], finished: usize, selected: Option<u64>, lit: bool) {
+/// What the list's window shows.
+pub struct List<'a> {
+    pub rows: &'a [ListRow],
+    pub sight: InSight,
+    pub finished: usize,
+    pub selected: Option<u64>,
+    /// While a search goes on: what it has found, in words, and the row that is
+    /// marked.
+    pub found: Option<(String, usize)>,
+    /// The keys act on it.
+    pub lit: bool,
+}
+
+/// The task list in `frame`, whose heading says how many there are; or what a
+/// search has found.
+pub fn tasks(pen: &Pen, frame: &Frame, list: &List, calendars: &[Calendar]) {
+    let List { rows, sight, selected, .. } = list;
     let count = rows.iter().filter(|row| matches!(row, ListRow::Task(_))).count().to_string();
-    let note = format!("most pressing first · {finished} finished");
-    window(pen, frame, "Tasks", "M-06", GLASS_SIDE, lit, Beside { count: &count, note: &note, sink: 0.5, ..Beside::default() });
+    let finished = format!("most pressing first · {} finished", list.finished);
+    let (legend, beside) = match &list.found {
+        Some((note, _)) => ("Find", Beside { note, sink: 0.5, ..Beside::default() }),
+        None => ("Tasks", Beside { count: &count, note: &finished, sink: 0.5, ..Beside::default() }),
+    };
+    window(pen, frame, legend, "M-06", GLASS_SIDE, list.lit, beside);
+    let marked = list.found.as_ref().map(|(_, marked)| *marked);
+    let finds = list.found.is_some();
     let [x, y, w, _] = frame.screen();
     let list = &pen.within(pen.rect(x, y, w, sight.height));
     list.soften();
     let mut top = y - sight.scroll;
     let mut headings = Vec::new();
-    for row in rows {
+    for (at, row) in rows.iter().enumerate() {
         let seen = top + row.height() > y && top < y + sight.height;
+        if seen && marked == Some(at) {
+            list.across(x, top, w, row.height(), ink(190, 222, 250, 0.24), ink(190, 222, 250, 0.04));
+            list.fill(x, top, 4.0, row.height(), LIGHT);
+            list.soften();
+        }
         match row {
             ListRow::Heading(group, count) => headings.push((top, group.name(), *count)),
             ListRow::Task(task) if seen => {
-                if selected == Some(task.id) {
+                if *selected == Some(task.id) && !finds {
                     selection(list, x, top, w, row.height());
                 }
                 task_row(list, task, calendars, x, top, w);
             }
-            ListRow::Task(_) => {}
+            ListRow::Event(event) if seen => event_row(list, event, calendars, x, top, w),
+            ListRow::Task(_) | ListRow::Event(_) => {}
         }
         top += row.height();
     }
@@ -669,10 +790,28 @@ pub fn tasks(pen: &Pen, frame: &Frame, rows: &[ListRow], sight: &InSight, calend
         let (text, set) = (format!("▼ {} more below", sight.below), set(MONO, 11.0).spaced(-0.11));
         pen.glass(x + (w - pen.width(&text, set)) / 2.0, y + sight.height + 11.0, &text, set, DIM, Halo::Screen);
     }
-    if count == "0" {
+    if rows.is_empty() {
         pen.soften();
-        pen.glass(x + 9.0, y + 23.0, "No tasks yet.", set(WORD, 12.0), DIM, Halo::Screen);
+        let halo = Halo::Screen;
+        if finds {
+            pen.glass(x + 9.0, y + 13.5, "nothing by that name", words(11.0), DIM, halo);
+            return;
+        }
+        let end = pen.glass(x + 9.0, y + 23.0, "No tasks yet. Press", words(12.0), DIM, halo) + pen.width(" ", words(12.0));
+        let end = key_cap(pen, end, y + 12.0, 14.0, 5.0, "n") + 3.0;
+        pen.glass(end, y + 23.0, "and type one, like", words(12.0), DIM, halo);
+        pen.glass(x + 9.0, y + 41.0, "problem set 6 3h by mon 16 !4", set(MONO, 12.0), TEXT, halo);
     }
+}
+
+/// An event a search has found, with when it is.
+fn event_row(pen: &Pen, event: &EventRow, calendars: &[Calendar], x: f32, y: f32, w: f32) {
+    let halo = Halo::Screen;
+    pen.fill(x, y + crate::console::SHORT_ROW - 1.0, w, 1.0, ink(178, 191, 200, 0.06));
+    let letters = calendars.get(event.calendar).map_or("", |calendar| calendar.letters.as_str());
+    pen.glass(x + 9.0, y + 12.5, letters, set(MONO_SEMI, 10.0), letters_ink(calendars, event.calendar), halo);
+    let from = pen.glass_to(x + 451.0, y + 13.0, &event.when, set(MONO, 11.0).spaced(-0.11), DIM, halo);
+    pen.cut(x + 29.0, y + 13.5, from - 8.0 - x - 29.0, &event.title, words(11.0), TEXT, Some(halo));
 }
 
 /// The ground of the selected task's row.

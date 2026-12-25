@@ -10,14 +10,36 @@ use std::hash::{Hash, Hasher};
 
 use chrono::NaiveDate;
 
-use super::{Block, EventId, Plan};
+use super::{Block, Cadence, DAY, Event, EventId, Plan, ROUTINES, Task};
 
-/// One change.
+/// A routine as its rule: one record for every day it comes round on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Routine {
+    pub id: u64,
+    pub name: String,
+    /// The weekdays it comes round on, bit 0 for Monday; none of them is only
+    /// `day`.
+    pub weekdays: u8,
+    /// A day it is on, counted from today.
+    pub day: i32,
+    pub start: i32,
+    pub end: i32,
+}
+
+/// One change. The days in it are counted from the plan's today. What is new
+/// has no id yet (0): the board gives it one.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     /// A block that is set aside (`from` nothing), taken back (`to` nothing),
-    /// moved, or marked. The days are counted from the plan's today.
+    /// moved, or marked.
     Block { from: Option<Block>, to: Option<Block> },
+    /// A task that is made (`from` nothing), changed, or unmade (`to`
+    /// nothing): then it is as if it had never been there.
+    Task { from: Option<Task>, to: Option<Task> },
+    /// An event of the user's own, likewise.
+    Event { from: Option<Event>, to: Option<Event> },
+    /// A routine, all of its days at once.
+    Routine { from: Option<Routine>, to: Option<Routine> },
     /// A task that is done leaves the board for the archive.
     Finish(u64),
     /// An item that is dropped, too: a task, or an event of the user's own.
@@ -37,6 +59,9 @@ impl Edit {
     pub fn inverse(&self) -> Edit {
         match self {
             Edit::Block { from, to } => Edit::Block { from: to.clone(), to: from.clone() },
+            Edit::Task { from, to } => Edit::Task { from: to.clone(), to: from.clone() },
+            Edit::Event { from, to } => Edit::Event { from: to.clone(), to: from.clone() },
+            Edit::Routine { from, to } => Edit::Routine { from: to.clone(), to: from.clone() },
             // The archive knows how it left the board.
             Edit::Finish(id) | Edit::Drop(id) => Edit::Restore(*id),
             Edit::Restore(id) => Edit::Drop(*id),
@@ -48,10 +73,12 @@ impl Edit {
 
     /// The same change when `days` midnights have passed.
     pub fn after_midnight(&mut self, days: i32) {
-        if let Edit::Block { from, to } = self {
-            for block in [from, to].into_iter().flatten() {
-                block.day -= days;
-            }
+        match self {
+            Edit::Block { from, to } => [from, to].into_iter().flatten().for_each(|block| block.day -= days),
+            Edit::Task { from, to } => [from, to].into_iter().flatten().filter_map(|task| task.due.as_mut()).for_each(|due| due.0 -= days),
+            Edit::Event { from, to } => [from, to].into_iter().flatten().for_each(|event| event.day -= days),
+            Edit::Routine { from, to } => [from, to].into_iter().flatten().for_each(|routine| routine.day -= days),
+            _ => {}
         }
     }
 }
@@ -95,8 +122,58 @@ impl Plan {
     }
 
     /// The event with this id; of a routine, today's or the next.
-    pub fn event(&self, id: EventId) -> Option<&super::Event> {
+    pub fn event(&self, id: EventId) -> Option<&Event> {
         self.events.iter().find(|event| event.id == id)
+    }
+
+    /// The rule behind a routine's days. Its weekdays are those of the week
+    /// that begins today.
+    pub fn routine(&self, id: u64) -> Option<Routine> {
+        let own = || self.events.iter().filter(move |event| event.id == EventId::Item(id) && event.routine.is_some());
+        let first = own().min_by_key(|event| event.day)?;
+        let weekdays = if first.repeats { own().filter(|event| (0..7).contains(&event.day)).fold(0, |set, event| set | 1 << self.weekday(event.day)) } else { 0 };
+        Some(Routine { id, name: first.title.clone(), weekdays, day: first.day, start: first.start, end: first.end })
+    }
+
+    /// Whether a routine is on a day.
+    pub fn falls_on(&self, routine: &Routine, day: i32) -> bool {
+        if routine.weekdays == 0 { day == routine.day } else { routine.weekdays >> self.weekday(day) & 1 == 1 }
+    }
+
+    /// Puts a routine on each of its days from today on, up to `ahead` days
+    /// on. It ends by midnight.
+    pub fn add_routine(&mut self, routine: &Routine, ahead: i32) {
+        for day in (0..ahead).filter(|day| self.falls_on(routine, *day)).collect::<Vec<_>>() {
+            let mut event = Event::new(EventId::Item(routine.id), day, routine.start, routine.end.min(DAY), routine.name.as_str(), ROUTINES);
+            (event.routine, event.repeats) = (Some(Cadence::of(routine.weekdays)), routine.weekdays != 0);
+            self.events.push(event);
+        }
+    }
+
+    /// An id no item has yet.
+    fn unused_item(&self) -> u64 {
+        let events = self.events.iter().filter_map(|event| if let EventId::Item(id) = event.id { Some(id) } else { None });
+        self.tasks.iter().map(|task| task.id).chain(events).max().map_or(1, |last| last + 1)
+    }
+
+    /// The edits with an id for everything that is new in them, as this plan
+    /// would give them. Where a board holds the plan, that one does.
+    pub fn numbered(&self, edits: &[Edit]) -> Vec<Edit> {
+        let (mut edits, mut next) = (edits.to_vec(), self.unused_item());
+        let mut number = |id: &mut u64| {
+            if *id == 0 {
+                (*id, next) = (next, next + 1);
+            }
+        };
+        for edit in &mut edits {
+            match edit {
+                Edit::Task { from: None, to: Some(task) } => number(&mut task.id),
+                Edit::Event { from: None, to: Some(Event { id: EventId::Item(id), .. }) } => number(id),
+                Edit::Routine { from: None, to: Some(routine) } => number(&mut routine.id),
+                _ => {}
+            }
+        }
+        edits
     }
 
     /// A key no block has yet, for one that is only being worked out.
@@ -107,8 +184,37 @@ impl Plan {
     /// Makes the changes in this plan. What has left the board cannot come
     /// back here: only the board's archive knows it.
     pub fn carry_out(&mut self, edits: &[Edit]) {
-        for edit in edits {
+        for edit in &self.numbered(edits) {
             match edit {
+                Edit::Task { from, to } => {
+                    let at = from.as_ref().and_then(|from| self.tasks.iter().position(|task| task.id == from.id));
+                    match (at, to) {
+                        (Some(at), Some(to)) => self.tasks[at] = to.clone(),
+                        (Some(at), None) => {
+                            let gone = self.tasks.remove(at).id;
+                            self.blocks.retain(|block| block.task != gone);
+                        }
+                        (None, Some(to)) => self.tasks.push(to.clone()),
+                        (None, None) => {}
+                    }
+                }
+                Edit::Event { from, to } => {
+                    let at = from.as_ref().and_then(|from| self.events.iter().position(|event| event.id == from.id));
+                    match (at, to) {
+                        (Some(at), Some(to)) => self.events[at] = to.clone(),
+                        (Some(at), None) => drop(self.events.remove(at)),
+                        (None, Some(to)) => self.events.push(to.clone()),
+                        (None, None) => {}
+                    }
+                }
+                Edit::Routine { from, to } => {
+                    if let Some(from) = from {
+                        self.events.retain(|event| event.id != EventId::Item(from.id));
+                    }
+                    if let Some(to) = to {
+                        self.add_routine(to, self.days());
+                    }
+                }
                 Edit::Block { from, to } => {
                     let at = from.as_ref().and_then(|from| self.blocks.iter().position(|block| block.gone.is_none() && same_time(block, from)));
                     match (at, to) {

@@ -667,7 +667,8 @@ impl Plan {
 
     /// `r`: everything still open today moves so that nothing starts before
     /// now. Order and length stay, later blocks move only if they are pushed.
-    /// `None` when nothing is behind.
+    /// `None` when nothing is behind. Blocks start on whole quarters, for the
+    /// board has them so; the prototype went by five minutes here.
     pub fn reflow(&self) -> Option<Late> {
         let mut open: Vec<&Block> = self.blocks_on(0).filter(|block| !block.done && block.gone.is_none()).collect();
         open.sort_by_key(|block| block.start);
@@ -685,8 +686,7 @@ impl Plan {
             let place = plan
                 .gaps(0, &none, self.is_job(block.task))
                 .into_iter()
-                .map(|(start, end)| (start.max(from), end))
-                .map(|(start, end)| (if end - quarter_up(start) >= length { quarter_up(start) } else { start }, end))
+                .map(|(start, end)| (quarter_up(start.max(from)), end))
                 .find(|(start, end)| end - start >= length);
             match place {
                 Some((start, _)) => {
@@ -715,19 +715,19 @@ impl Plan {
         fixed.extend(self.running_on(0).filter(|event| event.takes_time()).map(|event| (0, event.end - DAY)));
         fixed.extend(self.blocks_on(0).filter(|block| !open.iter().any(|o| o.id == block.id)).map(|block| (block.start, block.end)));
         fixed.sort_by_key(|span| span.0);
-        let fives = |minute: i32| (minute + 4).div_euclid(5) * 5;
         let mut late = Late::default();
-        let mut at = fives(self.now);
+        let mut at = quarter_up(self.now);
         for block in open {
             if block.start <= self.now {
                 let end = fixed.iter().filter(|span| span.0 >= block.end).map(|span| span.0).fold((block.end + by).min(to), i32::min);
+                let end = quarter_down(end).max(block.end);
                 late.short = block.end + by - end;
                 late.put.push((block.id, block.start, end));
                 at = end;
                 continue;
             }
             let length = block.minutes();
-            let mut start = fives(block.start + by).max(at);
+            let mut start = quarter_up(block.start + by).max(at);
             for (from, until) in &fixed {
                 if *until <= start {
                     continue;
@@ -735,7 +735,7 @@ impl Plan {
                 if from - start >= length {
                     break;
                 }
-                start = start.max(*until);
+                start = start.max(quarter_up(*until));
             }
             if start + length <= to {
                 late.put.push((block.id, start, start + length));

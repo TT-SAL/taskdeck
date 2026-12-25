@@ -19,7 +19,8 @@
 
 use chrono::{Datelike, NaiveDate};
 
-use super::{DAY, Event, EventId, Horizon, Plan, Task};
+use super::edit::Routine;
+use super::{DAY, EVERY_DAY, Event, EventId, Horizon, Plan, ROUTINES, Task};
 
 const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_WORDS: [&str; 9] = ["today", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -165,14 +166,17 @@ fn clock(text: &str) -> Option<i32> {
 }
 
 /// Hours from and to: `9-13`, `1215-13`, `12:15-13:00`, `22-2` past midnight.
-/// Small numbers, as in "3-4 pages", are no hours of a day.
+/// Small numbers, as in "3-4 pages", are no hours of a day; written as a clock
+/// shows them, `03:00-04:00`, they are, and any end may lie on the next day.
+/// The prototype has no hours before five.
 fn hours_of(word: &str) -> Option<(i32, i32)> {
     let (from, to) = word.split_once('-')?;
     let (start, mut end) = (clock(from)?, clock(to)?);
-    if end <= start && start >= 720 && end <= 600 {
+    let plain = from.contains(':') && to.contains(':');
+    if end <= start && (plain || (start >= 720 && end <= 600)) {
         end += DAY;
     }
-    (start >= 300 && start < DAY && start < end && end <= 2040).then_some((start, end))
+    ((plain || (start >= 300 && end <= 2040)) && start < DAY && start < end).then_some((start, end))
 }
 
 /// A length: `30m`, `30min`, `2h`, `1.5h`, `1,5h`, `1h30`, `1h30m`.
@@ -199,6 +203,19 @@ fn length_of(word: &str) -> Option<i32> {
         w.eat("m");
     }
     w.ended().then_some(whole * 60 + (part * 60.0).round() as i32 + minutes)
+}
+
+/// An amount of time alone, as an answer to "how long": `30`, `45 min`, `1h`,
+/// `1h 30`, `1,5 h`. In minutes; `None` for anything else, and for none.
+pub fn amount(text: &str) -> Option<i32> {
+    let text = text.trim().to_lowercase();
+    let (hours, rest) = match text.split_once('h') {
+        Some((hours, rest)) => (length_of(&format!("{}h", hours.trim_end()))?, rest.trim()),
+        None => (0, text.as_str()),
+    };
+    let minutes = rest.strip_suffix("min").or_else(|| rest.strip_suffix('m')).unwrap_or(rest).trim_end();
+    let minutes = if rest.is_empty() { 0 } else { minutes.parse::<u16>().ok()? };
+    Some(hours + i32::from(minutes)).filter(|minutes| *minutes > 0)
 }
 
 /// Whether the word counts minutes or hours: `min`, `hours`.
@@ -455,7 +472,8 @@ impl Plan {
             before: usize,
             first: bool,
         }
-        let to = self.window().1;
+        // A deadline without an hour is at the end of its day.
+        let to = DAY;
         let mut notes = Vec::new();
         let tokens = self.short_forms(tokens(text), &mut notes);
         let is_when = |at: usize| {
@@ -706,8 +724,8 @@ impl Plan {
         match task.due {
             Some((day, minute)) => {
                 line += &format!(" by {}", self.day_written(day));
-                if minute != self.window().1 {
-                    line += &format!(" {}", time(minute.min(DAY - 1)));
+                if minute < DAY {
+                    line += &format!(" {}", time(minute));
                 }
             }
             None => {
@@ -739,15 +757,35 @@ impl Plan {
         }
         if event.all_day {
             line += " allday";
+        } else if event.end == event.start {
+            // One the board has no length for.
+            line += &format!(" {}", time(event.start));
         } else {
-            let end = if event.end > DAY { event.end - DAY } else { event.end };
-            line += &format!(" {}-{}", time(event.start), time(end));
+            line += &format!(" {}", hours(event.start, event.end));
         }
         if let Some(calendar) = self.calendars.get(event.calendar) {
             line += &format!(" @{}", calendar.letters.to_lowercase());
         }
         line + if event.star { " *" } else { "" }
     }
+
+    /// A routine as a line. The line knows every day, weekdays and one day a
+    /// week; of other sets of days it says nothing, and they stay.
+    pub fn routine_line(&self, routine: &Routine) -> String {
+        let (name, hours) = (quoted(&routine.name), hours(routine.start, routine.end));
+        match routine.weekdays {
+            0 => format!("{name} {} {hours} @{}", self.day_written(routine.day), self.calendars.get(ROUTINES).map_or("rt".into(), |calendar| calendar.letters.to_lowercase())),
+            EVERY_DAY => format!("{name} {hours} daily"),
+            super::WEEKDAYS => format!("{name} {hours} weekdays"),
+            days if days.is_power_of_two() => format!("{name} {hours} every {}", WEEKDAYS[days.trailing_zeros() as usize]),
+            _ => format!("{name} {hours}"),
+        }
+    }
+}
+
+/// Hours as a line writes them: `09:00-13:00`, `22:00-02:00`, `19:00-24:00`.
+pub fn hours(start: i32, end: i32) -> String {
+    format!("{}-{}", time(start), time(if end > DAY { end - DAY } else { end }))
 }
 
 /// `7-9pm`, `9am-10am`, `11-1pm` by the clock of 24 hours.
@@ -957,8 +995,7 @@ mod tests {
                 let read = plan.read(&line, 0, None).unwrap_or_else(|| panic!("{line}: nothing"));
                 assert_eq!(read.title, task.name.replace('"', "'"), "{line}");
                 let What::Task { estimate, due, horizon, severity, .. } = read.what else { panic!("{line}: a task") };
-                // The end of the day is not written, and read as the window's.
-                assert_eq!((estimate, due, severity), (task.estimate, task.due.map(|(day, minute)| (day, if minute == DAY && window.1 != DAY { DAY - 1 } else { minute })), task.severity), "{line}");
+                assert_eq!((estimate, due, severity), (task.estimate, task.due, task.severity), "{line}");
                 assert_eq!(horizon, if due.is_none() { Some(task.horizon) } else { None }, "{line}");
                 assert_eq!((read.star, read.calendar.is_some()), (task.star, task.job), "{line}");
             }
@@ -971,7 +1008,8 @@ mod tests {
     #[test]
     fn an_event_written_out_reads_as_itself() {
         let plan = plan();
-        for (start, end, days, all_day) in [(480, 540, 1, false), (1320, 1560, 1, false), (1380, 1440, 1, false), (480, 1440, 1, true), (480, 1440, 4, true)] {
+        let hours = [(480, 540), (1320, 1560), (1380, 1440), (0, 420), (75, 90), (1200, 2160), (540, 1980), (1425, 1440), (1425, 2865)];
+        for (start, end, days, all_day) in hours.map(|(start, end)| (start, end, 1, false)).into_iter().chain([(480, 1440, 1, true), (480, 1440, 4, true)]) {
             for day in [0, 5, 13, 40] {
                 let mut event = Event::new(EventId::Item(9), day, start, end, "tea at 5 \"sharp\"", 1);
                 (event.days, event.all_day, event.star) = (days, all_day, day == 5);
@@ -980,6 +1018,36 @@ mod tests {
                 let what = if all_day { What::AllDay { day, days } } else { What::Event { day, start, end, off: false, repeats: None } };
                 assert_eq!((read.title.as_str(), read.what, read.calendar, read.star), ("tea at 5 'sharp'", what, Some(1), event.star), "{line}");
             }
+        }
+    }
+
+    /// The same for a routine: the days of the week that the line has no word
+    /// for it does not name.
+    #[test]
+    fn a_routine_written_out_reads_as_itself() {
+        let plan = plan();
+        for (weekdays, repeats, day) in [(EVERY_DAY, Some(Repeat::Daily), 0), (super::super::WEEKDAYS, Some(Repeat::Weekdays), 0), (0b10, Some(Repeat::Weekly), 4), (0b1_0000, Some(Repeat::Weekly), 7), (0b101, None, 0)] {
+            for (start, end) in [(1080, 1170), (0, 420), (1320, 1440)] {
+                let line = plan.routine_line(&Routine { id: 1, name: "Gym at 6".into(), weekdays, day: 0, start, end });
+                let read = plan.read(&line, 0, None).unwrap();
+                assert_eq!((read.title.as_str(), read.what), ("Gym at 6", What::Event { day, start, end, off: repeats.is_some(), repeats }), "{line}");
+            }
+        }
+        let mut plan = plan;
+        plan.calendars.insert(ROUTINES, Calendar { name: "Routines".into(), letters: "RT".into(), colour: [0; 3], work: false });
+        let line = plan.routine_line(&Routine { id: 1, name: "Off".into(), weekdays: 0, day: 2, start: 1140, end: 1440 });
+        assert_eq!(line, "\"Off\" 20.12 19:00-24:00 @rt");
+        let read = plan.read(&line, 0, None).unwrap();
+        assert_eq!((read.title.as_str(), read.calendar), ("Off", Some(ROUTINES)));
+    }
+
+    #[test]
+    fn an_amount_is_read_in_every_way() {
+        for (text, minutes) in [("30", 30), (" 45 min", 45), ("20m", 20), ("1h", 60), ("1 h 30", 90), ("1h30m", 90), ("1,5h", 90), ("1.25 h 5 min", 80), ("90 m", 90)] {
+            assert_eq!(amount(text), Some(minutes), "{text}");
+        }
+        for text in ["", "0", "0h", "h", "soon", "1h later", "-5", "30 pages", "99999999", "1:30"] {
+            assert_eq!(amount(text), None, "{text}");
         }
     }
 

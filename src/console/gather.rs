@@ -7,19 +7,14 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Local, NaiveDate, Timelike};
 
-use super::marks::{FeedEvent, Marks};
+use super::marks::{FeedEvent, Marks, Prepares};
 use crate::archive::Archived;
 use crate::console::{DAYS_BACK, Reading};
-use crate::plan::{Block, Cadence, Calendar, DAY, Event, EventId, Horizon, Plan, Settings, Task};
+use crate::plan::edit::Routine;
+use crate::plan::{Block, Calendar, DAY, Event, EventId, Horizon, JOB, OWN, Plan, Settings, Task};
 use crate::planner;
 use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
-use crate::tasks::{Active, EVERY_DAY};
-
-/// The calendars every board has: the user's own, the routines', and the
-/// job's. The subscribed ones follow, in their own order.
-pub const OWN: usize = 0;
-pub const ROUTINES: usize = 1;
-pub const JOB: usize = 2;
+use crate::tasks::Active;
 
 /// Everything on the board that the screen reads.
 pub struct Sources<'a> {
@@ -46,51 +41,17 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
     let today = now.date();
     let mut plan = Plan::new(today, (now.hour() * 60 + now.minute()) as i32, settings);
     plan.calendars = calendars(sources.subscriptions);
-    let day = |date: NaiveDate| i32::try_from((date - today).num_days()).unwrap_or(i32::MAX);
-    let at = |time: DateTime<Local>| {
-        let local = time.naive_local();
-        (day(local.date()), (local.hour() * 60 + local.minute()) as i32)
-    };
+    let at = |time: DateTime<Local>| moment(today, time);
     let ahead = ahead.max(plan.days());
     let marks = sources.marks;
 
     for item in sources.items {
-        if let Some(rule) = item.recurrence {
-            let cadence = if !rule.repeats() { Cadence::Once } else if rule.days & 0b1_1111 == 0b1_1111 && matches!(rule.days, 0b1_1111 | EVERY_DAY) { Cadence::Daily } else { Cadence::Weekly };
-            let start = rule.start_minutes.clamp(0, DAY - 1);
-            let days: Vec<i32> = (0..ahead).filter(|on| rule.falls_on(plan.date(*on))).collect();
-            for on in days {
-                let mut event = Event::new(EventId::Item(item.id), on, start, (start + rule.minutes as i32).min(DAY), item.name.as_str(), ROUTINES);
-                event.routine = Some(cadence);
-                event.repeats = rule.repeats();
-                plan.events.push(event);
-            }
+        if let Some(routine) = routine_of(item, today) {
+            plan.add_routine(&routine, ahead);
         } else if item.is_event {
-            let Some((on, start)) = item.deadline.map(at) else { continue };
-            // Its end by the clock, so also over a change to summer time.
-            let end = item.deadline.zip(item.duration_minutes).map_or(start, |(from, minutes)| {
-                let (day, minute) = at(from + chrono::Duration::minutes(i64::from(minutes.max(planner::MIN_BLOCK_MINUTES))));
-                (day - on) * DAY + minute
-            });
-            if (-DAYS_BACK..ahead).contains(&on) {
-                let mut event = Event::new(EventId::Item(item.id), on, start, end, item.name.as_str(), OWN);
-                marks.put_on(&mut event, None);
-                plan.events.push(event);
-            }
+            plan.events.extend(event_of(item, today, marks).filter(|event| (-DAYS_BACK..ahead).contains(&event.day)));
         } else {
-            let mut task = Task::new(item.id, item.name.as_str());
-            task.severity = item.importance.map(|importance| importance.min(4) + 1);
-            task.estimate = item.duration_minutes.filter(|minutes| *minutes > 0).map(|minutes| minutes as i32);
-            // A deadline is a time of its day; the last one is the day's end.
-            task.due = item.deadline.map(at).map(|(day, minute)| (day, if minute == DAY - 1 { DAY } else { minute }));
-            task.horizon = match item.time_importance {
-                Some(0) => Horizon::Month,
-                Some(1) => Horizon::Week,
-                Some(2) => Horizon::Days,
-                _ => Horizon::Whenever,
-            };
-            task.star = marks.of_item(item.id).star;
-            plan.tasks.push(task);
+            plan.tasks.push(task_of(item, today, marks));
             for session in &item.sessions {
                 let (on, start) = at(session.start);
                 let minutes = session.minutes.max(planner::MIN_BLOCK_MINUTES);
@@ -119,8 +80,67 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
     }
 
     let feeds = feeds(&mut plan, sources, ahead);
+    // Now that the events are there: what a task prepares for.
+    for at in 0..plan.tasks.len() {
+        let event = match marks.of_item(plan.tasks[at].id).prepares {
+            Some(Prepares::Item(id)) => Some(EventId::Item(id)),
+            Some(Prepares::Event(name)) => feeds.iter().find(|(_, other)| **other == name).map(|(id, _)| EventId::Feed(*id)),
+            None => None,
+        };
+        plan.tasks[at].prepares = event.filter(|id| plan.event(*id).is_some());
+    }
     plan.key_blocks();
     Gathered { plan, feeds }
+}
+
+/// The day of a time, counted from `today`, and its minute.
+fn moment(today: NaiveDate, time: DateTime<Local>) -> (i32, i32) {
+    let local = time.naive_local();
+    (i32::try_from((local.date() - today).num_days()).unwrap_or(i32::MAX), (local.hour() * 60 + local.minute()) as i32)
+}
+
+/// How soon a task without a deadline is wanted, by the board's own numbers.
+const HORIZONS: [Horizon; 4] = [Horizon::Month, Horizon::Week, Horizon::Days, Horizon::Whenever];
+
+/// The board's number for it.
+pub(super) fn horizon_level(horizon: Horizon) -> u8 {
+    HORIZONS.iter().position(|other| *other == horizon).unwrap_or(3) as u8
+}
+
+/// A task of the board with what this desktop has marked on it. The event it
+/// prepares for is left out: that one is not in here.
+pub(super) fn task_of(item: &Active, today: NaiveDate, marks: &Marks) -> Task {
+    let mut task = Task::new(item.id, item.name.as_str());
+    task.severity = item.importance.map(|importance| importance.min(4) + 1);
+    task.estimate = item.duration_minutes.filter(|minutes| *minutes > 0).map(|minutes| minutes as i32);
+    // A deadline is a time of its day; the last one is the day's end.
+    task.due = item.deadline.map(|time| moment(today, time)).map(|(day, minute)| (day, if minute == DAY - 1 { DAY } else { minute }));
+    task.horizon = item.time_importance.and_then(|level| HORIZONS.get(usize::from(level)).copied()).unwrap_or(Horizon::Whenever);
+    let of = marks.of_item(item.id);
+    (task.star, task.job) = (of.star, of.job);
+    task
+}
+
+/// An event of the user's own, with what this desktop has marked on it.
+pub(super) fn event_of(item: &Active, today: NaiveDate, marks: &Marks) -> Option<Event> {
+    let from = item.deadline.filter(|_| item.is_event)?;
+    let (day, start) = moment(today, from);
+    // Its end by the clock, so also over a change to summer time.
+    let end = item.duration_minutes.map_or(start, |minutes| {
+        let (on, minute) = moment(today, from + chrono::Duration::minutes(i64::from(minutes.max(planner::MIN_BLOCK_MINUTES))));
+        (on - day) * DAY + minute
+    });
+    let mut event = Event::new(EventId::Item(item.id), day, start, end, item.name.as_str(), OWN);
+    marks.put_on(&mut event, None);
+    Some(event)
+}
+
+/// A routine's rule.
+pub(super) fn routine_of(item: &Active, today: NaiveDate) -> Option<Routine> {
+    let rule = item.recurrence.as_ref()?;
+    let start = rule.start_minutes.clamp(0, DAY - 1);
+    let day = i32::try_from((rule.anchor - today).num_days()).unwrap_or(i32::MAX);
+    Some(Routine { id: item.id, name: item.name.clone(), weekdays: rule.days, day, start, end: (start + rule.minutes as i32).min(DAY) })
 }
 
 /// The board's calendars with their colours and letters.
@@ -256,6 +276,7 @@ mod tests {
     use super::*;
     use crate::archive::Outcome;
     use crate::subscriptions::FeedFilter;
+    use crate::plan::{Cadence, EVERY_DAY};
     use crate::tasks::{Recurrence, Session};
     use chrono::TimeZone;
 

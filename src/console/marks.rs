@@ -15,7 +15,7 @@ use std::path::Path;
 use chrono::{DateTime, Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::plan::{Event, EventId, Why};
+use crate::plan::{Event, EventId, JOB, Why};
 use crate::tasks::{Active, Session};
 
 /// The file, in the data folder.
@@ -65,7 +65,7 @@ pub struct OfBlock {
 }
 
 /// What is known of an item of the board.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ItemMark {
     #[serde(skip_serializing_if = "is_off")]
@@ -73,6 +73,20 @@ pub struct ItemMark {
     /// An event of the user's own that takes no time.
     #[serde(skip_serializing_if = "is_off")]
     pub backdrop: bool,
+    /// The job's: a task that belongs into its hours, or a meeting of it.
+    #[serde(skip_serializing_if = "is_off")]
+    pub job: bool,
+    /// The event a task prepares for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prepares: Option<Prepares>,
+}
+
+/// An event a task prepares for: an item of the board, or one of a calendar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Prepares {
+    Item(u64),
+    Event(FeedEvent),
 }
 
 /// An event of a calendar as its file names it. A calendar says nothing that
@@ -153,7 +167,12 @@ impl Marks {
     }
 
     pub fn of_item(&self, item: u64) -> ItemMark {
-        self.items.get(&item).copied().unwrap_or_default()
+        self.items.get(&item).cloned().unwrap_or_default()
+    }
+
+    /// Forgets all that was known of an item.
+    pub fn clear_item(&mut self, item: u64) {
+        self.items.remove(&item);
     }
 
     pub fn mark_item(&mut self, item: u64, change: impl FnOnce(&mut ItemMark)) {
@@ -197,6 +216,9 @@ impl Marks {
                 let of = self.of_item(id);
                 event.star = of.star;
                 event.backdrop |= of.backdrop;
+                if of.job {
+                    event.calendar = JOB;
+                }
             }
             (EventId::Feed(_), Some(feed)) => {
                 let of = self.of_event(feed);

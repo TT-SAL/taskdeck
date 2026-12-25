@@ -8,7 +8,7 @@ use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use serde_json::Value;
 
 use super::Reading;
-use crate::plan::{Arrival, Block, Cadence, Calendar, DayType, Event, EventId, Horizon, Office, Plan, Remote, Settings, Span, Task, abs};
+use crate::plan::{Arrival, Block, Cadence, Calendar, DayType, Event, EventId, Horizon, JOB, Office, Plan, ROUTINES, Remote, Settings, Span, Task, abs};
 
 /// The demo board, and what is on it beside the plan.
 pub struct Demo {
@@ -33,8 +33,6 @@ const CALENDARS: [(&str, &str, &str, [u8; 3]); 7] = [
     ("club", "Game club", "GC", [168, 180, 117]),
     ("holidays", "Holidays", "HO", [165, 172, 178]),
 ];
-const ROUTINES: usize = 1;
-const WORK: usize = 2;
 
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
@@ -115,7 +113,7 @@ impl Demo {
                 plan.events.push(event);
             }
         }
-        plan.add_job_hours(0..days, WORK);
+        plan.add_job_hours(0..days, JOB);
 
         let mut ids = std::collections::HashMap::new();
         for (n, t) in list(&demo["tasks"]).enumerate() {

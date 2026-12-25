@@ -7,7 +7,7 @@ use egui::Color32;
 use super::soft::Halo;
 use super::{AMBER, AMBER_LINE, AMBER_TEXT, DIM, HOURS, LEGEND, MONO, MONO_SEMI, Pen, TEXT, Type, WHITE, WORD, WORD_SEMI, ink, set, strong};
 use crate::console::{
-    BOARD_TOP, Backdrop, Band, Bar, CELL, Cell, CellFrame, DayRow, Free, Held, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Urgency, WeekRow, Zone, ZoneKind, rough,
+    BOARD_TOP, Backdrop, Band, Bar, CELL, Cell, CellFrame, DayRow, Free, Held, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, rough,
 };
 use crate::plan::{Calendar, DayType};
 
@@ -27,6 +27,8 @@ const LATE: Color32 = Color32::from_rgb(255, 159, 125);
 const PRINT: Color32 = Color32::from_rgb(16, 21, 25);
 const HAND: [u8; 3] = [255, 200, 87];
 const TOO_LATE: [u8; 3] = [255, 107, 107];
+/// What is typed, and what a search has found.
+const GO: [u8; 3] = [190, 222, 250];
 
 fn of(colour: [u8; 3], a: f32) -> Color32 {
     ink(colour[0], colour[1], colour[2], a)
@@ -129,7 +131,7 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     let full = pen;
     let pen = &pen.faded(strength);
     let of = |colour: [u8; 3], a: f32| self::of(colour, a);
-    let strong_for = |selected: bool| if selected { full } else { pen };
+    let strong_for = |lit: Lit| if lit == Lit::Selected { full } else { pen };
     label(pen, row, calendars, top, h);
 
     // Taken time is veiled, so that free time is where the picture is clearest.
@@ -201,10 +203,10 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     let above = |bar: &&Bar| bar.over || bar.state == State::Waiting;
     pen.soften();
     for bar in row.bars.iter().filter(|bar| !above(bar)) {
-        glow(&strong_for(bar.lit == Lit::Selected).faded(kept(bar)), bar, calendars, top, row.day);
+        glow(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, row.day);
     }
     for bar in row.bars.iter().filter(|bar| !above(bar)) {
-        self::bar(&strong_for(bar.lit == Lit::Selected).faded(kept(bar)), bar, calendars, top, row.day);
+        self::bar(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, row.day);
     }
     if row.passed > 0 {
         pen.hatch(LEFT, top, row.passed as f32, h, 5.0, ink(2, 3, 6, 0.62), ink(2, 3, 6, 0.5));
@@ -217,10 +219,10 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
         now_line(pen, now, top, row.at_rest);
     }
     for pin in &row.pins {
-        self::pin(strong_for(pin.selected), pin, top);
+        self::pin(strong_for(pin.lit), pin, top);
     }
     for bar in row.bars.iter().filter(above) {
-        self::bar(&strong_for(bar.lit == Lit::Selected).faded(kept(bar)), bar, calendars, top, row.day);
+        self::bar(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, row.day);
     }
 
     // Over every line, the words.
@@ -242,12 +244,12 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
         words(pen, backdrop, calendars, top, halo);
     }
     for bar in row.bars.iter().filter(|bar| bar.lit != Lit::Picked) {
-        self::name(&strong_for(bar.lit == Lit::Selected).faded(kept(bar)), bar, calendars, top, halo);
+        self::name(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, halo);
     }
-    for plate in row.plates.iter().filter(|plate| !plate.selected) {
+    for plate in row.plates.iter().filter(|plate| plate.lit != Lit::Selected) {
         self::plate(pen, plate, top);
     }
-    for plate in row.plates.iter().filter(|plate| plate.selected) {
+    for plate in row.plates.iter().filter(|plate| plate.lit == Lit::Selected) {
         self::plate(full, plate, top);
     }
     for bar in row.bars.iter().filter(|bar| bar.lit == Lit::Picked) {
@@ -275,6 +277,9 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     if let Some(held) = &row.held {
         self::held(full, held, top, h, top + row.scale as f32, hours);
     }
+    if let Some(typed) = &row.typed {
+        self::typed(full, typed, top);
+    }
 
     let pen = full;
     pen.inner_line(0.0, top, WIDE, h, 1.0, of(HOUR, 0.15));
@@ -285,10 +290,17 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     }
 }
 
-/// How strong a bar and its name are: what is over is faint, and where a block
-/// is dragged from fainter still.
+/// How strong a bar and its name are: what is over is faint, and fainter still
+/// is where a block is dragged from, and what a search goes past.
 fn kept(bar: &Bar) -> f32 {
-    (if bar.over { 0.62 } else { 1.0 }) * if bar.lit == Lit::Lifted { 0.32 } else { 1.0 }
+    (if bar.over { 0.62 } else { 1.0 }) * if matches!(bar.lit, Lit::Lifted | Lit::Faint) { 0.32 } else { 1.0 }
+}
+
+/// The ring around a name a search has found, under its plate.
+fn found(pen: &Pen, x: f32, y: f32, w: f32, h: f32) {
+    pen.soften();
+    pen.glow(x, y, w, h, 4.0, ink(170, 215, 255, 0.4));
+    pen.ring(x, y, w, h, 1.0, of(GO, 1.0));
 }
 
 /// A box of dashed lines a point wide.
@@ -331,7 +343,7 @@ fn free(pen: &Pen, free: &Free, bottom: f32, at_rest: bool, halo: Halo) {
 /// the distance to what is before and after it, and a plate that says what it
 /// is.
 fn held(pen: &Pen, held: &Held, top: f32, h: f32, scale: f32, hours: f32) {
-    let c = if held.late { TOO_LATE } else { HAND };
+    let c = if held.typed { GO } else if held.late { TOO_LATE } else { HAND };
     let (x, w) = (LEFT + held.x as f32, held.w as f32);
     pen.fill(x, top, w, h, of(c, 0.15));
     pen.fill(x, top, 2.0, h, of(c, 1.0));
@@ -379,6 +391,19 @@ fn held(pen: &Pen, held: &Held, top: f32, h: f32, scale: f32, hours: f32) {
     for (text, strong) in &words.detail {
         at = if *strong { pen.text(at, y + 31.0, text, count, of(c, 1.0)) } else { pen.text(at, y + 31.0, text, plain, TEXT) };
     }
+}
+
+/// What is typed and has no length: a deadline at its minute, or an all-day
+/// event.
+fn typed(pen: &Pen, typed: &Typed, top: f32) {
+    let (name, more) = (strong(12.0), super::words(11.0));
+    let wide = pen.width(&typed.name, name) + pen.width(&typed.more, more) + 18.0;
+    let x = LEFT + typed.x as f32 - if typed.ends { wide } else { 0.0 };
+    let y = top + typed.y as f32;
+    pen.fill(x, y, wide, 24.0, ink(7, 11, 13, 0.95));
+    pen.inner_line(x, y, wide, 24.0, 1.0, of(GO, 1.0));
+    let end = pen.text(x + 9.0, y + 16.0, &typed.name, name, of(GO, 1.0));
+    pen.text(end, y + 16.0, &typed.more, more, TEXT);
 }
 
 /// The item the cursor is on: an inverted plate with an amber ring.
@@ -565,6 +590,9 @@ fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
     };
     let (first, second) = name_types(bar);
     let wide = bar.plate_width(pen.width(&bar.name, first), bar.second.as_deref().map_or(0.0, |detail| pen.width(detail, second)));
+    if bar.lit == Lit::Found {
+        found(pen, x, y, wide, bar.name_h as f32);
+    }
     pen.fill(x, y, wide, bar.name_h as f32, ink(4, 6, 10, 0.34));
     // At 13 points a tag sits a point and a half lower than at 11.
     let sink = if bar.size == 13.0 { 1.5 } else { 0.0 };
@@ -606,7 +634,7 @@ fn now_line(pen: &Pen, now: &NowLine, top: f32, at_rest: bool) {
 fn pin(pen: &Pen, pin: &Pin, top: f32) {
     let x = LEFT + pin.x as f32 - 1.0;
     let past = pin.urgency == Urgency::Past;
-    let pen = &if past { pen.faded(0.7) } else { pen.clone() };
+    let pen = &pen.faded((if past { 0.7 } else { 1.0 }) * if pin.lit == Lit::Faint { 0.2 } else { 1.0 });
     let c = urgent(pin.urgency);
     for (from, to) in &pin.pieces {
         if !past {
@@ -625,6 +653,7 @@ fn pin(pen: &Pen, pin: &Pin, top: f32) {
 
 /// A deadline's name: the one mark that is always solid.
 fn plate(pen: &Pen, plate: &Plate, top: f32) {
+    let pen = &if plate.lit == Lit::Faint { pen.faded(0.28) } else { pen.clone() };
     let (x, y, w, h) = (LEFT + plate.x as f32, top + plate.y as f32, plate.w as f32, plate.h as f32);
     let c = urgent(plate.urgency);
     const DARK: [u8; 3] = [4, 6, 10];
@@ -634,12 +663,14 @@ fn plate(pen: &Pen, plate: &Plate, top: f32) {
         Urgency::LastHour | Urgency::Final | Urgency::Missed => (mixed(c, 0.34, DARK, 0.92), Color32::WHITE),
         Urgency::Past => (of(DARK, 0.82), Color32::from_rgb(170, 179, 190)),
     };
-    if plate.selected {
-        pen.soften();
-        pen.glow(x, y, w, h, 6.0, ink(255, 170, 50, 0.45));
-        pen.ring(x, y, w, h, 2.0, AMBER);
-    } else {
-        pen.ring(x, y, w, h, 1.0, ink(2, 4, 8, 0.6));
+    match plate.lit {
+        Lit::Selected => {
+            pen.soften();
+            pen.glow(x, y, w, h, 6.0, ink(255, 170, 50, 0.45));
+            pen.ring(x, y, w, h, 2.0, AMBER);
+        }
+        Lit::Found => found(pen, x, y, w, h),
+        _ => pen.ring(x, y, w, h, 1.0, ink(2, 4, 8, 0.6)),
     }
     pen.fill(x, y, w, h, ground);
     pen.fill(if plate.ends { x + w - 3.0 } else { x }, y, 3.0, h, of(c, 1.0));
@@ -931,16 +962,19 @@ fn cell_words(pen: &Pen, row: &WeekRow, at: usize, cell: &Cell, top: f32) {
         }
         y += 13.0;
     }
+    let whole = pen;
     for line in &cell.lines {
+        let pen = &if line.lit == Lit::Faint { whole.faded(0.4) } else { whole.clone() };
         let (words, colour, halo) = match line.kind {
-            _ if line.selected => (strong(11.0), AMBER, halo),
+            _ if line.lit == Lit::Selected => (strong(11.0), AMBER, halo),
+            _ if line.lit == Lit::Found => (strong(11.0), of(GO, 1.0), halo),
             LineKind::Star => (strong(11.0), WHITE, Halo::Star),
             LineKind::Plain => (super::words(11.0), TEXT, halo),
             LineKind::Dim => (super::words(11.0), DIM, halo),
         };
         let mut from = x;
         if let Some(text) = &line.date {
-            from = pen.glass(x, y, text, Type { even: true, ..date }, if line.selected { AMBER } else { DATE }, halo) + pen.width(" ", set(WORD, 11.0));
+            from = pen.glass(x, y, text, Type { even: true, ..date }, if line.lit == Lit::Selected { AMBER } else { DATE }, halo) + pen.width(" ", set(WORD, 11.0));
         }
         pen.cut(from, y, x + wide - from, &line.text, words, colour, Some(halo));
         y += 13.0;

@@ -8,7 +8,7 @@ const ALL: Parts = Parts { kinds: true, quiet: true, follow_up: true };
 const WINDOW: Span = (480, 1440);
 
 /// Nothing is being done.
-static IDLE: Acting = Acting { selected: None, hand: None, preview: None, picked: None, lifted: None };
+static IDLE: Acting = Acting { selected: None, hand: None, preview: None, picked: None, lifted: None, would: None, finds: Vec::new() };
 
 /// Words as wide as Barlow Semi Condensed sets them on average, for tests
 /// that need no exact widths and no window's fonts.
@@ -293,14 +293,15 @@ fn the_list_scrolls_to_what_is_selected() {
         panic!("task {id} is in the list")
     };
     let (room, mut scroll) = (654.0, 0.0);
+    let at = |id: u64| rows.iter().position(|row| matches!(row, ListRow::Task(row) if row.id == id)).unwrap();
     // Down the list and up again: every row in sight, below the group's name.
     let ids: Vec<u64> = rows.iter().filter_map(|row| if let ListRow::Task(row) = row { Some(row.id) } else { None }).collect();
     for id in ids.iter().chain(ids.iter().rev()) {
-        scroll = in_sight(&rows, scrolled_to(&rows, *id, scroll, room), room).scroll;
+        scroll = in_sight(&rows, scrolled_to(&rows, at(*id), scroll, room), room).scroll;
         let (top, bottom, room) = place(*id, scroll, room);
         assert!(top >= HEADING - 0.5 && bottom <= room + 0.5, "task {id}: {top} to {bottom}");
     }
-    assert_eq!(scrolled_to(&rows, ids[0], 0.0, room), 0.0);
+    assert_eq!(scrolled_to(&rows, at(ids[0]), 0.0, room), 0.0);
 }
 
 /// What is wrong is said over the landmarks, how much of it and what to do.
@@ -613,7 +614,7 @@ mod measured {
                     if let Some((x, w)) = row.preview {
                         put("pvw", x as f32, y + scale, w as f32, h - scale, "");
                     }
-                    for plate in row.plates.iter().filter(|plate| plate.selected) {
+                    for plate in row.plates.iter().filter(|plate| plate.lit == Lit::Selected) {
                         put("dl.sel", plate.x as f32, y + plate.y as f32, plate.w as f32, plate.h as f32, &format!("{}{}", plate.severity.flatten().unwrap_or(0), plate.text));
                     }
                     let Some(held) = &row.held else { continue };
@@ -631,7 +632,7 @@ mod measured {
                 for week in &board.weeks {
                     for (n, cell) in week.cells.iter().enumerate().filter(|(_, cell)| cell.frame == CellFrame::Selected) {
                         put("wc.sel", CELL * n as f32 + 2.0, week.y as f32, CELL - 3.0, week.h as f32 - 4.0, "");
-                        let line = cell.lines.iter().find(|line| line.selected).expect("its own line");
+                        let line = cell.lines.iter().find(|line| line.lit == Lit::Selected).expect("its own line");
                         assert!(line.text == cell.lines[0].text, "{state}: it comes first");
                         put("ln.sl", 0.0, 0.0, 0.0, 0.0, &line.text);
                     }
@@ -650,6 +651,86 @@ mod measured {
                 }
             });
         }
+    }
+
+    /// What is typed is on its day while it is typed, where the prototype has
+    /// it: an event's hours with the distances around them, and a deadline.
+    #[test]
+    fn what_is_typed_is_the_picture() {
+        use super::desk::{Desk, Press, Scene};
+        let demo = Demo::read(None, WINDOW);
+        let load = demo.plan.load();
+        let scene = Scene { plan: &demo.plan, order: &demo.ranked, parts: ALL };
+        for (state, line) in [("typedsun", "Swim sun 9-10"), ("typedtask", "Essay draft 3h by wed 12 !4")] {
+            let mut desk = Desk::default();
+            desk.press(&scene, Press::Key('n'));
+            desk.typed(&demo.plan, line.into());
+            let acting = desk.acting(&scene, None);
+            in_the_faces(|measure, _| {
+                let input = Input { acting: &acting, ..input(&demo, &load, desk.shown(&demo.plan), measure) };
+                let board = board(&input);
+                let mut all: HashMap<&str, Vec<Part>> = HashMap::new();
+                let mut put = |is, x: f32, y: f32, w: f32, h: f32, text: &str| all.entry(is).or_default().push(Part { x: LABEL as f32 + x, y: BOARD_TOP as f32 + y, w, h, text: text.into() });
+                let wide = |text: &str, size, strong| measure(text, size, strong);
+                for row in &board.days {
+                    let (y, h) = (row.y as f32, row.h as f32);
+                    if let Some(held) = &row.held {
+                        assert!(held.typed && row.in_front);
+                        let (x, w) = (held.x as f32, held.w as f32);
+                        put("gcol", x, y, w, h, "");
+                        let words = held.words.as_ref().expect("the day in front has room for words");
+                        put("gbar", x, y + h - 78.0, w, 21.0, "");
+                        let text: String = words.detail.iter().map(|(text, _)| text.as_str()).collect();
+                        put("gcap", x, y + h - 53.0, 0.0, 39.0, &format!("{}{text}", words.name));
+                        let [start, end] = &words.times;
+                        put("gflag", x - wide(start, 11.0, true) - 10.0, y + row.scale as f32, wide(start, 11.0, true) + 10.0, 15.0, start);
+                        put("gflag", x + w, y + row.scale as f32, wide(end, 11.0, true) + 10.0, 15.0, end);
+                        for (x, w, _) in &words.around {
+                            put("dimn", *x as f32, y + h - 73.0, *w as f32, 11.0, "");
+                        }
+                        assert!(row.free.iter().all(|free| free.text.is_none() || free.x + free.w <= held.x || free.x >= held.x + held.w), "nothing is said under it");
+                    }
+                    if let Some(typed) = &row.typed {
+                        assert!(row.in_front && typed.more.is_empty() && !typed.ends);
+                        put("gcap", typed.x as f32, y + typed.y as f32, 0.0, 24.0, &typed.name);
+                    }
+                }
+                for is in ["gcol", "gbar", "gcap", "gflag", "dimn"] {
+                    // A plate is as wide as its words are painted.
+                    same(state, is, all.remove(is).unwrap_or_default(), 1.0, is != "gcap");
+                }
+            });
+        }
+    }
+
+    /// A search leaves what it has found as it was and lets the rest step
+    /// back, on the rows and in the weeks.
+    #[test]
+    fn a_search_shows_what_it_has_found() {
+        let demo = Demo::read(None, WINDOW);
+        let load = demo.plan.load();
+        let acting = Acting { finds: vec!["exam".into()], ..Acting::default() };
+        in_the_faces(|measure, _| {
+            let board = board(&Input { acting: &acting, ..input(&demo, &load, View::default(), measure) });
+            let lines: Vec<&CellLine> = board.weeks.iter().flat_map(|week| &week.cells).flat_map(|cell| &cell.lines).collect();
+            let found: Vec<&str> = lines.iter().filter(|line| line.lit == Lit::Found).map(|line| line.text.as_str()).collect();
+            assert_eq!(found, ["■ Study for Algorithms exam 3h", "■ Study for Algorithms exam 3h", "★ 09:00 Exam: Algorithms", "▲ Study for Algorithms exam", "▲ Study for Statistics exam", "12:00 Exam: Statistics ?"]);
+            assert!(lines.iter().all(|line| matches!(line.lit, Lit::Found | Lit::Faint)));
+            for row in &board.days {
+                assert!(row.bars.iter().all(|bar| bar.lit == Lit::Faint) && row.plates.iter().all(|plate| plate.lit == Lit::Faint) && row.pins.iter().all(|pin| pin.lit == Lit::Faint));
+            }
+        });
+        // The list: tasks on two lines, then the events, each once.
+        let found = line::find(&demo.plan, &demo.ranked, &acting.finds);
+        assert_eq!(found.said(), "2 tasks · 2 events");
+        let rows = found_list(&demo.plan, &found);
+        let names: Vec<String> = rows.iter().map(|row| match row {
+            ListRow::Task(task) => format!("{} · {}", task.name, task.due),
+            ListRow::Event(event) => format!("{} · {}", event.title, event.when),
+            ListRow::Heading(..) => unreachable!("no groups"),
+        }).collect();
+        assert_eq!(names, ["★ Study for Algorithms exam · Thu 14 Jan 09:00", "★ Study for Statistics exam · Tue 19 Jan 12:00", "Exam: Algorithms · Thu 14 Jan 09:00", "Exam: Statistics · Tue 19 Jan 12:00"]);
+        assert_eq!(rows.iter().map(ListRow::height).collect::<Vec<_>>(), [TALL_ROW, TALL_ROW, SHORT_ROW, SHORT_ROW]);
     }
 
     #[test]
@@ -671,6 +752,7 @@ mod measured {
                         let words = if task.tall { format!("{}{}{}", task.planned.as_deref().unwrap_or(""), task.left, task.due) } else { format!("{}{}", task.due, task.amount) };
                         tasks.push(Part { x: 1458.0, y, w: 457.0, h: row.height(), text: format!("{severity}{}{words}", task.name) });
                     }
+                    ListRow::Event(_) => unreachable!("only a search finds events"),
                 }
                 y += row.height();
             }

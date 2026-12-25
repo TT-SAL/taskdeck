@@ -1764,9 +1764,11 @@ until it is finished the old screen stays as it is, one F4 away.
 - `src/console/gather.rs`: the real board as that data. Items, blocks and routines; the subscribed
   calendars' events, without those this desktop hides (§23), which are neither drawn nor busy here;
   this desktop's marks; and from the archive what the last 60 days were spent on. Read only.
+- `src/console/line.rs`: the typed line on this screen: what it is open for, which changes its words
+  make, what of them the board would keep otherwise or not at all, and what is said of it meanwhile.
 - `src/console/desk.rs`: what the keys and the mouse do: which task is selected, the block in hand, the
-  picked item, the open question. A key goes in with the board as data, and changes come out. Its tests
-  play 920 keys on 20 invented boards as they were played on the prototype
+  picked item, the open question, the line. A key goes in with the board as data, and changes come out.
+  Its tests play 920 keys on 20 invented boards as they were played on the prototype
   (`src/console/desk/played.json`), and compare the state after every one.
 - `src/console/write.rs`: carries those changes out through `Deck::apply`, a command each, and
   `src/console/marks.rs`: what the board has no field for, in this desktop's own file.
@@ -1775,8 +1777,11 @@ until it is finished the old screen stays as it is, one F4 away.
   the task list. Its tests hold it to the measurements the handover took of its pictures
   (`src/console/measured.json`), and to no two names lying on each other with 0, 5 and 100 tasks.
   `src/console/hit.rs` says what of it is under the pointer.
-- `src/skin/console.rs` and `src/skin/console/`: how it looks. `src/ui/console.rs` and
-  `src/ui/console/hands.rs`: the window's part, which is the keys, the mouse and the notes' field.
+- `src/skin/console.rs` and `src/skin/console/`: how it looks. `src/ui/console.rs`,
+  `src/ui/console/hands.rs` and `src/ui/console/typing.rs`: the window's part, which is the mouse, the
+  notes' field, and the keyboard between the typed line and the board. The last is tested in an egui
+  without a window: however many keys fall into one frame, a letter meant for a name does nothing to the
+  board, and none meant for the board gets into a name.
 
 The board is gathered again when it, the forecast, the filters or the minute changed, and laid out
 again when that or the view did; a frame in between only draws. Halos and glows are blurred once
@@ -1833,13 +1838,17 @@ about it is a setting: Settings' picture brightness, blur and colour scheme do n
 - The mouse drags blocks, their ends, tasks from the list, and across free time for the selected task.
   Resting on a small day opens it; let go over the side column, a block goes back to the list. The
   right button has a small menu: split, move to the next day, remove; star, backdrop, remove.
-- `Tab` picks the items of the day in front one after the other: `Enter` lifts a block, `x` says it is
-  done, `Del` removes, `*` stars, `b` makes an event a backdrop or takes its time back. An event of a
-  calendar cannot be deleted: removing hides it on this desktop, and the menu shows the hidden ones
-  again.
-- `c` goes through the blocks that wait for an answer: `d` it was done, `n` it was not and is back in
-  hand, `x` the whole task is finished. A block an event has landed on is asked about, too: plan it
-  again, split it around the event (`s`), or keep it there.
+- `Tab` picks the items of the day in front one after the other: `Enter` lifts a block or edits an event,
+  `x` says a block is done, `Del` removes, `t` adds the task that prepares for an event, `*` stars, `b`
+  makes an event a backdrop or takes its time back. An event of a calendar cannot be edited or deleted:
+  removing hides it on this desktop, and the menu shows the hidden ones again.
+- `c` goes through the blocks that wait for an answer: `d` it was done, `p` partly (how long is typed, and
+  the rest is in hand again), `n` it was not and is back in hand, `x` the whole task is finished. A block
+  an event has landed on is asked about, too: plan it again, split it around the event (`s`), or keep it
+  there.
+- `r` when the day runs late. `Enter` alone moves everything that is still open today so that nothing
+  starts before now; an amount, like `30`, pushes all that is left of today by so much, and a running
+  block ends that much later as far as the next event allows. What no longer fits goes back to the list.
 - `x` finishes the selected task, `Del` drops it; both go to the archive.
 - `u`, or `Ctrl+Z`, takes the last change back, whole and once, and brings the selection back. It asks
   first whether the board is still as the change left it: what another device has moved since is not
@@ -1847,9 +1856,39 @@ about it is a setting: Settings' picture brightness, blur and colour scheme do n
 - The line under the typed line's place says what the keys act on, and after a change what it did. An
   error is said there, too, not in a window.
 
+**The typed line.** `n`, or a click into it, opens it; `Enter` makes what it says, `Esc` puts it away.
+One line makes a task, an event or a routine, in words of any order, and the board shows the result on
+its day while it is typed; the line under it says what `Enter` will make, with anything that looks like
+a time but was not read as one first, in orange. The words are described at the top of
+`src/plan/typed.rs`; a short list of them stands under the line while it is open.
+
+- `↑` `↓` move what is typed by a day, `Shift` with them by a quarter of an hour. A date beyond the weeks
+  in view takes them there, and `Esc` brings them back.
+- `e` writes the selected task out as such a line, and `Enter` saves over it; the picked event, likewise,
+  and from the right button's menu a routine, all of its days at once. Only what differs is changed.
+  What is written over as something else, a task that got hours, goes to the archive and the new item
+  takes its place.
+- `t` on a picked event makes the task that prepares for it: due when the event starts, also after that
+  is moved here, and the event becomes a landmark. `for:exam` in a line does the same.
+- `o` begins a line for time off on the day in front. A drag across open time with no task selected
+  opens the line with that day and those hours, and only the name is left to type.
+- `/` searches: the list narrows to the tasks and events with all the words in their names, they stand
+  out on the board, and `Enter` goes to the one that is marked.
+- `window 7-23` sets the hours every day row shows (`day_window`, §11).
+- Left for the mouse or the notes, a half-typed line stays in its box and on the board, and `n` goes on
+  with it. A search or another question ends when it is left.
+
+The board cannot keep all that the line can say, and the line says so before `Enter`. Hours are kept on
+quarters. A task's length is 15 minutes to 24 hours, and can be changed but not cleared; the same holds
+for a severity, so `u` after the first one leaves it and says so. An own event of whole days does not
+exist: such a line is refused, and its words stay. A routine ends by midnight, so that one from 22 to 7
+becomes two; one day of a routine cannot be changed alone. A subscribed calendar is only read, so that
+`@` with its name makes the item the user's own. A task without a date gets no severity unless one is
+typed, as in the New Task dialog.
+
 **What only this desktop knows** is in `desktop-marks.json`: which blocks were done, may lie under an
-event, or were made by the planner; stars; backdrops and hidden events; and when this screen was first
-used. A mark names a block by its item, its start and its length. When no block is there any more,
+event, or were made by the planner; stars; backdrops and hidden events; which tasks and events are the
+job's (`@work`), and which event a task prepares for; and when this screen was first used. A mark names a block by its item, its start and its length. When no block is there any more,
 someone has moved it, and the mark is dropped at the next change. A file that cannot be read is kept
 aside once as `desktop-marks.json.unreadable`.
 
@@ -1864,10 +1903,10 @@ menu has Settings, the archive and Quit, and its strip says how sync stands.
 with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release build has neither the
 demo board nor the switch.
 
-What waits for its step: the typed line, and with it "partly" done, editing, prep tasks and `r`; load,
-the kinds of day, `f` and `g`; the inbox. The planner and the line's reading are written and tested, but
-nothing on the screen calls them yet. What the other screen can do and this one cannot yet is one F4
-away.
+What waits for its step: load, the kinds of day, `f`, `g` and `w`; the cues before a start, the night and
+the pages for settings and the archive, which open as windows until then; the inbox. The planner is
+written and tested, but nothing on the screen calls its proposals yet. What the other screen can do and
+this one cannot yet is one F4 away.
 
 ---
 
