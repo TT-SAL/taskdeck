@@ -1741,11 +1741,18 @@ until it is finished the old screen stays as it is, one F4 away.
 - **F5 to F10 and F12** change nothing on it and are left alone there, so that they do not change the
   other skins' settings unseen. F4 and F11 work as everywhere.
 
-**How it is made.** Four parts, of which only the last needs the window:
+**How it is made.** Parts, of which only the last needs the window:
 
 - `src/plan.rs`: the days as plain data, counted from today, and the rules on them: what takes time,
   what of a day is free, what is planned, overdue, and how much work a week asks for against what it
   can carry. Its tests hold it to the handover's 91 boards (`src/plan/boards.json`).
+- `src/plan/planner.rs`: what the planner proposes, as functions from that data to blocks: where one
+  block goes, what fills a day, a new plan for every day, where the blocks of a switched day go, and
+  what a late day pushes. It never changes the board. Every case of the 91 boards is a test, block for
+  block, and the rules are tested on their own as well.
+- `src/plan/typed.rs`: the typed line, words in any order that make a task, an event or a routine,
+  held to the handover's 93 lines (`src/plan/typed-lines.json`). A date or an hour that does not exist
+  stays in the name instead of becoming another one.
 - `src/console/gather.rs`: the real board as that data. Items, blocks and routines; the subscribed
   calendars' events, without those this desktop hides (§23), which are neither drawn nor busy here;
   and from the archive what the last 60 days were spent on. Read only.
@@ -1805,7 +1812,8 @@ with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release
 demo board nor the switch.
 
 What waits for its step: the typed line and its cards, load, the kinds of day, stars and landmarks,
-and planning. Their places are free, so that nothing moves when they come. What the other screen can
+and planning; the planner and the line's reading are written and tested, but nothing on the screen
+calls them yet. Their places are free, so that nothing moves when they come. What the other screen can
 do and this one cannot yet is one F4 away.
 
 ---

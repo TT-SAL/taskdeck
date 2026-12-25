@@ -116,7 +116,7 @@ fn calendars(subscriptions: &[Subscription]) -> Vec<Calendar> {
     let mut all = vec![
         calendar("Mine", "ME", [116, 180, 217], false),
         calendar("Routines", "RT", [139, 139, 166], false),
-        calendar("Job", "WK", [207, 188, 245], true),
+        calendar("Work", "WK", [207, 188, 245], true),
     ];
     let mut taken: HashSet<String> = all.iter().map(|calendar| calendar.letters.clone()).collect();
     for subscription in subscriptions {
@@ -348,6 +348,8 @@ mod tests {
         let backdrops: Vec<_> = plan.events.iter().filter(|e| e.backdrop).map(|e| e.title.as_str()).collect();
         assert_eq!(backdrops, ["course period", "maybe"]);
         assert_eq!(plan.calendars.iter().map(|c| c.letters.as_str()).collect::<Vec<_>>(), ["ME", "RT", "WK", "LE", "LS", "LI"]);
+        let typed = |line| plan.read(line, 0, None).and_then(|read| read.calendar);
+        assert_eq!((typed("report 2h @work"), typed("walk 1h @mine")), (Some(JOB), Some(OWN)), "a typed line finds them by name");
     }
 
     /// Earlier days show the blocks of tasks that have left the board, as

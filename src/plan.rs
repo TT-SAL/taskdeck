@@ -1058,6 +1058,7 @@ impl Plan {
 }
 
 pub mod planner;
+pub mod typed;
 
 #[cfg(test)]
 pub(crate) mod tests {
