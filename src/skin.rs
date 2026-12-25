@@ -32,6 +32,7 @@ use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, 
 use crate::initialization::{TrialGlow, TrialLayout, TrialSkin};
 
 pub mod bevel;
+pub mod console;
 pub mod images;
 pub mod leadlight;
 
@@ -75,6 +76,10 @@ pub struct Skin {
     /// events), when the skin brings its own; `None`, the owner's colour
     /// scheme's.
     pub palette: Option<[Color32; 6]>,
+    /// Whether the skin is a main screen of its own (CONSOLE, §14.19): the
+    /// top bar, the task list, the calendar and the right column are not
+    /// drawn, and `src/ui/console.rs` draws the whole window instead.
+    pub own_screen: bool,
 }
 
 /// The calendar's cells: their size, and the gaps between them across and
@@ -561,6 +566,7 @@ pub static GLASS: Skin = Skin {
     files: &[],
     grid: V2_GRID,
     palette: None,
+    own_screen: false,
 };
 
 /// Ines's PASSE-PARTOUT (§14.14).
@@ -581,6 +587,7 @@ pub static PASSE_PARTOUT: Skin = Skin {
     files: &[],
     grid: V2_GRID,
     palette: None,
+    own_screen: false,
 };
 
 /// The description of `skin`.
@@ -590,6 +597,7 @@ pub fn of(skin: TrialSkin) -> &'static Skin {
         TrialSkin::PassePartout => &PASSE_PARTOUT,
         TrialSkin::BevelDeluxe => &bevel::BEVEL_DELUXE,
         TrialSkin::Leadlight => &leadlight::LEADLIGHT,
+        TrialSkin::Console => &console::CONSOLE,
     }
 }
 
@@ -1199,7 +1207,7 @@ mod tests {
             let grid = of(skin).grid;
             match skin {
                 TrialSkin::Leadlight => assert_ne!(grid, V2_GRID, "LEADLIGHT's panes are its own"),
-                TrialSkin::Glass | TrialSkin::PassePartout | TrialSkin::BevelDeluxe => assert_eq!(grid, V2_GRID, "{skin:?}"),
+                TrialSkin::Glass | TrialSkin::PassePartout | TrialSkin::BevelDeluxe | TrialSkin::Console => assert_eq!(grid, V2_GRID, "{skin:?}"),
             }
         }
     }
@@ -1244,6 +1252,10 @@ mod tests {
         assert!(!bevel::BEVEL_DELUXE.files.is_empty());
         assert!(GLASS.files.is_empty() && PASSE_PARTOUT.files.is_empty());
         assert_eq!((GLASS.layout, PASSE_PARTOUT.layout), (None, None), "they follow F8");
+        // Only CONSOLE is a screen of its own; the others share today's.
+        for skin in TrialSkin::ALL {
+            assert_eq!(of(skin).own_screen, skin == TrialSkin::Console, "{skin:?}");
+        }
     }
 
     /// A card paints by its skin: on plain cards F6's neon applies, gouache

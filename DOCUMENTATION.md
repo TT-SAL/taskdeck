@@ -1712,6 +1712,37 @@ present, and only the present.
 Not yet: the designers' dialogs and Settings (egui's own), the hovered task's ✓ and ✕ (egui's
 buttons), and the planner and the archive, which are drawn as in the other skins.
 
+### 14.19 CONSOLE: the new main screen
+
+The owner's chosen design for the main screen, A43 of a prototype made between 17 and 23 December
+2026: this week and next as rows on one hour scale, five more weeks under them, the whole task list
+beside them, and planning on that board itself. It looks like a flight console, graphite plates with
+screens cut into them and the picture behind clear glass. The handover that specifies it, with the
+prototype, reference pictures and measurements, is on the branch `design/next-screen`, which shares no
+history with the app and is never merged. It is built in the handover's order, one step after another;
+until it is finished the old screen stays as it is, one F4 away.
+
+- **It is a skin** (`trial_skin`: `console`; F4 goes on to it from LEADLIGHT), so that choosing,
+  saving, and loading and freeing pictures and fonts work as for the others. It is the one skin with
+  a main screen of its own (`Skin::own_screen`): for it `TaskApp::ui` draws nothing of the top bar,
+  the task list, the calendar and the right column, and `src/ui/console.rs` draws the whole window.
+  The app's windows (Settings, the archive, the questions, the sync's sheets) open over it as over
+  any skin. The other skins are untouched by it, to the pixel.
+- **Its size** is 1920 by 1080 points, everything at a fixed place. A window of another size shows
+  the same screen smaller or larger, centred: the zoom is the smaller of the two fits, as it is
+  (`skin::console::fit`), without the quarter steps and the limit at 100 % that Fixedsys needs
+  (§14.6), and the UI scale set by hand does not apply.
+- **Its lettering** is Barlow Semi Condensed for words, JetBrains Mono for times and counts and Barlow
+  Condensed for legends in spaced capitals, medium and semibold: five files, under the OFL 1.1
+  (`fonts/LICENSES/barlow.txt`, `jetbrainsmono.txt`), always registered, with DejaVu Sans behind each.
+  They are drawn as the faces are, unhinted, whatever F12 says, and set to a quarter of a pixel
+  (`skin::console::Pen::text`), which is how the prototype's browser sets them.
+- **F5 to F10 and F12** change nothing on it and are left alone there, so that they do not change the
+  other skins' settings unseen. F4 and F11 work as everywhere.
+
+What is built so far: the frame of the screen, with the windows, their title strips, the hour scale,
+and the clock.
+
 ---
 
 ## 15. Platform Notes
