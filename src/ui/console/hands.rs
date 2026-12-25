@@ -363,6 +363,17 @@ impl TaskApp {
     fn console_write(&mut self, edits: &[Edit]) -> Written {
         let held = self.console_held();
         let today = self.date.date_naive();
+        // A whole plan goes in many steps, and each is on the board at once.
+        // The one it replaces is written down before the first of them, so that
+        // the menu can bring it back also when the app ends on the way.
+        if let Some(plans) = edits.iter().find_map(|edit| if let Edit::Plans { to, .. } = edit { Some(to) } else { None })
+            && self.console_keeps()
+        {
+            let mut marks = self.console.marks.clone();
+            marks.keep_plans(plans, today);
+            // Where that fails it is said below, when all of them are written.
+            let _ = marks.save(&self.dirs.data);
+        }
         let written = Desktop { deck: &mut self.board, marks: &mut self.console.marks, feeds: &held.feeds, today }.carry_out(edits);
         self.after_board_change(false);
         self.console.changes += 1;

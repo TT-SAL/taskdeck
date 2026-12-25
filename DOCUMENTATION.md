@@ -1800,8 +1800,8 @@ until it is finished the old screen stays as it is, one F4 away.
   each row, the lane of each name, where a line stops at a word, what a week's cell says, Next up and
   the task list. Its tests hold it to the measurements the handover took of its pictures
   (`src/console/measured.json`), and to no two names lying on each other with 0, 5 and 100 tasks.
-  Rows that ask for more than the board is high give way in turn, the far weeks first; where even
-  that is too much, a day comes down to a line or two. What has no room is counted ("+2 more", and
+  Rows that ask for more than the board is high give way in turn: the far weeks first, then the later
+  days, which come down to a name each, and today, tomorrow and the day in front last. What has no room is counted ("+2 more", and
   "+1" on the last line of a list), never cut or drawn over something else. The prototype's rows run
   over each other there. `src/console/tests/odd.rs` holds it to that on boards nobody would want,
   also while keys are pressed at random. `src/console/hit.rs` says what of it is under the pointer.
@@ -1809,7 +1809,10 @@ until it is finished the old screen stays as it is, one F4 away.
   `src/ui/console/hands.rs` and `src/ui/console/typing.rs`: the window's part, which is the mouse, the
   notes' field, and the keyboard between the typed line and the board. The last is tested in an egui
   without a window: however many keys fall into one frame, a letter meant for a name does nothing to the
-  board, and none meant for the board gets into a name.
+  board, and none meant for the board gets into a name. `src/ui/console/bench.rs` drives the whole app
+  that way, on a board in a folder of its own and by a clock the test sets. A field's words are laid out
+  by `skin::console::laid_out`, which checks that egui has laid out as many letters as there are: it counts
+  by that, and a cursor past the end of the text would end the app at the next `Ctrl` with an arrow.
 
 The board is gathered again when it, the forecast, the filters or the minute changed, and laid out
 again when that or the view did; a frame in between only draws. Halos and glows are blurred once
@@ -1844,6 +1847,8 @@ about it is a setting: Settings' picture brightness, blur and colour scheme do n
   short of room.
 - Each calendar has **two letters**, the first two of its name or the next pair that is free; ME, RT
   and WK are the user's own, the routines' and the job's.
+- A landmark, which is a starred event or deadline, is counted down to from any distance, and `/` finds
+  what is far ahead as well.
 - A severity is the board's own number plus one, 1 to 5, and a dot where there is none. The tasks are
   in the board's own order (§14.4) under Overdue, To plan and Planned.
 - A block that has ended waits for an answer, hatched in amber with a `?`, today and on earlier days.
@@ -1880,7 +1885,11 @@ about it is a setting: Settings' picture brightness, blur and colour scheme do n
 - `x` finishes the selected task, `Del` drops it; both go to the archive.
 - `u`, or `Ctrl+Z`, takes the last change back, whole and once, and brings the selection back. It asks
   first whether the board is still as the change left it: what another device has moved since is not
-  touched, and the line says so.
+  touched, and the line says so. What a rule or a calendar has decided since stays.
+- What is selected, picked, asked about, in hand or dragged and then changes on another device is let go
+  with a word, so that the next key does not hit something else in its place.
+- The notes take a click anywhere in their window. What another device writes in them is there at once,
+  unless words of one's own are not saved yet. `Tab` indents.
 - The line under the typed line's place says what the keys act on, and after a change what it did. An
   error is said there, too, not in a window.
 
@@ -1943,9 +1952,15 @@ a time but was not read as one first, in orange. The words are described at the 
 - `↑` `↓` move what is typed by a day, `Shift` with them by a quarter of an hour. A date beyond the weeks
   in view takes them there, and `Esc` brings them back.
 - `e` writes the selected task out as such a line, and `Enter` saves over it; the picked event, likewise,
-  and from the right button's menu a routine, all of its days at once. Only what differs is changed.
+  and from the right button's menu a routine, all of its days at once. Only what differs is changed: when
+  another device changes the same item while the line is open, what the line leaves as it was stays as it
+  is there, and the line says that there is more.
   What is written over as something else, a task that got hours, goes to the archive and the new item
   takes its place.
+- A weekday beside a date is that date ("mon 11.01 9:00"); beside a date on another weekday it counts
+  alone. Of two times or days the later one counts, and an event has no deadline, severity or horizon. What is
+  left out so is named in orange. The prototype reads "11.01" there as one past eleven, and says nothing of
+  the others.
 - `t` on a picked event makes the task that prepares for it: due when the event starts, also after that
   is moved, here or by its calendar, and the event becomes a landmark. `for:exam` in a line does the same.
 - `o` begins a line for time off on the day in front. A drag across open time with no task selected
@@ -1970,7 +1985,7 @@ job's (`@work`), which event a task prepares for, and which entry of a calendar 
 decided about the calendars, and what they have changed since; days whose kind or job was changed by hand;
 the last three plans a reset replaced; and when this screen was first used. A mark names a block by its item, its
 start and its length. When no block is there any more, someone has moved it, and the mark is dropped at
-the next change. A file that cannot be read is kept
+the next change; what was decided about a single entry goes ninety days after it. A file that cannot be read is kept
 aside once as `desktop-marks.json.unreadable`.
 
 **Moving around:** `l` `h` or `→` `←` bring the next or the previous day to the front, and left of
@@ -1996,14 +2011,19 @@ rest of it written.
   endless "CODE, Course, Course, period - Kind - Group - Room" becomes "Course · Kind", with the room kept
   apart, and a moment without a length that "is due" or "closes" is a deadline, in English, Finnish and
   Swedish. The reader gives such a moment a quarter of an hour (§23.6); one of that length that ends the
-  day is a deadline as well. The same session from two calendars, or once for each of its rooms, is one.
+  day is a deadline as well. The same session from two calendars, or once for each of its rooms, is one, and
+  so is the same deadline from two calendars; what was decided in one of them holds for the other. Two of one
+  name that begin together in one calendar are two: every course has an "Assignment 1", and all of them end at
+  23:59. A name that begins with "Canceled:", "Peruttu:" or "Inställt:" is cancelled. That something opens is
+  said beside the deadline of that name; where there is none, it is an event like any other.
 - `plan/sorting.rs` has what was decided as plain data, and makes the events, the deadlines that wait and
   the inbox from the entries and that. So nothing that was sorted comes back with the next fetch, and `u`
   puts the former decisions in place. What is over, what lasts whole days, and the entries of a calendar
   that is the user's own are not asked about; but a deadline that passes while it waits goes on waiting,
   for it may still be open. What was over when its calendar was first looked at here never waits (`since`
   in `desktop-calendars.json`). What was skipped comes back from the TaskDeck menu ("Show the 2 hidden
-  events again"), and the rules that skip go with it.
+  events again"), and the rules that skip go with it. `t` on a series makes a task for each of its dates in
+  view, how many is said before `Enter`, and its rule makes the next ones as they come near.
 - Its tests play 405 random keys on nine invented calendars as the prototype did
   (`console/desk/inbox.json`), and sort a term of 117 entries in eleven keys.
 
@@ -2017,15 +2037,22 @@ of it. The alert says so from the chair. `Enter` has seen it; a cancelled event 
 - A calendar hands out what it holds now and nothing about before, and the reader does not pass on the id an
   event has in its file. So `console/changes.rs` keeps what each calendar said last, name by name
   (`desktop-calendars.json`), and compares after a fetch: at the same time under a like name it is the same
-  entry (another room); the same series at another time, the nearest within 14 days, has moved; and what is
-  nowhere was cancelled. That also holds for calendars that make new ids with every export. An event that gets
-  another time *and* another name at once is seen as one that is cancelled and one that is new.
+  entry (another room); the same series at another time, the nearest within 14 days, has moved, and so has
+  everything of one name that went together, however far; and what is nowhere was cancelled, unless it had
+  begun, for some calendars list only what is ahead. That also holds for calendars that make new ids with
+  every export. An event that gets another time *and* another name at once is seen as one that is cancelled
+  and one that is new. Names are alike when they share half of their words; deadlines at one minute also have
+  to have the same numbers, for "Quiz 3" is not what "Quiz 2" was.
+- A series that has another name everywhere, a term that is published in another language, keeps what was
+  decided of it. One date of it that turns into something that is skipped is told as cancelled.
 - Everything known of an entry goes along with it: what was decided, that it was skipped or hidden, a star,
-  the task that prepares for it, the task that was made of it. A task or an event the user has given another
+  the task that prepares for it, the task that was made of it. The first of these also follows an event that
+  was not sorted yet, or that is in the user's own calendar. A task or an event the user has given another
   time than the calendar's keeps that, and the card says so.
 - **A silence is no cancellation.** A calendar that could not be read, was not read whole, or has suddenly
   nothing to say is not compared, and neither is one that is switched off. What another calendar still has was
-  not cancelled. In another time zone everything stands at another time, and nothing has moved.
+  not cancelled. In another time zone everything stands at another time, and nothing has moved; each calendar's
+  times are of the zone in which it was last fetched, which after a start may be another than the computer's.
 - What is over, what nobody has sorted yet, whole days, and calendars that are the user's own are not told.
   What was moved in the same way is one thing to look at, a term of lectures, too.
 
@@ -2065,7 +2092,9 @@ screen falls asleep.
   show the same way. At the minute of the start the window and the bar on the board pulse six times, and
   when a block has ended without an answer, the alert does. A deadline breathes in red in its last quarter
   of an hour.
-- What another device has just changed glows on the board and in the list, and fades over ten seconds.
+- What another device has just changed glows on the board and in the list, and fades over ten seconds. Two
+  whole plans that were made apart lie on top of each other when the devices meet again: that is said, with
+  the key that makes one of them, `g`. What the sync has refused or replaced is counted by its mark.
 - Between `night_hours` (§11) the picture is darker and paler. Two minutes after the last key, click, turn
   of the wheel or real move of the pointer the screen **sleeps**: over three seconds everything but the
   clock, Next up and the alert sinks into a still darker picture. Anything wakes it, in half a second, and
