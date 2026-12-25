@@ -259,8 +259,6 @@ pub struct Desk {
     pub inbox: Option<usize>,
     reads: Option<EventId>,
     pub line: Line,
-    /// The line whose changes the board has not answered yet.
-    sent: Option<Line>,
     pub offer: Option<Offer>,
     pub review: Option<Review>,
     /// The sheet with all keys is open.
@@ -407,12 +405,8 @@ impl Desk {
     }
 
     /// What was asked for has been done: a task that was just made is the one
-    /// to go on with. A line that the board has `refused` altogether is open
-    /// again as it was.
-    pub fn carried_out(&mut self, edits: &[Edit], refused: bool) {
-        if let Some(line) = self.sent.take().filter(|_| refused && edits.is_empty()) {
-            self.line = Line { opened: self.line.opened, ..line };
-        }
+    /// to go on with.
+    pub fn carried_out(&mut self, edits: &[Edit]) {
         let made = edits.iter().find_map(|edit| if let Edit::Task { from: None, to: Some(task) } = edit { Some(task.id) } else { None });
         self.selected = made.or(self.selected);
     }
@@ -1526,13 +1520,11 @@ impl Desk {
                 }
                 // The weeks stay where the new thing has landed.
                 self.line.weeks_before = None;
-                let sent = self.line.clone();
                 self.close_line();
                 if edits.is_empty() {
                     self.say("Nothing has changed");
                     return Act::Shown;
                 }
-                self.sent = Some(sent);
                 self.told(after, edits)
             }
         }

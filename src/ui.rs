@@ -3,7 +3,6 @@ use std::{collections::HashMap, error::Error, fs, path::PathBuf, process::{Comma
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike, Weekday};
 use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRadius, Event, FontData, FontDefinitions, FontFamily, FontId, Grid, Key, Label, Layout, Margin, PointerButton, Pos2, Rect, RichText, Stroke, StrokeKind, TextureHandle, Ui, Vec2, ViewportCommand, pos2, vec2};
 use image::{ImageBuffer, Rgba};
-use winit::event_loop::EventLoopProxy;
 
 use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_FIT_MAX, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
 
@@ -1879,7 +1878,7 @@ pub struct TaskAppConfig {
     /// up. `None` when startup loaded cleanly.
     pub startup_error: Option<String>,
     /// Wakes the event loop from another thread.
-    pub event_proxy: EventLoopProxy<()>,
+    pub wake: deck_sync::Wake,
     /// Frame cap while awake, `FRAME_CAP_AUTO` or `FRAME_CAP_UNCAPPED`.
     pub frame_cap_fps: u32,
     /// How frames reach the screen (v2.0.1).
@@ -2312,12 +2311,7 @@ impl TaskApp {
     pub fn new(config: TaskAppConfig) -> Self {
         let now = crate::clock::now();
         // Settings → SYNC's worker threads wake the event loop when done.
-        let sync_wake: deck_sync::Wake = {
-            let proxy = config.event_proxy.clone();
-            Arc::new(move || {
-                let _ = proxy.send_event(());
-            })
-        };
+        let sync_wake = Arc::clone(&config.wake);
 
         let active_colorscheme =
             resolve_colorscheme(&config.colorschemes, config.selected_colorscheme_id);
@@ -8706,7 +8700,9 @@ impl TaskApp {
         if !windows {
             self.crisp_photo = None;
         }
-        if !self.skin().own_screen {
+        if self.skin().own_screen {
+            self.console.wakes();
+        } else {
             self.console.rest();
         }
         self.persist_config_value("trial_skin", crate::initialization::trial_skin_to_file(skin));

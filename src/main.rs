@@ -60,12 +60,9 @@ async fn run() {
 
     // Wakes the event loop from another thread: the weather thread, the
     // calendars thread and the device runtime all use it.
-    let wake: deck_sync::Wake = {
-        let proxy = proxy.clone();
-        Arc::new(move || {
-            let _ = proxy.send_event(());
-        })
-    };
+    let wake: deck_sync::Wake = Arc::new(move || {
+        let _ = proxy.send_event(());
+    });
 
     // A first start, or an images folder with no picture in it, gets the
     // default photograph, so a new Mac or PC has a backdrop to show and to
@@ -152,7 +149,7 @@ async fn run() {
         } else {
             Some(startup_errors.join("\n\n"))
         },
-        event_proxy: proxy,
+        wake,
         frame_cap_fps,
         presentation,
         trial_layout,

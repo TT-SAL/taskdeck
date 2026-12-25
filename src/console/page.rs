@@ -525,6 +525,14 @@ impl Open {
         Open { page, at: None, list: None, writes: None, row: 0, forgets: false }
     }
 
+    /// The archive has other `rows` now than `before`: the keys stay on the row
+    /// they were on. Where that has left, nothing is asked about any more.
+    pub fn follow(&mut self, before: &[ArchiveRow], rows: &[ArchiveRow]) {
+        let on = before.get(self.row).and_then(|was| rows.iter().position(|row| row.key == was.key));
+        self.forgets &= on.is_some();
+        self.row = on.unwrap_or(self.row);
+    }
+
     /// What a key does on the page. It closes on the key that opened it, and on
     /// Escape; an open list owns the keys, and so does what is being written.
     pub fn press(&mut self, key: Press, on: &Contents) -> Does {

@@ -48,7 +48,7 @@ impl Table {
                     assert_eq!(state(&back), state(&before), "{edits:?} can be taken back");
                 }
                 self.order.extend(self.plan.tasks.iter().map(|task| task.id).filter(|id| before.task(*id).is_none()));
-                self.desk.carried_out(&edits, false);
+                self.desk.carried_out(&edits);
                 self.undo = Some((edits, before, selected));
             }
             Act::Undo => match self.undo.take() {

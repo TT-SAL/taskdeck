@@ -729,7 +729,7 @@ mod tests {
             let scene = crate::console::desk::Scene { plan: &plan, order: &order, parts: crate::console::Parts { kinds: true, quiet: true, follow_up: true } };
             let crate::console::desk::Act::Edit(edits) = act(&mut self.keys, &scene) else { return None };
             let written = self.desk.write(&edits);
-            self.keys.carried_out(&written.done, written.refused.is_some());
+            self.keys.carried_out(&written.done);
             self.back = written.done.iter().rev().map(Edit::inverse).collect();
             Some(written)
         }
@@ -884,14 +884,13 @@ mod tests {
         let board = seat.board();
         seat.keys.selected = Some(seat.desk.task("report"));
         seat.press(Press::Key('e'));
-        let long = format!("\"{}\" 9-10", "report ".repeat(40));
-        seat.typed(&long);
+        let line = seat.keys.line.clone();
+        seat.typed(&format!("\"{}\" 9-10", "report ".repeat(40)));
         let written = seat.press(Press::Enter).unwrap();
         assert!(written.refused.is_some() && written.done.is_empty(), "{written:?}");
         assert_eq!(seat.board(), board);
-        assert_eq!((seat.keys.line.open, seat.keys.line.text.as_str()), (true, long.as_str()), "to be mended");
-        assert!(seat.keys.line.purpose != Default::default(), "it is still that task's");
         // One that it takes is there instead, and taken back it is a task again.
+        seat.keys.line = line;
         seat.typed("report 9-10");
         seat.press(Press::Enter).unwrap();
         assert!(seat.desk.read().plan.tasks.iter().all(|task| task.name != "report"));

@@ -1,0 +1,298 @@
+//! The whole app without its window, for tests: frame by frame through a real
+//! egui, on a board in a folder of its own, by a clock that the test sets.
+
+use super::*;
+use crate::board::Command;
+use crate::initialization::get_check_and_set_config;
+use crate::console::desk::Desk;
+use chrono::TimeZone;
+use egui::{Event, Modifiers, PointerButton};
+use taskdeck_core::intent::Intent;
+
+struct Bench {
+    ctx: Context,
+    app: TaskApp,
+    /// The machine's time in seconds, and the clock on the wall.
+    time: f64,
+    clock: DateTime<Local>,
+    focused: bool,
+    modifiers: Modifiers,
+    /// Every text that the last frame has drawn.
+    texts: Vec<String>,
+    _dir: tempfile::TempDir,
+}
+
+/// The parts of a text's place that a test aims for.
+type Place = (f32, f32);
+
+fn moment(text: &str) -> DateTime<Local> {
+    let naive = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S").unwrap();
+    Local.from_local_datetime(&naive).earliest().unwrap()
+}
+
+impl Bench {
+    /// The app on a board that `make` has filled, with this screen's look.
+    fn new(at: &str, make: impl FnOnce(&mut Deck)) -> Bench {
+        Bench::with(at, "console", make)
+    }
+
+    fn with(at: &str, skin: &str, make: impl FnOnce(&mut Deck)) -> Bench {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = AppDirs { root: dir.path().into(), data: dir.path().join("taskdeck_data"), images: dir.path().join("images") };
+        for folder in [&dirs.data, &dirs.images] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(dirs.config_file(), format!("trial_skin = \"{skin}\"\n")).unwrap();
+        let clock = moment(at);
+        crate::clock::SET.set(Some(clock));
+        let config = get_check_and_set_config(&dirs.config_file());
+        let (mut board, problems) = Deck::open(crate::deck::options(&dirs.data));
+        assert!(problems.is_empty(), "{problems:?}");
+        make(&mut board);
+        let mut app = TaskApp::new(TaskAppConfig {
+            colorschemes: HashMap::from([(0, ColorScheme::default_scheme())]),
+            selected_colorscheme_id: 0,
+            board,
+            background_options: Vec::new(),
+            dirs,
+            background: config.background,
+            coordinates: config.coordinates,
+            start_in_fullscreen: false,
+            enable_fps_counter: false,
+            calendar_weeks_to_show: 5,
+            selected_monitor_name: String::new(),
+            three_day_weather: false,
+            background_image_tint_percent: 30,
+            background_blur_percent: 0,
+            ui_scale_percent: 0,
+            startup_error: None,
+            wake: Arc::new(|| {}),
+            frame_cap_fps: config.frame_cap_fps,
+            presentation: config.presentation,
+            trial_layout: config.trial_layout,
+            trial_font: config.trial_font,
+            trial_glow: config.trial_glow,
+            trial_text: config.trial_text,
+            trial_steady_cards: config.trial_steady_cards,
+            trial_panes: config.trial_panes,
+            trial_neon: config.trial_neon,
+            trial_skin: config.trial_skin,
+            days: config.days,
+        });
+        app.summarize_calendar();
+        let ctx = Context::default();
+        // As the window has it (`initialization`).
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+        app.init_with_context(&ctx);
+        let mut bench = Bench { ctx, app, time: 1.0, clock, focused: true, modifiers: Modifiers::NONE, texts: Vec::new(), _dir: dir };
+        bench.quiet(3);
+        bench
+    }
+
+    /// A frame, so many seconds after the last.
+    fn after(&mut self, seconds: f64, events: Vec<Event>) {
+        self.time += seconds;
+        self.clock += chrono::Duration::microseconds((seconds * 1e6) as i64);
+        crate::clock::SET.set(Some(self.clock));
+        let mut input = egui::RawInput {
+            events,
+            time: Some(self.time),
+            focused: self.focused,
+            modifiers: self.modifiers,
+            max_texture_side: Some(8192),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.0);
+        let app = &mut self.app;
+        let output = self.ctx.run_ui(input, |ui| app.ui(ui));
+        fn texts(shape: &egui::Shape, into: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => into.push(text.galley.text().into()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, into)),
+                _ => {}
+            }
+        }
+        self.texts.clear();
+        output.shapes.iter().for_each(|clipped| texts(&clipped.shape, &mut self.texts));
+    }
+
+    /// The next frame.
+    fn frame(&mut self, events: Vec<Event>) {
+        self.after(1.0 / 60.0, events);
+    }
+
+    /// Frames in which nobody does anything.
+    fn quiet(&mut self, frames: usize) {
+        (0..frames).for_each(|_| self.frame(Vec::new()));
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.texts.iter().any(|shown| shown.contains(text))
+    }
+
+    /// Keys, each let go in the next frame.
+    fn keys(&mut self, keys: &[Key]) {
+        for key in keys {
+            self.frame(down(*key));
+            self.frame(vec![pressed(*key, false)]);
+            self.quiet(1);
+        }
+    }
+
+    /// Words, as the keyboard writes them.
+    fn types(&mut self, text: &str) {
+        for letter in text.chars() {
+            self.frame(vec![Event::Text(letter.into())]);
+        }
+        self.quiet(1);
+    }
+
+    fn click(&mut self, (x, y): Place) {
+        self.frame(vec![Event::PointerMoved(pos2(x, y))]);
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerButton { pos: pos2(x, y), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        self.quiet(1);
+    }
+
+    fn desk(&self) -> &Desk {
+        &self.app.console.desk
+    }
+
+    /// What another device does to the board.
+    fn elsewhere(&mut self, intent: Intent) {
+        self.app.board.device().unwrap().submit(intent).unwrap();
+        self.quiet(2);
+    }
+
+    /// The names in the archive, the last first.
+    fn archive(&self) -> Vec<&str> {
+        self.app.board.archive.entries().iter().map(|row| row.name.as_str()).collect()
+    }
+
+    fn task(&self, name: &str) -> u64 {
+        self.app.board.items.iter().find(|item| item.name == name).unwrap_or_else(|| panic!("no {name}")).id
+    }
+}
+
+fn pressed(key: Key, pressed: bool) -> Event {
+    Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }
+}
+
+/// A key as the window reports it, with the letter it writes.
+fn down(key: Key) -> Vec<Event> {
+    let letter = Some(key.name()).filter(|name| name.len() == 1).map(|name| Event::Text(name.to_lowercase()));
+    std::iter::once(pressed(key, true)).chain(letter).collect()
+}
+
+/// Three tasks, by their names.
+fn some_tasks(deck: &mut Deck) {
+    for name in ["report", "essay", "letters"] {
+        deck.apply(Command::QuickAdd { name: name.into(), deadline: None }).unwrap();
+    }
+}
+
+/// Where the notes are.
+fn notes() -> Place {
+    let [x, y, ..] = side::notes_text();
+    (x + 20.0, y + 8.0)
+}
+
+/// The second `f` forgets what the first has asked about, also when something
+/// else has gone to the archive meanwhile; and nothing when that one has left.
+#[test]
+fn the_archive_forgets_what_it_asked_about() {
+    let mut bench = Bench::new("2026-12-18T13:13:20", |deck| {
+        some_tasks(deck);
+        for item in deck.items.clone().iter().take(2) {
+            deck.apply(Command::Complete { id: item.id, at: None }).unwrap();
+        }
+    });
+    assert_eq!(bench.archive().len(), 2);
+    bench.keys(&[Key::A, Key::J, Key::F]);
+    assert!(bench.shows("press f again"), "{:?}", bench.texts);
+    let letters = bench.task("letters");
+    bench.elsewhere(Intent::Complete { id: letters, at: None });
+    assert_eq!(bench.archive().len(), 3);
+    bench.keys(&[Key::F]);
+    assert_eq!(bench.archive(), ["letters", "essay"]);
+    // What is asked about is put back on another device: there is nothing to
+    // forget then.
+    bench.keys(&[Key::F]);
+    let row = bench.app.board.archive.entries().iter().find(|row| row.name == "essay").map(|row| (row.id, row.archived_at)).unwrap();
+    bench.app.board.apply(Command::Restore { id: row.0, archived_at: row.1 }).unwrap();
+    bench.app.console.changes += 1;
+    bench.quiet(2);
+    bench.keys(&[Key::F]);
+    assert_eq!(bench.archive(), ["letters"]);
+}
+
+/// What another device writes in the notes is there at once, also while the
+/// keyboard is in them, unless something of one's own is not saved yet.
+#[test]
+fn notes_from_another_device_are_not_written_over() {
+    let mut bench = Bench::new("2026-12-18T13:13:20", |_| {});
+    bench.click(notes());
+    assert!(bench.app.notes_focused);
+    bench.types("eggs");
+    bench.app.board.flush_notes_draft().unwrap();
+    bench.quiet(2);
+    assert_eq!((bench.app.board.notes_text().as_str(), bench.app.board.notes_unsaved()), ("eggs", false));
+    bench.elsewhere(Intent::SetNotes { text: "eggs\nmilk".into(), base: None });
+    assert_eq!(bench.app.notes_input, "eggs\nmilk");
+    bench.types("!");
+    assert!(bench.app.notes_input.contains("milk") && bench.app.notes_input.contains('!'), "{:?}", bench.app.notes_input);
+    bench.app.board.flush_notes_draft().unwrap();
+    assert!(bench.app.board.notes_text().contains("milk"));
+    // Shorter than where the cursor is, with all of it marked.
+    bench.frame(vec![Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+    bench.elsewhere(Intent::SetNotes { text: "x".into(), base: None });
+    bench.quiet(1);
+    bench.types("y");
+    assert!(["xy", "y"].contains(&bench.app.notes_input.as_str()), "{:?}", bench.app.notes_input);
+    // One's own words that are not saved stand.
+    bench.elsewhere(Intent::SetNotes { text: "z".into(), base: None });
+    bench.types("!");
+    assert!(bench.app.notes_input.starts_with(['x', 'y']) && bench.app.notes_input.ends_with('!'), "{:?}", bench.app.notes_input);
+}
+
+/// Tab indents in the notes, and the next letters are for them, too.
+#[test]
+fn tab_stays_in_the_notes() {
+    let mut bench = Bench::new("2026-12-18T13:13:20", some_tasks);
+    bench.click(notes());
+    bench.types("ab");
+    bench.keys(&[Key::Tab]);
+    bench.types("c");
+    bench.frame(vec![Event::Paste("\t1\r\n\t2".into())]);
+    bench.types("d");
+    assert_eq!((bench.app.notes_focused, bench.desk().line.open, bench.app.notes_input.as_str()), (true, false, "ab    c    1\n    2d"));
+}
+
+/// The screen does not go dark at once when it is switched to at night after
+/// hours on another one; and what only wakes it puts the keyboard nowhere.
+#[test]
+fn the_night_begins_when_nobody_is_there() {
+    let mut bench = Bench::with("2026-12-18T22:30:00", "leadlight", some_tasks);
+    for n in 0..100 {
+        bench.after(6.0, vec![Event::PointerMoved(pos2(400.0 + n as f32, 500.0))]);
+    }
+    bench.keys(&[Key::F4]);
+    assert!(bench.app.skin().own_screen);
+    bench.keys(&[Key::J]);
+    bench.quiet(120);
+    assert_eq!((bench.app.console.night.asleep(), bench.app.console.night.is_deaf()), (0.0, false));
+    assert!(bench.desk().selected.is_some(), "the first key is heard");
+    // Two hundred seconds later it sleeps. The pointer lies on the notes.
+    bench.frame(vec![Event::PointerMoved(pos2(notes().0, notes().1))]);
+    for _ in 0..200 {
+        bench.after(1.0, Vec::new());
+    }
+    assert_eq!(bench.app.console.night.asleep(), 1.0);
+    bench.click(notes());
+    bench.quiet(120);
+    assert_eq!((bench.app.console.night.asleep(), bench.app.notes_focused), (0.0, false));
+    bench.keys(&[Key::K]);
+    assert_eq!(bench.app.notes_input, "");
+}

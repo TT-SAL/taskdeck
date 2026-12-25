@@ -236,7 +236,7 @@ fn keys_at_random_do_no_harm() {
                     assert_eq!(back.edits_to(&plan), [], "{about}: taken back");
                     assert!(plan.tasks.iter().all(|task| back.task(task.id) == Some(task)) && back.tasks.len() == plan.tasks.len(), "{about}: the tasks, taken back");
                 }
-                desk.carried_out(&edits, false);
+                desk.carried_out(&edits);
                 (plan, done) = (after, done + 1);
             }
             let scene = Scene { plan: &plan, order: &order, parts: ALL };

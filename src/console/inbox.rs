@@ -488,7 +488,7 @@ mod tests {
         if let Act::Edit(edits) = act {
             let edits = plan.numbered(&edits);
             plan.carry_out(&edits);
-            desk.carried_out(&edits, false);
+            desk.carried_out(&edits);
         }
         desk.follow(&Scene { plan, order: &order, parts: Parts { kinds: true, quiet: true, follow_up: true } });
     }

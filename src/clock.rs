@@ -18,8 +18,18 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone};
 /// How far the test clock is from the system's; `None` without one.
 static AHEAD: OnceLock<Option<TimeDelta>> = OnceLock::new();
 
+#[cfg(test)]
+thread_local! {
+    /// The moment a test has set, for its own thread.
+    pub static SET: std::cell::Cell<Option<DateTime<Local>>> = const { std::cell::Cell::new(None) };
+}
+
 /// Now, by the desktop's clock.
 pub fn now() -> DateTime<Local> {
+    #[cfg(test)]
+    if let Some(at) = SET.get() {
+        return at;
+    }
     let system = Local::now();
     let ahead = AHEAD.get_or_init(|| {
         let own_folder = std::env::var_os("TASKDECK_HOME").is_some_and(|home| !home.is_empty());

@@ -68,6 +68,9 @@ impl TaskApp {
         }
         let rows = Rc::new(if demo() { page::archive(&demo_archive(), today) } else { page::archive(self.board.archive.entries(), today) });
         if let Some(page) = &mut self.console.page {
+            if let Some((.., before)) = &page.rows {
+                page.open.follow(before, &rows);
+            }
             page.rows = Some((version, today, rows.clone()));
         }
         rows

@@ -29,6 +29,8 @@ use crate::skin::console::{self as look, Frame, Pen, board, side};
 use hands::Grabbed;
 use typing::Keyboard;
 
+#[cfg(test)]
+mod bench;
 mod hands;
 mod lights;
 mod pages;
@@ -77,6 +79,8 @@ pub(super) struct ConsoleState {
     found_scroll: f32,
     found_shown: Option<(String, usize)>,
     keyboard: Keyboard,
+    /// The version of the board that the notes were last looked at in.
+    notes_of: u64,
     menu: Option<Menu>,
     /// The page that lies over the board.
     page: Option<pages::Opened>,
@@ -142,6 +146,7 @@ impl ConsoleState {
             found_scroll: 0.0,
             found_shown: None,
             keyboard: Keyboard::default(),
+            notes_of: 0,
             menu: None,
             page: None,
             wheel_at: 0.0,
@@ -150,6 +155,11 @@ impl ConsoleState {
             held: None,
             laid: None,
         }
+    }
+
+    /// This screen is switched to, by somebody who is there.
+    pub(super) fn wakes(&mut self) {
+        self.night = lights::Night::default();
     }
 
     /// Lets go of what is worked out while another skin is on. What was in
@@ -822,6 +832,13 @@ impl TaskApp {
     /// The notes: the same text and the same saving as the old notepad's
     /// (`show_notepad`), in the look's face.
     fn console_notes(&mut self, ui: &mut Ui, pen: &Pen, covered: bool) {
+        // What another device has written is here at once, also while the
+        // keyboard is in the notes: the next letter would write over it. Only
+        // words of one's own that are not saved yet stand.
+        let version = self.board.version();
+        if std::mem::replace(&mut self.console.notes_of, version) != version && self.notes_focused && !self.board.notes_unsaved() {
+            self.notes_input = self.board.notes_text();
+        }
         let merging = self.board.notes_merge_open();
         let note = if merging { "not saved · Settings" } else if self.board.notes_unsaved() { "unsaved" } else { "" };
         let (from, end) = side::notes(pen, note, self.notes_focused);
@@ -834,6 +851,9 @@ impl TaskApp {
             }
         }
 
+        // A click that only wakes the screen does not begin to write.
+        let only_wakes = self.console.night.is_deaf() && !self.notes_focused;
+
         // egui takes a carriage return for the end of a line in one place and
         // not in another, and a double click behind one would end the app.
         let one_kind = |text: &mut String| {
@@ -842,7 +862,21 @@ impl TaskApp {
             }
         };
         one_kind(&mut self.notes_input);
-        ui.input_mut(|input| input.events.iter_mut().for_each(|event| if let egui::Event::Paste(text) = event { one_kind(text) }));
+        // Tabs are spaces before the field has them, or its cursor would stand
+        // among these afterwards.
+        let writes = self.notes_focused;
+        ui.input_mut(|input| {
+            for event in &mut input.events {
+                match event {
+                    egui::Event::Paste(text) => {
+                        one_kind(text);
+                        *text = utilities::detab(text);
+                    }
+                    egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if writes && modifiers.is_none() => *event = egui::Event::Text(utilities::NOTEPAD_TAB.into()),
+                    _ => {}
+                }
+            }
+        });
         let [x, y, w, h] = side::notes_text();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(pen.rect(x, y, w, h)).layout(Layout::top_down(Align::Min)));
         inside.set_clip_rect(pen.rect(x, y - 4.0, w + 4.0, h + 8.0));
@@ -861,6 +895,9 @@ impl TaskApp {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.notes_input)
                         .id_salt("console_notes_text")
+                        .interactive(!only_wakes)
+                        // Tab would open the typed line.
+                        .lock_focus(true)
                         .frame(egui::Frame::NONE)
                         .margin(Margin::ZERO)
                         .desired_width(w)

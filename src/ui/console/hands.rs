@@ -255,7 +255,7 @@ impl TaskApp {
         } else {
             self.console_write(edits)
         };
-        self.console.desk.carried_out(&done, refused.is_some());
+        self.console.desk.carried_out(&done);
         // Where nothing was done, the change before it is still the last one.
         if !done.is_empty() {
             self.console.undo = Some(Undo { back: Back::Edits(done.iter().rev().map(Edit::inverse).collect()), today, selected });
