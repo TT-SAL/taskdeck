@@ -21,7 +21,7 @@ pub(super) struct Opened {
     /// The archive's rows, of this version of the board and this day.
     rows: Option<(u64, NaiveDate, Rc<Vec<ArchiveRow>>)>,
     /// What answers on the page with the settings, as it was last.
-    controls: Vec<Control>,
+    pub(super) controls: Vec<Control>,
 }
 
 impl TaskApp {

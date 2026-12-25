@@ -202,8 +202,8 @@ impl TaskApp {
     pub(super) fn console_keys(&mut self, ctx: &Context, pen: &Pen, covered: bool) {
         let mut keyboard = std::mem::take(&mut self.console.keyboard);
         // What had the keyboard when the frame began: Escape has let go of the
-        // notes by now, and was meant for them.
-        let elsewhere = self.notes_focused;
+        // notes by now, and was meant for them. Under a page they have nothing.
+        let elsewhere = self.notes_focused && self.console.page.is_none();
         let fields = [side::FIELD, side::notes_text()].map(|[x, y, w, h]| pen.rect(x, y, w, h));
         keyboard.keys(self, ctx, &fields, covered, elsewhere);
         self.console.keyboard = keyboard;

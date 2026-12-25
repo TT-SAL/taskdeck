@@ -531,3 +531,31 @@ fn a_second_plan_from_another_device_is_said() {
     bench.quiet(2);
     assert_eq!(said(&bench).as_deref(), Some("Planned on another device, too: 3 tasks have more time than they need · g makes one plan of it"));
 }
+
+/// No key gets lost on the page with the settings, however many come in one
+/// frame: Tab goes through its boxes, buttons and fields, one for each press.
+#[test]
+fn every_tab_counts_on_the_page_with_the_settings() {
+    let stroke = |key: Key| vec![pressed(key, true), pressed(key, false)];
+    let mut ends = Vec::new();
+    for at_once in [1, 2, 5, 40] {
+        let mut bench = Bench::new("2026-12-18T13:13:20", |deck| {
+            for name in ["Uni", "Club"] {
+                deck.apply(Command::AddSubscription { name: name.into(), url: format!("https://127.0.0.1:9/{name}.ics"), color: None }).unwrap();
+            }
+        });
+        bench.keys(&[Key::S]);
+        for _ in 0..40 / at_once {
+            bench.frame((0..at_once).flat_map(|_| stroke(Key::Tab)).collect());
+        }
+        // What waits for the next frame is still to come.
+        bench.quiet(60);
+        let page = bench.app.console.page.as_ref().unwrap();
+        let (page, stops) = (&page.open, page.controls.len());
+        // After the last stop comes the first.
+        assert_eq!(page.at, Some(39 % stops), "{at_once} at once");
+        assert!(!bench.app.notes_focused, "nor does the keyboard get to the notes under it");
+        ends.push((at_once, page.at, page.writes.clone()));
+    }
+    assert!(ends.iter().all(|(_, at, writes)| (*at, writes) == (ends[0].1, &ends[0].2)), "{ends:?}");
+}

@@ -106,6 +106,11 @@ impl Keyboard {
         if !later.is_empty() {
             ctx.input_mut(|i| drop(i.events.splice(0..0, later)));
         }
+        if !elsewhere {
+            // Tab and the arrows are the board's, the line's or a page's; egui
+            // would give the next field the keyboard, and that is the notes.
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        }
         if on.writes() {
             self.part(ctx);
             return;
@@ -113,9 +118,6 @@ impl Keyboard {
         if elsewhere || ctx.egui_wants_keyboard_input() {
             return;
         }
-        // Tab and the arrows are the board's; egui would give the next field
-        // the keyboard.
-        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
         let events = ctx.input(|i| i.events.clone());
         let mut by = None;
         for (at, event) in events.iter().enumerate() {
