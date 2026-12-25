@@ -1760,6 +1760,23 @@ The board is gathered again when it, the forecast, the filters or the minute cha
 again when that or the view did; a frame in between only draws. Halos and glows are blurred once
 each and kept in textures of their own (`skin/console/soft.rs`).
 
+**The look** is the handover's, to within a step or two of 255 of its reference pictures, and nothing
+about it is a setting: Settings' picture brightness, blur and colour scheme do not reach it.
+
+- *The plates* (`skin/console/plates.rs`) are graphite with screens cut into them, under one light from
+  the upper left. The light is baked into small grey masks (`images/skins/console/`), nine-slices with a
+  middle of one pixel: tinted black they shade, and tinted with a colour of no opacity they add light,
+  since egui blends premultiplied colours. The brushed metal is worked out once into a picture as large
+  as the screen, because a texture cannot repeat here, and each plate shows its own piece. Everything a
+  window shows lies between its plate (`Plates::under`) and the shadows, the reflection and the
+  backlight on its glass (`Plates::over`); the menu lies over all of it.
+- *The picture* (`skin/console/picture.rs`) is the one chosen in Settings, graded once when it is loaded:
+  fitted over the screen, out of focus, cooler and paler, its highlights rolled off and its shadows
+  lifted, as bright as before, with a fine grain and darker corners. It is worked out at half size, of
+  which the lens leaves nothing to see. Text is readable on it because every letter has a tight dark
+  halo, not because the picture is darkened.
+- Plates, picture, halos and layout are let go when another skin is chosen; what was in view stays.
+
 **What it shows of the board:**
 
 - Every row of days has one hour scale, the **day window** (`day_window` in `userconfig.toml`, §11).

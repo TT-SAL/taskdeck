@@ -153,6 +153,7 @@ Images:
 - Blue Marble 2002 by NASA (public domain)
 - The BEVEL DELUXE skin's pictures (`images/skins/bevel-deluxe`) — original work made for TaskDeck
 - The LEADLIGHT skin's pictures (`images/skins/leadlight`) — original work made for TaskDeck
+- The CONSOLE skin's pictures (`images/skins/console`) — original work made for TaskDeck
 
 Fonts, used under the SIL Open Font License (OFL 1.1):
 - Faculty Glyphic — Copyright © The Faculty Glyphic Project Authors

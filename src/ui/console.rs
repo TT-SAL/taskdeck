@@ -16,12 +16,17 @@ use super::*;
 use chrono::NaiveDateTime;
 use crate::console::{self as layout, Input, ListRow, Parts, Reading, Scale, Step, View, Window as BoardWindow, gather};
 use crate::plan::{self, Plan};
+use crate::skin::console::plates::{Level, Plates};
 use crate::skin::console::{self as look, Frame, Pen, board, side};
 
 /// What the screen keeps between frames.
 pub(super) struct ConsoleState {
     /// Halos and glows, worked out once each.
     soft: Rc<RefCell<look::soft::Soft>>,
+    /// The plates' pictures, and the picture behind the glass with the name of
+    /// the file it was made from; both while the skin is on.
+    plates: Option<Rc<Plates>>,
+    picture: Option<(String, TextureHandle)>,
     /// What has been brought into view, counted from this day.
     view: View,
     from: Option<NaiveDate>,
@@ -41,6 +46,8 @@ impl ConsoleState {
     pub(super) fn new([from, to]: [u32; 2]) -> ConsoleState {
         ConsoleState {
             soft: Rc::default(),
+            plates: None,
+            picture: None,
             view: View::default(),
             from: None,
             scroll: 0.0,
@@ -56,6 +63,8 @@ impl ConsoleState {
     /// view stays.
     pub(super) fn rest(&mut self) {
         self.soft = Rc::default();
+        self.plates = None;
+        self.picture = None;
         self.held = None;
         self.laid = None;
         self.menu = false;
@@ -121,11 +130,10 @@ impl TaskApp {
         let ground = ctx.layer_painter(egui::LayerId::background());
         ground.rect_filled(window, CornerRadius::ZERO, Color32::BLACK);
         let stage = look::stage(window, ctx.pixels_per_point());
-        if let Some(picture) = self.background_image_texture.as_ref() {
-            let uv = cover_uv(picture.size_vec2(), stage.size());
-            ground.image(picture.id(), stage, uv, Color32::from_gray(176));
-        }
-        let pen = Pen::new(ground.with_clip_rect(stage), stage, ctx.pixels_per_point(), self.console.soft.clone());
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ground.image(self.console_picture(&ctx).id(), stage, whole, Color32::WHITE);
+        let plates = self.console.plates.get_or_insert_with(|| Rc::new(Plates::load(&ctx))).clone();
+        let pen = Pen::new(ground.with_clip_rect(stage), stage, ctx.pixels_per_point(), self.console.soft.clone(), plates);
 
         // A window over the board owns the keys and the mouse, and so does the
         // menu, though that one is this screen's own.
@@ -139,8 +147,25 @@ impl TaskApp {
         self.console_board(ui, &pen, &laid, under);
         self.console_top(&pen, &laid.held);
         self.console_side(ui, &pen, &laid.held, under);
+        // The light on the glass lies over everything but the menu.
+        pen.cover();
         self.console_menu(ui, &pen, covered);
         pen.lay_soft();
+    }
+
+    /// The chosen picture as it lies behind the glass, made again when another
+    /// is chosen. Its blur and brightness on the other skins do not count here:
+    /// nothing about the look is a setting.
+    fn console_picture(&mut self, ctx: &Context) -> TextureHandle {
+        let name = self.background_options.get(self.selected_background_index).cloned().unwrap_or_default();
+        if let Some((_, picture)) = self.console.picture.as_ref().filter(|(of, _)| *of == name) {
+            return picture.clone();
+        }
+        let photo = read_background(&self.dirs, &name);
+        let graded = look::picture::grade(photo.width() as usize, photo.height() as usize, photo.as_raw(), look::picture::LENS, look::picture::GRAIN);
+        let picture = ctx.load_texture("console picture", graded, egui::TextureOptions::LINEAR);
+        self.console.picture = Some((name, picture.clone()));
+        picture
     }
 
     // ------------------------------------------------------------ the board, read
@@ -260,7 +285,12 @@ impl TaskApp {
     fn console_board(&mut self, ui: &mut Ui, pen: &Pen, laid: &Laid, covered: bool) {
         let (plan, view) = (&laid.held.plan, laid.view);
         let top = layout::BOARD_TOP as f32;
-        let frames: Vec<Frame> = laid.board.windows.iter().map(|window| Frame::new(1.0, top + window.y as f32, 1448.0, window.h as f32, 16.0)).collect();
+        let level = |window: BoardWindow| match window {
+            BoardWindow::Today => Level::Primary,
+            BoardWindow::Earlier | BoardWindow::Tomorrow | BoardWindow::DaysAfter => Level::Normal,
+            BoardWindow::Weeks => Level::Quiet,
+        };
+        let frames: Vec<Frame> = laid.board.windows.iter().map(|window| Frame::new(1.0, top + window.y as f32, 1448.0, window.h as f32, 16.0).lit(level(window.window))).collect();
         // The rows are a little wider than the screens, and lie over the
         // plates' sides.
         for frame in &frames {
@@ -396,7 +426,7 @@ impl TaskApp {
             words = format!("{words}{}{}", if words.is_empty() { "" } else { " · " }, self.fps_counter.text());
         }
         let room = if lamp.is_some() { side::LAMP_ROOM } else { 0.0 };
-        let (from, end) = side::window(pen, &taskdeck, "TaskDeck", "M-04", look::GLASS_SIDE, false, side::Beside { count: "", note: &words, room, keys: Some(side::MENU_KEY[0]) });
+        let (from, end) = side::window(pen, &taskdeck, "TaskDeck", "M-04", look::GLASS_SIDE, false, side::Beside { note: &words, room, keys: Some(side::MENU_KEY[0]), ..Default::default() });
         if let Some(lamp) = lamp {
             side::sync_lamp(pen, &taskdeck, from, lamp);
             if !covered {

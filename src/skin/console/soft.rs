@@ -25,6 +25,12 @@ pub enum Halo {
     Screen,
     /// On the clock, Next up and today, whose light blooms a little more.
     Primary,
+    /// The faint white light of a landmark's line.
+    Star,
+    /// The lit legend of the window the keys act on.
+    Lit,
+    /// The time on the now line's flag.
+    Flag,
 }
 
 /// One blur of a halo: its radius as CSS counts it (twice the Gaussian's
@@ -36,12 +42,17 @@ const SHADE: [f32; 3] = [2.0, 4.0, 8.0];
 impl Halo {
     /// Its blurs, from the lowest up: the faint cool bloom, then the shade,
     /// tighter and darker toward the letters.
-    fn blurs(self) -> [Blur; 4] {
-        let bloom = match self {
-            Halo::Screen => (12.0, [200.0, 226.0, 255.0], 0.07),
-            Halo::Primary => (14.0, [205.0, 228.0, 255.0], 0.16),
-        };
-        [bloom, (7.0, SHADE, 0.5), (3.0, SHADE, 0.85), (1.0, SHADE, 0.98)]
+    fn blurs(self) -> &'static [Blur] {
+        const DEEP: Blur = (7.0, SHADE, 0.5);
+        const TIGHT: Blur = (3.0, SHADE, 0.85);
+        const EDGE: Blur = (1.0, SHADE, 0.98);
+        match self {
+            Halo::Screen => &[(12.0, [200.0, 226.0, 255.0], 0.07), DEEP, TIGHT, EDGE],
+            Halo::Primary => &[(14.0, [205.0, 228.0, 255.0], 0.16), DEEP, TIGHT, EDGE],
+            Halo::Star => &[(5.0, [255.0; 3], 0.3)],
+            Halo::Lit => &[(5.0, [190.0, 225.0, 255.0], 0.45)],
+            Halo::Flag => &[(4.0, [255.0, 160.0, 40.0], 0.5)],
+        }
     }
 
     /// How far it reaches past the letters, in points.
@@ -74,6 +85,17 @@ struct Spot {
     edge: usize,
 }
 
+/// A lit figure that has no glow yet: the corners of its bars, in points from
+/// its place.
+struct Figure {
+    key: u64,
+    bars: Vec<[Pos2; 6]>,
+}
+
+/// The light of the clock's figures: a wide warm haze, and over it a tight
+/// glow. Gaussians' sigmas in points.
+const FIGURE_LIGHT: [(f32, [f32; 3], f32); 2] = [(11.0, [255.0, 140.0, 24.0], 0.26), (2.0, [255.0, 176.0, 56.0], 0.6)];
+
 /// A text that has no halo yet.
 struct Wanted {
     key: u64,
@@ -101,6 +123,7 @@ pub struct Soft {
     layers: Vec<Layer>,
     wanted: Vec<Wanted>,
     boxes: Vec<(u64, [usize; 2], f32)>,
+    figures: Vec<Figure>,
     pixels_per_point: f32,
     full: bool,
 }
@@ -117,7 +140,7 @@ impl Soft {
     /// its size and its place within a pixel.
     pub fn text(&mut self, key: u64, galley: &Arc<Galley>, at: Pos2, halo: Halo, tint: Color32) {
         let Some(layer) = self.layers.last_mut() else { return };
-        let key = key ^ if halo == Halo::Primary { 0x9E37_79B9_7F4A_7C15 } else { 0 };
+        let key = key ^ (halo as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         layer.uses.push((key, Use::At(at), tint));
         if !self.spots.contains_key(&key) && !self.wanted.iter().any(|wanted| wanted.key == key) {
             self.wanted.push(Wanted { key, galley: galley.clone(), halo });
@@ -141,6 +164,17 @@ impl Soft {
         }
     }
 
+    /// The light of a figure at `at`, whose lit bars have these corners; `key`
+    /// names the figure.
+    pub fn figure(&mut self, key: u64, at: Pos2, bars: impl FnOnce() -> Vec<[Pos2; 6]>) {
+        let Some(layer) = self.layers.last_mut() else { return };
+        let key = 0xF1_6B4E ^ key.wrapping_mul(0x1_0000_01B3);
+        layer.uses.push((key, Use::At(at), Color32::WHITE));
+        if !self.spots.contains_key(&key) && !self.figures.iter().any(|figure| figure.key == key) {
+            self.figures.push(Figure { key, bars: bars() });
+        }
+    }
+
     /// Begins a frame: at another scale everything is worked out anew, and so
     /// it is once the store has run full.
     pub fn begin(&mut self, pixels_per_point: f32) {
@@ -151,6 +185,7 @@ impl Soft {
         self.layers.clear();
         self.wanted.clear();
         self.boxes.clear();
+        self.figures.clear();
     }
 
     /// Lets everything go.
@@ -163,6 +198,11 @@ impl Soft {
         for (key, size, sigma) in std::mem::take(&mut self.boxes) {
             let (picture, edge) = soft_box(size, sigma);
             self.keep(ctx, key, picture, [-(edge as i32); 2], edge);
+        }
+        for Figure { key, bars } in std::mem::take(&mut self.figures) {
+            if let Some((picture, offset)) = figure_light(&bars, self.pixels_per_point) {
+                self.keep(ctx, key, picture, offset, 0);
+            }
         }
         let wanted = std::mem::take(&mut self.wanted);
         if !wanted.is_empty() {
@@ -361,9 +401,48 @@ fn blurred(plane: &Plane, sigma: f32) -> Vec<f32> {
 /// The halo of a text, and where its corner is from the text's place.
 fn halo_of(galley: &Galley, atlas: &ColorImage, halo: Halo, ppp: f32) -> Option<(ColorImage, [i32; 2])> {
     let (plane, min) = letters(galley, atlas, ppp, (halo.reach() * ppp).ceil() as i32)?;
+    let blurs: Vec<_> = halo.blurs().iter().map(|(radius, of, strength)| (radius / 2.0, *of, *strength)).collect();
+    Some((soft_colours(&plane, &blurs, ppp), min))
+}
+
+/// The light of a figure's lit bars, and where its corner is from its place.
+fn figure_light(bars: &[[Pos2; 6]], ppp: f32) -> Option<(ColorImage, [i32; 2])> {
+    let margin = (FIGURE_LIGHT[0].0 * 2.6 * ppp).ceil() as i32;
+    let corners = || bars.iter().flatten().map(|p| [p.x * ppp, p.y * ppp]);
+    let least = |axis: usize| corners().map(|p| p[axis]).reduce(f32::min);
+    let most = |axis: usize| corners().map(|p| p[axis]).reduce(f32::max);
+    let min = [least(0)?.floor() as i32 - margin, least(1)?.floor() as i32 - margin];
+    let (w, h) = ((most(0)?.ceil() as i32 + margin - min[0]) as usize, (most(1)?.ceil() as i32 + margin - min[1]) as usize);
+    let mut plane = Plane { w, h, of: vec![0.0; w * h] };
+    for bar in bars {
+        let bar = bar.map(|p| [p.x * ppp - min[0] as f32, p.y * ppp - min[1] as f32]);
+        // How far inside the bar's nearest side a point is: the bars are
+        // convex, so that is how much of a pixel they cover, near enough.
+        let turn: f32 = (0..6).map(|n| bar[n][0] * bar[(n + 1) % 6][1] - bar[(n + 1) % 6][0] * bar[n][1]).sum();
+        for y in 0..h {
+            for x in 0..w {
+                let inside = (0..6)
+                    .map(|n| {
+                        let ([ax, ay], [bx, by]) = (bar[n], bar[(n + 1) % 6]);
+                        let (dx, dy) = (bx - ax, by - ay);
+                        let length = dx.hypot(dy).max(1e-6);
+                        ((x as f32 + 0.5 - ax) * -dy + (y as f32 + 0.5 - ay) * dx) / length * turn.signum()
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                let of = &mut plane.of[y * w + x];
+                *of = of.max((inside + 0.5).clamp(0.0, 1.0));
+            }
+        }
+    }
+    Some((soft_colours(&plane, &FIGURE_LIGHT, ppp), min))
+}
+
+/// `plane` blurred once for each of `blurs` (a Gaussian's sigma in points, a
+/// colour and its strength), each laid over the one before.
+fn soft_colours(plane: &Plane, blurs: &[(f32, [f32; 3], f32)], ppp: f32) -> ColorImage {
     let mut colour = vec![[0.0f32; 4]; plane.w * plane.h];
-    for (radius, of, strength) in halo.blurs() {
-        for (under, blur) in colour.iter_mut().zip(blurred(&plane, radius / 2.0 * ppp)) {
+    for (sigma, of, strength) in blurs {
+        for (under, blur) in colour.iter_mut().zip(blurred(plane, sigma * ppp)) {
             let alpha = blur * strength;
             for (channel, of) in under.iter_mut().zip([of[0], of[1], of[2], 255.0]) {
                 *channel = of * alpha + *channel * (1.0 - alpha);
@@ -372,7 +451,7 @@ fn halo_of(galley: &Galley, atlas: &ColorImage, halo: Halo, ppp: f32) -> Option<
     }
     let byte = |v: f32| (v + 0.5).clamp(0.0, 255.0) as u8;
     let pixels = colour.into_iter().map(|[r, g, b, a]| Color32::from_rgba_premultiplied(byte(r), byte(g), byte(b), byte(a))).collect();
-    Some((ColorImage::new([plane.w, plane.h], pixels), min))
+    ColorImage::new([plane.w, plane.h], pixels)
 }
 
 /// A white box of `size` pixels blurred by `sigma`, and how far its edge
@@ -439,6 +518,21 @@ mod tests {
         assert!((107..=108).contains(&outside) || (105..=112).contains(&outside), "{outside}");
         assert_eq!(u32::from(outside) + u32::from(inside), 255, "half on either side of the edge");
         assert!(at(0, 23) < 3 && at(0, 0) == 0);
+    }
+
+    /// A figure's light is strongest on its bars, reaches past them and is
+    /// gone at its picture's rim.
+    #[test]
+    fn a_lit_figure_glows() {
+        let bar = [[4.0, 0.0], [26.0, 0.0], [29.0, 3.0], [26.0, 6.0], [4.0, 6.0], [1.0, 3.0]].map(|[x, y]| pos2(x, y));
+        for bar in [bar, [bar[5], bar[4], bar[3], bar[2], bar[1], bar[0]]] {
+            let (picture, [x, y]) = figure_light(&[bar], 1.0).unwrap();
+            let at = |px: i32, py: i32| picture.pixels[(py - y) as usize * picture.size[0] + (px - x) as usize];
+            assert!(at(15, 3).a() > at(15, 8).a() && at(15, 8).a() > at(15, 14).a() && at(15, 14).a() > 0, "{:?}", at(15, 3));
+            assert!(at(15, 3).r() > at(15, 3).b(), "it is amber");
+            assert!(picture.pixels[..picture.size[0]].iter().all(|p| p.a() <= 1));
+        }
+        assert!(figure_light(&[], 1.0).is_none());
     }
 
     /// A text is blurred once: asked for in two frames it is one picture, dark

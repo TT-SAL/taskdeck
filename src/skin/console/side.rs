@@ -6,6 +6,7 @@
 use egui::Color32;
 
 use super::board::{PAPER, letters_ink, segments, severity};
+use super::plates::Level;
 use super::soft::Halo;
 use super::{
     AMBER, AMBER_TEXT, DIM, ETCHED, ETCHED_LIT, FAINT, Frame, GLASS_NOTES, GLASS_SIDE, GLASS_TOP, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, TEXT, WHITE, WORD, WORD_SEMI, ink, plate, set, strip, strong, ticks, words,
@@ -15,7 +16,7 @@ use crate::plan::{Calendar, DAY, Load, Plan};
 
 /// The windows whose place never changes.
 pub const LANDMARKS: Frame = Frame::new(993.0, 2.0, 456.0, 90.0, 20.0);
-pub const NOTES: Frame = Frame::new(1455.0, 970.0, 463.0, 106.0, 20.0);
+pub const NOTES: Frame = Frame::new(1455.0, 970.0, 463.0, 106.0, 20.0).lit(Level::Quiet);
 
 /// How tall the typed line's window and Load are at rest.
 pub const TASKDECK_AT_REST: f32 = 160.0;
@@ -39,6 +40,8 @@ pub struct Beside<'a> {
     pub room: f32,
     /// Where the strip's keys start, if it has any.
     pub keys: Option<f32>,
+    /// How much lower the legend sits.
+    pub sink: f32,
 }
 
 /// A window with its plate, its glass and its strip. Returns where the note
@@ -47,11 +50,11 @@ pub fn window(pen: &Pen, frame: &Frame, legend: &str, code: &str, glass: Color32
     plate(pen, frame);
     let [x, y, w, h] = frame.screen();
     pen.fill(x, y, w, h, glass);
-    let mut end = strip(pen, frame, legend, code, lit);
+    let mut end = strip(pen, frame, legend, code, lit, beside.sink);
     let ink = if lit { ETCHED_LIT } else { ETCHED };
     let gap = pen.width(" ", LEGEND_LARGE);
     if !beside.count.is_empty() {
-        end = pen.etched(end + gap, frame.y + 17.0, &beside.count.to_uppercase(), LEGEND_LARGE, ink, 0.4);
+        end = pen.etched(end + gap, frame.y + 17.0 + beside.sink, &beside.count.to_uppercase(), LEGEND_LARGE, ink, 0.4);
     }
     let from = end + 8.0;
     if !beside.note.is_empty() || beside.room > 0.0 {
@@ -82,7 +85,7 @@ pub fn clock(pen: &Pen, lines: &ClockLines, time: &str) -> f32 {
     let third = lines.weather.as_ref().map_or(0.0, |text| pen.width(text, plain));
     // Its own margins, the figure (164 units at 58/60), and the lines.
     let across = 3.0 + 12.0 + 164.0 * 58.0 / 60.0 + 16.0;
-    let frame = Frame::new(2.0, 2.0, across + first.max(second).max(third) + 16.0 + 3.0, 90.0, 0.0);
+    let frame = Frame::new(2.0, 2.0, across + first.max(second).max(third) + 16.0 + 3.0, 90.0, 0.0).lit(Level::Clock);
     plate(pen, &frame);
     let [x, y, w, h] = frame.screen();
     pen.fill(x, y, w, h, GLASS_TOP);
@@ -102,7 +105,7 @@ pub fn clock(pen: &Pen, lines: &ClockLines, time: &str) -> f32 {
 
 /// Next up, from the clock to the landmarks.
 pub fn next_up_frame(clock: f32) -> Frame {
-    Frame::new(clock + 6.0, 2.0, 987.0 - clock - 6.0, 90.0, 20.0)
+    Frame::new(clock + 6.0, 2.0, 987.0 - clock - 6.0, 90.0, 20.0).lit(Level::Primary)
 }
 
 /// How wide its lines may be.
@@ -119,9 +122,6 @@ pub fn next_up(pen: &Pen, frame: &Frame, says: &Headline) {
     pen.fill(x, bar, w, 3.0, ink(178, 191, 200, 0.1));
     let far = (w * says.passed).round();
     pen.soften();
-    if far > 0.0 {
-        pen.glow(x, bar, far, 3.0, 2.5, ink(255, 200, 87, 0.6));
-    }
     pen.glass(frame.x + 15.0, frame.y + 55.0, &says.large, set(WORD_SEMI, says.large_size).spaced(0.005 * says.large_size), WHITE, Halo::Primary);
     pen.glass(frame.x + 15.0, frame.y + 80.0, &says.small, set(MONO, says.small_size).spaced(-0.02 * says.small_size), WHITE, Halo::Primary);
     let mut from = 0.0;
@@ -377,7 +377,7 @@ pub fn load_notes(load: &Load, plan: &Plan) -> Vec<String> {
 pub fn tasks(pen: &Pen, frame: &Frame, rows: &[ListRow], sight: &InSight, calendars: &[Calendar], finished: usize) {
     let count = rows.iter().filter(|row| matches!(row, ListRow::Task(_))).count().to_string();
     let note = format!("most pressing first · {finished} finished");
-    window(pen, frame, "Tasks", "M-06", GLASS_SIDE, false, Beside { count: &count, note: &note, ..Beside::default() });
+    window(pen, frame, "Tasks", "M-06", GLASS_SIDE, false, Beside { count: &count, note: &note, sink: 0.5, ..Beside::default() });
     let [x, y, w, _] = frame.screen();
     let list = &pen.within(pen.rect(x, y, w, sight.height));
     list.soften();
@@ -450,9 +450,9 @@ fn task_row(pen: &Pen, task: &TaskRow, calendars: &[Calendar], x: f32, y: f32, w
             pen.inner_line(from, top, wide, 15.0, 1.0, ink(255, 107, 127, 0.5));
         }
         if missed {
-            pen.text(from + 6.0, base, &task.due, mono, Color32::from_rgb(16, 21, 25));
+            pen.text(from + 6.0, base - 0.5, &task.due, mono, Color32::from_rgb(16, 21, 25));
         } else {
-            pen.glass(from + 6.0, base, &task.due, mono, Color32::from_rgb(234, 163, 174), halo);
+            pen.glass(from + 6.0, base - 0.5, &task.due, mono, Color32::from_rgb(234, 163, 174), halo);
         }
         from
     } else {

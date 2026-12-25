@@ -10952,16 +10952,21 @@ fn load_skin_pictures(ctx: &Context) {
     crate::skin::images::set(images);
 }
 
-fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32, crisp: bool) -> (TextureHandle, TextureHandle, FrostLevels, Option<TextureHandle>) {
-    // Fall back to the embedded default photograph if the name is unusable or
-    // the file can't be loaded. `image_path` keeps this confined to `images/`.
-    let image = dirs.image_path(&name)
+/// The picture `name` of the images folder. Falls back to the embedded default
+/// photograph if the name is unusable or the file can't be loaded.
+/// `image_path` keeps this confined to `images/`.
+fn read_background(dirs: &AppDirs, name: &str) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
+    dirs.image_path(name)
         .and_then(|path| attempt_background(path).ok())
         .unwrap_or_else(|| {
             image::load_from_memory(DEFAULT_BACKGROUND_JPEG)
                 .expect("the embedded default background decodes")
                 .to_rgba8()
-        });
+        })
+}
+
+fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32, crisp: bool) -> (TextureHandle, TextureHandle, FrostLevels, Option<TextureHandle>) {
+    let image = read_background(dirs, &name);
 
     // `Context::load_texture` *panics* on an image wider or taller than the GPU's
     // limit, so an oversized picture dropped into `images/` would take the whole

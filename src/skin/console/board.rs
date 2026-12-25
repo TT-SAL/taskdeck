@@ -243,15 +243,15 @@ fn zone(pen: &Pen, zone: &Zone, calendars: &[Calendar], top: f32, h: f32) {
     match zone.kind {
         ZoneKind::Unmarked => {}
         ZoneKind::Routine => {
-            pen.hatch(x, top, w, h, 6.0, ink(190, 204, 218, 0.16), ink(190, 204, 218, 0.05));
+            pen.hatch(x + 1.0, top, w - 1.0, h, 6.0, ink(190, 204, 218, 0.16), ink(190, 204, 218, 0.05));
             pen.fill(x, top, 1.0, h, ink(133, 170, 186, 0.4));
         }
         ZoneKind::Way => {
-            pen.hatch(x, top, w, h, 7.0, of(c, 0.16), of(c, 0.05));
+            pen.hatch(x + 1.0, top, w - 1.0, h, 7.0, of(c, 0.16), of(c, 0.05));
             pen.fill(x, top, 1.0, h, of(c, 0.5));
         }
         ZoneKind::Job => {
-            pen.hatch(x, top, w, h, 6.0, of(c, 0.38), of(c, 0.15));
+            pen.hatch(x + 2.0, top, w - 2.0, h, 6.0, of(c, 0.38), of(c, 0.15));
             pen.fill(x, top, w, 1.0, of(c, 0.7));
             pen.fill(x, top, 2.0, h, of(c, 0.92));
         }
@@ -302,13 +302,15 @@ fn words(pen: &Pen, backdrop: &Backdrop, calendars: &[Calendar], top: f32, halo:
 fn glow(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
     let (x, y, w, h) = (LEFT + bar.x as f32, top + bar.y as f32, bar.w as f32, bar.h as f32);
     let (sigma, light) = match bar.state {
-        State::Event | State::Unsorted => (2.5, of(colour(calendars, bar.calendar), 0.6)),
+        State::Event => (2.5, of(colour(calendars, bar.calendar), 0.6)),
+        // Most of a hatched bar is nearly clear, and gives as little light.
+        State::Unsorted => (2.5, of(colour(calendars, bar.calendar), 0.25)),
         State::Planned | State::Done | State::Waiting => (2.5, ink(254, 255, 255, 0.5)),
         State::Running => (7.0, AMBER),
         State::Overlapped => (6.0, Color32::from_rgb(255, 93, 108)),
         State::Cancelled => return,
     };
-    let light = if day < 0 && bar.state == State::Event { light.gamma_multiply(0.82) } else { light };
+    let light = if day < 0 && matches!(bar.state, State::Event | State::Unsorted) { light.gamma_multiply(0.82) } else { light };
     // The light falls from the bar and its dark outline together.
     pen.glow(x - 1.0, y - 1.0, w + 2.0, h + 2.0, sigma, light);
 }
@@ -409,7 +411,8 @@ fn now_line(pen: &Pen, now: &NowLine, top: f32, at_rest: bool) {
     pen.glow(x, y, wide, tall, 4.0, ink(255, 150, 30, 0.35));
     pen.fill(x, y, wide, tall, ink(10, 8, 4, 0.72));
     pen.inner_line(x, y, wide, tall, 1.0, AMBER_LINE);
-    pen.text(x + 4.0, y + base, text, set, AMBER_TEXT);
+    pen.soften();
+    pen.glass(x + 4.0, y + base, text, set, AMBER_TEXT, Halo::Flag);
 }
 
 /// A deadline's line at its exact minute, with a small triangle on top.
@@ -427,7 +430,7 @@ fn pin(pen: &Pen, pin: &Pin, top: f32) {
         pen.ring(x, top + from, 2.0, to - from, 1.0, ink(2, 4, 8, if past { 0.5 } else { 0.6 }));
         pen.fill(x, top + from, 2.0, to - from, of(c, 1.0));
         if n == 0 {
-            pen.pointer(x + 1.0, top + from - 2.5, 14.0, 10.5, ink(2, 4, 8, 0.45));
+            pen.pointer(x + 1.0, top + from - 2.4, 12.0, 8.4, ink(2, 4, 8, 0.45));
             pen.pointer(x + 1.0, top + from - 1.0, 10.0, 7.0, of(c, 1.0));
         }
     }
@@ -613,8 +616,8 @@ fn meter(pen: &Pen, label: &Label, y: f32) {
 /// A week's row: its label, and a cell for each day.
 pub fn week(pen: &Pen, row: &WeekRow, calendars: &[Calendar]) {
     let (top, h) = ((BOARD_TOP + row.y) as f32, row.h as f32 - SEAM);
-    let pen = &pen.within(pen.rect(0.0, top, WIDE, h + SEAM));
     pen.fill(0.0, top + h, WIDE, SEAM, ink(6, 8, 10, 0.46));
+    let pen = &pen.within(pen.rect(0.0, top, WIDE, h));
     pen.fill(0.0, top, LEFT, h, ink(11, 13, 17, 0.54));
     pen.inner_line(0.0, top, LEFT, h, 1.0, ink(178, 191, 200, 0.1));
     for (at, cell) in row.cells.iter().enumerate() {
@@ -721,16 +724,16 @@ fn cell_words(pen: &Pen, row: &WeekRow, at: usize, cell: &Cell, top: f32) {
         y += 13.0;
     }
     for line in &cell.lines {
+        let (words, colour, halo) = match line.kind {
+            LineKind::Star => (strong(11.0), WHITE, Halo::Star),
+            LineKind::Plain => (super::words(11.0), TEXT, halo),
+            LineKind::Dim => (super::words(11.0), DIM, halo),
+        };
         let mut from = x;
         if let Some(text) = &line.date {
             from = pen.glass(x, y, text, Type { even: true, ..date }, DATE, halo) + pen.width(" ", set(WORD, 11.0));
         }
-        let (set, colour) = match line.kind {
-            LineKind::Star => (strong(11.0), WHITE),
-            LineKind::Plain => (super::words(11.0), TEXT),
-            LineKind::Dim => (super::words(11.0), DIM),
-        };
-        pen.cut(from, y, x + wide - from, &line.text, set, colour, Some(halo));
+        pen.cut(from, y, x + wide - from, &line.text, words, colour, Some(halo));
         y += 13.0;
     }
 }

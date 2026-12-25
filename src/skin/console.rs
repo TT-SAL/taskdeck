@@ -14,11 +14,14 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 pub mod board;
+pub mod picture;
+pub mod plates;
 pub mod side;
 pub mod soft;
 
 use super::{Backdrop, Cards, Cells, Clock, Faces, Ink, Paint, Panels, Skin, TopBar, V2_GRID, Weather};
 use crate::initialization::TrialSkin;
+use plates::{Level, Plates};
 use soft::{Halo, Soft};
 
 /// CONSOLE's description.
@@ -245,15 +248,26 @@ pub struct Pen {
     stage: Pos2,
     pixels_per_point: f32,
     soft: Rc<RefCell<Soft>>,
+    plates: Rc<Plates>,
+    /// The windows drawn so far, for the light over them (`cover`).
+    windows: Rc<RefCell<Vec<Frame>>>,
     /// The opacity of everything drawn.
     fade: f32,
 }
 
 impl Pen {
     /// A pen for one frame; `lay_soft` ends it.
-    pub fn new(painter: Painter, stage: Rect, pixels_per_point: f32, soft: Rc<RefCell<Soft>>) -> Pen {
+    pub fn new(painter: Painter, stage: Rect, pixels_per_point: f32, soft: Rc<RefCell<Soft>>, plates: Rc<Plates>) -> Pen {
         soft.borrow_mut().begin(pixels_per_point);
-        Pen { painter, stage: stage.min, pixels_per_point, soft, fade: 1.0 }
+        Pen { painter, stage: stage.min, pixels_per_point, soft, plates, windows: Rc::default(), fade: 1.0 }
+    }
+
+    /// Lays the shadows, the reflection and the backlight over the screens of
+    /// all windows drawn so far, once everything on them is there.
+    pub fn cover(&self) {
+        for frame in self.windows.take() {
+            self.plates.over(self, &frame);
+        }
     }
 
     /// The same pen on another layer: what it draws lies over the board.
@@ -292,9 +306,9 @@ impl Pen {
     }
 
     /// The nearest whole pixel; a half goes up, and so does what misses it by
-    /// the 64th of a point a page rounds its widths to.
+    /// the 64ths of a point a page rounds its widths up to.
     fn snap(&self, v: f32) -> f32 {
-        (v * self.pixels_per_point + 0.5 + 1.0 / 64.0).floor() / self.pixels_per_point
+        (v * self.pixels_per_point + 0.5 + 1.0 / 32.0).floor() / self.pixels_per_point
     }
 
     /// The place `x`, `y` of the stage in the window, on a whole pixel.
@@ -424,14 +438,33 @@ impl Pen {
     }
 
     /// A dashed line a point wide, from `x`, `y`, `length` points down, or
-    /// across. Three points on and three off, fitted so that it ends on a dash.
+    /// across: three points on and about two off, fitted so that it ends on a
+    /// dash. Where a dash ends within a pixel it covers that pixel in part.
     pub fn dashes(&self, x: f32, y: f32, length: f32, down: bool, colour: Color32) {
-        let gaps = ((length / 3.0 - 1.0) / 2.0).round().max(0.0);
-        let step = if gaps > 0.0 { (length - 3.0) / gaps } else { 0.0 };
-        for n in 0..=gaps as i32 {
-            let at = step * n as f32;
-            if down { self.fill(x, y + at, 1.0, 3.0, colour) } else { self.fill(x + at, y, 3.0, 1.0, colour) }
+        let scale = self.pixels_per_point;
+        let rect = if down { self.rect(x, y, 1.0, length) } else { self.rect(x, y, length, 1.0) };
+        let colour = self.tint(colour);
+        let mut mesh = egui::Mesh::default();
+        for (from, to) in dashes_of(length) {
+            // Whole pixels, and what is covered of those at both ends.
+            let (from, to) = (from * scale, to * scale);
+            let mut at = from.floor();
+            while at < to {
+                let end = if at >= from { to.floor().max(at + 1.0) } else { at + 1.0 };
+                let covered = (to.min(end) - from.max(at)) / (end - at);
+                let (a, b) = (at / scale, end / scale);
+                let piece = if down {
+                    Rect::from_min_max(pos2(rect.left(), rect.top() + a), pos2(rect.right(), rect.top() + b))
+                } else {
+                    Rect::from_min_max(pos2(rect.left() + a, rect.top()), pos2(rect.left() + b, rect.bottom()))
+                };
+                if covered > 0.02 {
+                    mesh.add_colored_rect(piece, colour.gamma_multiply(covered.min(1.0)));
+                }
+                at = end;
+            }
         }
+        self.painter.add(Shape::mesh(mesh));
     }
 
     /// A small triangle on its base, its top at `x`, `y`.
@@ -529,6 +562,29 @@ impl Pen {
         self.text(x, baseline + 1.0, text, set, ink(0, 0, 0, shade));
         self.text(x, baseline, text, set, colour)
     }
+
+    /// A window's legend, lit from behind on the window the keys act on.
+    fn legend(&self, x: f32, baseline: f32, text: &str, set: Type, lit: bool) -> f32 {
+        if !lit {
+            return self.etched(x, baseline, text, set, ETCHED, 0.4);
+        }
+        self.text(x, baseline + 1.0, text, set, ink(0, 0, 0, 0.35));
+        self.soften();
+        self.glass(x, baseline, text, set, ETCHED_LIT, Halo::Lit)
+    }
+}
+
+/// Where the dashes of a line `length` points long begin and end. It is how a
+/// page draws a dashed border: of the two numbers of dashes that come near to
+/// gaps of two points, the one that comes nearer.
+fn dashes_of(length: f32) -> impl Iterator<Item = (f32, f32)> {
+    const DASH: f32 = 3.0;
+    const GAP: f32 = 2.0;
+    let few = ((length + GAP) / (DASH + GAP)).floor().max(1.0);
+    let gap_with = |dashes: f32| if dashes > 1.0 { (length - dashes * DASH) / (dashes - 1.0) } else { f32::INFINITY };
+    let (wide, narrow) = (gap_with(few), gap_with(few + 1.0));
+    let (dashes, gap) = if narrow <= 0.0 || (wide - GAP).abs() < (narrow - GAP).abs() { (few, wide) } else { (few + 1.0, narrow) };
+    (0..dashes as i32).map(move |n| if n == 0 { 0.0 } else { n as f32 * (DASH + gap) }).map(move |from| (from, (from + DASH).min(length)))
 }
 
 /// `text` laid out on one line, `lead` points in from its left, and cut with an
@@ -578,11 +634,18 @@ pub struct Frame {
     /// The title strip's height: 20 on the top band and the side column, 16
     /// on the board, 0 for the clock.
     pub strip: f32,
+    /// How bright its screen is.
+    pub level: Level,
 }
 
 impl Frame {
     pub const fn new(x: f32, y: f32, w: f32, h: f32, strip: f32) -> Frame {
-        Frame { x, y, w, h, strip }
+        Frame { x, y, w, h, strip, level: Level::Normal }
+    }
+
+    /// The same, its screen as bright as `level`.
+    pub const fn lit(self, level: Level) -> Frame {
+        Frame { level, ..self }
     }
 
     /// The screen: x, y, width, height.
@@ -596,17 +659,10 @@ impl Frame {
     }
 }
 
-/// The window's plate, flat, with its screen cut out of it.
+/// The window's plate with its screen cut out of it (`plates`).
 pub fn plate(pen: &Pen, frame: &Frame) {
-    let [px, py, pw, ph] = frame.plate();
-    let [sx, sy, sw, sh] = frame.screen();
-    pen.fill(px, py, pw, sy - py, METAL);
-    pen.fill(px, sy + sh, pw, py + ph - sy - sh, METAL);
-    pen.fill(px, sy, sx - px, sh, METAL);
-    pen.fill(sx + sw, sy, px + pw - sx - sw, sh, METAL);
-    // The seam two plates meet in, and the cut around the screen.
-    pen.inner_line(px, py, pw, ph, 1.0, ink(0, 0, 0, 0.55));
-    pen.ring(sx, sy, sw, sh, 1.0, ink(0, 0, 0, 0.6));
+    pen.plates.under(pen, frame);
+    pen.windows.borrow_mut().push(*frame);
 }
 
 /// The lamp of a title strip: a dark slot, or lit on the window the keys act
@@ -631,12 +687,11 @@ pub const LEGEND_SMALL: Type = set(LEGEND, 12.0).spaced(2.16);
 
 /// A strip on the top band or the side column: lamp, legend, a scale of
 /// ticks in what is left, and the window's code. `end` is where what stands
-/// after the legend ends (the legend itself, or a note beside it), and `keep`
-/// the room keys take before the code.
-pub fn strip(pen: &Pen, frame: &Frame, legend: &str, code: &str, lit: bool) -> f32 {
+/// after the legend ends (the legend itself, or a note beside it); `sink` is
+/// how much lower than usual the legend sits.
+pub fn strip(pen: &Pen, frame: &Frame, legend: &str, code: &str, lit: bool, sink: f32) -> f32 {
     lamp(pen, frame.x + 26.0, frame.y + 10.5, lit);
-    let colour = if lit { ETCHED_LIT } else { ETCHED };
-    let end = pen.etched(frame.x + 48.0, frame.y + 17.0, &legend.to_uppercase(), LEGEND_LARGE, colour, 0.4);
+    let end = pen.legend(frame.x + 48.0, frame.y + 17.0 + sink, &legend.to_uppercase(), LEGEND_LARGE, lit);
     let mono = set(MONO, 10.0).spaced(0.72);
     pen.etched(frame.x + frame.w - 20.0 - pen.width(code, mono), frame.y + 16.0, code, mono, CODE, 0.45);
     end
@@ -661,7 +716,7 @@ pub fn ticks(pen: &Pen, y: f32, from: f32, to: f32) {
 /// `mark`.
 pub fn board_strip(pen: &Pen, frame: &Frame, legend: &str, lit: bool) {
     lamp(pen, frame.x + 25.0, frame.y + 8.5, lit);
-    pen.etched(frame.x + 46.0, frame.y + 15.0, &legend.to_uppercase(), LEGEND_SMALL, if lit { ETCHED_LIT } else { ETCHED }, 0.4);
+    pen.legend(frame.x + 46.0, frame.y + 15.0, &legend.to_uppercase(), LEGEND_SMALL, lit);
 }
 
 /// A mark of a board strip's scale at `x`: a line cut into the metal, and
@@ -689,33 +744,28 @@ pub fn clock(pen: &Pen, x: f32, y: f32, time: &str) {
     // The figure is drawn 60 units high, its digits leaning 6 degrees.
     let k = 58.0 / 60.0;
     let lean = -(6.0f32.to_radians().tan());
-    let place = |p: [f32; 2]| pen.stage + vec2(x + (p[0] + 6.0 + p[1] * lean + 2.0) * k, y + (p[1] + 2.0) * k);
+    let place = |p: [f32; 2]| pos2((p[0] + 6.0 + p[1] * lean + 2.0) * k, (p[1] + 2.0) * k);
     let mut left = 0.0;
-    let mut shapes = Vec::new();
+    let mut figures = Vec::new();
     for c in time.chars() {
-        let Some(digit) = c.to_digit(10) else {
-            for top in [15.0, 35.0] {
-                let dot = [[left + 3.0, top], [left + 9.0, top], [left + 9.0, top + 6.0], [left + 3.0, top + 6.0]];
-                shapes.push((dot.map(place).to_vec(), ON));
-            }
-            left += 14.0;
-            continue;
+        let digit = c.to_digit(10);
+        let bars: Vec<([Pos2; 6], bool)> = match digit {
+            Some(digit) => digit_bars(0.0).into_iter().map(|(bar, corners)| (corners.map(place), BARS[digit as usize].contains(bar))).collect(),
+            // The two dots, as bars whose sides are cut in two.
+            None => [15.0, 35.0].map(|top| ([[3.0, top], [6.0, top], [9.0, top], [9.0, top + 6.0], [6.0, top + 6.0], [3.0, top + 6.0]].map(place), true)).to_vec(),
         };
-        for (bar, points) in digit_bars(left) {
-            let lit = BARS[digit as usize].contains(bar);
-            shapes.push((points.map(place).to_vec(), if lit { ON } else { off }));
-        }
-        left += 36.0;
+        figures.push((digit.unwrap_or(10), pen.stage + vec2(x + left * k, y), bars));
+        left += if digit.is_some() { 36.0 } else { 14.0 };
     }
-    for (points, colour) in &shapes {
-        if *colour == ON {
-            for (width, a) in [(9.0, 0.05), (6.0, 0.07), (3.0, 0.12)] {
-                pen.painter.add(Shape::closed_line(points.clone(), Stroke::new(width, ink(255, 150, 36, a))));
-            }
-        }
+    pen.soften();
+    for (which, at, bars) in &figures {
+        pen.soft.borrow_mut().figure(u64::from(*which), *at, || bars.iter().filter(|(_, lit)| *lit).map(|(corners, _)| *corners).collect());
     }
-    for (points, colour) in shapes {
-        pen.painter.add(Shape::convex_polygon(points, colour, Stroke::NONE));
+    for (_, at, bars) in figures {
+        for (corners, lit) in bars {
+            let corners = corners.iter().map(|corner| at + corner.to_vec2()).collect();
+            pen.painter.add(Shape::convex_polygon(corners, if lit { ON } else { off }, Stroke::NONE));
+        }
     }
 }
 
@@ -760,6 +810,21 @@ mod tests {
         assert_eq!(fit(vec2(2560.0, 1080.0)), 1.0, "a wide window: by its height");
         assert_eq!(fit(vec2(1920.0, 1200.0)), 1.0, "a tall one: by its width");
         assert_eq!(fit(vec2(1920.0, 1040.0)), 1040.0 / 1080.0, "and no quarter steps");
+    }
+
+    /// A dashed line starts and ends on a dash, its gaps near two points; a
+    /// very short one takes what is left.
+    #[test]
+    fn a_dashed_line_ends_on_a_dash() {
+        for length in [10.0, 15.0, 94.0, 163.0, 974.0] {
+            let dashes: Vec<_> = dashes_of(length).collect();
+            assert_eq!(dashes[0], (0.0, 3.0));
+            assert!((dashes[dashes.len() - 1].1 - length).abs() < 0.01, "{length}: {dashes:?}");
+            let near = if length > 20.0 { 1.5..=2.5 } else { 0.4..=4.0 };
+            assert!(dashes.windows(2).all(|pair| near.contains(&(pair[1].0 - pair[0].1))), "{length}: {dashes:?}");
+        }
+        assert_eq!(dashes_of(2.0).collect::<Vec<_>>(), [(0.0, 2.0)]);
+        assert_eq!(dashes_of(3.0).count(), 1);
     }
 
     /// Centred, on whole pixels; at the design's size it is the window.
