@@ -13,7 +13,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use super::gather::{places, wholes};
-use super::marks::{FeedEvent, Marks, Prepares};
+use super::marks::{FeedEvent, Marks, Prepares, read_if_there};
 use crate::plan::edit::Edit;
 use crate::plan::feeds::{Named, named};
 use crate::plan::sorting::{Becomes, Changed, Decisions, Entry, Series, When};
@@ -59,8 +59,10 @@ impl Said {
         said
     }
 
-    pub fn read(data_dir: &Path) -> Said {
-        std::fs::read_to_string(data_dir.join(SAID_FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    /// What they said last; nothing where there is no file, or none that can be
+    /// understood. An error is as with the marks.
+    pub fn read(data_dir: &Path) -> Result<Said, String> {
+        Ok(read_if_there(&data_dir.join(SAID_FILE))?.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default())
     }
 
     /// Writes it, in one piece or not at all.
@@ -804,13 +806,13 @@ mod tests {
     #[test]
     fn what_was_said_is_read_back() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(Said::read(dir.path()), Said::default());
+        assert_eq!(Said::read(dir.path()), Ok(Said::default()));
         let table = Table::new(vec![event(UNI, 3, 600, 705, "Lecture"), event(UNI, 10, 600, 705, "Lecture"), event(CLUB, 4, 1320, 1440, "Late"), event(CLUB, 5, 0, 60, "Late"), OverlayEvent { all_day: true, end: DAY, ..event(CLUB, 6, 0, DAY, "Trip") }]);
         table.said.save(dir.path()).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join(SAID_FILE)).unwrap(), format!(r#"{{"zone":{:?},"since":{},"calendars":{{"7":{{"Lecture":[["2026-12-21",600,705],["2026-12-28",600,705]]}},"9":{{"Late":[["2026-12-22",1320,1500]],"Trip":[["2026-12-24",0,1440]]}}}}}}"#, <[i32; 2]>::from(table.said.zone), serde_json::to_string(&table.said.since).unwrap()).replace(", ", ","));
-        assert_eq!(Said::read(dir.path()), table.said);
+        assert_eq!(Said::read(dir.path()).as_ref(), Ok(&table.said));
         std::fs::write(dir.path().join(SAID_FILE), "{").unwrap();
-        assert_eq!(Said::read(dir.path()), Said::default());
+        assert_eq!(Said::read(dir.path()), Ok(Said::default()));
         // A calendar with a role other than usual says the same.
         let mut table = table;
         table.marks.sorting.calendars.insert(CLUB, OfCalendar { role: Role::Show, ..OfCalendar::default() });

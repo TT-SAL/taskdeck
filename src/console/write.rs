@@ -613,7 +613,7 @@ mod tests {
         // The marks are a file; it is read again on Sunday.
         let folder = tempfile::tempdir().unwrap();
         desk.marks.save(folder.path()).unwrap();
-        desk.marks = Marks::read(folder.path());
+        desk.marks = Marks::read(folder.path()).unwrap();
         let sunday = desk.read_at(now() + chrono::Duration::days(2)).plan;
         assert_eq!((sunday.day_type(2), sunday.job_on(2).len()), (DayType::Office, 2));
         assert_eq!(sunday.old_plans.iter().map(|old| (old.day, old.minute)).collect::<Vec<_>>(), [(-2, 793); 2]);

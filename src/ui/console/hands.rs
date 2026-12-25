@@ -111,8 +111,8 @@ impl TaskApp {
         let today = self.date.date_naive();
         let state = (self.board.overlay().digest(), self.board.subscriptions().iter().filter(|subscription| subscription.enabled).map(|subscription| subscription.id).collect(), today);
         // What days it holds is said by every fetch; before the first there is
-        // nothing to compare.
-        let Some(covers) = self.board.overlay().covers.filter(|_| self.console.looked.as_ref() != Some(&state)) else { return false };
+        // nothing to compare, nor while the list of calendars cannot be read.
+        let Some(covers) = self.board.overlay().covers.filter(|_| self.console.looked.as_ref() != Some(&state) && !self.board.subscriptions().is_empty()) else { return false };
         self.console.looked = Some(state);
         let held = self.console_held();
         let (overlay, subscriptions) = (self.board.overlay(), self.board.subscriptions());
@@ -141,6 +141,7 @@ impl TaskApp {
             }
         }
         if after != before
+            && self.console_keeps()
             && let Err(error) = after.save(&self.dirs.data)
         {
             self.console.desk.warn(format!("What the calendars said could not be saved: {error}"));
@@ -342,7 +343,17 @@ impl TaskApp {
         written
     }
 
+    /// Whether this window writes this desktop's own files: not where they could
+    /// not be read, nor where the board could not be opened, which another
+    /// window may have.
+    fn console_keeps(&self) -> bool {
+        !self.console.files_rest && self.board.device().is_some()
+    }
+
     pub(super) fn console_save_marks(&mut self) {
+        if !self.console_keeps() {
+            return;
+        }
         self.console.marks.tidy(&self.board.items, self.date);
         if let Err(error) = self.console.marks.save(&self.dirs.data) {
             self.console.desk.warn(format!("This desktop's marks could not be saved: {error}"));

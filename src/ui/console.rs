@@ -55,6 +55,8 @@ pub(super) struct ConsoleState {
     /// changed the board or them.
     marks: Marks,
     marks_read: bool,
+    /// Their file is there and could not be opened: nothing is written over it.
+    files_rest: bool,
     changes: u64,
     /// What was done to the demo board.
     played: Vec<Edit>,
@@ -128,6 +130,7 @@ impl ConsoleState {
             undo: None,
             marks: Marks::default(),
             marks_read: false,
+            files_rest: false,
             changes: 0,
             played: Vec::new(),
             rules_rest: false,
@@ -328,8 +331,14 @@ impl TaskApp {
                 // Its own week, and what a picture needs otherwise.
                 self.console.settings = demo_settings(&self.console.settings);
             } else {
-                self.console.marks = Marks::read(&self.dirs.data);
-                self.console.said = Said::read(&self.dirs.data);
+                let folder = &self.dirs.data;
+                match Marks::read(folder).and_then(|marks| Ok((marks, Said::read(folder)?))) {
+                    Ok((marks, said)) => (self.console.marks, self.console.said) = (marks, said),
+                    Err(error) => {
+                        self.console.files_rest = true;
+                        self.console.desk.warn(format!("This desktop's marks cannot be opened, so until the next start none is shown or kept: {error}"));
+                    }
+                }
                 if self.console.marks.since.is_none() {
                     self.console.marks.since = Some(self.date);
                     self.console_save_marks();

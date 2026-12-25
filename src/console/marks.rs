@@ -137,6 +137,21 @@ struct EventMark {
     of: OfEvent,
 }
 
+/// What is in a file; `None` where there is none. One that another program
+/// holds for a moment is tried again.
+pub(super) fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if tries == 5 => return Err(error.to_string()),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(40)),
+        }
+        tries += 1;
+    }
+}
+
 fn is_off(mark: &bool) -> bool {
     !mark
 }
@@ -151,18 +166,20 @@ impl Marks {
         Marks { since: Some(now), ..Marks::default() }
     }
 
-    /// This desktop's marks. Without a file there are none; one that cannot be
-    /// read is kept aside once, and the board begins without marks.
-    pub fn read(data_dir: &Path) -> Marks {
+    /// This desktop's marks. Without a file there are none; one that says
+    /// nothing is kept aside once, and the board begins without marks. An error
+    /// is a file that is there and cannot be opened: it must not be written
+    /// over.
+    pub fn read(data_dir: &Path) -> Result<Marks, String> {
         let path = data_dir.join(MARKS_FILE);
-        let Ok(text) = std::fs::read_to_string(&path) else { return Marks::default() };
-        serde_json::from_str(&text).unwrap_or_else(|_| {
+        let Some(bytes) = read_if_there(&path)? else { return Ok(Marks::default()) };
+        Ok(serde_json::from_slice(&bytes).unwrap_or_else(|_| {
             let aside = data_dir.join(format!("{MARKS_FILE}.unreadable"));
             if !aside.exists() {
-                let _ = std::fs::copy(&path, aside);
+                let _ = std::fs::write(aside, &bytes);
             }
             Marks::default()
-        })
+        }))
     }
 
     /// Writes them, in one piece or not at all.
@@ -346,19 +363,28 @@ mod tests {
     #[test]
     fn marks_are_kept_in_their_file() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(Marks::read(dir.path()), Marks::default());
+        assert_eq!(Marks::read(dir.path()), Ok(Marks::default()));
         let mut marks = Marks::from(at(1, 8));
         marks.mark_block(3, at(17, 9), 60, OfBlock { done: true, ..OfBlock::default() });
         marks.mark_block(3, at(21, 9), 45, OfBlock { planner: true, why: Some(Why::Pace), ..OfBlock::default() });
         marks.mark_item(8, |mark| mark.star = true);
         marks.mark_event(&lecture(), |mark| mark.backdrop = Some(false));
         marks.save(dir.path()).unwrap();
-        assert_eq!(Marks::read(dir.path()), marks);
+        assert_eq!(Marks::read(dir.path()).as_ref(), Ok(&marks));
         assert!(marks.of_block(3, &Session { start: at(17, 9), minutes: 60 }).done);
         assert_eq!(marks.of_block(3, &Session { start: at(17, 9), minutes: 45 }), OfBlock::default(), "another length is another block");
-        std::fs::write(dir.path().join(MARKS_FILE), "{ not json").unwrap();
-        assert_eq!(Marks::read(dir.path()), Marks::default());
-        assert!(dir.path().join(format!("{MARKS_FILE}.unreadable")).exists(), "it is kept aside");
+        std::fs::write(dir.path().join(MARKS_FILE), b"{ not json, \xff\xfe").unwrap();
+        assert_eq!(Marks::read(dir.path()), Ok(Marks::default()));
+        assert_eq!(std::fs::read(dir.path().join(format!("{MARKS_FILE}.unreadable"))).unwrap(), b"{ not json, \xff\xfe", "it is kept aside");
+    }
+
+    /// A file that is there and cannot be opened is not the same as none: what
+    /// is in it would be written over.
+    #[test]
+    fn a_file_that_cannot_be_opened_is_no_empty_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(MARKS_FILE)).unwrap();
+        assert!(Marks::read(dir.path()).is_err());
     }
 
     /// Unmarking leaves nothing behind.
