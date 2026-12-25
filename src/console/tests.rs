@@ -1,6 +1,8 @@
 use super::demo::Demo;
 use super::*;
 
+mod odd;
+
 /// Everything a real board gets to show only later is there on the pictures.
 const ALL: Parts = Parts { kinds: true, quiet: true, follow_up: true };
 
@@ -93,6 +95,24 @@ fn a_change_in_the_far_weeks_has_a_name() {
     assert_eq!(named, ["⇄ 10:00 Seminar", "10:00 Seminar ✕ cancelled"]);
 }
 
+/// The windows follow one another down to the board's end, and the rows fill
+/// them.
+fn check_rows(board: &Board, about: &str) {
+    let last = board.windows.last().unwrap();
+    assert_eq!(last.y + last.h, BOARD, "{about}");
+    for pair in board.windows.windows(2) {
+        assert_eq!(pair[0].y + pair[0].h + GAP, pair[1].y, "{about}");
+    }
+    let mut rows: Vec<(i32, i32)> = board.days.iter().map(|row| (row.y, row.h + 3)).chain(board.weeks.iter().map(|row| (row.y, row.h))).collect();
+    rows.sort_unstable();
+    for window in &board.windows {
+        let inside: Vec<_> = rows.iter().filter(|(y, _)| (window.y..window.y + window.h).contains(y)).collect();
+        let sum: i32 = inside.iter().map(|(_, h)| h).sum();
+        assert_eq!(sum, window.h - STRIP - FOOT, "{about}: {:?} is full", window.window);
+        assert_eq!(window.rolled, inside.is_empty(), "{about}: {:?}", window.window);
+    }
+}
+
 /// The rows fill the board to the point whatever is on it and whatever is in
 /// front: at rest, with each day in front, looking back, paged, rolled up.
 #[test]
@@ -106,19 +126,7 @@ fn the_rows_fill_the_board() {
     for mut view in views {
         view.weeks_on = page_for(&demo.plan, &view);
         let board = board(&input(&demo, &load, view, &roughly));
-        let last = board.windows.last().unwrap();
-        assert_eq!(last.y + last.h, BOARD, "{view:?}");
-        for pair in board.windows.windows(2) {
-            assert_eq!(pair[0].y + pair[0].h + GAP, pair[1].y, "{view:?}");
-        }
-        let mut rows: Vec<(i32, i32)> = board.days.iter().map(|row| (row.y, row.h + 3)).chain(board.weeks.iter().map(|row| (row.y, row.h))).collect();
-        rows.sort_unstable();
-        for window in &board.windows {
-            let inside: Vec<_> = rows.iter().filter(|(y, _)| (window.y..window.y + window.h).contains(y)).collect();
-            let sum: i32 = inside.iter().map(|(_, h)| h).sum();
-            assert_eq!(sum, window.h - STRIP - FOOT, "{view:?}: {:?} is full", window.window);
-            assert_eq!(window.rolled, inside.is_empty(), "{view:?}: {:?}", window.window);
-        }
+        check_rows(&board, &format!("{view:?}"));
         if let Some(front) = view.front {
             assert!(board.days.iter().any(|row| row.day == front && row.in_front), "{view:?}: it is there");
         }
@@ -184,7 +192,7 @@ fn names_keep_apart_with_few_and_with_many_tasks() {
                 let last = board.windows.last().unwrap();
                 assert_eq!(last.y + last.h, BOARD);
                 for row in &board.days {
-                    let shown = row.bars.len() + row.plates.len() + row.more;
+                    let shown = row.bars.len() + row.plates.len() + row.more.map_or(0, |more| more.count);
                     let there = row.pins.len() + row.bars.len();
                     assert!(shown >= there, "day {}: what has no room is counted", row.day);
                 }
@@ -225,7 +233,8 @@ fn check_names(board: &Board, measure: Measure) {
         }
         for bar in &row.bars {
             let words = width(measure, &bar.name, bar.size, bar.second.is_some() || !matches!(bar.item, Item::Event(_)));
-            assert!(bar.name_w as f32 >= words + 20.0, "day {}: {:?} has {} points and needs {words}", row.day, bar.name, bar.name_w);
+            // Only one that is wider than the hours is cut.
+            assert!(bar.name_w as f32 >= (words + 20.0).min((TIME - 91 - CUT_BEFORE) as f32), "day {}: {:?} has {} points and needs {words}", row.day, bar.name, bar.name_w);
             assert!(bar.name_x >= 0 && bar.name_y + bar.name_h <= row.h, "day {}: {:?} is on its row: {} + {} in {} (front {:?})", row.day, bar.name, bar.name_y, bar.name_h, row.h, board.days.iter().find(|r| r.in_front).map(|r| r.day));
         }
         // No line runs through a word: neither a pin nor the now line.
@@ -648,9 +657,8 @@ mod measured {
             // The page calls the light on the clock's edge by the same name.
             backdrops.extend(expected(state, ".amb").into_iter().filter(|e| e.y < 0.0));
             same(state, ".amb", backdrops, 0.5, true);
-            let more: Vec<Part> = days().filter(|row| row.more > 0).map(|row| part(0, top + row.y + row.scale + 2, 0, 0, format!("+{} more", row.more))).collect();
-            let hidden: Vec<(f32, String)> = expected(state, ".hid").into_iter().map(|e| (e.y, e.text)).collect();
-            assert_eq!(more.into_iter().map(|e| (e.y, e.text)).collect::<Vec<_>>(), hidden, "{state}: names without room");
+            let more = days().filter_map(|row| row.more.map(|more| part(left + more.x, top + row.y + row.scale + 2, more.w, 16, format!("+{} more", more.count))));
+            same(state, ".hid", more.collect(), 1.5, true);
 
             let weeks = || board.weeks.iter().flat_map(|week| week.cells.iter().enumerate().map(move |(at, cell)| (week, at, cell)));
             for ((week, at, cell), want) in weeks().zip(expected(state, ".wc")) {

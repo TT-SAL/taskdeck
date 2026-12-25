@@ -672,7 +672,7 @@ pub fn archive(entries: &[Archived], today: NaiveDate) -> Vec<ArchiveRow> {
     };
     let row = |row: &Archived| ArchiveRow {
         key: row.key(),
-        name: row.name.clone(),
+        name: crate::plan::one_line(&row.name),
         severity: row.importance.map(|importance| importance.min(4) + 1),
         dropped: row.outcome == Outcome::Dropped,
         kind: if row.is_routine() { Some("routine") } else { row.is_event.then_some("event") },

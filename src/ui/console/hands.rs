@@ -86,10 +86,18 @@ impl TaskApp {
     pub(super) fn console_followed(&mut self) -> Rc<super::Held> {
         let before = self.console.held.clone();
         let mut held = self.console_held();
-        if !before.is_some_and(|before| Rc::ptr_eq(&before, &held)) {
+        let mut changed = !before.is_some_and(|before| Rc::ptr_eq(&before, &held));
+        self.console.unsorted |= changed;
+        // Not under a preview, which is of the board as it is, but right after
+        // it; nor on the demo board, which no calendar changes.
+        if self.console.unsorted && self.console.desk.offer.is_none() && !demo() {
+            self.console.unsorted = false;
             if self.console_by_calendars() | self.console_by_rules() {
                 held = self.console_held();
+                changed = true;
             }
+        }
+        if changed {
             let scene = self.console_scene(&held);
             self.console.desk.follow(&scene);
         }
@@ -100,10 +108,6 @@ impl TaskApp {
     /// of it goes along, and the inbox has it. `false` where nothing has
     /// changed. This is not the user's doing, so `u` does not take it back.
     fn console_by_calendars(&mut self) -> bool {
-        // Not under a preview, as below.
-        if self.console.desk.offer.is_some() || demo() {
-            return false;
-        }
         let today = self.date.date_naive();
         let state = (self.board.overlay().digest(), self.board.subscriptions().iter().filter(|subscription| subscription.enabled).map(|subscription| subscription.id).collect(), today);
         // What days it holds is said by every fetch; before the first there is
@@ -149,9 +153,7 @@ impl TaskApp {
     /// its kind, and that is said. `u` still takes back what the user did last.
     /// `false` where there is nothing to do.
     fn console_by_rules(&mut self) -> bool {
-        // Not while a preview is open, which is of the board as it is, nor on
-        // the demo board, which no calendar changes.
-        if self.console.rules_rest || self.console.desk.offer.is_some() || demo() {
+        if self.console.rules_rest {
             return false;
         }
         let Some((edits, handled)) = self.console_held().plan.follow_rules() else { return false };

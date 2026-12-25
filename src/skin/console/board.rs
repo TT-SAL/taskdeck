@@ -7,7 +7,7 @@ use egui::Color32;
 use super::soft::Halo;
 use super::{AMBER, AMBER_LINE, AMBER_TEXT, DIM, HOURS, LEGEND, MONO, MONO_SEMI, Pen, TEXT, Type, WHITE, WORD, WORD_SEMI, ink, set, strong};
 use crate::console::{
-    BOARD_TOP, Backdrop, Band, Bar, CELL, Cell, CellFrame, Changed, DayRow, Free, Held, Item, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, rough,
+    Aside, BOARD_TOP, Backdrop, Band, Bar, CELL, CUT_BEFORE, Cell, CellFrame, Changed, DayRow, Free, Held, Item, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, rough,
 };
 use crate::plan::{Calendar, DayType};
 
@@ -301,11 +301,11 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     for backdrop in row.backdrops.iter().filter(|backdrop| backdrop.picked) {
         full.inner_line(LEFT + backdrop.x as f32, top + backdrop.y as f32, backdrop.w as f32, 15.0, 1.0, AMBER);
     }
-    if row.more > 0 {
-        let text = format!("+{} more", row.more);
-        let set = strong(11.0);
+    if let Some(more) = row.more {
+        let text = format!("+{} more", more.count);
+        let set = set(WORD_SEMI, 11.0);
         let wide = pen.width(&text, set) + 12.0;
-        let (x, y) = (LEFT + hours - 2.0 - wide, top + (row.scale + 2) as f32);
+        let (x, y) = (LEFT + (more.x + more.w) as f32 - wide, top + (row.scale + 2) as f32);
         pen.fill(x, y, wide, 16.0, ink(6, 8, 12, 0.9));
         pen.inner_line(x, y, wide, 16.0, 1.0, ink(205, 216, 228, 0.3));
         pen.text(x + 6.0, y + 12.0, &text, set, TEXT);
@@ -448,7 +448,7 @@ fn typed(pen: &Pen, typed: &Typed, top: f32) {
 /// The item the cursor is on: an inverted plate with an amber ring.
 fn picked(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32) {
     let (first, second) = name_types(bar);
-    let wide = bar.plate_width(pen.width(&bar.name, first), bar.second.as_deref().map_or(0.0, |detail| pen.width(detail, second)));
+    let (wide, most) = name_wide(pen, bar);
     let (x, y, h) = (LEFT + bar.name_x as f32, top + bar.name_y as f32, bar.name_h as f32);
     pen.soften();
     pen.glow(x, y, wide, h, 6.0, ink(255, 178, 56, 0.55));
@@ -477,9 +477,9 @@ fn picked(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32) {
         }
     }
     let down = if large { 15.0 } else if two { 12.0 } else if bar.size == 13.0 { 13.0 } else { 11.0 };
-    pen.text(x + 2.0 + bar.tag.width(bar.size) as f32 + 5.0, y + down, &bar.name, first, PRINT);
+    pen.cut(x + 2.0 + bar.tag.width(bar.size) as f32 + 5.0, y + down, most[0], &bar.name, first, PRINT, None);
     if let Some(detail) = &bar.second {
-        pen.text(x + 2.0, y + 26.0, detail, second, PRINT);
+        pen.cut(x + 2.0, y + 26.0, most[1], detail, second, PRINT, None);
     }
 }
 
@@ -513,7 +513,7 @@ fn band(pen: &Pen, band: &Band, calendars: &[Calendar], top: f32, wide: f32, pas
     faint.fill(LEFT, y, wide, 15.0, mixed(c, 0.13, [13, 18, 21], 0.4));
     faint.fill(LEFT, y, 3.0, 15.0, of(c, 1.0));
     tag(pen, calendars, LEFT + 8.0, y + 1.0, Tag::Calendar(band.calendar), false, false);
-    pen.cut(LEFT + 27.0, y + 12.0, wide - 32.0, &band.text, super::words(11.0), TEXT, Some(halo));
+    pen.cut(LEFT + 27.0, y + 12.0, wide - CUT_BEFORE as f32 - 27.0, &band.text, super::words(11.0), TEXT, Some(halo));
 }
 
 /// A backdrop's outline, dashed and without filling.
@@ -534,16 +534,24 @@ fn words(pen: &Pen, backdrop: &Backdrop, calendars: &[Calendar], top: f32, hours
     match backdrop.words {
         Some(on) => {
             let x = x + on as f32;
-            pen.fill(x, y, 21.0 + pen.width(&backdrop.text, set) + 4.0, 13.0, ink(4, 6, 10, 0.4));
+            let wide = pen.width(&backdrop.text, set);
+            let room = LEFT + hours - x - 25.0;
+            pen.fill(x, y, 21.0 + wide.min(room) + 4.0, 13.0, ink(4, 6, 10, 0.4));
             tag(pen, calendars, x + 2.0, y, Tag::Calendar(backdrop.calendar), false, false);
-            pen.glass(x + 21.0, y + 11.0, &backdrop.text, set, TEXT, halo);
+            pen.cut(x + 21.0, y + 11.0, if wide > room { room } else { f32::INFINITY }, &backdrop.text, set, TEXT, Some(halo));
         }
         None => {
             // A short one has its whole name, past its end; the row keeps room
             // for that. (The prototype cuts it.)
-            let x = x.min(LEFT + hours - 28.0 - pen.width(&backdrop.text, set)).max(LEFT);
+            let (whole, room) = (pen.width(&backdrop.text, set), hours - CUT_BEFORE as f32 - 28.0);
+            let wide = whole.min(room);
+            let x = x.min(LEFT + hours - 28.0 - wide).max(LEFT);
+            if wide + 32.0 > backdrop.w as f32 {
+                // Lines of the board are behind it there.
+                pen.fill(x + 3.0, y, wide + 25.0, 13.0, ink(4, 6, 10, 0.4));
+            }
             tag(pen, calendars, x + 5.0, y, Tag::Calendar(backdrop.calendar), false, false);
-            pen.glass(x + 24.0, y + 11.0, &backdrop.text, set, DIM, halo);
+            pen.cut(x + 24.0, y + 11.0, if whole > room { room } else { f32::INFINITY }, &backdrop.text, set, DIM, Some(halo));
         }
     }
 }
@@ -628,6 +636,15 @@ pub fn name_types(bar: &Bar) -> (Type, Type) {
     (if bar.semibold() || bar.lit == Lit::Asked { strong(bar.size) } else { super::words(bar.size) }, set(WORD, 11.0))
 }
 
+/// How wide the plate behind its name is, and how wide its two lines may be: as
+/// wide as they are, unless that is wider than the hours.
+fn name_wide(pen: &Pen, bar: &Bar) -> (f32, [f32; 2]) {
+    let (first, second) = name_types(bar);
+    let needs = bar.plate_width(pen.width(&bar.name, first), bar.second.as_deref().map_or(0.0, |detail| pen.width(detail, second)));
+    let most = bar.name_w as f32;
+    if needs > most { (most, [most - bar.tag.width(bar.size) as f32 - 10.0, most - 5.0]) } else { (needs, [f32::INFINITY; 2]) }
+}
+
 /// A bar's whole name, on a plate just dark enough to read it on.
 fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
     let (x, y) = (LEFT + bar.name_x as f32, top + bar.name_y as f32);
@@ -644,7 +661,7 @@ fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
         State::Overlapped => Color32::from_rgb(255, 154, 164),
     };
     let (first, second) = name_types(bar);
-    let wide = bar.plate_width(pen.width(&bar.name, first), bar.second.as_deref().map_or(0.0, |detail| pen.width(detail, second)));
+    let (wide, most) = name_wide(pen, bar);
     if bar.lit == Lit::Found {
         found(pen, x, y, wide, bar.name_h as f32);
     }
@@ -654,8 +671,8 @@ fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
     tag(pen, calendars, x + 2.0, y + sink, bar.tag, large, two);
     let words = x + 2.0 + bar.tag.width(bar.size) as f32 + 5.0;
     let down = if large { 15.0 } else if two { 12.0 } else if bar.size == 13.0 { 13.0 } else { 11.0 };
-    let end = pen.glass(words, y + down, &bar.name, first, colour, halo);
-    let detail_end = bar.second.as_ref().map(|detail| pen.glass(x + 2.0, y + 26.0, detail, second, DIM, halo));
+    let end = pen.cut(words, y + down, most[0], &bar.name, first, colour, Some(halo));
+    let detail_end = bar.second.as_ref().map(|detail| pen.cut(x + 2.0, y + 26.0, most[1], detail, second, DIM, Some(halo)));
     if bar.state == State::Cancelled {
         let strike = |from: f32, to: f32, base: f32, size: f32| pen.fill(from, base - (0.36 * size + 0.5).round(), to - from, 1.0, STRUCK);
         strike(x + 2.0, x + bar.tag.width(bar.size) as f32, y + down, bar.size);
@@ -740,7 +757,10 @@ fn plate(pen: &Pen, plate: &Plate, top: f32) {
     let words = plate.text.replace("  ", " ");
     let side = if plate.size == 15.0 { 16.0 } else { 13.0 };
     let tag = if plate.severity.is_some() { side + 5.0 } else { 0.0 };
-    let start = if plate.ends { x + w - 9.0 - pen.width(&words, set) - tag } else { x + 9.0 };
+    let wide = pen.width(&words, set);
+    // One wider than the hours is cut.
+    let most = if wide > w - 15.0 - tag { w - 15.0 - tag } else { f32::INFINITY };
+    let start = if plate.ends { x + w - 9.0 - wide.min(most) - tag } else { x + 9.0 };
     if let Some(level) = plate.severity {
         severity(pen, start, y + (h - side) / 2.0, side, level);
     }
@@ -749,7 +769,7 @@ fn plate(pen: &Pen, plate: &Plate, top: f32) {
         11 => 12.0,
         _ => 14.0,
     };
-    pen.text(start + tag, y + down, &words, set, text);
+    pen.cut(start + tag, y + down, most, &words, set, text, None);
 }
 
 /// What comes after the window's last hour, listed in the cap at its end.
@@ -760,17 +780,29 @@ fn cap(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32, x: f32
     pen.soften();
     let mut y = top + 4.0;
     for aside in &row.later {
-        self::aside(pen, x + 5.0, y, w - 9.0, &aside.text, colour(calendars, aside.calendar), halo);
+        self::aside(pen, x + 5.0, y, w - 9.0, aside, calendars, halo);
         y += 15.0;
     }
 }
 
 /// A line for something outside the window.
-fn aside(pen: &Pen, x: f32, y: f32, w: f32, text: &str, c: [u8; 3], halo: Halo) {
+fn aside(pen: &Pen, x: f32, y: f32, w: f32, aside: &Aside, calendars: &[Calendar], halo: Halo) {
+    let w = if aside.more > 0 { and_more(pen, x + w, y, aside.more) - 4.0 - x } else { w };
+    let c = colour(calendars, aside.calendar);
     pen.round(x, y, w, 13.0, 3, mixed(c, 0.26, [10, 14, 17], 0.9));
     let edge = pen.within(pen.rect(x, y, 3.0, 13.0));
     edge.round(x, y, w, 13.0, 3, of(c, 1.0));
-    pen.cut(x + 8.0, y + 11.0, w - 13.0, text, super::words(11.0), TEXT, Some(halo));
+    pen.cut(x + 8.0, y + 11.0, w - 13.0, &aside.text, super::words(11.0), TEXT, Some(halo));
+}
+
+/// "+2" in a box that ends at `right`: so many more there are. Returns where it
+/// starts.
+fn and_more(pen: &Pen, right: f32, y: f32, more: usize) -> f32 {
+    let (text, set) = (format!("+{more}"), set(MONO_SEMI, 10.0));
+    let x = right - pen.width(&text, set) - 6.0;
+    pen.inner_line(x, y, right - x, 13.0, 1.0, ink(205, 216, 228, 0.42));
+    pen.text(x + 3.0, y + 10.0, &text, set, DIM);
+    x
 }
 
 // ---------------------------------------------------------------- the labels
@@ -859,19 +891,12 @@ fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
         let mut y = top + 17.0;
         if let Some((calendar, title, more)) = &label.all_day {
             tag(pen, calendars, 13.0, y + 0.5, Tag::Calendar(*calendar), false, false);
-            let mut right = 140.0;
-            if *more > 0 {
-                let (text, set) = (format!("+{more}"), set(MONO_SEMI, 10.0));
-                let wide = pen.width(&text, set) + 6.0;
-                pen.inner_line(140.0 - wide, y + 0.5, wide, 13.0, 1.0, ink(205, 216, 228, 0.42));
-                pen.text(143.0 - wide, y + 10.5, &text, set, DIM);
-                right -= wide + 5.0;
-            }
+            let right = if *more > 0 { and_more(pen, 140.0, y + 0.5, *more) - 5.0 } else { 140.0 };
             pen.cut(32.0, y + 11.5, right - 32.0, title, plain, TEXT, Some(halo));
             y += 14.0;
         }
         for before in &label.before {
-            aside(pen, 13.0, y + 1.0, 127.0, &before.text, colour(calendars, before.calendar), halo);
+            aside(pen, 13.0, y + 1.0, 127.0, before, calendars, halo);
             y += 15.0;
         }
         return;
@@ -915,7 +940,7 @@ fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
     let end = pen.glass(end, line + 13.0, " free ", plain, ink, halo);
     pen.glass(end, line + 13.0, &format!("· {}", label.items), plain, DIM, halo);
     for (n, before) in label.before.iter().enumerate() {
-        aside(pen, 13.0, line + 17.0 + 15.0 * n as f32, 128.0, &before.text, colour(calendars, before.calendar), halo);
+        aside(pen, 13.0, line + 17.0 + 15.0 * n as f32, 128.0, before, calendars, halo);
     }
 }
 

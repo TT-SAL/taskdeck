@@ -95,7 +95,10 @@ fn pick(pen: &Pen, at: [f32; 4], value: &str, on: bool) {
     pen.text(x + 10.0, y + 16.0, value, VALUE, Color32::from_rgb(238, 244, 250));
     let (left, top) = (x + w - 18.0, y + 9.0);
     let points = [(1.0, 1.0), (4.5, 4.5), (8.0, 1.0)].map(|(dx, dy)| pen.rect(left + dx, top + dy, 0.0, 0.0).min);
-    pen.painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.4, Color32::from_rgb(185, 196, 207))));
+    // In a tiny window all three fall on one pixel, and that is no line.
+    if points[0] != points[1] {
+        pen.painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.4, Color32::from_rgb(185, 196, 207))));
+    }
 }
 
 /// How wide a box is for the longest of what it can show.

@@ -65,6 +65,7 @@ fn is_exam(text: &str) -> bool {
 
 /// The parts of a name as a calendar writes it, whose entry is at `place`.
 pub fn named(summary: &str, place: &str) -> Named {
+    let (summary, place) = (super::one_line(summary), super::one_line(place));
     let (whole, place) = (summary.trim(), place.trim());
     let text = whole.strip_prefix(CALLED_OFF).unwrap_or(whole);
     // A course site: "What / CODE - Course, mode, period".

@@ -645,9 +645,38 @@ mod tests {
         let text = serde_json::to_string(&desk.marks).unwrap();
         let again: Marks = serde_json::from_str(&text).unwrap();
         assert_eq!(again, desk.marks, "also from the file");
-        desk.overlay.events.clear();
+        // While its calendar is silent the screen does not know the event. The
+        // link is there again with it, also when the task was changed meanwhile.
+        let events = std::mem::take(&mut desk.overlay.events);
         let id = desk.task("read");
+        let was = desk.read().plan.task(id).unwrap().clone();
+        assert_eq!(was.prepares, None);
+        assert!(desk.write(&[Edit::Task { from: Some(was.clone()), to: Some(Task { estimate: Some(30), ..was }) }]).refused.is_none());
+        desk.overlay.events = events;
+        let was = desk.read().plan.task(id).unwrap().clone();
+        assert_eq!((was.prepares, was.estimate), (Some(lecture), Some(30)));
+        // But one that is taken off is off.
+        desk.write(&[Edit::Task { from: Some(was.clone()), to: Some(Task { prepares: None, ..was }) }]);
         assert_eq!(desk.read().plan.task(id).unwrap().prepares, None);
+    }
+
+    /// A name that the board has in several lines is one line here, and stays
+    /// as it is there until the user writes another.
+    #[test]
+    fn a_name_in_two_lines_is_left_alone() {
+        let mut desk = Desk::new();
+        let id = desk.deck.items[0].id;
+        let name = "call\r\nMum\tand\u{2028}Dad";
+        desk.deck.apply(Command::Rename { id, name: name.into() }).unwrap();
+        assert_eq!(desk.deck.items[0].name, name, "the board keeps such a name");
+        desk.overlay.events[0].summary = "Lecture\nin two lines".into();
+        let plan = desk.read().plan;
+        let was = plan.task(id).unwrap().clone();
+        assert_eq!((was.name.as_str(), plan.events[0].title.as_str()), ("call Mum and Dad", "Lecture in two lines"));
+        assert_eq!(plan.read(&plan.task_line(&was), 0, None).unwrap().title, was.name, "written out and read again");
+        let longer = Edit::Task { from: Some(was.clone()), to: Some(Task { estimate: Some(30), ..was }) };
+        let feeds = desk.read().feeds;
+        assert!(Desktop { deck: &mut desk.deck, marks: &mut desk.marks, feeds: &feeds, today: now().date_naive() }.can(&[longer]));
     }
 
     /// The board cannot clear a length or a severity: taking back the first

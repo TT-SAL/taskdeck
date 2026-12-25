@@ -14,7 +14,7 @@ use crate::console::{DAYS_BACK, Reading};
 use crate::plan::edit::Routine;
 use crate::plan::feeds::{Named, is_called_off, named};
 use crate::plan::sorting::{Entry, OfEvent, Role, Sorting};
-use crate::plan::{Block, Calendar, DAY, Event, EventId, Horizon, JOB, OWN, Plan, Settings, Task};
+use crate::plan::{Block, Calendar, DAY, Event, EventId, Horizon, JOB, OWN, Plan, Settings, Task, one_line};
 use crate::planner;
 use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
 use crate::tasks::Active;
@@ -74,7 +74,7 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
             let (on, start) = at(session.start);
             if (-DAYS_BACK..0).contains(&on) {
                 let mut block = Block::new(0, row.id, on, start, start + session.minutes as i32);
-                block.gone = Some((row.name.clone(), row.importance.map(|importance| importance.min(4) + 1)));
+                block.gone = Some((one_line(&row.name), row.importance.map(|importance| importance.min(4) + 1)));
                 block.done = true;
                 plan.blocks.push(block);
             }
@@ -137,7 +137,7 @@ pub(super) fn horizon_level(horizon: Horizon) -> u8 {
 /// A task of the board with what this desktop has marked on it. The event it
 /// prepares for is left out: that one is not in here.
 pub(super) fn task_of(item: &Active, today: NaiveDate, marks: &Marks) -> Task {
-    let mut task = Task::new(item.id, item.name.as_str());
+    let mut task = Task::new(item.id, one_line(&item.name));
     task.severity = item.importance.map(|importance| importance.min(4) + 1);
     task.estimate = item.duration_minutes.filter(|minutes| *minutes > 0).map(|minutes| minutes as i32);
     // A deadline is a time of its day; the last one is the day's end.
@@ -157,7 +157,7 @@ pub(super) fn event_of(item: &Active, today: NaiveDate, marks: &Marks) -> Option
         let (on, minute) = moment(today, from + chrono::Duration::minutes(i64::from(minutes.max(planner::MIN_BLOCK_MINUTES))));
         (on - day) * DAY + minute
     });
-    let mut event = Event::new(EventId::Item(item.id), day, start, end, item.name.as_str(), OWN);
+    let mut event = Event::new(EventId::Item(item.id), day, start, end, one_line(&item.name), OWN);
     marks.put_on(&mut event);
     Some(event)
 }
@@ -167,7 +167,7 @@ pub(super) fn routine_of(item: &Active, today: NaiveDate) -> Option<Routine> {
     let rule = item.recurrence.as_ref()?;
     let start = rule.start_minutes.clamp(0, DAY - 1);
     let day = i32::try_from((rule.anchor - today).num_days()).unwrap_or(i32::MAX);
-    Some(Routine { id: item.id, name: item.name.clone(), weekdays: rule.days, day, start, end: (start + rule.minutes as i32).min(DAY) })
+    Some(Routine { id: item.id, name: one_line(&item.name), weekdays: rule.days, day, start, end: (start + rule.minutes as i32).min(DAY) })
 }
 
 /// The board's calendars with their colours and letters.
@@ -184,7 +184,7 @@ fn calendars(subscriptions: &[Subscription], sorting: &Sorting) -> Vec<Calendar>
         let letters = chosen(subscription).unwrap_or_else(|| letters_for(&subscription.name, &taken));
         taken.insert(letters.clone());
         let [r, g, b, _] = subscription.color;
-        all.push(Calendar { name: subscription.name.clone(), letters, colour: [r, g, b], work: sorting.role(subscription.id) == Role::Work });
+        all.push(Calendar { name: one_line(&subscription.name), letters, colour: [r, g, b], work: sorting.role(subscription.id) == Role::Work });
     }
     all
 }
@@ -274,7 +274,7 @@ fn entries(plan: &Plan, sources: &Sources) -> Vec<Entry> {
             all_day: event.all_day,
             days,
             frames: !event.all_day && (event.free || event.is_background()),
-            place: if named.room.is_empty() { location.to_string() } else { named.room.clone() },
+            place: if named.room.is_empty() { one_line(location) } else { named.room.clone() },
             named,
             marked: marked(&by),
             note: None,

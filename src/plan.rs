@@ -429,6 +429,14 @@ pub struct OldPlan {
 /// A stretch of a day, from a minute to a minute.
 pub type Span = (i32, i32);
 
+/// A name in one line. The board and the calendars may keep one in several;
+/// here a break or a tab in it is a space, for names stand on single lines and
+/// are written out in one.
+pub fn one_line(name: &str) -> String {
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if name.contains(breaks) { name.replace("\r\n", " ").replace(breaks, " ") } else { name.into() }
+}
+
 /// Everything the board shows and the planner reads, from the earliest day
 /// that is looked back to, to the last one in view.
 #[derive(Clone, Debug)]

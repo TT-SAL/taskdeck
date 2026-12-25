@@ -650,6 +650,26 @@ pub struct Backdrop {
 pub struct Aside {
     pub text: String,
     pub calendar: usize,
+    /// On the last line there is height for: how many more there are.
+    pub more: usize,
+}
+
+/// As many lines as there is height for.
+fn that_fit(mut lines: Vec<Aside>, room: usize) -> Vec<Aside> {
+    let more = lines.len().saturating_sub(room);
+    lines.truncate(room);
+    if let Some(last) = lines.last_mut() {
+        last.more = more;
+    }
+    lines
+}
+
+/// How much on a row has no room, and where that is said.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct More {
+    pub count: usize,
+    pub x: i32,
+    pub w: i32,
 }
 
 /// What stands on a day's label.
@@ -720,7 +740,7 @@ pub struct DayRow {
     pub plates: Vec<Plate>,
     pub bars: Vec<Bar>,
     /// Names there was no room for.
-    pub more: usize,
+    pub more: Option<More>,
     /// What starts after the window, or runs on past it.
     pub later: Vec<Aside>,
     /// Free time takes a block: a task is selected, or one is in hand.
@@ -801,7 +821,10 @@ struct Build {
     lead: Vec<Lead>,
     all_day: Vec<usize>,
     natural: i32,
+    /// What its label needs, and what that needs without any line for what lies
+    /// before the window or runs all day.
     label: i32,
+    bare: i32,
 }
 
 /// The room a tag takes before a name.
@@ -896,12 +919,18 @@ fn dues_of(plan: &Plan, day: i32, apart: bool) -> Vec<Due> {
     flags
 }
 
+/// Words wider than the hours are cut this much before their end, which leaves
+/// room to say how much is not shown.
+pub const CUT_BEFORE: i32 = 72;
+
 /// Puts the items into lanes (`lay`): from left to right, first fit, each with
 /// 6 points free around its bar and its name; then each deadline on whichever
 /// side of its pin reaches the higher lane. `by_rank` packs again for a row
 /// that cannot hold them all: deadlines first, then blocks, one-off events,
-/// and last what repeats. Returns how many lanes there are.
-fn pack(items: &mut [Placed], scale: &Scale, measure: Measure, mode: Mode, rest: i32, two_lines: bool, by_rank: bool) -> usize {
+/// and last what repeats; it keeps this stretch of the first lane free, from
+/// and to. Returns how many lanes there are.
+fn pack(items: &mut [Placed], scale: &Scale, measure: Measure, mode: Mode, rest: i32, two_lines: bool, by_rank: Option<(i32, i32)>) -> usize {
+    let widest = scale.width - CUT_BEFORE;
     let size = if two_lines { 12.0 } else if rest > 0 { rest as f32 } else { 11.0 };
     for item in items.iter_mut() {
         item.x = scale.within(item.start);
@@ -909,7 +938,7 @@ fn pack(items: &mut [Placed], scale: &Scale, measure: Measure, mode: Mode, rest:
         if let Of::Due(_) = item.of {
             let size = due_size(mode, rest);
             let tag = if item.tagged { tag_width(false, rest) + 5 } else { 0 };
-            item.needs = whole(measure, &item.title, size, true) + tag + 16;
+            item.needs = (whole(measure, &item.title, size, true) + tag + 16).min(widest);
             item.ends_at = (item.x - item.needs >= 0).then_some(item.x - item.needs);
             item.starts_at = item.x.min(scale.width - item.needs).max(0);
             continue;
@@ -921,13 +950,13 @@ fn pack(items: &mut [Placed], scale: &Scale, measure: Measure, mode: Mode, rest:
         } else {
             width(measure, &item.line, size, !event) + tag
         };
-        item.name_w = words.ceil() as i32 + 7;
+        item.name_w = (words.ceil() as i32 + 7).min(widest);
         item.name_x = item.x.min(scale.width - item.name_w).max(0);
         item.left = item.x.min(item.name_x);
         item.needs = (item.x + item.w).max(item.name_x + item.name_w) - item.left;
     }
 
-    let mut lanes: Vec<Vec<(i32, i32)>> = Vec::new();
+    let mut lanes: Vec<Vec<(i32, i32)>> = by_rank.filter(|(from, to)| from < to).map(|free| vec![free]).into_iter().collect();
     fn low(lanes: &[Vec<(i32, i32)>], from: i32, to: i32) -> usize {
         lanes.iter().position(|lane| lane.iter().all(|(a, b)| to + 6 <= *a || from >= b + 6)).unwrap_or(lanes.len())
     }
@@ -946,7 +975,7 @@ fn pack(items: &mut [Placed], scale: &Scale, measure: Measure, mode: Mode, rest:
         item.lane = lane;
     };
     let mut order: Vec<usize> = (0..items.len()).collect();
-    if by_rank {
+    if by_rank.is_some() {
         order.sort_by_key(|&at| (items[at].rank, items[at].x));
     } else {
         let due = |at: usize| matches!(items[at].of, Of::Due(_));
@@ -1056,21 +1085,22 @@ impl Build {
         items.sort_by_key(|item| (item.start, -item.end));
 
         let mut two_lines = front;
-        let mut lanes = pack(&mut items, &scale, input.measure, mode, rest, two_lines, false);
+        let mut lanes = pack(&mut items, &scale, input.measure, mode, rest, two_lines, None);
         if two_lines && lanes > 4 {
             // A crowded day in front falls back to one line each.
             two_lines = false;
-            lanes = pack(&mut items, &scale, input.measure, mode, rest, false, false);
+            lanes = pack(&mut items, &scale, input.measure, mode, rest, false, None);
         }
         let lane = if two_lines { 43 } else if rest > 0 { rest + 14 } else if big { 22 } else { 18 };
         let body = y + lanes.max(1) as i32 * lane;
         let before = plan.timed(day).filter(|event| event.end <= scale.from && event.routine.is_none()).count() + plan.running_on(day).count();
         let before = before as i32;
-        let proposed = if input.proposed(day).next().is_some() { 14 } else { 0 };
-        let label = if big { 74 + proposed + 15 * before } else { 7 + 14 * (1 + i32::from(!all_day.is_empty()) + before) };
+        let proposed = input.proposed(day).next().is_some();
+        let label = label_height(big, proposed, !all_day.is_empty(), before);
+        let bare = label_height(big, proposed, false, 0) + 3;
         let least = if front { 236 } else if big { 86 } else { 0 };
         let natural = (if big { body + 21 + if front { 74 } else { 0 } } else { body + 1 }).max(least).max(label) + 3;
-        Build { day, mode, big, rest, scale: hours, lanes_top: y, lane, lanes, two_lines, items, dues, lead, all_day, natural, label: (label + 3).max(24) }
+        Build { day, mode, big, rest, scale: hours, lanes_top: y, lane, lanes, two_lines, items, dues, lead, all_day, natural, label: (label + 3).max(24), bare }
     }
 
     /// How little it can do with. A compact row under a backdrop keeps room
@@ -1084,6 +1114,42 @@ impl Build {
             Mode::Compact => self.label.max(self.lanes_top + self.lane + 1 + 3),
         }
     }
+
+    /// How little it comes down to when the days ask for more than the whole
+    /// board. The prototype goes on taking it from today and tomorrow, until
+    /// the other rows lie over them.
+    fn last_resort(&self) -> i32 {
+        if self.mode == Mode::Front { 150 } else { self.bare }
+    }
+
+    /// Leaves out what stands above the lanes, the last first, until one lane
+    /// is on the row, whose names would be cut otherwise. Returns how much
+    /// that was.
+    fn fit(&mut self, h: i32) -> usize {
+        let mut left_out = 0;
+        while let Some(Lead::AllDay(_, y) | Lead::Backdrop(_, y)) = self.lead.last() {
+            let needs = if self.items.is_empty() { y + 15 } else { self.lanes_top + self.lane };
+            if needs <= h {
+                break;
+            }
+            self.lead.pop();
+            self.lanes_top -= 17;
+            left_out += 1;
+        }
+        left_out
+    }
+}
+
+/// How tall a day's label is with so many lines for what lies before the
+/// window; on a compact row an all-day event has one, too.
+fn label_height(big: bool, proposed: bool, all_day: bool, before: i32) -> i32 {
+    if big {
+        return 74 + if proposed { 14 } else { 0 } + 15 * before;
+    }
+    let first = 7 + 14 * (1 + i32::from(all_day));
+    // The prototype counts 14 a line, which is short of what they take from
+    // the sixth on.
+    first + (14 * before).max(15 * before - 5)
 }
 
 impl Placed {
@@ -1119,6 +1185,15 @@ fn between(words: &[Rectangle], x: i32, from: f32, to: f32) -> Vec<(f32, f32)> {
     pieces
 }
 
+/// Where a box `w` wide starts that stands as far to the right as it can in a
+/// line `wide` long, as clear of all that is `taken` as names in a lane are of
+/// each other.
+fn rightmost(wide: i32, w: i32, taken: &[(f32, f32)]) -> Option<i32> {
+    let last = wide - 2 - w;
+    let free = |x: &i32| (0..=last).contains(x) && taken.iter().all(|(from, to)| (x + w + 6) as f32 <= *from || (x - 6) as f32 >= *to);
+    taken.iter().map(|(from, _)| from.floor() as i32 - 6 - w).chain([last]).filter(free).max()
+}
+
 /// `renderDay`: the row at the height the screen gives it.
 fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
     let (plan, scale, measure) = (input.plan, input.scale(), input.measure);
@@ -1127,34 +1202,13 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
     let front = input.view.front;
     let in_window = (scale.from..scale.to).contains(&now);
 
+    let mut left_out = build.fit(h);
+    let label = label(input, &build, h, &mut left_out);
     let bar_h = if build.two_lines { 12 } else if rest > 0 { 9 } else if big { 7 } else { 4 };
     let name_down = if big { bar_h + 1 } else { bar_h };
     let name_h = if build.two_lines { 28 } else if rest > 0 { rest + 3 } else { 13 };
     let plate_h = if rest > 0 { rest + 7 } else if big { 18 } else { 15 };
     let room = ((h - build.lanes_top - if big { 20 } else { 1 }).div_euclid(lane)).max(1) as usize;
-    if build.lanes > room {
-        build.lanes = pack(&mut build.items, &scale, measure, build.mode, rest, build.two_lines, true);
-    }
-    let lane_top = |item: &Placed| build.lanes_top + item.lane as i32 * lane;
-
-    // Where names stand is settled first, so that lines and zones' names can
-    // keep out of their way.
-    let mut names: Vec<Rectangle> = Vec::new();
-    let mut words: Vec<Rectangle> = Vec::new();
-    for item in build.items.iter().filter(|item| item.lane < room) {
-        let top = lane_top(item) as f32;
-        if let Of::Due(_) = item.of {
-            names.push([item.left as f32, (item.left + item.needs) as f32, top, top + plate_h as f32]);
-        } else {
-            let (left, right) = (item.name_x as f32, (item.name_x + item.name_w) as f32);
-            names.push([left, right, top, top + (name_down + name_h) as f32]);
-            words.push([left, right, top + name_down as f32, top + (name_down + name_h) as f32]);
-        }
-    }
-    if day == 0 && big && now < scale.from {
-        // Before the first hour the now flag waits in this corner.
-        names.push([0.0, 64.0, (h - 20) as f32, h as f32]);
-    }
     // The now flag: right of the line, or left of it if that keeps a reading
     // of the weather clear.
     let readings: &[Reading] = if (0..2).contains(&day) { input.weather[day as usize] } else { &[] };
@@ -1164,31 +1218,97 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         let room = if rest > 0 { 50 } else { 44 };
         let (right, left) = (hit(x + 3, x + 3 + room), hit(x - 3 - room, x - 3));
         let flips = x > scale.width - 64 || (right.is_some() && left.is_none() && x > room + 6);
-        (flips, if left.is_some() { right } else { None })
+        // The reading under it is left out.
+        (flips, if flips { left } else if left.is_some() { right } else { None })
     });
-    let clear = |names: &[Rectangle], x0: i32, x1: i32, y0: i32, y1: i32| {
-        !names.iter().any(|o| o[0] < x1 as f32 && o[1] > x0 as f32 && o[2] < y1 as f32 && o[3] > y0 as f32)
-    };
     let running = |event: &plan::Event| day == 0 && event.start < now && event.end > now;
     let mut pins_from = build.scale;
+    let mut above: Vec<Rectangle> = Vec::new();
+    let widest = (scale.width - CUT_BEFORE) as f32;
     for lead in &build.lead {
         match *lead {
             Lead::Weather(y) => pins_from = y + 20,
             Lead::AllDay(at, y) => {
                 let event = &plan.events[at];
                 let text = format!("{}{} · day 1 of {}", if event.star { "★ " } else { "" }, event.title, event.days);
-                words.push([0.0, 28.0 + width(measure, &text, 11.0, false), y as f32, (y + 15) as f32]);
+                above.push([0.0, (28.0 + width(measure, &text, 11.0, false)).min(widest), y as f32, (y + 15) as f32]);
             }
             Lead::Backdrop(at, y) => {
                 let event = &plan.events[at];
                 let x = if running(event) { scale.x(now) } else { scale.within(event.start) } as f32;
-                let wide = 90.0 + width(measure, &event.title, 11.0, false);
+                let wide = (90.0 + width(measure, &event.title, 11.0, false)).min(widest);
                 // Late in the day its words stand further left.
                 let x = if running(event) { x } else { x.min(scale.width as f32 - wide).max(0.0) };
-                words.push([x, x + wide, y as f32, (y + 15) as f32]);
+                above.push([x, x + wide, y as f32, (y + 15) as f32]);
             }
         }
     }
+
+    // Where names stand is settled first, so that lines and zones' names can
+    // keep out of their way.
+    let (lanes_top, mode, two_lines) = (build.lanes_top, build.mode, build.two_lines);
+    let lane_top = |item: &Placed| lanes_top + item.lane as i32 * lane;
+    let by_rank = |items: &mut [Placed], free: (i32, i32)| pack(items, &scale, measure, mode, rest, two_lines, Some(free));
+    // The deadline of the task that is being planned keeps its name: where its
+    // lane has no room, at the top of its pin.
+    let (dues, tag_y) = (&build.dues, build.scale + 2);
+    let tagged = |item: &Placed| matches!(item.of, Of::Due(at) if input.selected(dues[at].task));
+    let name_at = |item: &Placed| -> Rectangle {
+        let top = if item.lane < room { lane_top(item) } else { tag_y };
+        let (x, w, h) = if let Of::Due(_) = item.of { (item.left, item.needs, plate_h) } else { (item.name_x, item.name_w, name_down + name_h) };
+        [x as f32, (x + w) as f32, top as f32, (top + h) as f32]
+    };
+    let names_and_words = |items: &[Placed]| {
+        let shown = || items.iter().filter(|item| item.lane < room || tagged(item));
+        // A line may pass a bar, but not the words under it; a deadline's plate
+        // simply covers it.
+        let under_bar = |[left, right, top, bottom]: Rectangle| [left, right, top + name_down as f32, bottom];
+        let words = above.iter().copied().chain(shown().filter(|item| !matches!(item.of, Of::Due(_))).map(|item| under_bar(name_at(item))));
+        (shown().map(name_at).collect::<Vec<_>>(), words.collect::<Vec<_>>())
+    };
+    if build.lanes > room {
+        by_rank(&mut build.items, (0, 0));
+    }
+    let (mut names, mut words) = names_and_words(&build.items);
+
+    // How much has no room is said at the end of the hours, but on no name and
+    // not on the now flag: rather before it. Where names fill the whole lane,
+    // they make room.
+    let hidden = |items: &[Placed]| left_out + items.iter().filter(|item| item.lane >= room && !tagged(item)).count();
+    let wide = |count: usize| (measure(&format!("+{count} more"), 11.0, true) + 12.0).ceil() as i32;
+    let count_at = |count: usize, names: &[Rectangle], words: &[Rectangle]| {
+        let (from, to) = (tag_y as f32, (tag_y + 16) as f32);
+        let mut taken: Vec<(f32, f32)> = names.iter().chain(words).filter(|o| o[2] < to && o[3] > from).map(|o| (o[0], o[1])).collect();
+        if day == 0 && big && now >= scale.from {
+            // After the last hour it points to where now is, and is wider.
+            let (x, room) = (scale.within(now) as f32, if in_window { 50.0 } else { 72.0 });
+            taken.push(if flag.is_none_or(|(flips, _)| flips) { (x - 2.0 - room, x) } else { (x - 1.0, x + 2.0 + room) });
+        }
+        rightmost(scale.width, wide(count), &taken)
+    };
+    let mut count = hidden(&build.items);
+    let mut more_x = if count > 0 { count_at(count, &names, &words) } else { None };
+    if count > 0 && more_x.is_none() {
+        let at_most = left_out + build.items.len();
+        let stays: Vec<Rectangle> = build.items.iter().filter(|item| tagged(item)).map(name_at).collect();
+        let x = count_at(at_most, &stays, &above).unwrap_or(scale.width - 2 - wide(at_most));
+        by_rank(&mut build.items, (x, x + wide(at_most)));
+        (names, words) = names_and_words(&build.items);
+        count = hidden(&build.items);
+        // If all else fails it lies on what a long backdrop is called.
+        more_x = count_at(count, &names, &words).or_else(|| count_at(count, &names, &[]));
+    }
+    let more = (count > 0).then(|| More { count, x: more_x.unwrap_or(scale.width - 2 - wide(count)), w: wide(count) });
+    if let Some(more) = more {
+        names.push([more.x as f32, (more.x + more.w) as f32, tag_y as f32, (tag_y + 16) as f32]);
+    }
+    if day == 0 && big && now < scale.from {
+        // Before the first hour the now flag waits in this corner.
+        names.push([0.0, 64.0, (h - 20) as f32, h as f32]);
+    }
+    let clear = |names: &[Rectangle], x0: i32, x1: i32, y0: i32, y1: i32| {
+        !names.iter().any(|o| o[0] < x1 as f32 && o[1] > x0 as f32 && o[2] < y1 as f32 && o[3] > y0 as f32)
+    };
 
     let lifted = |id: u64| input.lifted(id);
     let across = |start: i32, end: i32| (scale.within(start), scale.within(end) - scale.within(start));
@@ -1279,7 +1399,8 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
                     let x = scale.x(reading.hour * 60);
                     // One that the now line would cross moves to its right.
                     let x_now = if day == 0 && in_window && line > x - 3 && line < x + 16 { line + 1 } else { x };
-                    (skipped != Some(x)).then(|| (x_now, reading.clone()))
+                    let counted = more.is_some_and(|more: More| x_now + 64 > more.x && x_now + 4 < more.x + more.w);
+                    (skipped != Some(x) && !counted).then(|| (x_now, reading.clone()))
                 });
                 weather = Some((y, readings.collect()));
             }
@@ -1298,24 +1419,21 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         }
     }
 
-    let (mut pins, mut plates, mut bars, mut more) = (Vec::new(), Vec::new(), Vec::new(), 0);
+    let (mut pins, mut plates, mut bars) = (Vec::new(), Vec::new(), Vec::new());
     for item in &build.items {
         let hidden = item.lane >= room;
         let top = lane_top(item);
         if let Of::Due(at) = item.of {
-            let due = &build.dues[at];
+            let due = &dues[at];
             // A pin costs no height, so it stays also when its name does not.
             let lit = input.lit(&due.title, input.selected(due.task));
             pins.push(Pin { x: item.x.min(scale.width - 1), pieces: between(&words, item.x, pins_from as f32, h as f32), urgency: due.urgency, task: due.task, lit });
-            if hidden && !input.selected(due.task) {
-                more += 1;
+            if hidden && !tagged(item) {
                 continue;
             }
             plates.push(Plate {
                 x: item.left,
-                // The deadline of the task that is being planned keeps its
-                // name: at the top of its pin.
-                y: if hidden { build.scale + 2 } else { top },
+                y: if hidden { tag_y } else { top },
                 w: item.needs,
                 h: plate_h,
                 ends: item.ends,
@@ -1329,7 +1447,6 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
             continue;
         }
         if hidden {
-            more += 1;
             continue;
         }
         let (item_of, state, calendar, tag) = match item.of {
@@ -1387,10 +1504,10 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
     if scale.cap > 0 {
         let runs_on = |event: &&plan::Event| event.end > scale.to && event.start < scale.to;
         for event in plan.timed(day).chain(plan.events_on(day).filter(|e| e.backdrop && !e.all_day)).filter(runs_on).filter(named) {
-            later.push(Aside { text: format!("→ {}", clock(event.end)), calendar: event.calendar });
+            later.push(Aside { text: format!("→ {}", clock(event.end)), calendar: event.calendar, more: 0 });
         }
         for event in plan.timed(day).filter(|event| event.start >= scale.to).filter(named) {
-            later.push(Aside { text: format!("{} {}", clock(event.start), event.title), calendar: event.calendar });
+            later.push(Aside { text: format!("{} {}", clock(event.start), event.title), calendar: event.calendar, more: 0 });
         }
     }
 
@@ -1399,7 +1516,7 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
     let was = was.filter(|(from, start, end)| *from == day && *end > scale.from && *start < scale.to).map(|(_, start, end)| {
         let (x, w) = (scale.within(start), scale.within(end) - scale.within(start));
         let lies_on = |left: i32, top: i32, wide: i32| left < x + 56 && left + wide > x && top < 14;
-        let free = weather.is_none() && bands.is_empty() && backdrops.is_empty() && !bars.iter().any(|bar| lies_on(bar.x, bar.y, bar.w) || lies_on(bar.name_x, bar.name_y, bar.name_w)) && !plates.iter().any(|plate| lies_on(plate.x, plate.y, plate.w));
+        let free = weather.is_none() && bands.is_empty() && backdrops.is_empty() && !more.is_some_and(|more| lies_on(more.x, 2, more.w)) && !bars.iter().any(|bar| lies_on(bar.x, bar.y, bar.w) || lies_on(bar.name_x, bar.name_y, bar.name_w)) && !plates.iter().any(|plate| lies_on(plate.x, plate.y, plate.w));
         (x, w, big && w > 70 && free)
     });
     let was: Vec<(i32, i32, bool)> = was.collect();
@@ -1412,7 +1529,7 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         after_front: front.is_some_and(|front| day == front + 1),
         weekend: plan.weekday(day) > 4,
         at_rest: rest > 0,
-        label: label(input, &build),
+        label,
         scale: build.scale,
         taken,
         free,
@@ -1429,7 +1546,8 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         plates,
         bars,
         more,
-        later,
+        // The first is 4 down, and each is 15 under the last.
+        later: that_fit(later, ((h - 2) / 15).max(1) as usize),
         open: input.acting.selected.is_some() || input.acting.hand.is_some(),
         preview: input.acting.preview.filter(|(on, _)| *on == day).map(|(_, (start, end))| (scale.within(start), (scale.within(end) - scale.within(start)).max(3))),
         held: hand.map(|hand| held(plan, &scale, hand, h)).or_else(|| Some(typed_event(plan, &scale, would?, typed_hours?, h))),
@@ -1527,7 +1645,9 @@ fn zone_name(event: &plan::Event, big: bool) -> String {
     }
 }
 
-fn label(input: &Input, build: &Build) -> Label {
+/// What the label of a row `h` high says. What there is no height for at all is
+/// added to `more`.
+fn label(input: &Input, build: &Build, h: i32, more: &mut usize) -> Label {
     let (plan, day) = (input.plan, build.day);
     let date = plan.date(day);
     let (from, to) = (plan.day_start(day), plan.window().1);
@@ -1539,12 +1659,23 @@ fn label(input: &Input, build: &Build) -> Label {
     let part = |minutes: i32| if to > from { minutes as f32 / (to - from) as f32 } else { 0.0 };
 
     let mut before: Vec<Aside> =
-        plan.running_on(day).map(|event| Aside { text: format!("until {} {}", clock(event.end - plan::DAY), event.title), calendar: event.calendar }).collect();
+        plan.running_on(day).map(|event| Aside { text: format!("until {} {}", clock(event.end - plan::DAY), event.title), calendar: event.calendar, more: 0 }).collect();
     before.extend(
         plan.timed(day)
             .filter(|event| event.end <= plan.window().0 && event.routine.is_none())
-            .map(|event| Aside { text: format!("{} {}", clock(event.start), event.title), calendar: event.calendar }),
+            .map(|event| Aside { text: format!("{} {}", clock(event.start), event.title), calendar: event.calendar, more: 0 }),
     );
+    let tall = |all_day: bool, lines: usize| label_height(build.big, input.proposed(day).next().is_some(), all_day, lines as i32);
+    let mut all_day = build.all_day.first().filter(|_| !build.big);
+    if all_day.is_some() && tall(true, 0) > h {
+        *more += build.all_day.len();
+        all_day = None;
+    }
+    let room = (0..=before.len()).rev().find(|lines| tall(all_day.is_some(), *lines) <= h).unwrap_or(0);
+    // An earlier day's label has no such lines.
+    if room == 0 && day >= 0 {
+        *more += before.len();
+    }
     Label {
         number: date.day(),
         weekday: WEEKDAYS[plan.weekday(day) as usize],
@@ -1566,8 +1697,8 @@ fn label(input: &Input, build: &Build) -> Label {
             // A block that ended before anyone could say so counts as done.
             duration(plan.blocks_on(day).filter(|block| block.done || !input.parts.follow_up).map(plan::Block::minutes).sum())
         }),
-        all_day: build.all_day.first().filter(|_| !build.big).map(|&at| (plan.events[at].calendar, plan.events[at].title.clone(), build.all_day.len() - 1)),
-        before,
+        all_day: all_day.map(|&at| (plan.events[at].calendar, plan.events[at].title.clone(), build.all_day.len() - 1)),
+        before: that_fit(before, room),
     }
 }
 
@@ -1835,6 +1966,8 @@ struct Slot {
     what: What,
     height: f64,
     least: i32,
+    /// How little it comes down to when all the others together are too much.
+    last_resort: i32,
     gives_way: u8,
 }
 
@@ -1870,9 +2003,9 @@ pub fn board(input: &Input) -> Board {
         };
         let build = Build::new(input, &titles, day, mode, first);
         let gives_way = if mode == Mode::Front { 9 } else if day < 2 { 8 } else if day <= plan.week_end() { 6 } else { 4 };
-        Slot { height: f64::from(build.natural), least: build.least(), gives_way, what: What::Day(Box::new(build)) }
+        Slot { height: f64::from(build.natural), least: build.least(), last_resort: build.last_resort(), gives_way, what: What::Day(Box::new(build)) }
     };
-    let fixed = |what: What, height: i32| Slot { what, height: f64::from(height), least: height, gives_way: 0 };
+    let fixed = |what: What, height: i32| Slot { what, height: f64::from(height), least: height, last_resort: height, gives_way: 0 };
     let mut windows = vec![Window::Today, Window::Tomorrow, Window::DaysAfter, Window::Weeks];
     if input.view.back > 0 {
         windows.insert(0, Window::Earlier);
@@ -1887,7 +2020,7 @@ pub fn board(input: &Input) -> Board {
             match window {
                 Window::Earlier => {
                     let build = Build::new(input, &titles, -input.view.back, Mode::Large, true);
-                    slots.push(Slot { height: f64::from(build.natural), least: 76, gives_way: 8, what: What::Day(Box::new(build)) });
+                    slots.push(Slot { height: f64::from(build.natural), least: 76, last_resort: 76, gives_way: 8, what: What::Day(Box::new(build)) });
                 }
                 Window::Today => slots.push(day_slot(0, true)),
                 Window::Tomorrow => slots.push(day_slot(1, true)),
@@ -1895,7 +2028,7 @@ pub fn board(input: &Input) -> Board {
                 Window::Weeks => {
                     for at in 0..5 {
                         let first = plan.last_row() + 1 + 7 * (at as i32 + input.view.weeks_on);
-                        slots.push(Slot { what: What::Week { first, at }, height: 66.0, least: 38, gives_way: 2 });
+                        slots.push(Slot { what: What::Week { first, at }, height: 66.0, least: 38, last_resort: 38, gives_way: 2 });
                         // A far day opens under its week.
                         if let Some(front) = front.filter(|front| (first..first + 7).contains(front)) {
                             slots.push(day_slot(front, false));
@@ -1915,15 +2048,19 @@ pub fn board(input: &Input) -> Board {
     }
 
     let mut over = slots.iter().map(|slot| slot.height).sum::<f64>() - f64::from(BOARD);
-    for group in [2, 4, 6, 8, 9] {
+    let least: fn(&Slot) -> f64 = |slot| f64::from(slot.least);
+    // Rows need more than that only where very much lies before the window's
+    // first hour, or runs all day.
+    let last_resort: fn(&Slot) -> f64 = |slot| f64::from(slot.last_resort.min(slot.least));
+    for (group, to) in [2, 4, 6, 8, 9].map(|group| (group, least)).into_iter().chain([4, 6, 8, 9].map(|group| (group, last_resort))) {
         if over <= 0.0 {
             break;
         }
-        let room: f64 = slots.iter().filter(|slot| slot.gives_way == group).map(|slot| slot.height - f64::from(slot.least)).sum();
+        let room: f64 = slots.iter().filter(|slot| slot.gives_way == group).map(|slot| slot.height - to(slot)).sum();
         let cut = over.min(room);
         if room > 0.0 {
             for slot in slots.iter_mut().filter(|slot| slot.gives_way == group) {
-                slot.height -= (slot.height - f64::from(slot.least)) / room * cut;
+                slot.height -= (slot.height - to(slot)) / room * cut;
             }
         }
         over -= cut;

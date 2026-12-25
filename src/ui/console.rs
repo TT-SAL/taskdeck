@@ -60,6 +60,8 @@ pub(super) struct ConsoleState {
     played: Vec<Edit>,
     /// The board has refused what a rule for the inbox wanted.
     rules_rest: bool,
+    /// What the calendars have brought or changed still has to be looked at.
+    unsorted: bool,
     /// What the calendars said when they were last looked at, and which state
     /// of them that was.
     said: Option<Said>,
@@ -129,6 +131,7 @@ impl ConsoleState {
             changes: 0,
             played: Vec::new(),
             rules_rest: false,
+            unsorted: false,
             said: None,
             looked: None,
             scroll: 0.0,
@@ -820,6 +823,11 @@ impl TaskApp {
             }
         }
 
+        // egui takes a carriage return for the end of a line in one place and
+        // not in another, and a double click behind one would end the app.
+        if self.notes_input.contains('\r') {
+            self.notes_input = self.notes_input.replace("\r\n", "\n").replace('\r', "\n");
+        }
         let [x, y, w, h] = side::notes_text();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(pen.rect(x, y, w, h)).layout(Layout::top_down(Align::Min)));
         inside.set_clip_rect(pen.rect(x, y - 4.0, w + 4.0, h + 8.0));

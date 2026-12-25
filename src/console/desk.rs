@@ -1336,13 +1336,13 @@ impl Desk {
         self.turn_page(plan);
     }
 
-    /// Puts the line away with all that is in it. The weeks go back to where
-    /// they were.
+    /// Puts the line away with all that is in it, so that also a click into it
+    /// begins a new one. The weeks go back to where they were.
     pub(super) fn close_line(&mut self) {
         if let Some(weeks) = self.line.weeks_before {
             self.view.weeks_on = weeks;
         }
-        self.line = Line { opened: self.line.opened, ..Line::default() };
+        self.line = Line { opened: self.line.opened + 1, ..Line::default() };
     }
 
     /// The mouse went into the line: it goes on with what is there. `false`

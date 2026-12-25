@@ -359,6 +359,42 @@ mod tests {
         }
     }
 
+    /// A click into the line after an item was made begins a new one: nothing
+    /// leads back to the words of the last.
+    #[test]
+    fn a_click_begins_a_new_line() {
+        let mut bench = Bench::new();
+        let ctrl = |key: Key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers { ctrl: true, command: true, ..Modifiers::NONE } };
+        bench.frames([typed("n"), typed("A rather long name of an event tom 9-10"), stroke(Key::Enter)].concat());
+        let [x, y, _, h] = side::FIELD;
+        let at = pos2(x + 30.0, y + h / 2.0);
+        let button = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        bench.frames(vec![Event::PointerMoved(at), button(true), button(false)]);
+        assert!(bench.desk.line.open, "the mouse opens it");
+        bench.frames([vec![ctrl(Key::Z)], typed("ab")].concat());
+        assert_eq!(bench.desk.line.text, "ab");
+        // Letters that are written from the right, and a word deleted behind
+        // them.
+        bench.frames(vec![Event::Paste(" \u{200f}עברית 9-10".into())]);
+        bench.frames([stroke(Key::End), vec![ctrl(Key::Delete)], typed("!")].concat());
+        assert_eq!(bench.desk.line.text, "ab \u{200f}עברית 9-10!");
+    }
+
+    /// A cursor counts as far as the text goes, whatever is written in it: egui
+    /// ends the app where one behind it is to delete a word.
+    #[test]
+    fn a_field_counts_its_letters_right() {
+        let bench = Bench::new();
+        let _ = bench.ctx.clone().run_ui(Default::default(), |ui| {
+            for text in ["", "abc 9-10", "עברית 9-10", "a עברית b", "\u{200f}ab", "العربية 10.1.", "e\u{301}tude", "日本語", "👩‍👩‍👧‍👦 1h", "हिन्दी", "★ ÄÖ", "a\nb\n"] {
+                for set in [look::words(15.0), look::set(look::MONO, 12.0)] {
+                    let galley = ui.fonts_mut(|fonts| fonts.layout_job(look::lines(text, set, Color32::WHITE, 18.0, 90.0)));
+                    assert_eq!(galley.end().index.0, text.chars().count(), "{text:?}");
+                }
+            }
+        });
+    }
+
     /// The arrow keys move the day after the words are in, and typing begins it
     /// anew; Escape leaves nothing behind.
     #[test]

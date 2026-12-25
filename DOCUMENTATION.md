@@ -1774,7 +1774,8 @@ until it is finished the old screen stays as it is, one F4 away.
   stays in the name instead of becoming another one.
 - `src/console/gather.rs`: the real board as that data. Items, blocks and routines; the subscribed
   calendars' events, without those this desktop hides (§23), which are neither drawn nor busy here;
-  this desktop's marks; and from the archive what the last 60 days were spent on. Read only.
+  this desktop's marks; and from the archive what the last 60 days were spent on. A name in several
+  lines is one line here, and stays as it is on the board. Read only.
 - `src/console/line.rs`: the typed line on this screen: what it is open for, which changes its words
   make, what of them the board would keep otherwise or not at all, and what is said of it meanwhile.
 - `src/console/inbox.rs`: the inbox's keys, and what its card says.
@@ -1799,7 +1800,11 @@ until it is finished the old screen stays as it is, one F4 away.
   each row, the lane of each name, where a line stops at a word, what a week's cell says, Next up and
   the task list. Its tests hold it to the measurements the handover took of its pictures
   (`src/console/measured.json`), and to no two names lying on each other with 0, 5 and 100 tasks.
-  `src/console/hit.rs` says what of it is under the pointer.
+  Rows that ask for more than the board is high give way in turn, the far weeks first; where even
+  that is too much, a day comes down to a line or two. What has no room is counted ("+2 more", and
+  "+1" on the last line of a list), never cut or drawn over something else. The prototype's rows run
+  over each other there. `src/console/tests/odd.rs` holds it to that on boards nobody would want,
+  also while keys are pressed at random. `src/console/hit.rs` says what of it is under the pointer.
 - `src/skin/console.rs` and `src/skin/console/`: how it looks. `src/ui/console.rs`,
   `src/ui/console/hands.rs` and `src/ui/console/typing.rs`: the window's part, which is the mouse, the
   notes' field, and the keyboard between the typed line and the board. The last is tested in an egui

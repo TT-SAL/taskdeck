@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use egui::epaint::CornerRadius;
-use egui::text::{LayoutJob, TextFormat};
+use egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat};
 use egui::{Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 pub mod board;
@@ -219,7 +219,15 @@ fn has_signs(text: &str, set: Type) -> bool {
     !text.is_ascii() && (set.face == WORD || set.face == WORD_SEMI) && text.chars().any(|c| SIGNS.iter().any(|sign| sign.of == c))
 }
 
-/// `text` for a field to edit, in lines `line` points apart.
+/// Whether a letter belongs to a script that is written from the right.
+fn from_the_right(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+}
+
+/// `text` for a field to edit, in lines `line` points apart. egui 0.35 lays a
+/// run of letters from the right out as more letters than it has, and a cursor
+/// behind them, past the end of the text, would end the app at the next
+/// Ctrl+Del; one by one they are counted right.
 pub fn lines(text: &str, set: Type, colour: Color32, line: f32, width: f32) -> LayoutJob {
     let format = TextFormat { font_id: FontId::new(set.size, FontFamily::Name(set.face.into())), color: colour, line_height: Some(line), ..Default::default() };
     let mut job = LayoutJob::default();
@@ -227,6 +235,10 @@ pub fn lines(text: &str, set: Type, colour: Color32, line: f32, width: f32) -> L
         // One empty section, so that the field is a line high and its caret
         // as tall as a letter.
         job.append("", 0.0, format);
+    } else if text.contains(from_the_right) {
+        // Not `append`, which would put them together again.
+        let piece = |(at, c): (usize, char)| LayoutSection { leading_space: 0.0, byte_range: ByteIndex(at)..ByteIndex(at + c.len_utf8()), format: format.clone() };
+        (job.text, job.sections) = (text.into(), text.char_indices().map(piece).collect());
     } else {
         append(&mut job, text, set, 0.0, &format);
     }
