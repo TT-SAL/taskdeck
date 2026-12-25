@@ -1987,8 +1987,8 @@ pub fn page_for(plan: &Plan, view: &View) -> i32 {
 
 /// `rowList` and `layout`: every row at its place. Each asks for the height
 /// its content needs; when that is more than there is, the far weeks give way
-/// first, then next week, the rest of this week, today, tomorrow and Earlier,
-/// and the day in front last.
+/// first, then next week and the rest of this week, then today, tomorrow and
+/// Earlier, and the day in front last.
 pub fn board(input: &Input) -> Board {
     let plan = input.plan;
     let titles = Titles::of(plan);
@@ -2049,10 +2049,10 @@ pub fn board(input: &Input) -> Board {
 
     let mut over = slots.iter().map(|slot| slot.height).sum::<f64>() - f64::from(BOARD);
     let least: fn(&Slot) -> f64 = |slot| f64::from(slot.least);
-    // Rows need more than that only where very much lies before the window's
-    // first hour, or runs all day.
+    // The later days come down to one lane, with the rest counted, before today
+    // and tomorrow give anything: what is on now is what the board is for.
     let last_resort: fn(&Slot) -> f64 = |slot| f64::from(slot.last_resort.min(slot.least));
-    for (group, to) in [2, 4, 6, 8, 9].map(|group| (group, least)).into_iter().chain([4, 6, 8, 9].map(|group| (group, last_resort))) {
+    for (group, to) in [(2, least), (4, least), (6, least), (4, last_resort), (6, last_resort), (8, least), (9, least), (8, last_resort), (9, last_resort)] {
         if over <= 0.0 {
             break;
         }

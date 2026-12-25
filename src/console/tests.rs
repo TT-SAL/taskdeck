@@ -201,6 +201,40 @@ fn names_keep_apart_with_few_and_with_many_tasks() {
     }
 }
 
+/// Today and tomorrow give way last: on a first morning, with a term over
+/// every day and much that is not sorted yet, all of theirs is shown while the
+/// later days come down to a name each and count the rest.
+#[test]
+fn today_gives_way_last() {
+    let mut demo = crowded(0, 0, 492);
+    let mut id = 100;
+    let mut add = |day: i32, start: i32, end: i32, title: &str, backdrop: bool| {
+        id += 1;
+        let mut event = plan::Event::new(EventId::Feed(id), day, start, end, title, 3);
+        event.backdrop = backdrop;
+        demo.plan.events.push(event);
+    };
+    for day in 0..14 {
+        add(day, 480, 1200, "Teaching period", true);
+        for n in 0..5 {
+            add(day, 555 + 20 * n, 615 + 20 * n, ["Daily stand-up", "Team weekly", "Distributed Systems · Lecture", "Interview debrief", "Lunch with Sanna"][n as usize], false);
+        }
+    }
+    demo.plan.index();
+    let load = demo.plan.load();
+    let board = board(&input(&demo, &load, View::default(), &roughly));
+    check_rows(&board, "a full first morning");
+    check_names(&board, &roughly);
+    let row = |day: i32| board.days.iter().find(|row| row.day == day).unwrap();
+    for day in [0, 1] {
+        assert_eq!((row(day).bars.len(), row(day).backdrops.len(), row(day).more), (5, 1, None), "day {day}");
+    }
+    let last = demo.plan.last_row();
+    for day in 2..=last {
+        assert!(!row(day).bars.is_empty() && row(day).more.is_some_and(|more| more.count >= 1), "day {day}: {:?}", row(day).more);
+    }
+}
+
 /// Without a forecast nothing moves up under the now flag: its place is kept.
 #[test]
 fn the_now_flag_lies_on_nothing() {
