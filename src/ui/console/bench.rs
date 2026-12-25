@@ -16,8 +16,8 @@ struct Bench {
     clock: DateTime<Local>,
     focused: bool,
     modifiers: Modifiers,
-    /// Every text that the last frame has drawn.
-    texts: Vec<String>,
+    /// Every text that the last frame has drawn, and its middle.
+    texts: Vec<(String, Place)>,
     _dir: tempfile::TempDir,
 }
 
@@ -120,9 +120,9 @@ impl Bench {
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.0);
         let app = &mut self.app;
         let output = self.ctx.run_ui(input, |ui| app.ui(ui));
-        fn texts(shape: &egui::Shape, into: &mut Vec<String>) {
+        fn texts(shape: &egui::Shape, into: &mut Vec<(String, Place)>) {
             match shape {
-                egui::Shape::Text(text) => into.push(text.galley.text().into()),
+                egui::Shape::Text(text) => into.push((text.galley.text().into(), text.visual_bounding_rect().center().into())),
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, into)),
                 _ => {}
             }
@@ -142,7 +142,12 @@ impl Bench {
     }
 
     fn shows(&self, text: &str) -> bool {
-        self.texts.iter().any(|shown| shown.contains(text))
+        self.texts.iter().any(|(shown, _)| shown.contains(text))
+    }
+
+    /// Where a text is drawn, so many points from the left or more.
+    fn text(&self, text: &str, from: f32) -> Place {
+        self.texts.iter().find(|(shown, (x, _))| shown.contains(text) && *x >= from).unwrap_or_else(|| panic!("{text} is not shown: {:?}", self.texts)).1
     }
 
     /// Keys, each let go in the next frame.
@@ -590,4 +595,93 @@ fn rolled_up_windows_stay_so_over_a_restart() {
     bench.keys(&[Key::L]);
     assert_eq!(bench.desk().view.front, Some(1));
     assert_eq!(bench.restart().desk().view.front, None);
+}
+
+/// A week can be planned with the mouse alone, but for a name: from the list
+/// onto a day, longer, onto a day that opens when the pointer rests on it,
+/// split, off the board again; something new across open time; and the answer
+/// when a block is over.
+#[test]
+fn a_week_goes_with_the_mouse_alone() {
+    use crate::console::desk::{End, Hit};
+    let mut bench = Bench::new("2026-12-18T13:13:20", |deck| {
+        some_tasks(deck);
+        let id = deck.items.iter().find(|item| item.name == "report").unwrap().id;
+        deck.apply(Command::SetEstimate { id, minutes: 120 }).unwrap();
+    });
+    let open = |day: i32, minute: f32| move |hit: &Hit| matches!(hit, Hit::Open { day: on, minute: at, .. } if *on == day && (minute..minute + 6.0).contains(at));
+    let drag = |bench: &mut Bench, from: Place, to: Place| {
+        bench.frame(vec![Event::PointerMoved(from.into())]);
+        bench.button(from, true);
+        for part in [0.3, 0.7, 1.0] {
+            bench.frame(vec![Event::PointerMoved(pos2(from.0 + (to.0 - from.0) * part, from.1 + (to.1 - from.1) * part))]);
+        }
+        bench.button(to, false);
+        bench.quiet(2);
+    };
+    // From the list to ten o'clock tomorrow, and an hour longer.
+    let list = 1455.0;
+    let row = bench.text("report", list);
+    let to = bench.place(open(1, 600.0));
+    drag(&mut bench, row, to);
+    assert_eq!(bench.blocks("report"), [(600, 120)]);
+    let end = bench.place(|hit| matches!(hit, Hit::Block { end: Some(End::End), .. }));
+    drag(&mut bench, end, (end.0 + 81.0, end.1));
+    assert_eq!(bench.blocks("report"), [(600, 180)]);
+    // Onto Tuesday, which opens under the pointer.
+    let (block, small) = (bench.place(on_a_block), bench.place(open(4, 840.0)));
+    bench.frame(vec![Event::PointerMoved(block.into())]);
+    bench.button(block, true);
+    bench.frame(vec![Event::PointerMoved(pos2(small.0, small.1 - 4.0))]);
+    for _ in 0..40 {
+        bench.frame(vec![Event::PointerMoved(small.into())]);
+    }
+    assert_eq!(bench.desk().view.front, Some(4));
+    let there = bench.place(open(4, 840.0));
+    bench.frame(vec![Event::PointerMoved(there.into())]);
+    bench.button(there, false);
+    bench.quiet(2);
+    let on = |bench: &Bench| bench.app.board.items.iter().find(|item| item.name == "report").unwrap().sessions.iter().map(|session| session.start.date_naive().to_string()).collect::<Vec<_>>();
+    let landed = bench.blocks("report");
+    assert_eq!((on(&bench), landed.len(), landed[0].1), (vec!["2026-12-22".to_string()], 1, 180));
+    // In two by its menu, and one of them back to the list.
+    let menu = |bench: &mut Bench, at: Place, choice: &str| {
+        bench.frame(vec![Event::PointerMoved(at.into())]);
+        for pressed in [true, false] {
+            bench.frame(vec![Event::PointerButton { pos: at.into(), button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        bench.quiet(2);
+        bench.click(bench.text(choice, 0.0));
+    };
+    let block = bench.place(on_a_block);
+    menu(&mut bench, block, "Split in two");
+    assert_eq!(bench.blocks("report"), [(landed[0].0, 90), (landed[0].0 + 90, 90)]);
+    let block = bench.place(on_a_block);
+    drag(&mut bench, block, (1700.0, 500.0));
+    assert_eq!(bench.blocks("report").len(), 1);
+    // Something new across open time, of which only the name is typed. The task
+    // is let go of first: the hours would be its own.
+    bench.click(bench.text("report", list));
+    assert_eq!(bench.desk().selected, None);
+    let (from, to) = (bench.place(open(4, 1080.0)), bench.place(open(4, 1140.0)));
+    drag(&mut bench, from, (to.0, from.1));
+    assert!(bench.desk().line.open);
+    bench.types("dinner");
+    bench.keys(&[Key::Enter]);
+    let dinner = |bench: &Bench| bench.app.board.items.iter().find(|item| item.name == "dinner").map(|item| (item.deadline.unwrap().format("%d.%m. %H:%M").to_string(), item.duration_minutes));
+    assert_eq!(dinner(&bench), Some(("22.12. 18:00".to_string(), Some(60))));
+    // A click picks it, and its menu takes it off.
+    let on_an_event = |hit: &Hit| matches!(hit, Hit::Event { compact: false, .. });
+    bench.click(bench.place(on_an_event));
+    assert!(bench.desk().picked.is_some());
+    let event = bench.place(on_an_event);
+    menu(&mut bench, event, "Remove event");
+    assert_eq!(dinner(&bench), None);
+    // On Tuesday evening the card asks about the block, and takes the answer.
+    bench.after(4.0 * 86_400.0 + 7.0 * 3600.0, Vec::new());
+    bench.quiet(2);
+    bench.click(bench.text("block needs an answer", list));
+    bench.click(bench.text("did it", list));
+    assert!(!bench.shows("FOLLOW-UP"));
+    assert!(bench.shows("30m to plan"), "of two hours one and a half are done");
 }
