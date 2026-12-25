@@ -235,6 +235,23 @@ fn today_gives_way_last() {
     }
 }
 
+/// With a far day in front the rows are short of room, and tomorrow gives way:
+/// the days after keep what is written on their labels, as on the picture `far`.
+#[test]
+fn holidays_keep_their_names() {
+    let demo = Demo::read(None, WINDOW);
+    let load = demo.plan.load();
+    let mut view = View { front: Some(20), ..View::default() };
+    view.weeks_on = page_for(&demo.plan, &view);
+    let board = board(&input(&demo, &load, view, &roughly));
+    let label = |day: i32| &board.days.iter().find(|row| row.day == day).unwrap().label;
+    assert_eq!(label(3).before.iter().map(|aside| aside.text.as_str()).collect::<Vec<_>>(), ["07:15 Dentist"]);
+    let named = (4..=9).map(|day| label(day).all_day.as_ref().map(|(_, title, more)| (title.as_str(), *more)));
+    assert_eq!(named.collect::<Vec<_>>(), [Some(("Last day before leave", 0)), Some(("At the cabin", 0)), Some(("Christmas Eve", 1)), Some(("Christmas Day", 1)), Some(("St Stephen's Day", 1)), Some(("At the cabin", 0))]);
+    let tomorrow = board.days.iter().find(|row| row.day == 1).unwrap();
+    assert_eq!((tomorrow.bars.len(), tomorrow.plates.len(), tomorrow.more.map(|more| more.count)), (1, 1, Some(2)));
+}
+
 /// Without a forecast nothing moves up under the now flag: its place is kept.
 #[test]
 fn the_now_flag_lies_on_nothing() {
@@ -736,6 +753,45 @@ mod measured {
             let lost: Vec<&Part> = measured.iter().filter(|want| !there(want)).collect();
             assert!(measured.len() >= 40 && lost.is_empty(), "{state}: lines of the weeks not where the picture has them: {lost:#?}\nours: {lines:#?}");
             assert_eq!(weeks().count(), 35);
+        });
+    }
+
+    /// The rows have the heights the prototype gives them, in a dozen states:
+    /// one with another day window, with days in front near and far, looking
+    /// back, and with windows rolled up. (`rows.json` is what it answered.) Where
+    /// room is short, a row under a backdrop keeps a little more here, for one
+    /// whole name; that is two points.
+    #[test]
+    fn the_rows_are_as_high_as_the_prototypes() {
+        type Rows = Vec<(i32, i32, i32)>;
+        #[derive(serde::Deserialize)]
+        struct State {
+            days: Rows,
+            weeks: Rows,
+        }
+        let states: std::collections::BTreeMap<String, State> = serde_json::from_str(include_str!("rows.json")).unwrap();
+        assert_eq!(states.len(), 12);
+        in_the_faces(|measure, _| {
+            for (name, State { days, weeks }) in &states {
+                let front = |text: &str| name.strip_prefix(text).map(|day| day.parse::<i32>().unwrap());
+                let mut view = View { front: front("front ").or(front("wide ")), back: front("back ").unwrap_or(0), ..View::default() };
+                if name == "rolled" {
+                    view.rolled = Rolled { tomorrow: true, weeks: true, ..Rolled::default() };
+                }
+                let demo = Demo::read(None, if name.starts_with("wide") { (360, 1320) } else { WINDOW });
+                view.weeks_on = page_for(&demo.plan, &view);
+                let load = demo.plan.load();
+                let board = board(&input(&demo, &load, view, measure));
+                let ours: Rows = board.days.iter().map(|row| (row.day, row.y, row.h + 3)).collect();
+                let far: Rows = board.weeks.iter().map(|week| (week.cells[0].day, week.y, week.h)).collect();
+                for (what, ours, theirs) in [("days", &ours, days), ("weeks", &far, weeks)] {
+                    assert_eq!(ours.iter().map(|row| row.0).collect::<Vec<_>>(), theirs.iter().map(|row| row.0).collect::<Vec<_>>(), "{name}: the {what}");
+                    for (row, there) in ours.iter().zip(theirs) {
+                        let near = (row.1 - there.1).abs() <= 2 && (row.2 - there.2).abs() <= 2;
+                        assert!(near, "{name}: {row:?} is {there:?} there");
+                    }
+                }
+            }
         });
     }
 

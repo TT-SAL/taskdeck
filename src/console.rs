@@ -2029,20 +2029,22 @@ struct Slot {
     what: What,
     height: f64,
     least: i32,
+    /// What its label needs.
+    label: i32,
     /// How little it comes down to when all the others together are too much.
     last_resort: i32,
     gives_way: u8,
 }
 
 impl Slot {
-    /// Whether it would show less if it were a point lower.
-    fn loses_by_a_point(&self) -> bool {
+    /// Whether it would show less if it were so many points lower.
+    fn loses_by(&self, points: f64) -> bool {
         let shows = |height: i32| match &self.what {
             What::Day(build) => (build.lanes_in(height - 3).min(build.lanes), height >= build.label),
             What::Week { .. } => (week_lines(height), true),
             What::Strip | What::Foot(_) => (0, true),
         };
-        shows(self.height as i32) != shows(self.height as i32 - 1)
+        shows(self.height as i32) != shows((self.height - points) as i32)
     }
 }
 
@@ -2067,8 +2069,8 @@ pub fn page_for(plan: &Plan, view: &View) -> i32 {
 
 /// `rowList` and `layout`: every row at its place. Each asks for the height
 /// its content needs; when that is more than there is, the far weeks give way
-/// first, then next week and the rest of this week, then today, tomorrow and
-/// Earlier, and the day in front last.
+/// first, then next week and the rest of this week, down to what their labels
+/// need, then today, tomorrow and Earlier, and the day in front last.
 pub fn board(input: &Input) -> Board {
     let plan = input.plan;
     // A day that no row can show is not in front.
@@ -2085,9 +2087,9 @@ pub fn board(input: &Input) -> Board {
         };
         let build = Build::new(input, &titles, day, mode, first);
         let gives_way = if mode == Mode::Front { 9 } else if day < 2 { 8 } else if day <= plan.week_end() { 6 } else { 4 };
-        Slot { height: f64::from(build.natural), least: build.least(), last_resort: build.last_resort(), gives_way, what: What::Day(Box::new(build)) }
+        Slot { height: f64::from(build.natural), least: build.least(), label: build.label, last_resort: build.last_resort(), gives_way, what: What::Day(Box::new(build)) }
     };
-    let fixed = |what: What, height: i32| Slot { what, height: f64::from(height), least: height, last_resort: height, gives_way: 0 };
+    let fixed = |what: What, height: i32| Slot { what, height: f64::from(height), least: height, label: height, last_resort: height, gives_way: 0 };
     let mut windows = vec![Window::Today, Window::Tomorrow, Window::DaysAfter, Window::Weeks];
     if input.view.back > 0 {
         windows.insert(0, Window::Earlier);
@@ -2102,7 +2104,7 @@ pub fn board(input: &Input) -> Board {
             match window {
                 Window::Earlier => {
                     let build = Build::new(input, &titles, -input.view.back, Mode::Large, true);
-                    slots.push(Slot { height: f64::from(build.natural), least: 76, last_resort: 76, gives_way: 8, what: What::Day(Box::new(build)) });
+                    slots.push(Slot { height: f64::from(build.natural), least: 76, label: 76, last_resort: 76, gives_way: 8, what: What::Day(Box::new(build)) });
                 }
                 Window::Today => slots.push(day_slot(0, true)),
                 Window::Tomorrow => slots.push(day_slot(1, true)),
@@ -2110,7 +2112,7 @@ pub fn board(input: &Input) -> Board {
                 Window::Weeks => {
                     for at in 0..5 {
                         let first = plan.last_row() + 1 + 7 * (at as i32 + input.view.weeks_on);
-                        slots.push(Slot { what: What::Week { first, at }, height: 66.0, least: 38, last_resort: 38, gives_way: 2 });
+                        slots.push(Slot { what: What::Week { first, at }, height: 66.0, least: 38, label: 38, last_resort: 38, gives_way: 2 });
                         // A far day opens under its week.
                         if let Some(front) = front.filter(|front| (first..first + 7).contains(front)) {
                             slots.push(day_slot(front, false));
@@ -2131,10 +2133,13 @@ pub fn board(input: &Input) -> Board {
 
     let mut over = slots.iter().map(|slot| slot.height).sum::<f64>() - f64::from(BOARD);
     let least: fn(&Slot) -> f64 = |slot| f64::from(slot.least);
-    // The later days come down to one lane, with the rest counted, before today
-    // and tomorrow give anything: what is on now is what the board is for.
+    // The later days come down to what their labels need, holidays and all,
+    // before today and tomorrow give anything; a name under a backdrop has
+    // no lane of its own then, and is counted. Below that nobody goes while
+    // another has something left to give.
+    let label: fn(&Slot) -> f64 = |slot| f64::from(slot.label.min(slot.least));
     let last_resort: fn(&Slot) -> f64 = |slot| f64::from(slot.last_resort.min(slot.least));
-    for (group, to) in [(2, least), (4, least), (6, least), (4, last_resort), (6, last_resort), (8, least), (9, least), (8, last_resort), (9, last_resort)] {
+    for (group, to) in [(2, least), (4, least), (6, least), (4, label), (6, label), (8, least), (9, least), (4, last_resort), (6, last_resort), (8, last_resort), (9, last_resort)] {
         if over <= 0.0 {
             break;
         }
@@ -2150,26 +2155,30 @@ pub fn board(input: &Input) -> Board {
     for slot in &mut slots {
         slot.height = (slot.height + 0.5).floor();
     }
-    // Room left over goes to the day in front, or to today and tomorrow. Where
-    // rounding has given a point too many, one gives it back that shows as much
-    // without it: another would lose a whole line.
+    // Room left over goes to the day in front, or to today and tomorrow, and a
+    // point too many that rounding has given comes from them.
     let mut spare = f64::from(BOARD) - slots.iter().map(|slot| slot.height).sum::<f64>();
-    while spare < 0.0 {
-        let gives = slots.iter_mut().filter(|slot| slot.gives_way > 0 && slot.height > last_resort(slot));
-        let Some(slot) = gives.min_by_key(|slot| (slot.loses_by_a_point(), slot.height <= least(slot), slot.gives_way)) else { break };
-        slot.height -= 1.0;
-        spare += 1.0;
-    }
     let day_of = |slot: &Slot| if let What::Day(build) = &slot.what { Some(build.day) } else { None };
     let mut takers: Vec<usize> = (0..slots.len()).filter(|&at| day_of(&slots[at]).is_some_and(|day| front.map_or(day < 2, |front| day == front))).collect();
     if takers.is_empty() {
         takers = (0..slots.len()).filter(|&at| day_of(&slots[at]).is_some()).take(1).collect();
     }
-    if !takers.is_empty() {
+    let share = |spare: f64, n: usize| {
         let each = (spare / takers.len() as f64).floor();
-        for (n, &at) in takers.iter().enumerate() {
-            slots[at].height += if n == 0 { spare - each * (takers.len() - 1) as f64 } else { each };
+        if n == 0 { spare - each * (takers.len() - 1) as f64 } else { each }
+    };
+    if spare < 0.0 && takers.iter().enumerate().any(|(n, &at)| slots[at].loses_by(-share(spare, n))) {
+        // They would lose a whole line by it: another gives it that shows as much
+        // without.
+        while spare < 0.0 {
+            let gives = slots.iter_mut().filter(|slot| slot.gives_way > 0 && slot.height > last_resort(slot));
+            let Some(slot) = gives.min_by_key(|slot| (slot.loses_by(1.0), slot.height <= least(slot), slot.gives_way)) else { break };
+            slot.height -= 1.0;
+            spare += 1.0;
         }
+    }
+    for (n, &at) in takers.iter().enumerate() {
+        slots[at].height += share(spare, n);
     }
 
     // The usual free time of a far day: a cell names its own only when it is
