@@ -836,9 +836,13 @@ impl TaskApp {
 
         // egui takes a carriage return for the end of a line in one place and
         // not in another, and a double click behind one would end the app.
-        if self.notes_input.contains('\r') {
-            self.notes_input = self.notes_input.replace("\r\n", "\n").replace('\r', "\n");
-        }
+        let one_kind = |text: &mut String| {
+            if text.contains('\r') {
+                *text = text.replace("\r\n", "\n").replace('\r', "\n");
+            }
+        };
+        one_kind(&mut self.notes_input);
+        ui.input_mut(|input| input.events.iter_mut().for_each(|event| if let egui::Event::Paste(text) = event { one_kind(text) }));
         let [x, y, w, h] = side::notes_text();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(pen.rect(x, y, w, h)).layout(Layout::top_down(Align::Min)));
         inside.set_clip_rect(pen.rect(x, y - 4.0, w + 4.0, h + 8.0));
