@@ -226,6 +226,13 @@ impl Pen {
     }
 }
 
+/// How wide words are at `size`, medium or semibold: what `console::Measure`
+/// asks for.
+pub fn words_width(painter: &Painter, text: &str, size: f32, semibold: bool) -> f32 {
+    let font = FontId::new(size, FontFamily::Name(if semibold { WORD_SEMI } else { WORD }.into()));
+    painter.layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER).size().x
+}
+
 // ---------------------------------------------------------------- the windows
 
 /// Where a window is: its box in stage points. Its plate reaches 3 past it on

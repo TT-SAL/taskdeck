@@ -35,6 +35,7 @@ pub mod daydock;
 // The new main screen without its window: what the days hold and what of them
 // is free, and where everything stands on the board. Plain data, too.
 pub mod plan;
+pub mod console;
 pub mod board;
 // The board on the device runtime, and the display mirror the window reads.
 pub mod deck;
