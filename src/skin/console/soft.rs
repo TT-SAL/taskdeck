@@ -64,9 +64,15 @@ impl Halo {
     }
 }
 
-/// A page of the store, in pixels each way, and how many there may be.
+/// A page of the store, in pixels each way.
 const PAGE: usize = 2048;
-const PAGES: usize = 6;
+
+/// How many pages there may be: some three times what a full board needs at once
+/// (a clock's screen has other words every minute), and more the more pixels
+/// there are to a point.
+fn most_pages(pixels_per_point: f32) -> usize {
+    ((1.5 * pixels_per_point * pixels_per_point).ceil() as usize).max(3)
+}
 
 struct Page {
     texture: TextureHandle,
@@ -122,13 +128,17 @@ struct Layer {
 #[derive(Default)]
 pub struct Soft {
     pages: Vec<Page>,
-    spots: HashMap<u64, Spot>,
+    /// Where each picture is; none for what has nothing to show, a blank.
+    spots: HashMap<u64, Option<Spot>>,
     layers: Vec<Layer>,
     wanted: Vec<Wanted>,
     boxes: Vec<(u64, [usize; 2], f32)>,
     figures: Vec<Figure>,
     pixels_per_point: f32,
-    full: bool,
+    /// How many pages the first frame of the store has needed; none before it.
+    first: Option<usize>,
+    /// The next frame begins with an empty store.
+    worn: bool,
 }
 
 impl Soft {
@@ -179,9 +189,9 @@ impl Soft {
     }
 
     /// Begins a frame: at another scale everything is worked out anew, and so
-    /// it is once the store has run full.
+    /// it is once the store has come to its last page.
     pub fn begin(&mut self, pixels_per_point: f32) {
-        if self.full || (self.pixels_per_point - pixels_per_point).abs() > 1e-4 {
+        if self.worn || (self.pixels_per_point - pixels_per_point).abs() > 1e-4 {
             self.clear();
         }
         self.pixels_per_point = pixels_per_point;
@@ -198,34 +208,42 @@ impl Soft {
 
     /// Works out what is new and fills the frame's places.
     pub fn finish(&mut self, ctx: &Context) {
+        let mut left_out = Vec::new();
         for (key, size, sigma) in std::mem::take(&mut self.boxes) {
             let (picture, edge) = soft_box(size, sigma);
-            self.keep(ctx, key, picture, [-(edge as i32); 2], edge);
+            left_out.extend(self.keep(ctx, key, Some((picture, [-(edge as i32); 2])), edge));
         }
         for Figure { key, bars } in std::mem::take(&mut self.figures) {
-            if let Some((picture, offset)) = figure_light(&bars, self.pixels_per_point) {
-                self.keep(ctx, key, picture, offset, 0);
-            }
+            let light = figure_light(&bars, self.pixels_per_point);
+            left_out.extend(self.keep(ctx, key, light, 0));
         }
         let wanted = std::mem::take(&mut self.wanted);
         if !wanted.is_empty() {
             let atlas = ctx.fonts(|fonts| fonts.image());
             let ppp = self.pixels_per_point;
             for (wanted, made) in wanted.iter().zip(all_halos(&wanted, &atlas, ppp)) {
-                if let Some((picture, offset)) = made {
-                    self.keep(ctx, wanted.key, picture, offset, 0);
-                }
+                left_out.extend(self.keep(ctx, wanted.key, made, 0));
             }
         }
-        if self.full {
-            // What found no room is drawn in the next frame, from an empty store.
-            ctx.request_repaint();
+        let most = most_pages(self.pixels_per_point);
+        if let Some(first) = self.first {
+            // Before it is full it starts over: a screen that rests draws its next
+            // frame in a minute, and until then a text would have no halo.
+            self.worn = !left_out.is_empty() || (self.pages.len() == most && first < most);
+            if !left_out.is_empty() {
+                ctx.request_repaint();
+            }
+        } else if !self.spots.is_empty() {
+            // Were one frame alone too much, the rest would go without, and not
+            // be worked out again in every frame.
+            self.first = Some(self.pages.len());
+            self.spots.extend(left_out.into_iter().map(|key| (key, None)));
         }
         let ppp = self.pixels_per_point.max(0.1);
         for layer in std::mem::take(&mut self.layers) {
             let mut meshes: Vec<Mesh> = self.pages.iter().map(|page| Mesh::with_texture(page.texture.id())).collect();
             for (key, used, tint) in &layer.uses {
-                let Some(spot) = self.spots.get(key) else { continue };
+                let Some(Some(spot)) = self.spots.get(key) else { continue };
                 let mesh = &mut meshes[spot.page];
                 let uv = |x: f32, y: f32| pos2(x / PAGE as f32, y / PAGE as f32);
                 let [left, top] = spot.min.map(|v| v as f32);
@@ -262,12 +280,14 @@ impl Soft {
         }
     }
 
-    /// Puts a picture into the store.
-    fn keep(&mut self, ctx: &Context, key: u64, picture: ColorImage, offset: [i32; 2], edge: usize) {
+    /// Puts a picture into the store, from the text's place on so far away; or
+    /// that there is none. Gives the key back where there is no room for it.
+    fn keep(&mut self, ctx: &Context, key: u64, picture: Option<(ColorImage, [i32; 2])>, edge: usize) -> Option<u64> {
+        let Some((picture, offset)) = picture.filter(|(picture, _)| picture.size.iter().all(|side| *side <= PAGE)) else {
+            self.spots.insert(key, None);
+            return None;
+        };
         let [w, h] = picture.size;
-        if w > PAGE || h > PAGE {
-            return;
-        }
         let page = loop {
             if let Some(page) = self.pages.last_mut() {
                 if page.x + w > PAGE {
@@ -277,9 +297,8 @@ impl Soft {
                     break self.pages.len() - 1;
                 }
             }
-            if self.pages.len() == PAGES {
-                self.full = true;
-                return;
+            if self.pages.len() == most_pages(self.pixels_per_point) {
+                return Some(key);
             }
             let blank = ColorImage::filled([PAGE, PAGE], Color32::TRANSPARENT);
             let texture = ctx.load_texture(format!("console soft {}", self.pages.len()), blank, TextureOptions::NEAREST);
@@ -290,13 +309,14 @@ impl Soft {
         of.x += w;
         of.row = of.row.max(h);
         of.texture.set_partial(min, picture, TextureOptions::NEAREST);
-        self.spots.insert(key, Spot { page, min, size: [w, h], offset, edge });
+        self.spots.insert(key, Some(Spot { page, min, size: [w, h], offset, edge }));
+        None
     }
 
     /// How many pictures are kept, for a test.
     #[cfg(test)]
     fn kept(&self) -> usize {
-        self.spots.len()
+        self.spots.values().flatten().count()
     }
 }
 
@@ -575,5 +595,78 @@ mod tests {
         let darkest = picture.pixels.iter().max_by_key(|p| p.a()).unwrap();
         assert!(darkest.a() > 230 && darkest.r() < 20, "{darkest:?}: nearly black behind a stem");
         assert!(picture.pixels[..picture.size[0]].iter().all(|p| p.a() <= 2), "and nothing at its rim");
+    }
+
+    /// What has nothing to show, a blank between two signs, is worked out once,
+    /// and not again in every frame.
+    #[test]
+    fn a_blank_is_known_as_one() {
+        let ctx = Context::default();
+        crate::ui::load_fonts(&ctx, TrialFont::Current, TrialText::Egui);
+        let mut soft = Soft::default();
+        let mut asked = Vec::new();
+        for _ in 0..3 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                soft.begin(1.0);
+                soft.open(ui.painter());
+                let galley = ui.painter().layout_no_wrap(" ".into(), FontId::new(15.0, FontFamily::Name(super::super::WORD.into())), Color32::WHITE);
+                soft.text(1, &galley, pos2(10.0, 10.0), Halo::Screen, Color32::WHITE);
+                asked.push(soft.wanted.len());
+                soft.finish(ui.ctx());
+            });
+        }
+        assert_eq!((asked, soft.kept()), (vec![1, 0, 0], 0));
+    }
+
+    /// The store starts over before it is full, so that nothing ever stands
+    /// without its light or shade: a resting screen draws its next frame in a
+    /// minute.
+    #[test]
+    fn the_store_starts_over_in_time() {
+        let ctx = Context::default();
+        let mut soft = Soft::default();
+        let (mut starts, mut pages) = (0, 0);
+        for n in 0..40 {
+            let before = soft.spots.len();
+            let _ = ctx.run_ui(egui::RawInput { max_texture_side: Some(8192), ..Default::default() }, |ui| {
+                soft.begin(1.0);
+                soft.open(ui.painter());
+                // One that is always there, and another one in every frame.
+                for side in [200.0, 300.0 + n as f32] {
+                    soft.rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(side, side)), 60.0, Color32::RED);
+                }
+                let uses: Vec<u64> = soft.layers.iter().flat_map(|layer| &layer.uses).map(|(key, ..)| *key).collect();
+                soft.finish(ui.ctx());
+                assert!(uses.iter().all(|key| soft.spots.get(key).is_some_and(Option::is_some)), "frame {n}: each has its picture");
+            });
+            starts += usize::from(soft.spots.len() < before);
+            pages = pages.max(soft.pages.len());
+        }
+        assert!(starts >= 2 && pages <= most_pages(1.0), "{starts} starts, {pages} pages");
+        assert_eq!((most_pages(1.0), most_pages(2.0), most_pages(4.0)), (3, 6, 24));
+    }
+
+    /// One frame that asks for more than there is goes without the rest, and
+    /// does not begin again and again.
+    #[test]
+    fn a_frame_that_is_too_much_is_worked_out_once() {
+        let ctx = Context::default();
+        crate::ui::load_fonts(&ctx, TrialFont::Current, TrialText::Egui);
+        let mut soft = Soft::default();
+        let mut worked = Vec::new();
+        for _ in 0..3 {
+            let _ = ctx.run_ui(egui::RawInput { max_texture_side: Some(8192), ..Default::default() }, |ui| {
+                soft.begin(1.0);
+                soft.open(ui.painter());
+                for n in 0..60u64 {
+                    let side = 400.0 + n as f32;
+                    soft.rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(side, side)), 200.0, Color32::RED);
+                }
+                worked.push(soft.boxes.len());
+                soft.finish(ui.ctx());
+            });
+        }
+        assert_eq!(worked, [60, 0, 0]);
+        assert!(soft.kept() < 60 && soft.pages.len() == most_pages(1.0), "{} of 60", soft.kept());
     }
 }

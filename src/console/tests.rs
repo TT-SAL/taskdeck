@@ -963,3 +963,220 @@ mod measured {
         }
     }
 }
+
+/// An empty board on Friday 18 December, with these events of one's own.
+fn with_events(now: i32, window: (i32, i32), events: &[(i32, i32, i32, &str)]) -> Demo {
+    let mut demo = crowded(0, 0, now);
+    demo.plan.settings.window = window;
+    demo.plan.events = events.iter().zip(1..).map(|(&(day, start, end, title), id)| plan::Event::new(EventId::Item(id), day, start, end, title, 0)).collect();
+    demo.plan.index();
+    demo
+}
+
+fn laid(demo: &Demo, view: View, acting: &Acting) -> Board {
+    let load = demo.plan.load();
+    board(&Input { plan: &demo.plan, view, parts: ALL, load: Some(&load), weather: [&[], &[]], measure: &roughly, acting })
+}
+
+fn row_of(board: &Board, day: i32) -> &DayRow {
+    board.days.iter().find(|row| row.day == day).unwrap()
+}
+
+/// An event without a length, as the app's older dialogs make them, takes no
+/// time. But it begins, so it is announced; and it is on the board whenever
+/// that is.
+#[test]
+fn a_moment_is_announced_and_never_lost() {
+    let dentist = [(0, 840, 840, "Dentist"), (0, 900, 960, "Call")];
+    let said = |now: i32, events: &[(i32, i32, i32, &str)]| {
+        let demo = with_events(now, WINDOW, events);
+        let Headline { large, small, .. } = headline(&demo.plan, 607.0, &roughly);
+        (large, small, cues(&demo.plan))
+    };
+    let is = |large: &str, small: &str, soon: bool, begins: bool| (large.to_string(), small.to_string(), Cues { soon, begins, ended: false });
+    assert_eq!(said(600, &dentist), is("Free until 14:00", "4h · then Dentist", false, false));
+    assert_eq!(said(837, &dentist), is("In 3 min: Dentist", "at 14:00", true, false));
+    assert_eq!(said(840, &dentist), is("Now: Dentist", "at 14:00 · then free until 15:00, then Call", false, true));
+    assert_eq!(said(841, &dentist), is("Free until 15:00", "59m · then Call", false, false));
+    assert_eq!(said(840, &dentist[..1]).1, "at 14:00 · nothing more today");
+    // With something that lasts, that is what goes on.
+    assert_eq!(said(840, &[(0, 840, 840, "Dentist"), (0, 840, 900, "Call")]).0, "Now: Dentist");
+    assert_eq!(said(841, &[(0, 840, 840, "Dentist"), (0, 840, 900, "Call")]).0, "Now: Call");
+
+    let demo = with_events(600, (360, 1320), &[(0, 315, 315, "early"), (0, 360, 360, "first"), (0, 1320, 1320, "last"), (0, 1350, 1350, "late"), (1, 300, 330, "early, too")]);
+    let board = laid(&demo, View::default(), &IDLE);
+    let texts = |asides: &[Aside]| asides.iter().map(|aside| aside.text.clone()).collect::<Vec<_>>();
+    let today = row_of(&board, 0);
+    assert_eq!((texts(&today.label.before), texts(&today.later)), (vec!["05:15 early".to_string()], vec!["22:00 last".to_string(), "22:30 late".into()]));
+    assert_eq!(today.bars.iter().map(|bar| bar.name.as_str()).collect::<Vec<_>>(), ["06:00 first"]);
+}
+
+/// What comes three times counts as a routine where room is short; but only
+/// what is in view, not the same name once in half a year.
+#[test]
+fn a_title_repeats_only_in_view() {
+    let cell = |days: &[i32], weeks_on: i32| {
+        let events: Vec<_> = days.iter().map(|day| (*day, 840, 870, "Dentist")).collect();
+        let demo = with_events(600, WINDOW, &events);
+        let board = laid(&demo, View { weeks_on, ..View::default() }, &IDLE);
+        let cell = board.weeks.iter().flat_map(|week| &week.cells).find(|cell| cell.day == days[0]).unwrap();
+        cell.lines.iter().map(|line| line.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(cell(&[20, 200, 400], 0), ["14:00 Dentist"]);
+    assert_eq!(cell(&[20, 27, 34], 0), ["1 routine"]);
+    // The third is five weeks on, which is in view when they are paged.
+    assert_eq!(cell(&[20, 27, 48], 0), ["14:00 Dentist"]);
+    assert_eq!(cell(&[20, 27, 48], 1), ["1 routine"]);
+}
+
+/// At night "the next two days are free" is about two days.
+#[test]
+fn the_night_knows_the_day_after_tomorrow() {
+    let said = |now: i32, events: &[(i32, i32, i32, &str)]| {
+        let Headline { large, small, .. } = headline(&with_events(now, WINDOW, events).plan, 607.0, &roughly);
+        (large, small)
+    };
+    let nothing = |small: &str| ("Nothing planned tomorrow".to_string(), small.to_string());
+    assert_eq!(said(1380, &[]), nothing("the next two days are free"));
+    assert_eq!(said(1380, &[(2, 480, 600, "Exam")]), nothing("next Sun 08:00 Exam"));
+    assert_eq!(said(1380, &[(3, 480, 600, "Exam")]), nothing("the next two days are free"));
+    // After midnight the two days are today and tomorrow.
+    assert_eq!(said(30, &[(2, 480, 600, "Exam")]), nothing("the next two days are free"));
+}
+
+/// An hour of the next day is written as that day has it.
+#[test]
+fn no_day_has_more_than_24_hours() {
+    let mut demo = with_events(600, (480, 1380), &[(0, 1200, 1560, "Night out"), (0, 1260, 1500, "Party"), (3, 0, 2040, "Cabin")]);
+    demo.plan.events[0].backdrop = true;
+    demo.plan.events[2].backdrop = true;
+    let board = laid(&demo, View { front: Some(3), ..View::default() }, &IDLE);
+    let (today, cabin) = (row_of(&board, 0), row_of(&board, 3));
+    assert_eq!(today.backdrops[0].text, "20:00–02:00 Night out");
+    assert_eq!(today.later.iter().map(|aside| aside.text.as_str()).collect::<Vec<_>>().first(), Some(&"→ 01:00"));
+    assert_eq!(cabin.backdrops[0].text, "00:00–10:00 Cabin");
+    // One that is on before the first hour is named where the hours begin.
+    let mut demo = with_events(330, WINDOW, &[(0, 300, 1200, "Fair")]);
+    demo.plan.events[0].backdrop = true;
+    let board = laid(&demo, View::default(), &IDLE);
+    assert_eq!(row_of(&board, 0).backdrops[0].words, Some(8));
+}
+
+/// The selected task's deadline is lit also where it shares a plate that
+/// another leads, and so is one of a calendar that the inbox asks about.
+#[test]
+fn a_shared_deadline_is_lit() {
+    let mut demo = with_events(600, WINDOW, &[]);
+    for (id, severity) in [(1, 5), (2, 2)] {
+        let mut task = Task::new(id, format!("task {id}"));
+        (task.severity, task.due) = (Some(severity), Some((3, 960)));
+        demo.plan.tasks.push(task);
+    }
+    demo.plan.arrivals.push(plan::Arrival { id: EventId::Feed(9), title: "Quiz closes".into(), calendar: 1, due: (4, 720) });
+    demo.plan.index();
+    let lit = |acting: &Acting, day: i32| {
+        let board = laid(&demo, View::default(), acting);
+        let row = row_of(&board, day);
+        (row.plates.iter().map(|plate| plate.lit).collect::<Vec<_>>(), row.pins[0].lit)
+    };
+    assert_eq!(lit(&IDLE, 3), (vec![Lit::No], Lit::No));
+    assert_eq!(lit(&Acting { selected: Some(2), ..Acting::default() }, 3), (vec![Lit::Selected], Lit::Selected));
+    assert_eq!(lit(&Acting { sorted: vec![EventId::Feed(9)], ..Acting::default() }, 4), (vec![Lit::Asked], Lit::Asked));
+}
+
+/// Blocks that lie on each other take their time once: the bar on the label
+/// stays within itself.
+#[test]
+fn the_labels_bar_starts_at_its_start() {
+    let mut demo = with_events(480, WINDOW, &[]);
+    demo.plan.tasks.push(Task::new(1, "essay"));
+    demo.plan.blocks = vec![plan::Block::new(1, 1, 0, 600, 720), plan::Block::new(2, 1, 0, 600, 720)];
+    demo.plan.index();
+    let board = laid(&demo, View::default(), &IDLE);
+    assert_eq!(row_of(&board, 0).label.meter[..2], [0.0, 120.0 / 960.0]);
+}
+
+/// A day that is further ahead than the weeks can be paged is not in front:
+/// the board stays as it is.
+#[test]
+fn a_day_out_of_reach_is_not_in_front() {
+    let demo = with_events(600, WINDOW, &[]);
+    let far = last_day(&demo.plan);
+    let heights = |front: Option<i32>| {
+        let mut view = View { front, ..View::default() };
+        view.weeks_on = page_for(&demo.plan, &view);
+        let board = laid(&demo, view, &IDLE);
+        check_rows(&board, &format!("{front:?}"));
+        (board.days.iter().map(|row| row.h).collect::<Vec<_>>(), board.days.iter().any(|row| row.in_front))
+    };
+    assert!(heights(Some(far)).1);
+    assert_eq!(heights(Some(far + 1)), heights(None));
+}
+
+/// Rounding does not cost a line: today and tomorrow keep theirs for what lies
+/// before the hours on boards of every fullness, while a later row has a point
+/// to spare.
+#[test]
+fn rounding_costs_no_line() {
+    let readings: Vec<Reading> = (4..12).map(|n| Reading { hour: 2 * n, degrees: 1, sky: "cloud" }).collect();
+    let mut close = 0;
+    for extra in 0..80 {
+        for early in 1..4 {
+            let mut events: Vec<_> = (0..early).flat_map(|n| [(0, 420 + n, 465, "Swim"), (1, 435 + n, 465, "Dentist")]).collect();
+            events.extend((0..extra).map(|n| (2 + n % 9, 600 + 60 * (n / 9) + 10 * (n % 2), 660 + 60 * (n / 9), "Meeting")));
+            let demo = with_events(540, WINDOW, &events);
+            let board = board(&Input { plan: &demo.plan, view: View::default(), parts: ALL, load: None, weather: [&readings, &readings], measure: &roughly, acting: &IDLE });
+            let about = format!("{extra} more, {early} early");
+            check_rows(&board, &about);
+            for day in [0, 1] {
+                let row = row_of(&board, day);
+                let needs = row.label.line(false, early as usize) + 1;
+                close += usize::from(row.h == needs);
+                assert!(row.label.before.len() == early as usize || row.h < needs - 1, "{about}: day {day} is {} high and needs {needs}", row.h);
+            }
+        }
+    }
+    assert!(close > 0, "some come down to exactly what they need");
+}
+
+/// What is listed beside the hours, on a day's label or in the cap after them,
+/// is found by the pointer and can be picked; a deadline's plate is not open
+/// time, and a backdrop's words are its own also past its end.
+#[test]
+fn what_lies_beside_the_hours_can_be_picked() {
+    use desk::{Desk, Hit, Scene};
+    let mut demo = with_events(600, (480, 1380), &[(0, 420, 450, "Dentist"), (0, 1400, 1430, "Late film"), (0, 900, 915, "Open day of the harbour"), (3, 420, 450, "Bakery")]);
+    demo.plan.events[2].backdrop = true;
+    let mut task = Task::new(1, "essay");
+    (task.estimate, task.due) = (Some(60), Some((0, 1200)));
+    demo.plan.tasks.push(task);
+    demo.plan.index();
+    let acting = Acting { selected: Some(1), ..Acting::default() };
+    let board = laid(&demo, View::default(), &acting);
+    let scale = Scale::new((480, 1380));
+    let today = row_of(&board, 0);
+    let at = |x: i32, y: i32| hit::hit(&board, &scale, x as f32, (BOARD_TOP + today.y + y) as f32);
+    let id = |n: u64| EventId::Item(n);
+    assert_eq!(at(60, today.label.line(false, 0) + 6), Some(Hit::Listed { id: id(1), day: 0, compact: false }));
+    assert_eq!(at(60, 20), Some(Hit::Day(0)));
+    assert_eq!(at(LABEL + scale.width + 40, cap_line(0) + 6), Some(Hit::Listed { id: id(2), day: 0, compact: false }));
+    assert_eq!(at(LABEL + scale.width + 40, cap_line(1) + 6), Some(Hit::Day(0)));
+    let backdrop = &today.backdrops[0];
+    assert!(backdrop.reach.1 > backdrop.x + backdrop.w + 40, "{backdrop:?}");
+    assert!(matches!(at(LABEL + backdrop.reach.1 - 10, backdrop.y + 7), Some(Hit::Event { id: found, .. }) if found == id(3)));
+    let plate = &today.plates[0];
+    assert!(matches!(at(LABEL + plate.x + 20, plate.y + 8), Some(Hit::Open { free: None, .. })), "{plate:?}");
+    assert!(matches!(at(LABEL + plate.x + 20, plate.y + 30), Some(Hit::Open { free: Some(_), .. })));
+
+    let scene = Scene { plan: &demo.plan, order: &[1], parts: ALL };
+    let mut desk = Desk::default();
+    desk.click(&scene, Hit::Listed { id: id(1), day: 0, compact: false });
+    assert_eq!((desk.picked, desk.view.front), (Some(Item::Event(id(1))), None));
+    // On a small row a click brings the day to the front, wherever it is.
+    let bakery = row_of(&board, 3);
+    let listed = hit::hit(&board, &scale, 60.0, (BOARD_TOP + bakery.y + bakery.label.line(true, 0) + 6) as f32).unwrap();
+    assert_eq!(listed, Hit::Listed { id: id(4), day: 3, compact: true });
+    let mut desk = Desk::default();
+    desk.click(&scene, listed);
+    assert_eq!((desk.picked, desk.view.front), (None, Some(3)));
+}

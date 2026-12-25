@@ -436,7 +436,7 @@ fn against(pen: &Pen, x: f32, y: f32, ratio: f32) {
     let ends = egui::CornerRadius { nw: 2, sw: 2, ne: if spent >= WIDE { 2 } else { 0 }, se: if spent >= WIDE { 2 } else { 0 } };
     pen.painter.rect_filled(pen.rect(x + 1.0, y + 1.0, spent, 5.0), ends, pen.tint(PAPER));
     pen.fill(x + 45.0, y + 1.0, 1.0, 5.0, AMBER);
-    let line = Stroke::new(pen.rect(0.0, 0.0, 1.0, 1.0).width(), pen.tint(ink(203, 215, 223, 0.6)));
+    let line = Stroke::new(pen.thick(1.0), pen.tint(ink(203, 215, 223, 0.6)));
     pen.painter.rect_stroke(pen.rect(x, y, 90.0, 7.0), 3, line, egui::StrokeKind::Inside);
 }
 

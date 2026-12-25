@@ -156,18 +156,18 @@ fn check_day(row: &DayRow, scale: &Scale, about: &str) {
 fn check_count(plan: &Plan, row: &DayRow, scale: &Scale, about: &str) {
     let on = |test: &dyn Fn(&plan::Event) -> bool| plan.events_on(row.day).filter(|event| test(event)).count();
     let above = on(&|event| event.all_day || event.backdrop);
-    let events = on(&|event| !event.all_day && !event.backdrop && !event.is_zone() && event.end > scale.from && event.start < scale.to);
+    let events = on(&|event| !event.all_day && !event.backdrop && !event.is_zone() && !event.over_by(scale.from) && event.start < scale.to);
     let mut there = above + events + plan.blocks_on(row.day).count() + row.pins.len();
     let asides = |asides: &[Aside]| asides.iter().map(|aside| 1 + aside.more).sum::<usize>();
     let mut shown = row.bars.len() + row.plates.len() + row.bands.len() + row.backdrops.len() + row.label.all_day.as_ref().map_or(0, |(_, _, more)| 1 + more);
     if row.day >= 0 {
-        there += plan.running_on(row.day).count() + plan.timed(row.day).filter(|event| event.end <= scale.from && event.routine.is_none()).count();
+        there += plan.running_on(row.day).count() + plan.at_its_hour(row.day).filter(|event| event.over_by(scale.from) && event.routine.is_none()).count();
         shown += asides(&row.label.before);
     }
     assert_eq!(shown + row.more.map_or(0, |more| more.count), there, "{about}: what has no room is counted");
     if scale.cap > 0 {
         let runs_on = plan.events_on(row.day).filter(|event| !event.all_day && (event.takes_time() || event.backdrop) && event.routine.is_none() && event.end > scale.to && event.start < scale.to).count();
-        let later = plan.timed(row.day).filter(|event| event.routine.is_none() && event.start >= scale.to).count();
+        let later = plan.at_its_hour(row.day).filter(|event| event.routine.is_none() && event.start >= scale.to).count();
         assert_eq!(asides(&row.later), runs_on + later, "{about}: what comes later");
     }
 }

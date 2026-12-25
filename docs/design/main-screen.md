@@ -17,8 +17,8 @@ Read there first: §14.3 (the pinned animation), §14.7 (the layouts), §14.8 (t
 - BEVEL DELUXE is the favourite; its calendar cards are the part that "need more work". PLATFORM is
   liked for its layout only. The carrier console must not look "cartoony".
 
-**The design is chosen**: the console of the branch `design/next-screen`, being built as
-the skin CONSOLE (DOCUMENTATION.md §14.19). What follows on picks is history.
+**The design is chosen**: the console of the branch `design/next-screen`, built as the
+skin CONSOLE (DOCUMENTATION.md §14.19). What follows on picks is history.
 
 **Was waiting for their pick:** Kai's three calendars for BEVEL DELUXE (WINDOWS, KEYS, DIALOG) and Ines's
 three consoles on PLATFORM's layout (BOARD, SCOPE, GLASS). PLATFORM's layout is not in the app.

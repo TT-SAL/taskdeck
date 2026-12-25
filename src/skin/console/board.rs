@@ -7,7 +7,7 @@ use egui::Color32;
 use super::soft::Halo;
 use super::{AMBER, AMBER_LINE, AMBER_TEXT, DIM, HOURS, LEGEND, MONO, MONO_SEMI, Pen, TEXT, Type, WHITE, WORD, WORD_SEMI, ink, set, strong};
 use crate::console::{
-    Aside, BOARD_TOP, Backdrop, Band, Bar, CELL, CUT_BEFORE, Cell, CellFrame, Changed, DayRow, Free, Held, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, rough,
+    Aside, BOARD_TOP, Backdrop, Band, Bar, CELL, CUT_BEFORE, Cell, CellFrame, Changed, DayRow, Free, Held, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, cap_line, rough,
 };
 use crate::plan::{Calendar, DayType};
 
@@ -777,10 +777,8 @@ fn cap(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32, x: f32
     pen.fill(x, top, w, h, ink(5, 7, 9, 0.82));
     pen.fill(x, top, 1.0, h, ink(178, 191, 200, 0.2));
     pen.soften();
-    let mut y = top + 4.0;
-    for aside in &row.later {
-        self::aside(pen, x + 5.0, y, w - 9.0, aside, calendars, halo);
-        y += 15.0;
+    for (n, aside) in row.later.iter().enumerate() {
+        self::aside(pen, x + 5.0, top + cap_line(n) as f32, w - 9.0, aside, calendars, halo);
     }
 }
 
@@ -887,16 +885,14 @@ fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
             kind_word(pen, 56.0, top + 3.5, top + 14.5, kind, switched);
         }
         pen.glass_to(140.0, top + 14.0, &format!("{} free", label.free), set(WORD, 11.0), DIM, halo);
-        let mut y = top + 17.0;
+        let y = top + 17.0;
         if let Some((calendar, title, more)) = &label.all_day {
             tag(pen, calendars, 13.0, y + 0.5, Tag::Calendar(*calendar), false, false);
             let right = if *more > 0 { and_more(pen, 140.0, y + 0.5, *more) - 5.0 } else { 140.0 };
             pen.cut(32.0, y + 11.5, right - 32.0, title, plain, TEXT, Some(halo));
-            y += 14.0;
         }
-        for before in &label.before {
-            aside(pen, 13.0, y + 1.0, 127.0, before, calendars, halo);
-            y += 15.0;
+        for (n, before) in label.before.iter().enumerate() {
+            aside(pen, 13.0, top + label.line(true, n) as f32, 127.0, before, calendars, halo);
         }
         return;
     }
@@ -939,7 +935,7 @@ fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
     let end = pen.glass(end, line + 13.0, " free ", plain, ink, halo);
     pen.glass(end, line + 13.0, &format!("· {}", label.items), plain, DIM, halo);
     for (n, before) in label.before.iter().enumerate() {
-        aside(pen, 13.0, line + 17.0 + 15.0 * n as f32, 128.0, before, calendars, halo);
+        aside(pen, 13.0, top + label.line(false, n) as f32, 128.0, before, calendars, halo);
     }
 }
 

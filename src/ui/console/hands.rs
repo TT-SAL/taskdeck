@@ -575,7 +575,7 @@ impl TaskApp {
         let (x, y) = pen.on_stage(at);
         let item = match self.console_on(ui, pen, laid, place, at) {
             Some(Hit::Block { id, .. }) => Item::Block(id),
-            Some(Hit::Event { id, day, .. }) if day >= 0 => Item::Event(id),
+            Some(Hit::Event { id, day, .. } | Hit::Listed { id, day, .. }) if day >= 0 => Item::Event(id),
             // Routines are no items to the other button, but they have a menu.
             Some(Hit::Open { day, .. }) if day >= 0 => match zone(&laid.board, x, y) {
                 Some(id) => Item::Event(id),
@@ -635,7 +635,7 @@ impl TaskApp {
             Hit::Block { .. } | Hit::Task(_) => CursorIcon::Grab,
             Hit::Open { free: Some(_), .. } if self.console.desk.selected.is_some() => CursorIcon::Copy,
             Hit::Kind(_) | Hit::Proposed(_) => CursorIcon::PointingHand,
-            Hit::Day(day) | Hit::Open { day, compact: true, .. } if day >= 0 => CursorIcon::PointingHand,
+            Hit::Day(day) | Hit::Listed { day, .. } | Hit::Open { day, compact: true, .. } if day >= 0 => CursorIcon::PointingHand,
             _ => return,
         };
         ui.ctx().set_cursor_icon(icon);

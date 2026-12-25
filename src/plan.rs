@@ -294,6 +294,16 @@ impl Event {
         !self.all_day && !self.backdrop && self.change != Some(Change::Cancelled) && self.end > self.start
     }
 
+    /// A mere moment, without a length: it takes no time, but it begins.
+    pub fn is_moment(&self) -> bool {
+        self.is_item() && self.end == self.start
+    }
+
+    /// Whether it is over before `minute`; a mere moment at it is not.
+    pub fn over_by(&self, minute: i32) -> bool {
+        if self.end > self.start { self.end <= minute } else { self.start < minute }
+    }
+
     /// Something at its hour that can be picked: what takes time, and a mere
     /// moment, as the app's older dialogs make them.
     pub fn is_item(&self) -> bool {
@@ -650,6 +660,11 @@ impl Plan {
     /// What takes time on `day`.
     pub fn timed(&self, day: i32) -> impl Iterator<Item = &Event> {
         self.events_on(day).filter(|event| event.takes_time())
+    }
+
+    /// What has its hour on `day`: what takes time, and mere moments.
+    pub fn at_its_hour(&self, day: i32) -> impl Iterator<Item = &Event> {
+        self.events_on(day).filter(|event| event.takes_time() || event.is_moment())
     }
 
     /// Events of the day before that run on past midnight.

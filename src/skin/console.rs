@@ -376,8 +376,41 @@ impl Pen {
         Rect::from_min_max(self.at(x, y), self.at(x + w, y + h))
     }
 
+    /// How thick a line so many points wide is: a whole number of pixels, and
+    /// the same everywhere. Where a point is not one, in a window that is not
+    /// full-screen, the edges of a line of a point would come to lie on one
+    /// pixel here and two apart there, and some hours had no line.
+    fn thick(&self, width: f32) -> f32 {
+        (width * self.pixels_per_point).round().max(1.0) / self.pixels_per_point
+    }
+
+    /// A rectangle that is painted: as [`Pen::rect`] has it, but one that is
+    /// thin is as thin everywhere.
+    fn boxed(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
+        const THIN: f32 = 4.0;
+        let mut rect = self.rect(x, y, w, h);
+        if self.fits() {
+            return rect;
+        }
+        if 0.0 < w && w <= THIN {
+            rect.max.x = rect.min.x + self.thick(w);
+        }
+        if 0.0 < h && h <= THIN {
+            rect.max.y = rect.min.y + self.thick(h);
+        }
+        rect
+    }
+
+    /// Whether a point is a whole number of pixels.
+    fn fits(&self) -> bool {
+        (self.pixels_per_point - self.pixels_per_point.round()).abs() < 1e-3
+    }
+
     pub fn fill(&self, x: f32, y: f32, w: f32, h: f32, colour: Color32) {
-        let rect = self.rect(x, y, w, h);
+        self.fill_rect(self.boxed(x, y, w, h), colour);
+    }
+
+    fn fill_rect(&self, rect: Rect, colour: Color32) {
         // egui draws a thin box as a line; a box of a pixel or two is too
         // short to be one, and goes missing.
         if rect.size().max_elem() * self.pixels_per_point < 3.5 && rect.is_positive() {
@@ -391,10 +424,27 @@ impl Pen {
 
     /// Lines `width` wide just inside the rectangle's edges.
     pub fn inner_line(&self, x: f32, y: f32, w: f32, h: f32, width: f32, colour: Color32) {
+        if !self.fits() {
+            let (out, thick) = (self.rect(x, y, w, h), self.thick(width));
+            self.frame(out, out.shrink(thick), colour);
+            return;
+        }
         self.fill(x, y, w, width, colour);
         self.fill(x, y + h - width, w, width, colour);
         self.fill(x, y + width, width, h - 2.0 * width, colour);
         self.fill(x + w - width, y + width, width, h - 2.0 * width, colour);
+    }
+
+    /// What of `out` is not in `inside`.
+    fn frame(&self, out: Rect, inside: Rect, colour: Color32) {
+        for (min, max) in [
+            (out.min, pos2(out.max.x, inside.min.y)),
+            (pos2(out.min.x, inside.max.y), out.max),
+            (pos2(out.min.x, inside.min.y), pos2(inside.min.x, inside.max.y)),
+            (pos2(inside.max.x, inside.min.y), pos2(out.max.x, inside.max.y)),
+        ] {
+            self.fill_rect(Rect::from_min_max(min, max), colour);
+        }
     }
 
     /// Lines `width` wide just outside the rectangle's edges.
@@ -405,6 +455,11 @@ impl Pen {
     /// Lines `width` wide just outside the rectangle's edges, for a bar that is
     /// painted already: its corners and the lines' are softened by a point.
     pub fn round_line(&self, x: f32, y: f32, w: f32, h: f32, width: f32, colour: Color32) {
+        if !self.fits() {
+            let inside = self.rect(x, y, w, h);
+            self.frame(inside.expand(self.thick(width)), inside, colour);
+            return;
+        }
         self.fill(x, y - width, w, width, colour);
         self.fill(x, y + h, w, width, colour);
         self.fill(x - width, y, width, h, colour);
@@ -425,7 +480,7 @@ impl Pen {
 
     /// A fill from `top` to `bottom`.
     pub fn gradient(&self, x: f32, y: f32, w: f32, h: f32, top: Color32, bottom: Color32) {
-        let rect = self.rect(x, y, w, h);
+        let rect = self.boxed(x, y, w, h);
         let (top, bottom) = (self.tint(top), self.tint(bottom));
         let mut mesh = egui::Mesh::default();
         for (at, colour) in [(rect.left_top(), top), (rect.right_top(), top), (rect.right_bottom(), bottom), (rect.left_bottom(), bottom)] {
@@ -438,7 +493,7 @@ impl Pen {
 
     /// A fill from `left` to `right`.
     pub fn across(&self, x: f32, y: f32, w: f32, h: f32, left: Color32, right: Color32) {
-        let rect = self.rect(x, y, w, h);
+        let rect = self.boxed(x, y, w, h);
         let (left, right) = (self.tint(left), self.tint(right));
         let mut mesh = egui::Mesh::default();
         for (at, colour) in [(rect.left_top(), left), (rect.right_top(), right), (rect.right_bottom(), right), (rect.left_bottom(), left)] {
@@ -515,7 +570,7 @@ impl Pen {
     /// The same, `wide` points wide, and its dashes that much longer.
     pub fn wide_dashes(&self, x: f32, y: f32, length: f32, down: bool, wide: f32, colour: Color32) {
         let scale = self.pixels_per_point;
-        let rect = if down { self.rect(x, y, wide, length) } else { self.rect(x, y, length, wide) };
+        let rect = if down { self.boxed(x, y, wide, length) } else { self.boxed(x, y, length, wide) };
         let colour = self.tint(colour);
         let mut mesh = egui::Mesh::default();
         for (from, to) in dashes_of(length, wide) {
@@ -926,6 +981,41 @@ mod tests {
         assert_eq!(dashes_of(2.0, 1.0).collect::<Vec<_>>(), [(0.0, 2.0)]);
         assert_eq!(dashes_of(3.0, 1.0).count(), 1);
         assert_eq!(dashes_of(203.0, 2.0).count(), 21, "as on the picture");
+    }
+
+    /// A line is as thick wherever it is, also in a window with a title bar or
+    /// on another display, where a point is no whole number of pixels: none is
+    /// missing, and none is twice as thick as the next. A line around a box
+    /// ends where the box does.
+    #[test]
+    fn a_line_is_as_thick_everywhere() {
+        let ctx = egui::Context::default();
+        let plates = Rc::new(Plates::load(&ctx));
+        for scale in [1.0, 2.0, 1001.0 / 1080.0, 900.0 / 1080.0, 768.0 / 1080.0, 1440.0 / 1080.0, 1.5] {
+            let mut drawn: Vec<(f32, Rect)> = Vec::new();
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let screen = Rect::from_min_size(Pos2::ZERO, SIZE);
+                let pen = Pen::new(ui.painter().with_clip_rect(Rect::EVERYTHING), screen, scale, Rc::default(), plates.clone());
+                for n in 0..400 {
+                    let at = n as f32 * 3.25;
+                    for width in [1.0, 2.0] {
+                        for rect in [pen.boxed(at, 10.0, width, 200.0), pen.boxed(10.0, at, 200.0, width)] {
+                            let (thin, plain) = (rect.size().min_elem() * scale, pen.rect(rect.min.x, rect.min.y, 200.0, 200.0));
+                            assert!((thin - (width * scale).round().max(1.0)).abs() < 0.01, "{thin} pixels at {at}, {scale} a point");
+                            assert!(plain.min.distance(rect.min) < 1.0 / scale, "and where it belongs");
+                        }
+                    }
+                }
+                drawn.push((0.0, pen.rect(300.3, 200.7, 77.0, 41.0)));
+                pen.inner_line(300.3, 200.7, 77.0, 41.0, 1.0, Color32::WHITE);
+            });
+            let outer = drawn[0].1;
+            let lines: Vec<Rect> = output.shapes.iter().filter_map(|shape| if let Shape::Rect(rect) = &shape.shape { Some(rect.rect) } else { None }).filter(|rect| outer.expand(3.0).contains_rect(*rect)).collect();
+            assert_eq!(lines.len(), 4, "{scale}");
+            let around = lines.iter().fold(Rect::NOTHING, |all, line| all.union(*line));
+            assert!(around.min.distance(outer.min) < 0.01 && around.max.distance(outer.max) < 0.01, "{around:?} is {outer:?}");
+            assert!(lines.iter().all(|line| (line.size().min_elem() * scale - scale.round()).abs() < 0.01), "{scale}: {lines:?}");
+        }
     }
 
     /// Centred, on whole pixels; at the design's size it is the window.

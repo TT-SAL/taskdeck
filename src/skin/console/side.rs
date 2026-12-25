@@ -699,6 +699,7 @@ pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Aler
             break;
         }
         count(&match mark.day {
+            ..0 if mark.on => "now".to_string(),
             ..0 => "late".to_string(),
             0 => "today".to_string(),
             1 => "tmrw".to_string(),
@@ -718,6 +719,7 @@ pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Aler
                 };
                 if left > 0 && pace < left { (format!("{words} · "), format!("{}/wk", duration(pace))) } else { (words, String::new()) }
             }
+            None if mark.all_day => ("all day".into(), String::new()),
             None => (at_clock(mark.minute), String::new()),
         };
         let from = 1438.0 - pen.width(&pace, bold) - pen.width(&words, plain);

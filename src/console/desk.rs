@@ -341,6 +341,11 @@ impl Desk {
     /// Another part of the board is looked at. Where the weeks start then is
     /// said, for their rows all look alike.
     pub fn look(&mut self, plan: &Plan, step: Step) {
+        if let Step::Front(day) = step
+            && !self.reaches(plan, day)
+        {
+            return;
+        }
         self.view.step(plan, step);
         if let Step::Weeks(_) = step {
             self.say(match self.view.weeks_on {
@@ -348,6 +353,16 @@ impl Desk {
                 on => format!("Weeks ahead now start {} · {} further on · Esc or t returns", day_name(plan, plan.last_row() + 1 + 7 * on, true), super::count(on as usize, "week")),
             });
         }
+    }
+
+    /// Whether the board can show a day at all, and if not, says so.
+    fn reaches(&mut self, plan: &Plan, day: i32) -> bool {
+        let there = day <= super::last_day(plan);
+        if !there {
+            let date = |day: i32| plan.date(day).format("%-d %b %Y");
+            self.warn(format!("{} is further ahead than the board goes: that is {}", date(day), date(super::last_day(plan))));
+        }
+        there
     }
 
     /// Says why something did not work.
@@ -1712,6 +1727,9 @@ impl Desk {
         }
         let event = at.checked_sub(found.tasks.len()).and_then(|at| found.events.get(at)).and_then(|(id, day)| Some((plan.events_on(*day).find(|event| event.id == *id)?, *day)));
         let Some((event, day)) = event else { return self.warn("Nothing by that name") };
+        if !self.reaches(plan, day) {
+            return;
+        }
         (self.view.front, self.view.back) = (Some(day), 0);
         self.view.weeks_on = super::page_for(plan, &self.view);
         self.picked = Some(Item::Event(event.id)).filter(|_| event.is_item());
@@ -1736,7 +1754,7 @@ impl Desk {
             let there = match on {
                 Hit::Block { id, minute, .. } => plan.block(id).map(|block| (block.day, minute)),
                 Hit::Event { day, minute, .. } | Hit::Open { day, minute, .. } => Some((day, minute)),
-                Hit::Day(day) if day >= 0 => {
+                Hit::Day(day) | Hit::Listed { day, .. } if day >= 0 => {
                     if !self.to_day(plan, &mut hand, day) {
                         self.warn(format!("{} has no free time", day_name(plan, day, false)));
                     }
@@ -1788,14 +1806,14 @@ impl Desk {
                 }
                 Act::Shown
             }
-            Hit::Event { id, day, compact: false, .. } if day >= 0 => {
+            Hit::Event { id, day, compact: false, .. } | Hit::Listed { id, day, compact: false } if day >= 0 => {
                 let item = Item::Event(id);
                 let again = self.picked == Some(item);
                 self.picked = Some(item).filter(|_| !again && plan.event(id).is_some_and(|event| !event.is_zone()));
                 Act::Shown
             }
             Hit::Open { free: Some((day, span)), .. } if self.selected.is_some() => self.fill(plan, day, span),
-            Hit::Day(day) | Hit::Event { day, compact: true, .. } | Hit::Open { day, compact: true, .. } if day >= 0 => {
+            Hit::Day(day) | Hit::Event { day, compact: true, .. } | Hit::Listed { day, compact: true, .. } | Hit::Open { day, compact: true, .. } if day >= 0 => {
                 self.view.step(plan, Step::Front(day));
                 Act::Shown
             }
@@ -1928,6 +1946,9 @@ pub enum Hit {
     Block { id: u64, minute: f32, end: Option<End> },
     /// An event, on a row that shows it in one line or in more.
     Event { id: EventId, day: i32, minute: f32, compact: bool },
+    /// An event outside the hours of a row, which has a line on the day's label
+    /// or in the cap after them.
+    Listed { id: EventId, day: i32, compact: bool },
     /// The hours of a day with nothing on them, and the free stretch there.
     Open { day: i32, minute: f32, compact: bool, free: Option<(i32, Span)> },
     /// A day's label, or its cell in the weeks.
@@ -2119,7 +2140,7 @@ pub fn told_of(plan: &Plan, offer: Option<&Offer>, on: Hit) -> Option<String> {
             Some(with_why(plan, Some(task), Some(block.why), format!("{} · {}", task.name, times(block.start, block.end))))
         }
         Hit::Kind(day) => Some(super::offer::kind_said(plan, day)),
-        Hit::Event { id, .. } => {
+        Hit::Event { id, .. } | Hit::Listed { id, .. } => {
             let event = plan.event(id)?;
             let place = if event.place.is_empty() { String::new() } else { format!(" · {}", event.place) };
             let when = if event.all_day {

@@ -2,7 +2,7 @@
 //! read off the places everything was given. Points are the stage's own.
 
 use super::desk::{End, Hit, Under};
-use super::{BOARD_TOP, Board, CELL, Item, LABEL, Mode, Scale, TIME};
+use super::{BOARD_TOP, Board, CELL, Item, LABEL, Mode, Scale, TIME, cap_line};
 use crate::plan::EventId;
 
 /// The side column starts here.
@@ -48,12 +48,19 @@ pub fn hit(board: &Board, scale: &Scale, x: f32, y: f32) -> Option<Hit> {
         return cell.map(|cell| Hit::Day(cell.day));
     }
     let row = board.days.iter().find(|row| down >= row.y as f32 && down < (row.y + row.h + 3) as f32)?;
-    if across < 0.0 || across >= scale.width as f32 {
-        return Some(Hit::Day(row.day));
-    }
     let down = down - row.y as f32;
-    let minute = scale.minute(across);
     let compact = row.mode == Mode::Compact;
+    if across < 0.0 || across >= scale.width as f32 {
+        // An event outside the window is a line on the label or in the cap.
+        let on = |top: i32| (top as f32..(top + 13) as f32).contains(&down);
+        let listed = if across < 0.0 {
+            row.label.before.iter().enumerate().find(|(n, _)| on(row.label.line(compact, *n)))
+        } else {
+            row.later.iter().enumerate().find(|(n, _)| on(cap_line(*n)))
+        };
+        return Some(listed.and_then(|(_, aside)| aside.id).map_or(Hit::Day(row.day), |id| Hit::Listed { id, day: row.day, compact }));
+    }
+    let minute = scale.minute(across);
     let inside = |x: i32, y: i32, w: i32, h: i32| (x as f32..(x + w) as f32).contains(&across) && (y as f32..(y + h) as f32).contains(&down);
     for bar in row.bars.iter().rev() {
         let (left, right) = (bar.x.min(bar.name_x), (bar.x + bar.w).max(bar.name_x + bar.name_w));
@@ -83,8 +90,13 @@ pub fn hit(board: &Board, scale: &Scale, x: f32, y: f32) -> Option<Hit> {
     if let Some(band) = row.bands.iter().find(|band| inside(0, band.y, scale.width, 15)) {
         return Some(Hit::Event { id: band.id, day: row.day, minute, compact });
     }
-    if let Some(backdrop) = row.backdrops.iter().find(|backdrop| inside(backdrop.x, backdrop.y, backdrop.w, 15)) {
+    let on = |backdrop: &&super::Backdrop| inside(backdrop.reach.0, backdrop.y, backdrop.reach.1 - backdrop.reach.0, 15);
+    if let Some(backdrop) = row.backdrops.iter().find(on) {
         return Some(Hit::Event { id: backdrop.id, day: row.day, minute, compact });
+    }
+    if row.plates.iter().any(|plate| inside(plate.x, plate.y, plate.w, plate.h)) {
+        // A deadline lies over the hours: a click on it plans nothing there.
+        return Some(Hit::Open { day: row.day, minute, compact, free: None });
     }
     let free = row.free.iter().find(|free| (free.x as f32..(free.x + free.w) as f32).contains(&across)).map(|free| (row.day, free.span));
     Some(Hit::Open { day: row.day, minute, compact, free })
