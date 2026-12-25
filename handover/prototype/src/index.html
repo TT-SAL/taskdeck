@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TaskDeck A43</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Barlow+Semi+Condensed:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="looks.css">
+<link rel="stylesheet" href="look-cyber.css">
+<link rel="stylesheet" href="look-mission.css">
+</head>
+<body>
+<div id="stage">
+  <div id="lit-u"></div>
+  <div id="hud">
+    <div class="win lite" id="w-clock"><div class="wb"><div id="clock"></div><div id="date"></div></div></div>
+    <div class="win" id="w-next"><div class="tb"><i class="wic" data-i="next"></i><span class="tbt">Next up</span></div><div class="wb" id="glance"><div id="free"></div><div id="next"></div><i id="nprog"></i></div></div>
+    <div class="win" id="w-marks"><div class="tb"><i class="wic" data-i="marks"></i><span class="tbt">Landmarks <span id="mk-n"></span></span></div><div class="wb" id="marks"></div></div>
+  </div>
+  <div id="ruler" class="plate"></div><div id="rlate" class="plate">after 21</div>
+  <div id="rows"></div>
+  <div id="side">
+    <div class="win" id="w-cmd"><div class="tb"><i class="wic" data-i="cmd"></i><span class="tbt" id="tdt">TaskDeck<small class="sync" title="Where sync status lives: one mark here; anything that needs you goes to the alert plate in the top band"><i></i>in sync · 3 devices</small></span><span class="tbb"><u id="mbtn" title="Settings, archive, quit"><svg viewBox="0 0 9 7" shape-rendering="crispEdges"><rect y="0" width="9" height="1"/><rect y="3" width="9" height="1"/><rect y="6" width="9" height="1"/></svg></u></span></div><div class="wb">
+      <div id="cmdrow"><input id="cmd" class="plate" spellcheck="false" autocomplete="off" placeholder="n   then type, e.g.  problem set 6 3h by mon 16 !4"></div>
+      <div id="pvline" class="plate"></div>
+      <div id="hints"></div>
+      <div id="follow" class="plate"></div>
+      <div id="inbox" class="plate"></div>
+    </div></div>
+    <div class="win" id="w-load"><div class="tb"><i class="wic" data-i="load"></i><span class="tbt">Load</span></div><div class="wb" id="load"></div></div>
+    <div class="win" id="w-tasks"><div class="tb"><i class="wic" data-i="tasks"></i><span class="tbt" id="thead"></span></div><div class="wb"><div id="tasks" class="plate" tabindex="-1"></div><div id="more"></div></div></div>
+    <div class="win" id="w-notes"><div class="tb"><i class="wic" data-i="notes"></i><span class="tbt">Notes</span></div><div class="wb"><textarea id="notes" class="plate" spellcheck="false"></textarea></div></div>
+  </div>
+  <div id="lit-o"></div>
+  <div id="ghost"></div>
+  <div id="menu" class="menu plate"></div>
+  <div id="page"></div>
+</div>
+<script src="data.js"></script>
+<script src="lib.js"></script>
+<script src="daytype.js"></script>
+<script src="parse.js"></script>
+<script src="render.js"></script>
+<script src="looks.js"></script>
+<script src="look-cyber.js"></script>
+<script src="look-mission.js"></script>
+<script src="day.js"></script>
+<script src="weeks.js"></script>
+<script src="load.js"></script>
+<script src="side.js"></script>
+<script src="changes.js"></script>
+<script src="pages.js"></script>
+<script src="ics.js"></script>
+<script src="lit.js"></script>
+<script src="act.js"></script>
+<script src="plan.js"></script>
+<script src="mouse.js"></script>
+</body></html>

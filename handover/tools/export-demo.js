@@ -1,0 +1,13 @@
+// Writes ../reference/demo-board.json: the data on the reference pictures, with real dates, as it stands on
+// Friday 18 December 2026 at 13:13. All of it is invented. node export-demo.js
+const fs = require('fs'), path = require('path'), { load } = require('./harness'), x = load('2026-12-18T13:13');
+const J = x(`(()=>{ const D=d=>{const t=dateOf(d);return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())}, T=m=>m>=1440&&m%1440==0?'24:00':fmt(m>1440?m-1440:m), cal=c=>({me:'mine',wk:'work',le:'lectures',un:'uni',gc:'club',ho:'holidays'})[c];
+  const ev=EVENTS.filter(e=>!e.dt&&e.c!='off').sort((a,b)=>a.d-b.d||a.s-b.s).map(e=>Object.assign({id:e.id,name:e.t,calendar:cal(e.c),day:D(e.d)},e.all?{allDay:true}:{start:T(e.s),end:T(e.e)},e.e>1440&&!e.all?{endsNextDay:true}:{},e.days>1?{days:e.days}:{},e.amb?{backdrop:true}:{},e.star?{star:true}:{},e.unc?{notSortedYet:true}:{}));
+  const past=PASTE.map(e=>({name:e.t,calendar:cal(e.c),day:D(e.d),start:T(e.s),end:T(e.e)})), worked=PASTB.map(b=>({name:b.t,severity:b.sev,day:D(b.d),start:T(b.s),end:T(b.e)}));
+  return { now:'2026-12-18T13:13', events:ev, tasks:TASKS.map(t=>Object.assign({id:t.id,name:t.t,severity:t.sev,estimateMinutes:t.est||null},t.due?{due:D(t.due.d)+' '+T(t.due.m)}:{horizon:t.hz},t.c?{calendar:cal(t.c)}:{},t.star?{star:true}:{},t.for?{prepFor:t.for}:{},t.done?{minutesDoneBefore:t.done}:{})),
+    blocks:BLOCKS.map(b=>({task:b.task,day:D(b.d),start:T(b.s),end:T(b.e),by:b.by=='auto'?'planner':'you'})), routines:SERIES.map(r=>({name:r.tmpl.t,repeats:r.kind,start:T(r.tmpl.s),end:T(r.tmpl.e)})),
+    usualWeek:Object.fromEntries(WD.map((w,i)=>[w,WEEKT[i]])), switchedDays:Object.fromEntries(Object.entries(DAYX).map(([a,t])=>[D(a-BASE),t]).sort()), hours:{office:Object.fromEntries(Object.entries(DTYPE.office).map(([k,m])=>[k,T(m)])),remote:{from:T(DTYPE.remote.from),minutes:DTYPE.remote.len}},
+    inbox:INBOX.map(i=>i.kind=='ev'?{event:i.ev,wholeSeries:!!i.series,note:i.note}:{deadline:i.t,calendar:cal(i.c),due:D(i.due.d)+' '+T(i.due.m),note:i.note}), finished:ARCHIVE.map(a=>({name:a.t,severity:a.sev,estimateMinutes:a.est,minutesSpent:a.done,day:D(a.day-BASE)})), pastEvents:past, workedBefore:worked,
+    weather:{note:'hour, degrees, sky',today:WX[0].map(w=>[w[0],w[1],wxw(w[2])]),tomorrow:WX[1].map(w=>[w[0],w[1],wxw(w[2])])}, notes:NOTES }; })()`);
+const F = path.join(__dirname, '..', 'reference', 'demo-board.json'), one = v => JSON.stringify(v), S = Object.entries(J).map(([k, v]) => JSON.stringify(k) + ': ' + (Array.isArray(v) ? '[\n  ' + v.map(one).join(',\n  ') + '\n]' : one(v))).join(',\n');
+fs.writeFileSync(F, '{\n' + S + '\n}\n'); JSON.parse(fs.readFileSync(F)); console.log(J.events.length, 'events,', J.tasks.length, 'tasks,', J.blocks.length, 'blocks'); 

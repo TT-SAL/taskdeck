@@ -1,0 +1,187 @@
+{
+ "plate-t20": {
+  "light": "m-plate-light-t20.png",
+  "shade": "m-plate-shade-t20.png",
+  "box": "border box grown by 3",
+  "slice": [
+   28,
+   20,
+   8,
+   20
+  ]
+ },
+ "panel_srgb": [
+  51,
+  52,
+  55
+ ],
+ "light": {
+  "key": [
+   135.0,
+   55.0,
+   30.0,
+   4.0
+  ],
+  "fill": [
+   0.0,
+   25.0,
+   45.0,
+   0.7
+  ],
+  "far_wall": [
+   [
+    96.0,
+    6.0,
+    60.0,
+    1.3
+   ],
+   [
+    174.0,
+    6.0,
+    60.0,
+    1.3
+   ]
+  ],
+  "note": "one light for every part; see the docstring"
+ },
+ "plate-t16": {
+  "light": "m-plate-light-t16.png",
+  "shade": "m-plate-shade-t16.png",
+  "box": "border box grown by 3",
+  "slice": [
+   24,
+   20,
+   8,
+   20
+  ]
+ },
+ "plate-t0": {
+  "light": "m-plate-light-t0.png",
+  "shade": "m-plate-shade-t0.png",
+  "box": "border box grown by 3",
+  "slice": [
+   8,
+   8,
+   8,
+   8
+  ]
+ },
+ "recess-t20": {
+  "file": "m-recess-t20.png",
+  "box": "the screen",
+  "slice": [
+   24,
+   24,
+   24,
+   24
+  ]
+ },
+ "recess-t16": {
+  "file": "m-recess-t16.png",
+  "box": "the screen",
+  "slice": [
+   24,
+   24,
+   24,
+   24
+  ]
+ },
+ "recess-t0": {
+  "file": "m-recess-t0.png",
+  "box": "the screen",
+  "slice": [
+   24,
+   24,
+   24,
+   24
+  ]
+ },
+ "glass": {
+  "file": "m-glass.png",
+  "box": "the screen",
+  "slice": [
+   40,
+   24,
+   24,
+   24
+  ],
+  "blend": "add"
+ },
+ "sheen_max": 0.7825,
+ "grain": {
+  "file": "m-grain.png",
+  "size": [
+   256,
+   64
+  ],
+  "blend": "soft-light"
+ },
+ "lamp": {
+  "off": "m-lamp-off.png",
+  "on": "m-lamp-on.png",
+  "size": 13
+ },
+ "spill-t20": {
+  "file": "m-spill-t20.png",
+  "box": "border box grown by 3",
+  "slice": [
+   28,
+   20,
+   8,
+   20
+  ],
+  "blend": "add",
+  "note": "the screen's own light on its cut edge"
+ },
+ "spill-t16": {
+  "file": "m-spill-t16.png",
+  "box": "border box grown by 3",
+  "slice": [
+   24,
+   20,
+   8,
+   20
+  ],
+  "blend": "add",
+  "note": "the screen's own light on its cut edge"
+ },
+ "spill-t0": {
+  "file": "m-spill-t0.png",
+  "box": "border box grown by 3",
+  "slice": [
+   8,
+   8,
+   8,
+   8
+  ],
+  "blend": "add",
+  "note": "the screen's own light on its cut edge"
+ },
+ "reflect": {
+  "file": "m-reflect.png",
+  "space": "screen",
+  "size": [
+   1920,
+   1080
+  ],
+  "blend": "add",
+  "note": "the room in the cover glass"
+ },
+ "corners": {
+  "file": "m-corners.png",
+  "box": "the screen",
+  "slice": [
+   48,
+   48,
+   48,
+   48
+  ],
+  "blend": "normal",
+  "note": "backlight falloff"
+ },
+ "picture": {
+  "file": "m-pic.webp",
+  "sleep": "m-pic-sleep.webp",
+  "note": "graded into the console light; drawn with a neutral filter by day"
+ }
+}

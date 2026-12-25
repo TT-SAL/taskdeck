@@ -1,0 +1,57 @@
+/* ---------------- Cyber: a night-city HUD. Midnight glass, aqua vector lines, corner brackets, a holographic band. ----------------
+   Thin, precise and quiet: every frame is one aqua line, bright for 20 px from each cut corner (the brackets) and dim along
+   the run of the edge. The window you act on gets white brackets and a holographic band (ultraviolet to aqua); ultraviolet
+   is the only second colour, kept for headings and icon accents. A technical sans for titles, a mono readout for the clock.
+   No glow halos on the frames, no scanlines, no motion: the light stays crisp and the content stays louder than the chrome. */
+#stage.lk-cyber{--display:"Chakra Petch","Space Grotesk","IBM Plex Sans",system-ui,sans-serif;--cy-mono:"Share Tech Mono","IBM Plex Mono",ui-monospace,monospace;
+  --halo:46,240,210;--icon-acc:#b48cff;--accent:#b48cff;
+  --cy-hb:rgba(94,246,220,.92);--cy-hd:rgba(94,246,220,.22);
+  --tbar-off:linear-gradient(180deg,#13223a 0%,#09111f 100%);
+  --tbar:linear-gradient(180deg,rgba(0,6,16,0) 46%,rgba(0,6,16,.28) 100%),linear-gradient(90deg,#3b1d7c 0%,#2442a1 38%,#117f99 72%,#15b3a4 100%);
+  --lksat:.8;--lkcon:1.06;--lkdim:.62;--bghue:-18deg;
+  --bglight:radial-gradient(125% 95% at 50% 46%,rgba(1,3,10,0) 44%,rgba(1,3,10,.6) 100%),linear-gradient(rgba(6,12,36,.36),rgba(6,12,36,.36)),radial-gradient(900px 520px at 6% 96%,rgba(30,220,200,calc(.05*var(--g))),rgba(30,220,200,0) 70%),radial-gradient(900px 520px at 94% 4%,rgba(150,90,255,calc(.05*var(--g))),rgba(150,90,255,0) 70%);
+  --lit-sh:0,2,8;--lit-li:190,255,242;--ls-rim:.7;--ls-gl:.16;--ls-gla:.22;--ls-sn:.06;--ls-sh:.42;--ls-ao:.5;--ls-bl:.3;--ls-ng:0}
+
+/* the frame line: drawn in the frame band, under the sprite's open slot; bright near the corners, dim between */
+#stage.lk-cyber .win,#stage.lk-cyber .wfr,#stage.lk-cyber .menu{--cy-b:var(--cy-hb);--cy-d:var(--cy-hd);
+  background:linear-gradient(90deg,var(--cy-b) 0 20px,var(--cy-d) 20px calc(100% - 20px),var(--cy-b) calc(100% - 20px)) 0 0/100% 1px no-repeat,
+    linear-gradient(90deg,var(--cy-b) 0 20px,var(--cy-d) 20px calc(100% - 20px),var(--cy-b) calc(100% - 20px)) 0 100%/100% 1px no-repeat,
+    linear-gradient(180deg,var(--cy-b) 0 20px,var(--cy-d) 20px calc(100% - 20px),var(--cy-b) calc(100% - 20px)) 0 0/1px 100% no-repeat,
+    linear-gradient(180deg,var(--cy-b) 0 20px,var(--cy-d) 20px calc(100% - 20px),var(--cy-b) calc(100% - 20px)) 100% 0/1px 100% no-repeat}
+#stage.lk-cyber .menu{background:linear-gradient(90deg,var(--cy-b) 0 20px,var(--cy-d) 20px calc(100% - 20px),var(--cy-b) calc(100% - 20px)) 0 0/100% 1px no-repeat,
+    linear-gradient(90deg,var(--cy-b) 0 20px,var(--cy-d) 20px calc(100% - 20px),var(--cy-b) calc(100% - 20px)) 0 100%/100% 1px no-repeat,
+    linear-gradient(180deg,var(--cy-b) 0 20px,var(--cy-d) 20px calc(100% - 20px),var(--cy-b) calc(100% - 20px)) 0 0/1px 100% no-repeat,
+    linear-gradient(180deg,var(--cy-b) 0 20px,var(--cy-d) 20px calc(100% - 20px),var(--cy-b) calc(100% - 20px)) 100% 0/1px 100% no-repeat,rgba(7,12,26,.97)}
+#stage.lk-cyber .win,#stage.lk-cyber .wfr,#stage.lk-cyber .menu{background-origin:border-box}      /* the lines sit on the border box's own edge, inside the frame band */
+#stage.lk-cyber .win.act,#stage.lk-cyber .wfr.act{--cy-b:#e2fffa;--cy-d:rgba(150,250,234,.5)}
+
+/* title bars: dark glass with a lit top edge; the active one is the holographic band */
+#stage.lk-cyber .tb,#stage.lk-cyber .wt{box-shadow:inset 0 1px 0 rgba(94,246,220,.16),inset 0 -1px 0 rgba(0,0,0,.42)}
+#stage.lk-cyber .win.act .tb,#stage.lk-cyber .wt.act{box-shadow:inset 0 1px 0 rgba(226,255,250,.45),inset 0 -1px 0 rgba(0,0,0,.42)}
+#stage.lk-cyber .tb{font:600 12px/19px var(--display);letter-spacing:.15em;text-transform:uppercase;color:#8ff0e0;text-shadow:0 0 calc(4px*var(--g)) rgba(46,240,210,calc(.32*var(--g))),0 1px 1px rgba(0,0,0,.6)}
+#stage.lk-cyber .wt-t{font:600 11.5px/15px var(--display);letter-spacing:.15em;text-transform:uppercase;color:#8ff0e0;text-shadow:0 0 calc(4px*var(--g)) rgba(46,240,210,calc(.32*var(--g))),0 1px 1px rgba(0,0,0,.6)}
+#stage.lk-cyber .win.act .tb,#stage.lk-cyber .wt.act,#stage.lk-cyber .wt.act .wt-t{color:#f2fffc}
+#stage.lk-cyber .win.act .tbt,#stage.lk-cyber .wt.act .wt-t{text-shadow:0 0 calc(6px*var(--g)) rgba(170,255,242,calc(.5*var(--g))),0 1px 1px rgba(0,4,14,.75)}
+#stage.lk-cyber .tbt small{text-transform:none;letter-spacing:0;font-family:var(--body);text-shadow:none}
+#stage.lk-cyber .wt-h span.wd{font:600 10.5px/15px var(--display);letter-spacing:.14em}
+/* the idle part of a title bar: a measuring scale, one tick every 7 px on a baseline */
+#stage.lk-cyber .tbt::after{height:5px;background:linear-gradient(rgba(94,246,220,.3),rgba(94,246,220,.3)) 0 100%/100% 1px no-repeat,repeating-linear-gradient(90deg,rgba(94,246,220,.42) 0 1px,transparent 1px 7px) 0 0/100% 4px no-repeat}
+#stage.lk-cyber .win.act .tbt::after{background:linear-gradient(rgba(226,255,250,.55),rgba(226,255,250,.55)) 0 100%/100% 1px no-repeat,repeating-linear-gradient(90deg,rgba(226,255,250,.62) 0 1px,transparent 1px 7px) 0 0/100% 4px no-repeat}
+#stage.lk-cyber .tbb u,#stage.lk-cyber .wt-b u{background:#081120;box-shadow:inset 0 0 0 1px rgba(94,246,220,.72),0 0 calc(4px*var(--g)) rgba(46,240,210,calc(.3*var(--g)))}
+#stage.lk-cyber .tbb u svg,#stage.lk-cyber .wt-b u svg,#stage.lk-cyber .tbb u .gly,#stage.lk-cyber .wt-b u .gly{fill:#a6f7ea}
+#stage.lk-cyber .wic{color:#8ff0e0}#stage.lk-cyber .win.act .wic,#stage.lk-cyber .wt.act .wic{color:#f2fffc}
+
+/* type: a technical sans for names and the time; the mono face reads the landmark countdown */
+#stage.lk-cyber #clock{font:600 66px/68px var(--display);letter-spacing:.01em;font-variant-numeric:tabular-nums;color:#e9fffb;
+  text-shadow:0 0 2px rgba(220,255,248,.55),0 0 calc(8px + 8px*var(--g)) rgba(var(--halo),calc(.5*var(--g))),0 0 calc(24px*var(--g)) rgba(var(--halo),calc(.2*var(--g))),0 2px 0 rgba(0,0,0,.6)}
+#stage.lk-cyber #date{font:600 14px/20px var(--display);letter-spacing:.14em;text-transform:uppercase;color:#a3ece0;text-shadow:0 1px 1px rgba(0,0,0,.6)}
+#stage.lk-cyber .dnum{font:600 24px/26px var(--display);letter-spacing:.02em}
+#stage.lk-cyber .mk.big b.n{font:400 27px/41px var(--cy-mono);letter-spacing:-.01em}
+#stage.lk-cyber #inbox>b:first-child,#stage.lk-cyber #follow>b:first-child{font:600 12px/17px var(--display);letter-spacing:.15em;text-transform:uppercase}
+#stage.lk-cyber #page h3,#stage.lk-cyber .row.wk .gut b{font:600 12.5px/20px var(--display);letter-spacing:.15em;text-transform:uppercase}
+#stage.lk-cyber .pill{font:700 8.5px/11px var(--display);letter-spacing:.12em;text-transform:uppercase}
+
+/* baked light: a crisp corner glint on the cut corner and a sharp reflection on the bands; no tube glow */
+#stage.lk-cyber .l-rim{-webkit-mask-box-image:url(lit-rim-chamfer.png) 36 fill / 36px stretch}
+#stage.lk-cyber .l-gl{-webkit-mask-box-image:url(lit-gloss-sharp-t20.png) 0 8 fill / 0 8px stretch}
+#stage.lk-cyber .l-gl.t16{-webkit-mask-box-image:url(lit-gloss-sharp-t16.png) 0 8 fill / 0 8px stretch}

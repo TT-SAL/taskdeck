@@ -1,0 +1,109 @@
+/* ================= Looks (A33) =================
+   Four new looks beside Dusk. The palette map in looks.js recolours everything Dusk draws; these rules add what a
+   palette cannot: the type, the title bars, the clock, the glow, the picture's grade and the baked light's colour.
+   Every look keeps the board's geometry, so nothing moves when you switch. */
+
+/* ---------------- Hearth: a study at night. Walnut, brass, green leather, lamplight. ----------------
+   Warm and close. Brass frames catch the lamp; the active window is green leather; type is a soft serif. */
+#stage.lk-hearth{--display:"Fraunces","IBM Plex Serif",Georgia,serif;--halo:255,190,112;--icon-acc:#e7c47c;--accent:#d9c393;
+  --tbar-off:linear-gradient(180deg,#3d2b1d 0%,#2b1e14 100%);
+  --tbar:linear-gradient(180deg,rgba(6,20,12,0) 46%,rgba(6,20,12,.26) 100%),linear-gradient(90deg,#1c4434 0%,#2a6148 55%,#3d7a5c 100%);
+  --lksat:.88;--lkcon:.96;--lkdim:.86;--bgsep:.32;
+  --bglight:radial-gradient(125% 95% at 50% 46%,rgba(14,7,2,0) 48%,rgba(14,7,2,.55) 100%),linear-gradient(rgba(64,34,10,.22),rgba(64,34,10,.22)),radial-gradient(1000px 640px at 14% 8%,rgba(255,186,110,calc(.07*var(--g))),rgba(255,186,110,0) 70%);
+  --lit-sh:18,9,3;--lit-li:255,224,170;--ls-rim:1;--ls-gl:.17;--ls-gla:.26;--ls-sn:.12;--ls-sh:.5;--ls-ao:.5;--ls-bl:.38}
+#stage.lk-hearth .tb{font:600 13px/19px var(--display);letter-spacing:.09em;text-transform:uppercase;color:#e9d6b0;text-shadow:0 1px 2px rgba(10,5,1,.75)}
+#stage.lk-hearth .win.act .tb,#stage.lk-hearth .wt.act{color:#fff5de}
+#stage.lk-hearth .win.act .tbt,#stage.lk-hearth .wt.act .wt-t{text-shadow:0 0 calc(7px*var(--g)) rgba(255,214,150,calc(.45*var(--g))),0 1px 2px rgba(4,14,8,.8)}
+#stage.lk-hearth .tbt small{text-transform:none;letter-spacing:0;font-family:var(--body)}
+#stage.lk-hearth .wt-t{font:600 12px/15px var(--display);letter-spacing:.09em;text-transform:uppercase;text-shadow:0 1px 2px rgba(10,5,1,.75)}
+#stage.lk-hearth .wt-h span.wd{font:600 10.5px/15px var(--display);letter-spacing:.1em}
+#stage.lk-hearth .tbt::after{height:5px;background:linear-gradient(180deg,rgba(227,193,121,.42) 0 1px,transparent 1px 4px,rgba(227,193,121,.28) 4px 5px)}
+#stage.lk-hearth .tbb u,#stage.lk-hearth .wt-b u{background:#c39b52;box-shadow:inset 1px 1px 0 #f4dc9c,inset -1px -1px 0 #6b4c1f,0 0 0 1px #1a1008}
+#stage.lk-hearth #clock{font:500 62px/66px var(--display);letter-spacing:-.01em;color:#fff4de;font-variant-numeric:lining-nums tabular-nums;
+  text-shadow:0 0 calc(10px + 10px*var(--g)) rgba(var(--halo),calc(.55*var(--g))),0 0 calc(3px*var(--g)) rgba(255,236,200,calc(.35*var(--g))),0 3px 2px rgba(0,0,0,.55)}
+#stage.lk-hearth #date{font:600 15px/21px var(--display);letter-spacing:.06em;color:#ead7b2}
+#stage.lk-hearth .dnum{font:600 24px/26px var(--display);font-variant-numeric:lining-nums}
+#stage.lk-hearth .mk.big b.n{font:600 25px/41px var(--display);font-variant-numeric:lining-nums}
+#stage.lk-hearth #inbox>b:first-child,#stage.lk-hearth #follow>b:first-child{font:600 12.5px/17px var(--display);letter-spacing:.09em;text-transform:uppercase}
+#stage.lk-hearth #page h3,#stage.lk-hearth .row.wk .gut b{font:600 13px/20px var(--display);letter-spacing:.08em;text-transform:uppercase}
+#stage.lk-hearth .pill{font:700 8px/11px var(--body);letter-spacing:.1em;text-transform:uppercase}
+
+/* ---------------- Frost: a winter instrument. Graphite, anodised silver, ice light. ----------------
+   Cool, crisp and quiet. Chamfered silver frames with one sharp sparkle; a geometric sans; amber is the only warm thing. */
+#stage.lk-frost{--display:"Space Grotesk","IBM Plex Sans",system-ui,sans-serif;--halo:168,222,255;--icon-acc:#9fe1ff;
+  --tbar-off:linear-gradient(180deg,#2c333d 0%,#20262e 100%);
+  --tbar:linear-gradient(180deg,rgba(2,10,20,0) 46%,rgba(2,10,20,.24) 100%),linear-gradient(90deg,#1d4a73 0%,#2a6698 55%,#478ac2 100%);
+  --lksat:.42;--lkcon:.92;--lkdim:.82;
+  --bglight:radial-gradient(125% 95% at 50% 46%,rgba(2,6,12,0) 50%,rgba(2,6,12,.5) 100%),linear-gradient(rgba(12,34,56,.3),rgba(12,34,56,.3)),radial-gradient(1100px 600px at 14% 6%,rgba(220,240,255,calc(.05*var(--g))),rgba(220,240,255,0) 70%);
+  --lit-sh:3,7,13;--lit-li:226,240,255;--ls-rim:.95;--ls-gl:.2;--ls-gla:.28;--ls-sn:.08;--ls-sh:.48;--ls-ao:.42;--ls-bl:.4}
+#stage.lk-frost .tb{font:600 11.5px/19px var(--display);letter-spacing:.16em;text-transform:uppercase;color:#dbe6f0;text-shadow:0 1px 1px rgba(0,0,0,.55)}
+#stage.lk-frost .win.act .tb,#stage.lk-frost .wt.act{color:#fff}
+#stage.lk-frost .win.act .tbt,#stage.lk-frost .wt.act .wt-t{text-shadow:0 0 calc(6px*var(--g)) rgba(200,236,255,calc(.45*var(--g))),0 1px 1px rgba(0,8,20,.6)}
+#stage.lk-frost .tbt small{text-transform:none;letter-spacing:0;font-family:var(--body)}
+#stage.lk-frost .wt-t{font:600 11px/15px var(--display);letter-spacing:.16em;text-transform:uppercase;text-shadow:0 1px 1px rgba(0,0,0,.55)}
+#stage.lk-frost .wt-h span.wd{font:600 10px/15px var(--display);letter-spacing:.16em}
+#stage.lk-frost .tbt::after{height:1px;background:rgba(214,230,246,.22)}
+#stage.lk-frost .win.act .tbt::after{background:rgba(234,244,255,.45)}
+#stage.lk-frost .tbb u,#stage.lk-frost .wt-b u{background:#a7b5c3;box-shadow:inset 1px 1px 0 #e9f0f6,inset -1px -1px 0 #56636f,0 0 0 1px #080c11}
+#stage.lk-frost #clock{font:500 66px/68px var(--display);letter-spacing:-.025em;color:#f4f9ff;font-variant-numeric:tabular-nums;
+  text-shadow:0 0 calc(12px + 8px*var(--g)) rgba(var(--halo),calc(.5*var(--g))),0 0 calc(3px*var(--g)) rgba(235,248,255,calc(.3*var(--g))),0 2px 1px rgba(0,0,0,.55)}
+#stage.lk-frost #date{font:600 13px/20px var(--display);letter-spacing:.14em;color:#d3e0ec}
+#stage.lk-frost .dnum{font:600 24px/26px var(--display);letter-spacing:-.02em}
+#stage.lk-frost .mk.big b.n{font:600 25px/41px var(--display);letter-spacing:-.01em}
+#stage.lk-frost #inbox>b:first-child,#stage.lk-frost #follow>b:first-child{font:600 11.5px/17px var(--display);letter-spacing:.16em;text-transform:uppercase}
+#stage.lk-frost #page h3,#stage.lk-frost .row.wk .gut b{font:600 12px/20px var(--display);letter-spacing:.16em;text-transform:uppercase}
+#stage.lk-frost .pill{font:700 8px/11px var(--display);letter-spacing:.12em;text-transform:uppercase}
+#stage.lk-frost .l-rim{-webkit-mask-box-image:url(lit-rim-chamfer.png) 36 fill / 36px stretch}
+#stage.lk-frost .l-gl,#stage.lk-neon .l-gl{-webkit-mask-box-image:url(lit-gloss-sharp-t20.png) 0 8 fill / 0 8px stretch}
+#stage.lk-frost .l-gl.t16,#stage.lk-neon .l-gl.t16{-webkit-mask-box-image:url(lit-gloss-sharp-t16.png) 0 8 fill / 0 8px stretch}
+
+/* ---------------- Neon: an arcade at 2 a.m. Black glass, neon tubes. ----------------
+   The most light: every frame is a tube that glows onto the gaps and into the glass; the window you act on burns pink.
+   Pixel type, as Dusk. F10 still sets how much it glows. */
+#stage.lk-neon{--halo:31,198,242;--icon-acc:#ff6ac1;
+  --tbar-off:linear-gradient(180deg,#110d19 0%,#0a0810 100%);
+  --tbar:linear-gradient(180deg,#1d0a1b 0%,#12050f 100%);
+  --lksat:1.2;--lkcon:1.12;--lkdim:.62;--bghue:-12deg;
+  --bglight:radial-gradient(125% 95% at 50% 46%,rgba(4,0,10,0) 40%,rgba(4,0,10,.62) 100%),linear-gradient(rgba(36,2,60,.34),rgba(36,2,60,.34));
+  --lit-sh:2,0,6;--lit-li:200,240,255;--ls-rim:0;--ls-gl:.2;--ls-gla:.26;--ls-sn:.04;--ls-sh:.3;--ls-ao:.55;--ls-bl:.2;--ls-ng:.46}
+#stage.lk-neon .tb,#stage.lk-neon .wt-t{color:#a9f5ff;text-shadow:0 0 calc(5px*var(--g)) rgba(31,198,242,calc(.85*var(--g))),0 0 1px rgba(31,198,242,.9)}
+#stage.lk-neon .win.act .tb,#stage.lk-neon .wt.act{color:#ffd6ef}
+#stage.lk-neon .win.act .tbt,#stage.lk-neon .wt.act .wt-t{color:#ffd6ef;text-shadow:0 0 calc(6px*var(--g)) rgba(255,63,174,calc(.95*var(--g))),0 0 1px rgba(255,63,174,.95)}
+#stage.lk-neon .wt-h span{color:#7fdcf0}#stage.lk-neon .wt.act .wt-h span{color:#ffd6ef;text-shadow:0 0 calc(4px*var(--g)) rgba(255,63,174,calc(.7*var(--g)))}
+#stage.lk-neon .tbt::after{background:repeating-linear-gradient(180deg,rgba(31,198,242,.5) 0 1px,transparent 1px 3px)}
+#stage.lk-neon .win.act .tbt::after{background:repeating-linear-gradient(180deg,rgba(255,63,174,.65) 0 1px,transparent 1px 3px)}
+#stage.lk-neon .wic{color:#a9f5ff}#stage.lk-neon .win.act .wic,#stage.lk-neon .wt.act .wic{color:#ffd6ef}
+#stage.lk-neon .tbb u,#stage.lk-neon .wt-b u{background:#0b0912;box-shadow:inset 0 0 0 1px #1fc6f2,0 0 calc(5px*var(--g)) rgba(31,198,242,calc(.6*var(--g)))}
+#stage.lk-neon .tbb u svg,#stage.lk-neon .wt-b u svg{fill:#a9f5ff}
+#stage.lk-neon #clock{color:#effeff;text-shadow:0 0 2px #fff,0 0 calc(8px + 6px*var(--g)) rgba(31,198,242,calc(.9*var(--g))),0 0 calc(30px*var(--g)) rgba(31,198,242,calc(.55*var(--g))),0 3px 0 rgba(0,0,0,.6)}
+#stage.lk-neon #date{color:#a9f5ff;text-shadow:0 0 calc(4px*var(--g)) rgba(31,198,242,calc(.8*var(--g)))}
+#stage.lk-neon .dnum{color:#effeff;text-shadow:0 0 calc(6px*var(--g)) rgba(31,198,242,calc(.7*var(--g)))}
+
+/* ---------------- Paper: a morning print. Warm paper, ink, a vermilion seal. ----------------
+   The light look: sheets of paper lifted off a faded print of the picture, ink type in a serif, an indigo band on the
+   window you act on. Amber turns to burnt orange and red to vermilion so they stay strong on paper. No glints, no gloss. */
+#stage.lk-paper{--display:"IBM Plex Serif",Georgia,serif;--halo:120,108,200;--icon-acc:#c8482f;--paper:#3b4478;
+  --tbar-off:linear-gradient(180deg,#f1e9d8 0%,#e7ddc8 100%);
+  --tbar:linear-gradient(90deg,#28305e 0%,#36417c 55%,#4d5a96 100%);
+  --lksat:.55;--lkcon:.62;--lkdim:1.22;--bgsep:.18;
+  --bglight:linear-gradient(rgba(246,239,224,.5),rgba(246,239,224,.5)),radial-gradient(125% 95% at 50% 46%,rgba(120,96,60,0) 55%,rgba(120,96,60,.22) 100%);
+  --lit-sh:66,48,26;--lit-li:255,252,240;--ls-rim:0;--ls-gl:0;--ls-gla:.1;--ls-sn:.05;--ls-sh:.34;--ls-ao:.12;--ls-bl:.12}
+#stage.lk-paper .tb{font:600 12px/19px var(--display);letter-spacing:.1em;text-transform:uppercase;color:#3a3226;text-shadow:none}
+#stage.lk-paper .win.act .tb,#stage.lk-paper .wt.act{color:#fbf6ea}
+#stage.lk-paper .win.act .tbt,#stage.lk-paper .wt.act .wt-t{text-shadow:none}
+#stage.lk-paper .tbt small{text-transform:none;letter-spacing:0;font-family:var(--body)}
+#stage.lk-paper .wt-t{font:600 11.5px/15px var(--display);letter-spacing:.1em;text-transform:uppercase;text-shadow:none}
+#stage.lk-paper .wt-h span.wd{font:600 10.5px/15px var(--display);letter-spacing:.1em}
+#stage.lk-paper .tbt::after{height:3px;background:none;border-top:1px solid rgba(58,50,38,.28);border-bottom:1px solid rgba(58,50,38,.28)}
+#stage.lk-paper .win.act .tbt::after{border-color:rgba(251,246,234,.4)}
+#stage.lk-paper .wic{color:#3a3226}#stage.lk-paper .win.act .wic,#stage.lk-paper .wt.act .wic{color:#fbf6ea}
+#stage.lk-paper .wic svg,#stage.lk-paper .win.act .wic svg,#stage.lk-paper .wt.act .wic svg{filter:none}
+#stage.lk-paper .tbb u,#stage.lk-paper .wt-b u{background:#efe6d3;box-shadow:inset 1px 1px 0 #fffdf6,inset -1px -1px 0 #c9bb9f,0 0 0 1px #a89a7f}
+#stage.lk-paper #clock{font:500 62px/66px var(--display);letter-spacing:-.01em;color:#221d16;text-shadow:none;font-variant-numeric:tabular-nums}
+#stage.lk-paper #date{font:600 14px/21px var(--display);letter-spacing:.08em;color:#4a4033;text-shadow:none}
+#stage.lk-paper .dnum{font:600 24px/26px var(--display)}
+#stage.lk-paper .mk.big b.n{font:600 24px/41px var(--display)}
+#stage.lk-paper #inbox>b:first-child,#stage.lk-paper #follow>b:first-child{font:600 12px/17px var(--display);letter-spacing:.1em;text-transform:uppercase}
+#stage.lk-paper #page h3,#stage.lk-paper .row.wk .gut b{font:600 12.5px/20px var(--display);letter-spacing:.1em;text-transform:uppercase}
+#stage.lk-paper .pill{font:700 8px/11px var(--body);letter-spacing:.1em;text-transform:uppercase}
+#stage.lk-paper .l-sh{-webkit-mask-box-image:url(lit-shadow-paper.png) 34 fill / 34px stretch}

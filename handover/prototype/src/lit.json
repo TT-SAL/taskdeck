@@ -1,0 +1,351 @@
+{
+ "shadow": {
+  "file": "lit-shadow.png",
+  "under": true,
+  "blend": "normal",
+  "tint": "shadow",
+  "box": "frame",
+  "outset": 28,
+  "slice": [
+   34,
+   34,
+   34,
+   34
+  ],
+  "note": "on the picture under every window; frame box = border box grown by the 1-px frame outset"
+ },
+ "light": {
+  "key_from": "top-left",
+  "key_azimuth": 135.0,
+  "key_elevation": 40.0,
+  "key_width": 22.0,
+  "sky_share": 0.45,
+  "shadow_sky_share": 0.3,
+  "float_px": 2.0,
+  "rim_px": 3.0
+ },
+ "ao-t20": {
+  "file": "lit-ao-t20.png",
+  "under": false,
+  "blend": "normal",
+  "tint": "shadow",
+  "box": "padding",
+  "outset": 0,
+  "slice": [
+   36,
+   16,
+   16,
+   16
+  ],
+  "note": "over the window body (inside the frame), under nothing; the title bar part is empty"
+ },
+ "gloss-t20": {
+  "file": "lit-gloss-t20.png",
+  "under": false,
+  "blend": "add",
+  "tint": "light",
+  "box": "title",
+  "outset": 0,
+  "slice": [
+   0,
+   8,
+   0,
+   8
+  ],
+  "note": "over the title bar; the bar keeps its own paint and its crisp 1-px edge lines"
+ },
+ "ao-t16": {
+  "file": "lit-ao-t16.png",
+  "under": false,
+  "blend": "normal",
+  "tint": "shadow",
+  "box": "padding",
+  "outset": 0,
+  "slice": [
+   32,
+   16,
+   16,
+   16
+  ],
+  "note": "over the window body (inside the frame), under nothing; the title bar part is empty"
+ },
+ "gloss-t16": {
+  "file": "lit-gloss-t16.png",
+  "under": false,
+  "blend": "add",
+  "tint": "light",
+  "box": "title",
+  "outset": 0,
+  "slice": [
+   0,
+   8,
+   0,
+   8
+  ],
+  "note": "over the title bar; the bar keeps its own paint and its crisp 1-px edge lines"
+ },
+ "ao-t0": {
+  "file": "lit-ao-t0.png",
+  "under": false,
+  "blend": "normal",
+  "tint": "shadow",
+  "box": "padding",
+  "outset": 0,
+  "slice": [
+   16,
+   16,
+   16,
+   16
+  ],
+  "note": "over the window body (inside the frame), under nothing; the title bar part is empty"
+ },
+ "rim": {
+  "file": "lit-rim.png",
+  "under": false,
+  "blend": "add",
+  "tint": "light",
+  "box": "frame",
+  "outset": 10,
+  "slice": [
+   36,
+   36,
+   36,
+   36
+  ],
+  "note": "over the frame; the glints sit on the rounded outer edge, brightest where the key light lands (top-left corner)"
+ },
+ "bloom": {
+  "file": "lit-bloom.png",
+  "under": true,
+  "blend": "add",
+  "tint": "halo x glow",
+  "box": "frame",
+  "outset": 48,
+  "slice": [
+   54,
+   54,
+   54,
+   54
+  ],
+  "note": "under the active window only; a long-tailed glow (sum of three Gaussians) instead of one blur"
+ },
+ "sheen": {
+  "file": "lit-sheen.png",
+  "under": false,
+  "blend": "add",
+  "tint": "light",
+  "box": "body",
+  "space": "screen",
+  "size": [
+   1920,
+   1080
+  ],
+  "note": "sampled in screen space under each window body, so all the glass shows one light"
+ },
+ "picture": {
+  "file": "lit-pic.webp",
+  "sleep": "lit-pic-sleep.webp",
+  "size": [
+   1920,
+   1080
+  ],
+  "note": "replaces the live blur; brightness, saturation and contrast stay live (CSS filter / egui tint)"
+ },
+ "draw": {
+  "note": "Runtime values, mirrored from the Baked light block at the end of a32/style.css. strength multiplies the mask; strong mode (F9) multiplies every strength by 1.7.",
+  "colours": {
+   "shadow": [
+    9,
+    5,
+    20
+   ],
+   "light": [
+    238,
+    232,
+    255
+   ],
+   "halo": [
+    185,
+    168,
+    245
+   ]
+  },
+  "strength": {
+   "shadow": 0.46,
+   "ao": 0.44,
+   "rim": 0.75,
+   "gloss": 0.15,
+   "gloss_active_title": 0.24,
+   "sheen": 0.09,
+   "bloom": "0.42 x glow (glow 0 / 1 / 2.6)"
+  },
+  "light_factor": {
+   "day": 1.0,
+   "night": 0.7,
+   "sleep": 0.45,
+   "applies_to": [
+    "rim",
+    "gloss",
+    "sheen"
+   ]
+  },
+  "sleep": "layers of the day and side windows fade to 0.28 with those windows; the picture crossfades to the sleep picture over 3 s",
+  "order": [
+   "picture",
+   "sleep picture (crossfade)",
+   "shadow (every window)",
+   "bloom (active window)",
+   "windows and their content",
+   "ao",
+   "rim",
+   "gloss",
+   "sheen",
+   "then popups, the block in hand, menus, pages"
+  ]
+ },
+ "shadow-paper": {
+  "file": "lit-shadow-paper.png",
+  "float_px": 7.0,
+  "sky_share": 0.55,
+  "under": true,
+  "blend": "normal",
+  "tint": "shadow",
+  "box": "frame",
+  "outset": 28,
+  "slice": [
+   34,
+   34,
+   34,
+   34
+  ],
+  "note": "on the picture under every window; frame box = border box grown by the 1-px frame outset"
+ },
+ "rim-chamfer": {
+  "file": "lit-rim-chamfer.png",
+  "under": false,
+  "blend": "add",
+  "tint": "light",
+  "box": "frame",
+  "outset": 10,
+  "slice": [
+   36,
+   36,
+   36,
+   36
+  ],
+  "profile": "chamfer",
+  "roughness": 0.3
+ },
+ "gloss-sharp-t20": {
+  "file": "lit-gloss-sharp-t20.png",
+  "under": false,
+  "blend": "add",
+  "tint": "light",
+  "box": "title",
+  "outset": 0,
+  "slice": [
+   0,
+   8,
+   0,
+   8
+  ],
+  "roughness": 0.07
+ },
+ "gloss-sharp-t16": {
+  "file": "lit-gloss-sharp-t16.png",
+  "under": false,
+  "blend": "add",
+  "tint": "light",
+  "box": "title",
+  "outset": 0,
+  "slice": [
+   0,
+   8,
+   0,
+   8
+  ],
+  "roughness": 0.07
+ },
+ "neon": {
+  "file": "lit-neon.png",
+  "under": false,
+  "blend": "add",
+  "tint": "tube colour x glow",
+  "box": "frame",
+  "outset": 28,
+  "slice": [
+   42,
+   42,
+   42,
+   42
+  ],
+  "note": "Neon only: the tube glow, over everything near the frame"
+ },
+ "recess-t20": {
+  "file": "lit-recess-t20.png",
+  "under": false,
+  "blend": "normal",
+  "tint": "shadow",
+  "box": "padding",
+  "outset": 0,
+  "slice": [
+   44,
+   24,
+   24,
+   24
+  ],
+  "note": "Mission: screens sit 6 px below the panel"
+ },
+ "recess-t16": {
+  "file": "lit-recess-t16.png",
+  "under": false,
+  "blend": "normal",
+  "tint": "shadow",
+  "box": "padding",
+  "outset": 0,
+  "slice": [
+   40,
+   24,
+   24,
+   24
+  ],
+  "note": "Mission: screens sit 6 px below the panel"
+ },
+ "recess-t0": {
+  "file": "lit-recess-t0.png",
+  "under": false,
+  "blend": "normal",
+  "tint": "shadow",
+  "box": "padding",
+  "outset": 0,
+  "slice": [
+   24,
+   24,
+   24,
+   24
+  ],
+  "note": "Mission: screens sit 6 px below the panel"
+ },
+ "crt": {
+  "file": "lit-crt.png",
+  "under": false,
+  "blend": "add",
+  "tint": "light",
+  "box": "body",
+  "outset": 0,
+  "slice": [
+   40,
+   24,
+   24,
+   24
+  ],
+  "note": "Mission: the screen glass"
+ },
+ "panel": {
+  "file": "lit-panel.png",
+  "hole": "lit-hole.png",
+  "blend": "soft-light over the paint colour",
+  "tile": 128,
+  "note": "Mission: the console panel, with a hole where each screen is"
+ }
+}

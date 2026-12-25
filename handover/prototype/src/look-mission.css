@@ -1,0 +1,395 @@
+/* ---------------- Mission: a flight console (A35) ----------------
+   Rendered hardware, one light. Every module is a plate of graphite anodised aluminium, brushed along its length; its
+   label is a bead-blasted strip in a pocket, held by two countersunk hex-socket screws; its screen is cut into the plate
+   with a diamond-cut chamfer and sunk under smoked glass. All of it comes out of bake/mission.py.
+
+   The light, chosen once:
+   - the ceiling: one soft box above the console, upper-left. It shades the plates, puts a broad sheen into the brushed
+     metal (brightest towards the top), and casts the screens' recess shadows down and to the right
+   - the far wall: a long low strip, seen only in machined edges: the chamfers' lower and right sides, plate edges, screws
+   - the instruments make their own light: the amber clock (amber is now), the lamp of the module you act on, and its
+     backlit legend. Nothing else glows: no text halos, no window glow, no drop shadows (the screens are set in, not on)
+   F9 does not change this look; F10 only sets how far the instruments' own light reaches. */
+#stage.lk-mission{--display:"Barlow Condensed","IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;
+  --panel:rgb(51,52,55);--etch:#bfc3c8;--etch-lit:#eef4fa;
+  --halo:190,225,255;--icon-acc:#ffb238;--accent:#b8cbe0;
+  --tbar-off:transparent;--tbar:transparent;
+  --s1:rgba(12,14,18,.6);--s2:rgba(16,18,23,.7);--slab:rgba(10,12,16,.42);--slab-hi:rgba(14,16,21,.72);--wbody:var(--s1);
+  --lksat:.88;--lkcon:.95;--lkdim:.92;
+  --bglight:radial-gradient(125% 95% at 50% 46%,rgba(4,6,10,0) 50%,rgba(4,6,10,.42) 100%);
+  --lit-sh:2,3,6;--lit-li:228,240,255;--ls-sh:0;--ls-ao:0;--ls-rim:0;--ls-gl:0;--ls-gla:0;--ls-sn:.05;--ls-bl:0;--ls-ng:0;--ls-cr:.085}
+
+/* the plate: paint, the ceiling light's sheen (screen space) and the brushing (soft light), with a hole for the screen */
+#stage.lk-mission .l-pn{display:block!important;background-color:var(--panel);background-image:url(m-sheen.png),url(m-grain.png);
+  background-size:1920px 1080px,256px 64px;background-repeat:no-repeat,repeat;background-blend-mode:screen,soft-light;
+  -webkit-mask-box-image:url(lit-hole.png) 1 fill / 26px 6px 6px 6px stretch}
+#stage.lk-mission .l-pn.t16{-webkit-mask-box-image:url(lit-hole.png) 1 fill / 22px 6px 6px 6px stretch}
+#stage.lk-mission .l-pn.t0{-webkit-mask-box-image:url(lit-hole.png) 1 fill / 6px stretch}
+/* the plate's rendered form: shade (multiplies) and light (adds), measured against a flat plate so they reproduce the render */
+#stage.lk-mission .l-ps{display:block!important;background:#000;-webkit-mask-box-image:url(m-plate-shade-t20.png) 28 20 8 20 fill / 28px 20px 8px 20px stretch}
+#stage.lk-mission .l-ps.t16{-webkit-mask-box-image:url(m-plate-shade-t16.png) 24 20 8 20 fill / 24px 20px 8px 20px stretch}
+#stage.lk-mission .l-ps.t0{-webkit-mask-box-image:url(m-plate-shade-t0.png) 8 fill / 8px stretch}
+#stage.lk-mission .l-pl{display:block!important;background:#fff;mix-blend-mode:plus-lighter;-webkit-mask-box-image:url(m-plate-light-t20.png) 28 20 8 20 fill / 28px 20px 8px 20px stretch}
+#stage.lk-mission .l-pl.t16{-webkit-mask-box-image:url(m-plate-light-t16.png) 24 20 8 20 fill / 24px 20px 8px 20px stretch}
+#stage.lk-mission .l-pl.t0{-webkit-mask-box-image:url(m-plate-light-t0.png) 8 fill / 8px stretch}
+/* the screen: the recess shadow on the glass, and the glass's glare */
+#stage.lk-mission .l-rc{display:block!important;background:rgba(var(--lit-sh),.9);-webkit-mask-box-image:url(m-recess-t20.png) 24 fill / 24px stretch}
+#stage.lk-mission .l-rc.t16{-webkit-mask-box-image:url(m-recess-t16.png) 24 fill / 24px stretch}
+#stage.lk-mission .l-rc.t0{-webkit-mask-box-image:url(m-recess-t0.png) 24 fill / 24px stretch}
+#stage.lk-mission .l-cr{display:block!important;background:rgba(var(--lit-li),var(--ls-cr));mix-blend-mode:plus-lighter;
+  -webkit-mask-box-image:url(m-glass.png) 40 24 24 24 fill / 40px 24px 24px 24px stretch}
+#stage.lk-mission .l-ao{display:none!important}
+
+/* label strips: laser-etched lettering on the bead-blasted plate; the module you act on has a backlit legend */
+#stage.lk-mission .tb,#stage.lk-mission .wt{box-shadow:none;border-bottom-color:transparent}
+#stage.lk-mission .tb{padding:0 17px 0 23px}      /* clear of the screws at both ends of the strip */
+#stage.lk-mission .wt-t{padding-left:23px}
+#stage.lk-mission .wt-b{right:17px}
+#stage.lk-mission .tb,#stage.lk-mission .wt-t{font:600 13px/19px var(--display);letter-spacing:.18em;text-transform:uppercase;color:var(--etch);text-shadow:0 1px 0 rgba(0,0,0,.4)}
+#stage.lk-mission .wt-t{font-size:12px;line-height:15px;box-shadow:none}
+#stage.lk-mission .win.act .tb,#stage.lk-mission .wt.act,#stage.lk-mission .win.act .tbt,#stage.lk-mission .wt.act .wt-t{color:var(--etch-lit);
+  text-shadow:0 0 calc(2px + 3px*var(--g)) rgba(190,225,255,calc(.45*var(--g))),0 1px 0 rgba(0,0,0,.35)}
+#stage.lk-mission .tbt small{text-transform:none;letter-spacing:.02em;font:500 11px/19px var(--body);color:#a9aeb4;text-shadow:0 1px 0 rgba(0,0,0,.4)}
+#stage.lk-mission .wt-h span{color:#a7acb2;font-weight:600;border-left-color:rgba(0,0,0,.38);text-shadow:0 1px 0 rgba(0,0,0,.4)}
+#stage.lk-mission .wt.act .wt-h span{color:var(--etch-lit);border-left-color:rgba(0,0,0,.45)}
+#stage.lk-mission .wt-h span.we,#stage.lk-mission .wt.act .wt-h span.we{color:#cdbfa4}
+#stage.lk-mission .wt-h span.wd{font:600 11px/15px var(--display);letter-spacing:.16em}
+/* the idle part of a strip is an engraved scale: a short tick every 6 px, a long one every 30 */
+#stage.lk-mission .tbt::after{height:6px;background:
+  repeating-linear-gradient(90deg,rgba(0,0,0,.55) 0 1px,transparent 1px 30px) 0 0/100% 6px no-repeat,
+  repeating-linear-gradient(90deg,rgba(0,0,0,.45) 0 1px,transparent 1px 6px) 0 3px/100% 3px no-repeat,
+  repeating-linear-gradient(90deg,rgba(255,255,255,.07) 0 1px,transparent 1px 6px) 1px 3px/100% 3px no-repeat}
+/* lamps: rendered chrome bezels; the lit one is the module you act on */
+#stage.lk-mission .wic svg{display:none}
+#stage.lk-mission .wic{display:inline-block;flex:none;width:13px;height:13px;margin:0 2px 0 0;border-radius:50%;background:url(m-lamp-off.png) 0 0/13px 13px no-repeat}
+#stage.lk-mission .wt .wic{width:11px;height:11px;background-size:11px 11px}      /* a smaller lamp on the 16-px day strips */
+#stage.lk-mission .win.act .wic,#stage.lk-mission .wt.act .wic{background-image:url(m-lamp-on.png);
+  box-shadow:0 0 1px rgba(235,246,255,.9),0 0 calc(3px + 5px*var(--g)) rgba(170,215,255,calc(.55*var(--g)))}
+/* push-buttons: small machined keys */
+#stage.lk-mission .tbb u,#stage.lk-mission .wt-b u{background:linear-gradient(180deg,#4a4d52,#36393d);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -1px 0 rgba(0,0,0,.45),0 0 0 1px #121315}
+#stage.lk-mission .tbb u svg,#stage.lk-mission .wt-b u svg,#stage.lk-mission .gly{fill:#d9dde2}
+
+/* instruments: the amber segment clock, readouts, annunciators, LED bars */
+#stage.lk-mission #clock{color:#ffb238;text-shadow:none;letter-spacing:0;line-height:0}
+#stage.lk-mission #clock svg.seg{display:block;height:58px;width:auto;overflow:visible;filter:drop-shadow(0 0 2px rgba(255,176,56,.6)) drop-shadow(0 0 calc(5px + 6px*var(--g)) rgba(255,140,24,calc(.16 + .1*var(--g))))}
+#stage.lk-mission .seg .n{fill:#ffb238}#stage.lk-mission .seg .o{fill:rgba(255,178,56,.07)}
+#stage.lk-mission #date{font:600 13px/19px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:#dbe6f0;text-shadow:none}
+#stage.lk-mission .dnum{font:600 22px/26px var(--mono);letter-spacing:-.02em;text-shadow:none}
+#stage.lk-mission .mk.big b.n{font:600 24px/41px var(--mono);letter-spacing:-.02em}
+#stage.lk-mission #inbox>b:first-child,#stage.lk-mission #follow>b:first-child{font:700 13px/17px var(--display);letter-spacing:.16em;text-transform:uppercase}
+#stage.lk-mission #page h3{font:600 15px/20px var(--display);letter-spacing:.16em;text-transform:uppercase}
+#stage.lk-mission .row.wk .gut b:not(.wn){font:600 13px/16px var(--display);letter-spacing:.16em;text-transform:uppercase}
+#stage.lk-mission .row.wk .gut b.wn{font:500 11px/13px var(--mono);letter-spacing:-.01em;text-transform:none}
+#stage.lk-mission .pill{font:700 9px/11px var(--display);letter-spacing:.14em;text-transform:uppercase}
+#stage.lk-mission #side #follow,#stage.lk-mission #side #inbox{background:linear-gradient(180deg,rgba(16,18,22,.92),rgba(10,12,15,.92));box-shadow:inset 0 0 0 1px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.05),0 1px 0 rgba(255,255,255,.06)}
+#stage.lk-mission #follow>b:first-child{color:#ffb238;text-shadow:0 0 calc(3px + 4px*var(--g)) rgba(255,170,50,calc(.45*var(--g)))}
+#stage.lk-mission #inbox>b:first-child{color:#dfeaf5;text-shadow:none}
+#stage.lk-mission .ld-bar,#stage.lk-mission #nprog,#stage.lk-mission .wbar{-webkit-mask-image:repeating-linear-gradient(90deg,#000 0 4px,transparent 4px 6px)}
+#stage.lk-mission .menu div:hover{background:rgba(184,203,224,.14);color:#fff}
+#stage.lk-mission .pwin .tb{background:var(--panel)}
+
+/* ================= A36: one designed console =================
+   Nothing here is a setting: the look, its light and its glow are decided.
+   Type: Barlow Semi Condensed (an industrial DIN-like face) for words, JetBrains Mono for every time, count and readout,
+   Barlow Condensed for the etched legends. Medium weights; nothing heavier than 600.
+   Glass: clear. The picture reads at nearly full brightness through every screen; legibility comes from a tight dark
+   halo on screen text, not from darkening the picture.
+   Glow, designed once: screen text is emitted light (a faint cool bloom over its dark halo); amber glows amber (the clock,
+   the now line, today); the lit LED glows ice. Nothing else gives off light. */
+#stage.lk-mission{--body:"Barlow Semi Condensed","Barlow","IBM Plex Sans",sans-serif;--mono:"JetBrains Mono","IBM Plex Mono",ui-monospace,monospace;
+  font-family:var(--body);font-variant-numeric:tabular-nums;
+  --s1:rgba(8,10,14,.44);--s2:rgba(11,13,17,.54);--slab:rgba(8,10,14,.22);--slab-hi:rgba(12,14,18,.6);
+  --lkdim:1.22;--lkcon:1.12;--lksat:1.0;
+  --bglight:radial-gradient(125% 95% at 50% 46%,rgba(4,6,10,0) 58%,rgba(4,6,10,.3) 100%);
+  --halo-txt:0 0 1px rgba(2,4,8,.95),0 0 3px rgba(2,4,8,.75),0 0 7px rgba(2,4,8,.45),0 0 12px rgba(200,226,255,.07)}
+#stage.lk-mission b,#stage.lk-mission strong,#stage.lk-mission #tasks .t b{font-weight:600}
+/* screen text: a dark halo for the picture behind it, and a faint bloom because it is light on glass */
+#stage.lk-mission .wb,#stage.lk-mission .row,#stage.lk-mission .gut,#stage.lk-mission #glance,#stage.lk-mission .wc,#stage.lk-mission #tasks,#stage.lk-mission #load,#stage.lk-mission #marks{text-shadow:var(--halo-txt)}
+#stage.lk-mission .cap{background:rgba(4,6,10,.34);box-shadow:0 0 0 2px rgba(4,6,10,.34);text-shadow:var(--halo-txt)}
+#stage.lk-mission .well b,#stage.lk-mission .wx,#stage.lk-mission .ld-val,#stage.lk-mission .du,#stage.lk-mission .pl,#stage.lk-mission .wh,#stage.lk-mission #more,#stage.lk-mission .dimn b,#stage.lk-mission .wc .hd,#stage.lk-mission .mk .pp{font-family:var(--mono);font-weight:500;letter-spacing:-.01em;text-shadow:var(--halo-txt)}
+#stage.lk-mission .well b{font-size:11px}#stage.lk-mission .row.gl .well b{font-size:13px}
+/* the big readouts */
+#stage.lk-mission #free{font:600 33px/38px var(--body);letter-spacing:.005em;text-shadow:var(--halo-txt)}
+#stage.lk-mission #next{font:500 18px/26px var(--mono);letter-spacing:-.02em;text-shadow:var(--halo-txt)}
+#stage.lk-mission .dnum{font:500 24px/26px var(--mono);letter-spacing:-.04em}
+#stage.lk-mission .mk.big b.n{font:500 25px/41px var(--mono);letter-spacing:-.04em}
+/* tags, badges and pills: outlined, square, mono */
+#stage.lk-mission .pill{background:transparent;box-shadow:inset 0 0 0 1px rgba(215,225,236,.34);border-radius:0;color:#cdd6df;font:600 10px/14px var(--mono);letter-spacing:.06em;padding:0 4px;height:14px}
+#stage.lk-mission .pill.tdy{background:rgba(255,178,56,.1);box-shadow:inset 0 0 0 1px rgba(255,178,56,.85),0 0 6px rgba(255,160,40,.3);color:#ffc164}
+#stage.lk-mission .ct{background:transparent!important;box-shadow:inset 0 0 0 1px var(--c);color:var(--c);border-radius:0;font:600 8.5px/13px var(--mono);letter-spacing:.06em}
+#stage.lk-mission .sv{border-radius:0;font:600 9.5px/13px var(--mono)}
+#stage.lk-mission .sv.s1,#stage.lk-mission .sv.s2,#stage.lk-mission .sv.s3{background:transparent;box-shadow:inset 0 0 0 1px rgba(205,216,228,.42);color:#cdd6df}
+#stage.lk-mission .sv.s4{background:transparent;box-shadow:inset 0 0 0 1px #ffb238;color:#ffc164}
+#stage.lk-mission .sv.s5{background:rgba(255,92,92,.14);box-shadow:inset 0 0 0 1px #ff6b6b;color:#ff9a9a}
+#stage.lk-mission kbd{background:transparent;box-shadow:inset 0 0 0 1px rgba(215,225,236,.42);border-radius:0;color:#dfe7ef;font-family:var(--mono);font-weight:500;text-shadow:none}
+/* the now line and its flag: amber, outlined, a little glow because it is the present */
+#stage.lk-mission .now{box-shadow:0 0 5px rgba(255,165,40,.7),0 0 14px rgba(255,140,20,.28)}
+#stage.lk-mission .now i{background:rgba(10,8,4,.72);color:#ffc164;box-shadow:inset 0 0 0 1px #ffb238,0 0 8px rgba(255,150,30,.35);border-radius:0;font:500 10.5px/13px var(--mono);text-shadow:0 0 4px rgba(255,160,40,.5)}
+/* weather as a readout, not a picture */
+#stage.lk-mission .wi{width:auto;height:auto;display:inline-block;vertical-align:baseline}
+#stage.lk-mission .wi svg{display:none}
+#stage.lk-mission .wi::after{content:attr(title);font:600 8.5px/12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#93a3b3;margin-right:5px}
+#stage.lk-mission .hwx .wi::after{font-size:10px}
+/* "still to place" is dim amber, not stripes; the patterns that stay are fine 1-px rules */
+#stage.lk-mission .ld-p2,#stage.lk-mission .ld-row.cur .ld-bar .ld-p2,#stage.lk-mission .meter .me3,#stage.lk-mission .ld-key .k2,#stage.lk-mission .sw.k2{background:rgba(255,178,56,.42)}
+#stage.lk-mission .ld-bar .ld-p2,#stage.lk-mission .ld-col:not(.cur) .ld-p2,#stage.lk-mission .wbar .p2{background:rgba(190,204,218,.3)}
+#stage.lk-mission .it.b.ask .bk{background:repeating-linear-gradient(135deg,var(--hand) 0 1px,rgba(10,8,4,.75) 1px 4px)}
+#stage.lk-mission .ev.unc{background:repeating-linear-gradient(135deg,var(--c) 0 1px,color-mix(in srgb,var(--c) 22%,transparent) 1px 4px)}
+#stage.lk-mission .offz{background:repeating-linear-gradient(135deg,rgba(190,204,218,.16) 0 1px,rgba(190,204,218,.05) 1px 6px)}
+#stage.lk-mission .gone{background:repeating-linear-gradient(135deg,rgba(2,3,6,.62) 0 1px,rgba(2,3,6,.5) 1px 5px)}
+/* events: flat, no bevels */
+#stage.lk-mission .ev{box-shadow:0 0 0 1px rgba(2,3,6,.7)}
+/* panel LEDs instead of lamps: a dark slot at rest, ice-white on the module you act on */
+#stage.lk-mission .wic,#stage.lk-mission .wt .wic{width:9px;height:4px;margin:0 6px 0 0;border-radius:0;background:#16191c;background-image:none;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.65),0 1px 0 rgba(255,255,255,.07)}
+#stage.lk-mission .win.act .wic,#stage.lk-mission .wt.act .wic{background:#e6f4ff;background-image:none;box-shadow:0 0 1px #fff,0 0 5px rgba(170,215,255,.8),0 0 12px rgba(150,200,255,.35)}
+/* module codes, etched at the end of each strip */
+#stage.lk-mission .tb::after{content:var(--code,"");flex:none;margin-left:8px;font:500 9px/19px var(--mono);letter-spacing:.08em;color:#8a9097;text-shadow:0 1px 0 rgba(0,0,0,.45)}
+#stage.lk-mission #w-next{--code:"M-02"}#stage.lk-mission #w-marks{--code:"M-03"}#stage.lk-mission #w-cmd{--code:"M-04"}#stage.lk-mission #w-load{--code:"M-05"}#stage.lk-mission #w-tasks{--code:"M-06"}#stage.lk-mission #w-notes{--code:"M-07"}
+/* the clock's weather line already says it in words */
+#stage.lk-mission .hwx .wi{display:none}
+/* dense lists sit behind slightly deeper glass than the open timeline */
+#stage.lk-mission #side .wb,#stage.lk-mission #side #load{background:rgba(8,10,14,.54)}
+
+/* ================= A38: one light, shared =================
+   The picture is seen through the console's glass and in its light: graded once (bake/mission.py), drawn unfiltered by day.
+   The screens are physical: the cover glass of all of them is one plane and mirrors the room (the ceiling panel lands as a
+   soft rectangle across the upper screens), and their backlight falls off into the corners.
+   The light is shared: a screen lights the cut edge around it, and the clock lights its edge amber.
+   The hierarchy is made of light, not of hiding: primary screens (the clock, Next Up, today) carry a little more backlight,
+   brighter edge light and more bloom in their type; background screens (weeks ahead, notes) sit behind deeper glass. */
+#stage.lk-mission{--lksat:.952;--lkcon:1.25;--lkdim:1.25;--ls-sn:0;--ls-cr:0}
+#stage.lk-mission.lit::before{background:var(--bglight),url(m-pic.webp) 0 0/1920px 1080px no-repeat}
+#stage.lk-mission #lit-u .l-pic{background:var(--bglight),url(m-pic-sleep.webp) 0 0/1920px 1080px no-repeat}
+/* the screen's light on its edge */
+#stage.lk-mission .l-sp{display:block!important;mix-blend-mode:plus-lighter;background:rgba(205,228,255,.15);-webkit-mask-box-image:url(m-spill-t20.png) 28 20 8 20 fill / 28px 20px 8px 20px stretch}
+#stage.lk-mission .l-sp.t16{-webkit-mask-box-image:url(m-spill-t16.png) 24 20 8 20 fill / 24px 20px 8px 20px stretch}
+#stage.lk-mission .l-sp.t0{-webkit-mask-box-image:url(m-spill-t0.png) 8 fill / 8px stretch}
+#stage.lk-mission .l-sp.lv1{background:rgba(210,232,255,.26)}#stage.lk-mission .l-sp.lv3{background:rgba(200,222,250,.09)}      /* dark glass gives off little light; the clock gives off a lot */
+#stage.lk-mission .l-sp.amb{background:rgba(255,168,58,.6)}
+/* the glass: backlight falloff, the room's reflection, and a primary screen's extra backlight */
+#stage.lk-mission .l-vg{display:block!important;background:#000;-webkit-mask-box-image:url(m-corners.png) 48 fill / 48px stretch}
+#stage.lk-mission .l-rf{display:block!important;mix-blend-mode:plus-lighter;background:rgba(222,236,255,.07);-webkit-mask-image:url(m-reflect.png);-webkit-mask-size:1920px 1080px;-webkit-mask-repeat:no-repeat}
+#stage.lk-mission .l-bk.lv1{display:block!important;mix-blend-mode:plus-lighter;background:rgba(190,215,250,.028)}
+/* type on primary screens blooms a little more; background screens sit behind deeper glass */
+#stage.lk-mission #w-next,#stage.lk-mission #w-clock,#stage.lk-mission .row.today{--halo-txt:0 0 1px rgba(2,4,8,.95),0 0 3px rgba(2,4,8,.75),0 0 7px rgba(2,4,8,.42),0 0 14px rgba(205,228,255,.16)}
+#stage.lk-mission .row.wk{--slab:rgba(8,10,14,.34)}
+#stage.lk-mission #w-notes .wb{background:rgba(8,10,14,.62)}
+
+/* ================= A39: deadlines never sink into the picture =================
+   A deadline is what you plan toward, so it is the one mark that is always solid: a far deadline is ice-white rather
+   than a faded grey, the pin is a full-strength line with a little light and a dark keyline, and its name plate is opaque
+   with a 3-px edge in the urgency colour (white far off, amber today, red in the last hour). */
+#stage.lk-mission .u-far{--u:#e2ecf8}#stage.lk-mission .u-old{--u:#97a1ad}
+#stage.lk-mission .dline,#stage.lk-mission .dline.u-far{opacity:1;box-shadow:0 0 0 1px rgba(2,4,8,.6),0 0 7px color-mix(in srgb,var(--u) 55%,transparent)}
+#stage.lk-mission .dline.u-old{opacity:.7;box-shadow:0 0 0 1px rgba(2,4,8,.5)}
+#stage.lk-mission .dline i{filter:drop-shadow(0 0 1px rgba(2,4,8,.95)) drop-shadow(0 0 3px color-mix(in srgb,var(--u) 50%,transparent))}
+#stage.lk-mission .dl{background:rgba(4,6,10,.9);color:#f4f8fc;text-shadow:none;font-weight:600;box-shadow:0 0 0 1px rgba(2,4,8,.6)}
+#stage.lk-mission .dl.l{border-right:3px solid var(--u)}#stage.lk-mission .dl.r{border-left:3px solid var(--u)}
+#stage.lk-mission .dl.u-day{background:color-mix(in srgb,var(--u) 20%,rgba(4,6,10,.92))}
+#stage.lk-mission .dl.u-hour,#stage.lk-mission .dl.u-final,#stage.lk-mission .dl.u-miss{background:color-mix(in srgb,var(--u) 34%,rgba(4,6,10,.92));color:#fff}
+#stage.lk-mission .dl.u-old{color:#aab3be;background:rgba(4,6,10,.82)}
+#stage.lk-mission .dl.sel{box-shadow:0 0 0 2px var(--hand),0 0 12px rgba(255,170,50,.45)}
+
+/* A41: job zones keep the work colour on glass; the kind of day is an outlined module code, lit for an office day */
+#stage.lk-mission .offz.dz{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 16%,transparent) 0 1px,color-mix(in srgb,var(--c) 5%,transparent) 1px 7px);border-left:1px solid color-mix(in srgb,var(--c) 50%,transparent)}
+#stage.lk-mission .offz.dz.job{background:linear-gradient(180deg,color-mix(in srgb,var(--c) 70%,transparent) 0 1px,transparent 1px),repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 38%,transparent) 0 1px,color-mix(in srgb,var(--c) 15%,transparent) 1px 6px);border-left:2px solid color-mix(in srgb,var(--c) 92%,transparent)}
+#stage.lk-mission .offz.dz.job span{color:color-mix(in srgb,var(--c) 55%,#fff);font-weight:700}
+#stage.lk-mission .dty{font:600 9px/13px var(--mono);letter-spacing:.04em;color:#a3b2c2;border-color:rgba(205,216,228,.3);background:rgba(5,8,12,.28)}
+#stage.lk-mission .dty.office{color:#f2f7fc;border-color:rgba(226,236,248,.72);background:rgba(226,236,248,.1)}
+#stage.lk-mission .dty.switched{color:#fff;border-color:rgba(236,244,252,.85)}
+#stage.lk-mission .dty:hover{color:#fff;border-color:#fff}
+#stage.lk-mission .cpt .gut .dty{font-size:8px;line-height:11px}
+
+/* A42 */
+#stage.lk-mission .hid{background:rgba(5,7,11,.8);color:#b6c3d0;border:1px solid rgba(205,216,228,.28);font:600 10px/15px var(--mono)}
+#stage.lk-mission .qz{border-left:1px dashed rgba(206,218,230,.42)}#stage.lk-mission .qz span{font:600 9px/11px var(--mono);letter-spacing:.06em;color:#9aa9b8}
+#stage.lk-mission .row:not(.cpt) .dhead .dty{font-size:10px;line-height:14px}
+#stage.lk-mission .dty.off{color:#e8eef5;border-color:rgba(226,236,248,.5);background:rgba(226,236,248,.05)}
+#stage.lk-mission #date .dyn.office,#stage.lk-mission #date .dyn.remote{color:#ffc24d}
+
+/* ================= A43: the last pass before the handover =================
+   Type: one scale. 10 px only for tags and legends (caps, or two or three mono letters), 11 for detail, 12 for working text,
+   13 for tomorrow, 15 for today, 18 / 24 / 34 for the readouts. Nothing under 10, nothing heavier than 600.
+   Words that have to be read are light enough on any part of the picture; only what is over, or etched into the metal, is quieter.
+   Lines stop at words: a pin or the now line never runs through a name. Mint is gone: what the machine offers is ice, what is
+   yours and now is amber, what is wrong is red. */
+#stage.lk-mission{--dim:#c9d1d8;--faint:#b1bac2;--go:#bedefa;--plate:rgba(6,8,12,.9);--etch:#d2d6db;
+  --halo-txt:0 0 1px rgba(2,4,8,.98),0 0 3px rgba(2,4,8,.85),0 0 7px rgba(2,4,8,.5),0 0 12px rgba(200,226,255,.07)}
+#stage.lk-mission #w-next,#stage.lk-mission #w-clock,#stage.lk-mission .row.today{--halo-txt:0 0 1px rgba(2,4,8,.98),0 0 3px rgba(2,4,8,.85),0 0 7px rgba(2,4,8,.5),0 0 14px rgba(205,228,255,.16)}
+#stage.lk-mission{font-weight:500}
+#stage.lk-mission #free,#stage.lk-mission .mk.big .hd,#stage.lk-mission #follow>b:first-child,#stage.lk-mission #inbox>b:first-child{font-weight:600}
+#stage.lk-mission .mk b.n{font-size:15px}#stage.lk-mission .mk.big b.n{font-size:24px}
+/* rows are set, not slid: their title bars never moved with them, so for a moment the bars covered the rows */
+#stage.lk-mission .row{transition:opacity .18s}
+
+/* tags: the calendar in two letters, the severity as a number */
+#stage.lk-mission .ct{flex:none;width:14px;height:13px;padding:0;text-align:left;font:600 10px/13px var(--mono);letter-spacing:0;vertical-align:middle;box-shadow:none;color:color-mix(in srgb,var(--c,#dfe6ed) 66%,#fff)}
+#stage.lk-mission .sv{flex:none;width:13px;height:13px;font:600 10px/13px var(--mono);vertical-align:middle}
+#stage.lk-mission #inbox .ct,#stage.lk-mission #inbox .sv,#stage.lk-mission #follow .ct,#stage.lk-mission #follow .sv{top:-1px}
+#stage.lk-mission .it.g15 .ct{width:16px;height:16px;font-size:11px;line-height:16px}
+#stage.lk-mission .it.g15 .sv,#stage.lk-mission .row.today.gl .dl .sv{width:16px;height:16px;font-size:11px;line-height:16px}
+
+/* names on the timeline */
+#stage.lk-mission .it .ev,#stage.lk-mission .it .bk{z-index:2}
+#stage.lk-mission .cap{z-index:4;display:flex;align-items:center;gap:5px;height:13px;padding:0 4px 0 2px;font-size:11px;font-weight:500;line-height:13px;box-shadow:none}
+#stage.lk-mission .it.b .cap,#stage.lk-mission .it.pp .cap{font-weight:600}
+#stage.lk-mission .it.g15 .cap{height:18px;font-size:15px;line-height:18px}
+#stage.lk-mission .it.g13 .cap{height:16px;font-size:13px;line-height:16px}
+#stage.lk-mission .it.two .cap{display:block;height:28px}
+#stage.lk-mission .it.two .cap b{display:flex;align-items:center;gap:5px;height:15px;font-size:12px;font-weight:600}
+#stage.lk-mission .it.two .cap span{display:block;font:500 11px/13px var(--body);color:var(--dim)}
+#stage.lk-mission .it.past{z-index:4;opacity:.62}
+#stage.lk-mission .it.pick .cap,#stage.lk-mission .it.b.pick .cap{background:var(--paper);color:var(--ink);text-shadow:none;box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--hand),0 0 12px rgba(255,178,56,.55)}
+#stage.lk-mission .it.pick .cap b,#stage.lk-mission .it.pick .cap span{color:var(--ink)}
+#stage.lk-mission .it.pick .ct,#stage.lk-mission .it.pick .sv{color:var(--ink);background:transparent!important}#stage.lk-mission .it.pick .sv{box-shadow:inset 0 0 0 1px var(--ink)}
+#stage.lk-mission .it.fm .cap{box-shadow:0 0 0 1px var(--go),0 0 8px rgba(170,215,255,.4)}
+/* a block that is done is quiet: a hollow bar and a tick */
+#stage.lk-mission .it.b.done .bk{background:rgba(196,208,220,.32);box-shadow:inset 0 0 0 1px rgba(196,208,220,.75),0 0 0 1px rgba(2,3,6,.6)}
+#stage.lk-mission .it.b.done .cap,#stage.lk-mission .it.b.done .cap b{color:var(--dim);font-weight:500}
+
+/* deadlines and the now line */
+#stage.lk-mission .dline{z-index:3}
+#stage.lk-mission .now:not(.pre):not(.post){z-index:3;background:none;box-shadow:none}
+#stage.lk-mission .now s{position:absolute;left:0;width:2px;background:var(--hand);box-shadow:0 0 5px rgba(255,165,40,.7),0 0 14px rgba(255,140,20,.28)}
+#stage.lk-mission .dline.sel,#stage.lk-mission .dl.sel{z-index:7}
+#stage.lk-mission .dl{z-index:5;display:flex;align-items:center;gap:5px;padding:0 6px;line-height:1.2}
+#stage.lk-mission .dl.l{justify-content:flex-end}
+#stage.lk-mission .dl .sv{margin:0;vertical-align:baseline}
+#stage.lk-mission .now i{font-size:11px;line-height:14px}#stage.lk-mission .row.gl .now i{font-size:13px;line-height:17px}
+
+/* zones: hours that are spoken for. What is the same every day is only a shade on the narrow rows */
+#stage.lk-mission .offz.dly{background:none;border-left:0}
+#stage.lk-mission .offz span,#stage.lk-mission .qz span{z-index:4;bottom:3px;padding:0 3px;font:600 10px/12px var(--body);letter-spacing:.08em;text-transform:uppercase;color:#c0cad4;text-shadow:var(--halo-txt)}
+#stage.lk-mission .offz span{left:4px}#stage.lk-mission .qz span{right:auto}
+#stage.lk-mission .offz.dz.job span{font-weight:600}
+
+/* free time */
+#stage.lk-mission .well b{z-index:4;color:#e3e9ef}
+#stage.lk-mission .well b span{display:inline-flex;align-items:center;gap:5px;padding:0 5px;background:rgba(4,6,10,.3)}
+#stage.lk-mission .well kbd{position:static;margin:0}
+
+/* a day's own label */
+#stage.lk-mission .dhead{height:29px;margin-bottom:1px}
+#stage.lk-mission .dwk{font:600 11px/14px var(--body);letter-spacing:.08em;color:#cdd5dc}
+#stage.lk-mission .dty{border-radius:0;font-style:normal}
+#stage.lk-mission .row:not(.cpt) .dhead .dty{margin:1px 0 0;padding:0 5px;font:600 10px/12px var(--mono);letter-spacing:.06em}
+#stage.lk-mission .cpt .gut{padding:3px 9px 0 13px}
+#stage.lk-mission .cpt .gut .l1{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:14px}
+#stage.lk-mission .cpt .dname{flex:none;width:37px;font:600 12px/14px var(--body);color:var(--tx)}
+#stage.lk-mission .cpt .gut .dty,#stage.lk-mission .wc .dty{flex:none;margin:0;padding:0;border:0;background:none;font:500 11px/13px var(--body);letter-spacing:0;text-transform:none;color:var(--dim)}
+#stage.lk-mission .cpt .gut .dty.switched{color:#eef4fa}
+#stage.lk-mission .cpt .gut .dty.office,#stage.lk-mission .wc .dty.office{padding:0 4px;color:#f4f8fc;box-shadow:inset 0 0 0 1px rgba(226,236,248,.62)}
+#stage.lk-mission .cpt .gut .dty:hover,#stage.lk-mission .wc .dty:hover{color:#fff;text-decoration:underline;text-underline-offset:2px}
+#stage.lk-mission .cpt .fr{margin-left:auto;font:500 11px/14px var(--body);color:var(--dim)}
+#stage.lk-mission .ech,#stage.lk-mission .lch{font-size:11px;line-height:13px}
+#stage.lk-mission .alld b{font:600 10px/13px var(--mono);background:transparent;box-shadow:inset 0 0 0 1px rgba(205,216,228,.42);color:var(--dim);border-radius:0}
+#stage.lk-mission .alld,#stage.lk-mission .amb{display:flex;align-items:center;gap:5px;font-size:11px}
+#stage.lk-mission .amb{color:var(--dim)}
+#stage.lk-mission .ax .alld .el{flex:0 1 auto}
+#stage.lk-mission .cpt .gut .alld{height:14px;padding:0;border:0;background:none}
+#stage.lk-mission .gflag,#stage.lk-mission .gcap{text-shadow:none}
+
+/* the weeks ahead */
+#stage.lk-mission .wc{padding-top:1px}
+#stage.lk-mission .wc .hd{justify-content:flex-start;align-items:baseline;gap:6px;height:13px;font-family:var(--body);letter-spacing:0;color:var(--dim)}
+#stage.lk-mission .wc .hd b{font:600 11px/13px var(--body);letter-spacing:.01em;color:#eef3f8}
+#stage.lk-mission .wc .hd span{margin-left:auto;font:500 11px/13px var(--body);color:var(--dim)}
+#stage.lk-mission .wc .ln.st,#stage.lk-mission .wc .ln.fm{font-weight:600}
+#stage.lk-mission .wc .ms i.jb{opacity:.36}
+#stage.lk-mission .row.wk .gut .dim{color:var(--dim)}
+#stage.lk-mission .alln{height:1px;opacity:.75}
+#stage.lk-mission .str{font-style:normal;font-size:10px;vertical-align:.5px}
+
+/* legends and scales */
+#stage.lk-mission .wt-h span{color:#d3d9de}
+#stage.lk-mission .wt-h span.we,#stage.lk-mission .wt.act .wt-h span.we{color:inherit}
+#stage.lk-mission .wt-h span.lat{font-size:10px}
+#stage.lk-mission .tbt small{color:#bcc2c8}
+#stage.lk-mission #thead{flex:1;color:inherit}
+#stage.lk-mission .tb::after{font-size:10px}
+#stage.lk-mission .hid{font:600 11px/16px var(--body);color:var(--tx);background:var(--plate);border:0;box-shadow:inset 0 0 0 1px rgba(205,216,228,.3)}
+#stage.lk-mission .wxs{background:rgba(5,7,11,.36);border-bottom-color:rgba(205,216,228,.1)}
+#stage.lk-mission .amb.on{z-index:4;color:var(--tx)}#stage.lk-mission .amb.on{gap:0}#stage.lk-mission .amb.on .el{flex:none;padding:0 4px 0 0;background:rgba(4,6,10,.4)}#stage.lk-mission .amb.on .ct{background:rgba(4,6,10,.4)!important;width:21px;padding-left:2px}
+#stage.lk-mission .wx{font-size:12px;color:#dfe6ed;gap:0}#stage.lk-mission .row.gl .wx{font-size:13px}
+#stage.lk-mission .wi::after{font:600 10px/12px var(--mono);letter-spacing:.06em;color:#b7c3cf;margin-right:6px}
+
+/* the clock's three lines */
+#stage.lk-mission #date{font:600 13px/19px var(--mono);letter-spacing:.04em;color:#e3ebf2}
+#stage.lk-mission #date .wk{color:var(--faint)}
+#stage.lk-mission #date .dyn{color:#e3ebf2}#stage.lk-mission #date .dyn.on{color:#ffc24d}
+#stage.lk-mission #w-clock .hwx{font:500 13px/19px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:#cbd5de}
+#stage.lk-mission .mk.none{height:62px;padding:0 12px;background:none;color:var(--dim);cursor:default;font-weight:500}
+#stage.lk-mission .mk .pp{color:#dae1e7}#stage.lk-mission .mk .pp b{color:var(--tx)}
+
+/* the typed line, the cards and the list */
+#stage.lk-mission .sync i{background:#d5e9fb;box-shadow:0 0 0 1px #121315,0 0 5px rgba(170,215,255,.6)}#stage.lk-mission .sync.fail i{background:#ff6b6b;box-shadow:0 0 0 1px #121315}
+#stage.lk-mission #cmd::placeholder{color:#a3adb7}
+#stage.lk-mission #pvline{font-size:12px}#stage.lk-mission #pvline b{font:600 11px var(--mono);letter-spacing:.06em}
+#stage.lk-mission #pvline .rest{color:#dbe2e9}#stage.lk-mission #pvline .rest .kk{margin-right:12px}
+#stage.lk-mission #hints .syn{display:flex;flex-wrap:wrap;gap:0 13px;margin-top:3px;line-height:16px;color:var(--dim)}
+#stage.lk-mission #hints .syn b{font:500 11px/16px var(--mono);color:#eef3f8}
+#stage.lk-mission #hints{min-height:0;color:var(--dim)}#stage.lk-mission #hints.live{margin-top:4px}
+#stage.lk-mission #pvline:empty{display:none}
+#stage.lk-mission #hints.sheet{padding:7px 9px 8px;margin-top:5px;gap:0 10px;background:var(--plate);box-shadow:inset 0 0 0 1px rgba(205,216,228,.22);color:#d9e1e8}
+#stage.lk-mission #hints.sheet .kc>b{display:block;margin-bottom:3px;font:600 11px/16px var(--display);letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+#stage.lk-mission #hints.sheet .kk{height:18px;line-height:18px}#stage.lk-mission #hints.sheet .hm{display:block;height:18px;line-height:18px;color:var(--faint)}
+#stage.lk-mission kbd{font-size:10px;font-weight:600}
+#stage.lk-mission .t.big .l2,#stage.lk-mission .t.done,#stage.lk-mission .t.done .du{color:var(--dim)}
+/* a task: its words line up under its name, and the bars start on one line, so their lengths compare */
+#stage.lk-mission .t.big .ti{flex:0 1 auto}
+#stage.lk-mission .t.big .l2{padding-left:19px;gap:8px}#stage.lk-mission .t.big .am{flex:none;width:124px;overflow:hidden;text-overflow:ellipsis}
+#stage.lk-mission .pl{width:44px;color:var(--tx)}#stage.lk-mission .pl.ok{color:var(--dim)}
+#stage.lk-mission .bar{height:6px;border-color:rgba(214,224,234,.5)}
+#stage.lk-mission .tg{font:600 11px/17px var(--display);letter-spacing:.16em;color:#cbd3da}
+#stage.lk-mission .tg span{font:500 11px/17px var(--mono);letter-spacing:0}
+#stage.lk-mission #tasks .none{padding:10px 9px;font-size:12px;line-height:18px;color:var(--dim)}#stage.lk-mission #tasks .none span{font-family:var(--mono);color:var(--tx)}
+#stage.lk-mission .t.fsel{background:linear-gradient(90deg,rgba(190,222,250,.24),rgba(190,222,250,.04));box-shadow:inset 4px 0 0 var(--go)}
+#stage.lk-mission #more{color:var(--dim)}
+#stage.lk-mission .ld-lab,#stage.lk-mission .ld-note,#stage.lk-mission .ld-row .ld-val{font-size:11px;color:var(--dim)}#stage.lk-mission .ld-row.cur .ld-lab,#stage.lk-mission .ld-row .ld-val b{color:var(--tx)}
+#stage.lk-mission .ld-head{color:var(--tx)}#stage.lk-mission .ld-head .bad{color:#ffa3aa}
+
+/* find: everything that does not match steps back, deadlines too */
+#stage.lk-mission #rows.finding .dl:not(.fm){opacity:.28}#stage.lk-mission #rows.finding .dline:not(.fm){opacity:.2}
+#stage.lk-mission #rows.finding .dl.fm{box-shadow:0 0 0 1px var(--go),0 0 8px rgba(170,215,255,.4)}
+
+/* menus float: a hairline of light and a soft shadow, no offset block */
+#stage.lk-mission .menu .tk{display:inline-block;width:16px;font-style:normal}
+#stage.lk-mission .menu{background:rgb(14,17,21);box-shadow:0 0 0 1px rgba(200,212,224,.26),0 10px 28px rgba(0,0,0,.6)}
+#stage.lk-mission .menu div{font-size:12px;line-height:17px}
+
+/* Settings and the Archive: plates like the others, with controls cut into them. A page is as large as what it holds */
+#stage.lk-mission #page{background:rgba(3,5,8,.66)}
+#stage.lk-mission .pwin{background:rgba(14,17,21,.985);border:0;box-shadow:0 0 0 1px #08090b,0 0 0 2px rgba(200,212,224,.24),0 24px 70px rgba(0,0,0,.7)}
+#stage.lk-mission .pwin .wb,#stage.lk-mission .pwin .pbody{background:none}
+#stage.lk-mission .pwin .tb{height:26px;line-height:25px;padding:0 14px 0 18px;background-color:var(--panel);background-image:url(m-grain.png);background-blend-mode:soft-light;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 -1px 0 rgba(0,0,0,.5)}
+#stage.lk-mission .pwin{height:auto;max-height:100%;display:flex;flex-direction:column}#stage.lk-mission .pwin .pbody{min-height:0}
+#stage.lk-mission #page .pbody{column-fill:balance}#stage.lk-mission #page .arw .pbody{columns:1}
+#stage.lk-mission .pwin.arw{width:980px;margin:44px auto 0}
+#stage.lk-mission #page h3{font:600 15px/20px var(--display)}
+#stage.lk-mission #page td .sv,#stage.lk-mission #page td .ct{vertical-align:middle}
+#stage.lk-mission #page table.ar{width:100%}#stage.lk-mission #page table.ar td:nth-child(2){width:46%}
+#stage.lk-mission #page tr.on{background:rgba(255,178,56,.13);box-shadow:inset 3px 0 0 var(--hand)}
+#stage.lk-mission #page select,#stage.lk-mission #page input:not([type=color]){-webkit-appearance:none;appearance:none;height:24px;padding:0 9px;font:500 12px/22px var(--mono);letter-spacing:-.01em;color:#eef4fa;background-color:#090c10;border:1px solid rgba(205,216,228,.3);border-radius:0;box-shadow:inset 0 1px 4px rgba(0,0,0,.75)}
+#stage.lk-mission #page select{padding-right:24px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6'%3E%3Cpath d='M1 1l3.500 3.500L8 1' fill='none' stroke='%23b9c4cf' stroke-width='1.400'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center}
+#stage.lk-mission #page select option{color:#eef4fa;background:#14181d}
+#stage.lk-mission #page input[type=color]{width:36px;height:22px;padding:2px;background:#090c10;border:1px solid rgba(205,216,228,.3);border-radius:0;vertical-align:middle}
+#stage.lk-mission #page input[type=color]::-webkit-color-swatch-wrapper{padding:0}#stage.lk-mission #page input[type=color]::-webkit-color-swatch{border:0;border-radius:0}
+#stage.lk-mission #page button{height:24px;padding:0 12px;font:600 12px/22px var(--body);color:#e6ecf2;background:linear-gradient(180deg,#43474c,#2f3236);border:1px solid #0b0d0f;border-radius:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 0 1px rgba(205,216,228,.14)}
+#stage.lk-mission #page button:hover{background:linear-gradient(180deg,#50555b,#393d42)}
+#stage.lk-mission #page select:focus,#stage.lk-mission #page input:focus,#stage.lk-mission #page button:focus-visible{outline:1px solid var(--hand);outline-offset:0;border-color:var(--hand)}
+#stage.lk-mission #page .dim{color:var(--dim)}
+
+/* the typed line while it has the keys: still a dark screen, ringed in amber, as everything in hand */
+#stage.lk-mission #side #cmd{height:30px;font-size:15px;font-weight:500;color:#f4f8fc;background:rgba(6,8,12,.62);caret-color:var(--hand)}
+#stage.lk-mission #side #cmd:focus{color:#fff;background:rgba(6,8,12,.86);text-shadow:none;box-shadow:inset 0 0 0 1px var(--hand),0 0 9px rgba(255,170,50,.3)}
+#stage.lk-mission #notes:focus{outline:none;box-shadow:inset 0 0 0 1px var(--hand)}
+/* a drag: the bar where it would land, what that means on a plate under it, and the block it came from faded */
+#stage.lk-mission #ghost{height:14px;border:1px solid var(--hand);background:rgba(255,200,87,.42);box-shadow:0 0 10px rgba(255,170,50,.4);padding:0}
+#stage.lk-mission #ghost.bad{border-style:dashed;border-color:#cfd8e0;background:rgba(205,216,228,.16);box-shadow:none}
+#stage.lk-mission #ghost span{position:absolute;left:-1px;top:16px;padding:2px 8px;font:600 12px/17px var(--body);color:#fff;background:var(--plate);box-shadow:inset 0 0 0 1px var(--hand);text-shadow:none}
+#stage.lk-mission #ghost.bad span{box-shadow:inset 0 0 0 1px rgba(205,216,228,.5);color:var(--dim)}
+#stage.lk-mission .it.lift{opacity:.32}
+
+/* notes: working text, on the scale */
+#stage.lk-mission #notes{font-size:13px;line-height:17px}
