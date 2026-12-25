@@ -93,7 +93,8 @@ fn odd(seed: u64) -> Odd {
     let kinds = [DayType::Free, DayType::Remote, DayType::Office, DayType::Off];
     let settings = plan::Settings { window: dice.one(&[(480, 1440), (0, 1440), (240, 1080), (360, 1320), (720, 1080)]), week: std::array::from_fn(|_| dice.one(&kinds)), limit: dice.one(&[60, 420, 1440]), quiet: dice.one(&[0, 180, 480]), night: Night { on: true, from: 1320, to: 420 }, ..plan::Settings::default() };
     let (overlay, filters, marks) = (Overlay { events, ..Overlay::default() }, FeedFilters::default(), Marks::default());
-    let sources = Sources { items: &items, archive: &[], overlay: &overlay, subscriptions: &subscriptions, filters: &filters, marks: &marks, now: local(now) };
+    let since = subscriptions.iter().filter(|_| dice.below(2) == 0).map(|subscription| (subscription.id, at(-2, 600))).collect();
+    let sources = Sources { items: &items, archive: &[], overlay: &overlay, subscriptions: &subscriptions, filters: &filters, marks: &marks, since: &since, now: local(now) };
     let plan = gather::plan(&sources, settings, 14 + 35 + 15).plan;
     let readings = |every: i32| -> Vec<Reading> { (0..24 / every).map(|n| Reading { hour: n * every, degrees: -8, sky: "drizzle" }).collect() };
     let weather = if dice.below(2) == 0 { [readings(2), readings(2)] } else { [Vec::new(), Vec::new()] };

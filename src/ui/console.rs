@@ -64,7 +64,7 @@ pub(super) struct ConsoleState {
     unsorted: bool,
     /// What the calendars said when they were last looked at, and which state
     /// of them that was.
-    said: Option<Said>,
+    said: Said,
     looked: Option<(u64, Vec<u64>, NaiveDate)>,
     /// How far the task list is scrolled, and the selection it was last
     /// scrolled for.
@@ -132,7 +132,7 @@ impl ConsoleState {
             played: Vec::new(),
             rules_rest: false,
             unsorted: false,
-            said: None,
+            said: Said::default(),
             looked: None,
             scroll: 0.0,
             shown: None,
@@ -329,6 +329,7 @@ impl TaskApp {
                 self.console.settings = demo_settings(&self.console.settings);
             } else {
                 self.console.marks = Marks::read(&self.dirs.data);
+                self.console.said = Said::read(&self.dirs.data);
                 if self.console.marks.since.is_none() {
                     self.console.marks.since = Some(self.date);
                     self.console_save_marks();
@@ -387,6 +388,7 @@ impl TaskApp {
             subscriptions: self.board.subscriptions(),
             filters: &self.feed_filters,
             marks: &self.console.marks,
+            since: &self.console.said.since,
             now: self.date,
         };
         // This week and the next, five weeks from wherever they are paged, and

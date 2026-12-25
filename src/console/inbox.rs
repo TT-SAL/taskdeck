@@ -476,6 +476,7 @@ mod tests {
             named: named(title, ""),
             marked: OfEvent::default(),
             note: None,
+            waited: false,
             gone: false,
         };
         let entries = entries.iter().enumerate().map(entry).collect();

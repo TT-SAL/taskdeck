@@ -443,7 +443,7 @@ mod tests {
         fn read_at(&self, now: DateTime<Local>) -> Gathered {
             let calendar = Subscription { id: 7, name: "Lectures".into(), url: String::new(), color: [1, 2, 3, 255], enabled: true };
             let filters = FeedFilters::default();
-            let sources = Sources { items: &self.deck.items, archive: self.deck.archive.entries(), overlay: &self.overlay, subscriptions: &[calendar], filters: &filters, marks: &self.marks, now };
+            let sources = Sources { items: &self.deck.items, archive: self.deck.archive.entries(), overlay: &self.overlay, subscriptions: &[calendar], filters: &filters, marks: &self.marks, since: &Default::default(), now };
             gather::plan(&sources, Settings::default(), 0)
         }
 

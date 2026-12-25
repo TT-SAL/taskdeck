@@ -299,9 +299,10 @@ impl Desk {
         } else if let Some(day) = self.typed_day(plan).filter(|day| (0..plan.days()).contains(day)) {
             view.front = Some(day);
         } else if let Some(day) = self.sorted_day(plan) {
-            // Its week comes into view, or it to the front.
+            // Its week comes into view, or it to the front. A deadline that has
+            // passed is not on the board any more.
             let there = super::page_for(plan, &View { front: Some(day), ..view });
-            (view.front, view.weeks_on) = (Some(day).filter(|day| *day < plan.days()).or(view.front), there);
+            (view.front, view.weeks_on) = (Some(day).filter(|day| (0..plan.days()).contains(day)).or(view.front), there);
         }
         view.weeks_on = super::page_for(plan, &view);
         view

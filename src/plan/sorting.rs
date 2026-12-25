@@ -66,6 +66,10 @@ pub struct Entry {
     pub marked: OfEvent,
     /// What there is to say of it when it waits, besides that it is new.
     pub note: Option<String>,
+    /// It was still ahead when its calendar was first read here. A deadline
+    /// that has passed since then goes on waiting; an event does not, for when
+    /// it is over there is nothing left to decide.
+    pub waited: bool,
     /// Its calendar no longer has it: this is what was remembered of it.
     pub gone: bool,
 }
@@ -355,6 +359,7 @@ impl Entry {
             named: named(&by.title, ""),
             marked: OfEvent::default(),
             note: None,
+            waited: false,
             gone: true,
             by,
         }
@@ -524,7 +529,7 @@ impl Plan {
             }
             if is == Is::Due {
                 let due = entry.due();
-                if becomes.is_none() && abs(due.0, due.1) > now {
+                if becomes.is_none() && (entry.waited || abs(due.0, due.1) > now) {
                     let what = entry.named.what();
                     let opens = opening.get(&(entry.named.code.clone(), is_due(what).unwrap_or(what).to_string())).copied();
                     self.arrivals.push(Arrival { id, title: title.clone(), calendar: entry.calendar, due });
@@ -806,7 +811,7 @@ mod tests {
         let by = FeedEvent { calendar, title: title.into(), day: date(day), start };
         let named = named(title, "");
         let id = 1000 * (day + 100) as u64 + 10 * start as u64 + calendar + title.len() as u64 * 1_000_000;
-        Entry { id, by, calendar: (calendar - 4) as usize, day, start, end, all_day: false, days: 1, frames: end - start >= 720, place: named.room.clone(), named, marked: OfEvent::default(), note: None, gone: false }
+        Entry { id, by, calendar: (calendar - 4) as usize, day, start, end, all_day: false, days: 1, frames: end - start >= 720, place: named.room.clone(), named, marked: OfEvent::default(), note: None, waited: false, gone: false }
     }
 
     fn whole_day(calendar: u64, day: i32, title: &str) -> Entry {

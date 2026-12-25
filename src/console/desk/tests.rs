@@ -1438,6 +1438,7 @@ fn entry_of(e: &Value, plan: &Plan) -> crate::plan::sorting::Entry {
         named,
         marked: OfEvent::default(),
         note: None,
+        waited: false,
         gone: false,
     }
 }

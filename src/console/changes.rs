@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use chrono::{Datelike, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use super::gather::{places, wholes};
@@ -32,6 +32,8 @@ pub struct Said {
     /// The time zone these times are in, as its minutes from UTC in winter and
     /// in summer. In another one all of them are others, and nothing has moved.
     zone: (i32, i32),
+    /// Since when each calendar has been looked at here.
+    pub since: BTreeMap<u64, DateTime<Local>>,
     calendars: BTreeMap<u64, BTreeMap<String, Vec<When>>>,
 }
 
@@ -43,8 +45,10 @@ fn zone(today: NaiveDate) -> (i32, i32) {
 
 impl Said {
     /// What those that are switched on say now.
-    pub fn of(overlay: &Overlay, subscriptions: &[Subscription], today: NaiveDate) -> Said {
-        let mut said = Said { zone: zone(today), ..Said::default() };
+    pub fn of(overlay: &Overlay, subscriptions: &[Subscription], now: DateTime<Local>) -> Said {
+        let today = now.date_naive();
+        let since = subscriptions.iter().filter(|subscription| subscription.enabled).map(|subscription| (subscription.id, now)).collect();
+        let mut said = Said { zone: zone(today), since, ..Said::default() };
         for whole in wholes(overlay, &places(subscriptions), today, |_| false) {
             let over = if whole.event.all_day { whole.day + whole.days <= 0 } else { abs(whole.day, whole.end) <= 0 };
             if !over {
@@ -78,7 +82,9 @@ impl Said {
     pub fn after(&self, former: &Said, subscriptions: &[Subscription], read: impl Fn(u64) -> bool) -> Said {
         // One that was never looked at begins with what it said last.
         let kept = |id: u64| if read(id) || !former.calendars.contains_key(&id) { self.calendars.get(&id) } else { former.calendars.get(&id) };
-        Said { zone: self.zone, calendars: subscriptions.iter().filter_map(|subscription| Some((subscription.id, kept(subscription.id)?.clone()))).collect() }
+        let ids = || subscriptions.iter().map(|subscription| subscription.id);
+        let since = ids().filter_map(|id| Some((id, *former.since.get(&id).or_else(|| self.since.get(&id))?))).collect();
+        Said { zone: self.zone, since, calendars: ids().filter_map(|id| Some((id, kept(id)?.clone()))).collect() }
     }
 
     /// Whether the last fetch of a calendar brought all that it holds. A server
@@ -338,7 +344,6 @@ mod tests {
     use crate::plan::{Change, Settings};
     use crate::subscriptions::{Covered, FeedFilter, FetchStatus};
     use crate::tasks::Active;
-    use chrono::DateTime;
 
     const UNI: u64 = 7;
     const CLUB: u64 = 9;
@@ -374,19 +379,20 @@ mod tests {
         overlay: Overlay,
         said: Said,
         desk: Desk,
+        now: DateTime<Local>,
     }
 
     impl Table {
         fn new(events: Vec<OverlayEvent>) -> Table {
             let feed = |id: u64, name: &str| Subscription { id, name: name.into(), url: String::new(), color: [1, 2, 3, 255], enabled: true };
             let subscriptions = vec![feed(UNI, "Uni"), feed(CLUB, "Club")];
-            let mut table = Table { items: Vec::new(), marks: Marks::default(), filters: FeedFilters::default(), subscriptions, overlay: Overlay::default(), said: Said::default(), desk: Desk::default() };
+            let mut table = Table { items: Vec::new(), marks: Marks::default(), filters: FeedFilters::default(), subscriptions, overlay: Overlay::default(), said: Said::default(), desk: Desk::default(), now: now() };
             assert_eq!(table.fetch(events), 0, "the first fetch has nothing to compare with");
             table
         }
 
         fn gathered(&self) -> Gathered {
-            let sources = Sources { items: &self.items, archive: &[], overlay: &self.overlay, subscriptions: &self.subscriptions, filters: &self.filters, marks: &self.marks, now: now() };
+            let sources = Sources { items: &self.items, archive: &[], overlay: &self.overlay, subscriptions: &self.subscriptions, filters: &self.filters, marks: &self.marks, since: &self.said.since, now: self.now };
             gather::plan(&sources, Settings::default(), 0)
         }
 
@@ -411,7 +417,7 @@ mod tests {
 
         fn look(&mut self) -> usize {
             let plan = self.plan();
-            let now = Said::of(&self.overlay, &self.subscriptions, plan.today);
+            let now = Said::of(&self.overlay, &self.subscriptions, self.now);
             let read = |calendar| self.said.was_read(&self.overlay, calendar);
             let noticed = Look { plan: &plan, marks: &self.marks, filters: &self.filters, subscriptions: &self.subscriptions, until: date(400) }.notice(&self.said, &now, read);
             let after = now.after(&self.said, &self.subscriptions, read);
@@ -424,14 +430,19 @@ mod tests {
             noticed.count
         }
 
+        /// A minute of a day that is counted from the day it is now.
+        fn at(&self, day: i32, minute: i32) -> DateTime<Local> {
+            at((self.now.date_naive() - now().date_naive()).num_days() as i32 + day, minute.min(DAY - 1))
+        }
+
         /// Carries out what is about tasks and marks, as the board would.
         fn write(&mut self, edits: &[Edit]) {
             let feeds = self.gathered().feeds;
             for edit in edits {
                 match edit {
                     Edit::Task { from: Some(from), to: Some(to) } => {
-                        let item = self.items.iter_mut().find(|item| item.id == from.id).unwrap();
-                        item.deadline = to.due.map(|(day, minute)| at(day, minute.min(DAY - 1)));
+                        let deadline = to.due.map(|(day, minute)| self.at(day, minute));
+                        self.items.iter_mut().find(|item| item.id == from.id).unwrap().deadline = deadline;
                     }
                     Edit::Task { from: None, to: Some(to) } => {
                         let id = self.item(&to.name, to.due);
@@ -447,8 +458,9 @@ mod tests {
                         self.marks.mark_item(id, |mark| mark.made_of = made_of);
                     }
                     Edit::Event { from: Some(Event { id: EventId::Item(id), .. }), to: Some(to) } => {
+                        let deadline = Some(self.at(to.day, to.start));
                         let item = self.items.iter_mut().find(|item| item.id == *id).unwrap();
-                        (item.deadline, item.duration_minutes) = (Some(at(to.day, to.start)), Some((to.end - to.start) as u32));
+                        (item.deadline, item.duration_minutes) = (deadline, Some((to.end - to.start) as u32));
                     }
                     Edit::Drop(id) => self.items.retain(|item| item.id != *id),
                     Edit::Sorting { to, .. } => self.marks.sorting = (**to).clone(),
@@ -461,7 +473,7 @@ mod tests {
 
         fn item(&mut self, name: &str, due: Option<(i32, i32)>) -> u64 {
             let id = self.items.iter().map(|item| item.id).max().unwrap_or(100) + 1;
-            let deadline = due.map(|(day, minute)| at(day, minute.min(DAY - 1)));
+            let deadline = due.map(|(day, minute)| self.at(day, minute));
             self.items.push(Active { id, importance: Some(2), time_importance: None, name: name.into(), created: now(), deadline, is_event: false, sessions: Vec::new(), planned_start: None, duration_minutes: None, recurrence: None });
             id
         }
@@ -540,6 +552,31 @@ mod tests {
         table.press(Press::Key('i'));
         assert_eq!(table.press(Press::Enter), "Seen: Navigation · Lecture");
         assert_eq!(table.shows(), (strings(&["10 600 Navigation · Lecture", "4 720 Navigation · Lecture", "4 900 Something new ?"]), strings(&["Something new ×1"])));
+    }
+
+    /// A deadline that passes before anybody has sorted it goes on waiting, for
+    /// it may still be open. An event that is over does not, nor does what was
+    /// over when its calendar was first looked at here.
+    #[test]
+    fn a_deadline_that_passes_goes_on_waiting() {
+        let all = vec![event(UNI, -1, 720, 720, "Essay is due"), event(UNI, 1, 720, 720, "Quiz is due"), event(UNI, 1, 600, 660, "Seminar"), event(UNI, 9, 960, 960, "Report is due")];
+        let mut table = Table::new(all.clone());
+        assert_eq!(table.shows().1, strings(&["Seminar ×1", "Quiz ×1", "Report ×1"]));
+        table.now = at(3, 600);
+        assert_eq!(table.shows().1, strings(&["Quiz ×1", "Report ×1"]), "two days late");
+        // The same when the calendars are read again, also one that is new.
+        table.subscriptions.push(Subscription { id: 11, name: "New".into(), ..table.subscriptions[0].clone() });
+        assert_eq!(table.fetch([all, vec![event(11, 2, 720, 720, "Old essay is due"), event(11, 4, 720, 720, "New essay is due")]].concat()), 0);
+        assert_eq!(table.shows().1, strings(&["Quiz ×1", "New essay ×1", "Report ×1"]));
+        // It is not on the board any more, so nothing comes to the front; and it
+        // can still become a task, an overdue one.
+        table.press(Press::Key('i'));
+        assert_eq!(table.desk.shown(&table.plan()).front, None);
+        assert_eq!(inbox::card(&table.plan(), 0, None).unwrap().title, "Quiz · due Sat 19 Dec 12:00");
+        table.press(Press::Key('t'));
+        assert_eq!(table.press(Press::Enter), "Added: Quiz · remembered for this kind");
+        assert_eq!(table.plan().tasks.iter().map(|task| (task.name.as_str(), task.due)).collect::<Vec<_>>(), [("Quiz", Some((-2, 720)))]);
+        assert_eq!(table.shows().1, strings(&["New essay ×1", "Report ×1"]));
     }
 
     /// A cancelled one stays, struck through and without its time, until that
@@ -770,7 +807,7 @@ mod tests {
         assert_eq!(Said::read(dir.path()), Said::default());
         let table = Table::new(vec![event(UNI, 3, 600, 705, "Lecture"), event(UNI, 10, 600, 705, "Lecture"), event(CLUB, 4, 1320, 1440, "Late"), event(CLUB, 5, 0, 60, "Late"), OverlayEvent { all_day: true, end: DAY, ..event(CLUB, 6, 0, DAY, "Trip") }]);
         table.said.save(dir.path()).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.path().join(SAID_FILE)).unwrap(), format!(r#"{{"zone":{:?},"calendars":{{"7":{{"Lecture":[["2026-12-21",600,705],["2026-12-28",600,705]]}},"9":{{"Late":[["2026-12-22",1320,1500]],"Trip":[["2026-12-24",0,1440]]}}}}}}"#, <[i32; 2]>::from(table.said.zone)).replace(", ", ","));
+        assert_eq!(std::fs::read_to_string(dir.path().join(SAID_FILE)).unwrap(), format!(r#"{{"zone":{:?},"since":{},"calendars":{{"7":{{"Lecture":[["2026-12-21",600,705],["2026-12-28",600,705]]}},"9":{{"Late":[["2026-12-22",1320,1500]],"Trip":[["2026-12-24",0,1440]]}}}}}}"#, <[i32; 2]>::from(table.said.zone), serde_json::to_string(&table.said.since).unwrap()).replace(", ", ","));
         assert_eq!(Said::read(dir.path()), table.said);
         std::fs::write(dir.path().join(SAID_FILE), "{").unwrap();
         assert_eq!(Said::read(dir.path()), Said::default());

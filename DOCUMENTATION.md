@@ -178,7 +178,7 @@ Files inside `taskdeck_data/`:
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
 | `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
 | `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events, days of another kind, the last three plans a reset replaced, what was decided about the calendars' entries, and what the calendars have changed of that until it was seen; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable` |
-| `desktop-calendars.json` | JSON `console::changes::Said` | `Said::save` (atomic) — **derived**, this desktop's own: the names and times the subscribed calendars gave when CONSOLE last looked at them, to notice what they change (§14.19); missing or unreadable, the next fetch is the first |
+| `desktop-calendars.json` | JSON `console::changes::Said` | `Said::save` (atomic) — **derived**, this desktop's own: the names and times the subscribed calendars gave when CONSOLE last looked at them, to notice what they change, and since when it has looked at each (§14.19); missing or unreadable, the next fetch is the first |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -2000,8 +2000,10 @@ rest of it written.
 - `plan/sorting.rs` has what was decided as plain data, and makes the events, the deadlines that wait and
   the inbox from the entries and that. So nothing that was sorted comes back with the next fetch, and `u`
   puts the former decisions in place. What is over, what lasts whole days, and the entries of a calendar
-  that is the user's own are not asked about. What was skipped comes back from the TaskDeck menu ("Show the
-  2 hidden events again"), and the rules that skip go with it.
+  that is the user's own are not asked about; but a deadline that passes while it waits goes on waiting,
+  for it may still be open. What was over when its calendar was first looked at here never waits (`since`
+  in `desktop-calendars.json`). What was skipped comes back from the TaskDeck menu ("Show the 2 hidden
+  events again"), and the rules that skip go with it.
 - Its tests play 405 random keys on nine invented calendars as the prototype did
   (`console/desk/inbox.json`), and sort a term of 117 entries in eleven keys.
 

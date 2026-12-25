@@ -93,6 +93,7 @@ fn entry(plan: &Plan, id: u64, calendar: usize, (day, start, end): (i32, i32, i3
         named: named(name, ""),
         marked: OfEvent { backdrop: Some(false), ..OfEvent::default() },
         note: note.map(String::from),
+        waited: true,
         gone: false,
     }
 }

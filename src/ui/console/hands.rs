@@ -116,8 +116,8 @@ impl TaskApp {
         self.console.looked = Some(state);
         let held = self.console_held();
         let (overlay, subscriptions) = (self.board.overlay(), self.board.subscriptions());
-        let before = self.console.said.take().unwrap_or_else(|| Said::read(&self.dirs.data));
-        let now = Said::of(overlay, subscriptions, today);
+        let before = self.console.said.clone();
+        let now = Said::of(overlay, subscriptions, self.date);
         let read = |calendar| before.was_read(overlay, calendar);
         let noticed = Look { plan: &held.plan, marks: &self.console.marks, filters: &self.feed_filters, subscriptions, until: covers.until }.notice(&before, &now, read);
         let after = now.after(&before, subscriptions, read);
@@ -145,7 +145,7 @@ impl TaskApp {
         {
             self.console.desk.warn(format!("What the calendars said could not be saved: {error}"));
         }
-        self.console.said = Some(after);
+        self.console.said = after;
         changed
     }
 

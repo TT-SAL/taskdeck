@@ -3,7 +3,7 @@
 //! that this desktop does not hide, what it has marked (`marks`), and what
 //! the archive knows of the last sixty days. Read only, and no window in here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, NaiveDate, Timelike};
@@ -14,7 +14,7 @@ use crate::console::{DAYS_BACK, Reading};
 use crate::plan::edit::Routine;
 use crate::plan::feeds::{Named, is_called_off, named};
 use crate::plan::sorting::{Entry, OfEvent, Role, Sorting};
-use crate::plan::{Block, Calendar, DAY, Event, EventId, Horizon, JOB, OWN, Plan, Settings, Task, one_line};
+use crate::plan::{Block, Calendar, DAY, Event, EventId, Horizon, JOB, OWN, Plan, Settings, Task, abs, one_line};
 use crate::planner;
 use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
 use crate::tasks::Active;
@@ -27,6 +27,8 @@ pub struct Sources<'a> {
     pub subscriptions: &'a [Subscription],
     pub filters: &'a FeedFilters,
     pub marks: &'a Marks,
+    /// Since when each calendar has been looked at here (`changes`).
+    pub since: &'a BTreeMap<u64, DateTime<Local>>,
     pub now: DateTime<Local>,
 }
 
@@ -265,7 +267,7 @@ fn entries(plan: &Plan, sources: &Sources) -> Vec<Entry> {
         let (summary, location) = (event.summary.as_str(), event.location.trim());
         let named = names.entry((summary, location)).or_insert_with(|| named(summary, location)).clone();
         let by = FeedEvent { calendar: event.subscription, title: event.summary.clone(), day: event.day, start: event.start };
-        entries.push(Entry {
+        let mut entry = Entry {
             id: Entry::id_of(&by, event.all_day),
             calendar: places[&event.subscription],
             day,
@@ -278,9 +280,15 @@ fn entries(plan: &Plan, sources: &Sources) -> Vec<Entry> {
             named,
             marked: marked(&by),
             note: None,
+            waited: false,
             gone: false,
             by,
+        };
+        entry.waited = sources.since.get(&event.subscription).is_some_and(|since| {
+            let (since, due) = (moment(plan.today, *since), entry.due());
+            abs(due.0, due.1) > abs(since.0, since.1)
         });
+        entries.push(entry);
     }
     let there: HashSet<u64> = entries.iter().map(|entry| entry.id).collect();
     for changed in marks.changes.iter().filter(|changed| changed.was.is_none()) {
@@ -368,7 +376,7 @@ mod tests {
     fn marked(items: Vec<Active>, archive: Vec<Archived>, events: Vec<OverlayEvent>, filters: FeedFilters, marks: &Marks) -> Gathered {
         let overlay = Overlay { events, ..Overlay::default() };
         let subscriptions = [feed(7, "Lectures", true), feed(8, "Lessons", false), feed(9, "Leisure", true)];
-        plan(&Sources { items: &items, archive: &archive, overlay: &overlay, subscriptions: &subscriptions, filters: &filters, marks, now: now() }, Settings::default(), 0)
+        plan(&Sources { items: &items, archive: &archive, overlay: &overlay, subscriptions: &subscriptions, filters: &filters, marks, since: &BTreeMap::new(), now: now() }, Settings::default(), 0)
     }
 
     /// Tasks keep what the board knows of them; what it does not know is not
