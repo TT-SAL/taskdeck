@@ -29,16 +29,19 @@ use hands::Grabbed;
 use typing::Keyboard;
 
 mod hands;
+mod lights;
 mod typing;
 
 /// What the screen keeps between frames.
 pub(super) struct ConsoleState {
     /// Halos and glows, worked out once each.
     soft: Rc<RefCell<look::soft::Soft>>,
-    /// The plates' pictures, and the picture behind the glass with the name of
-    /// the file it was made from; both while the skin is on.
+    /// The plates' pictures, and the picture behind the glass; both while the
+    /// skin is on.
     plates: Option<Rc<Plates>>,
-    picture: Option<(String, TextureHandle)>,
+    pictures: lights::Pictures,
+    /// The night, the screen's sleep, and whether something moves by itself.
+    night: lights::Night,
     /// What is being done on the board and what is in view, counted from this
     /// day; and the press of the mouse that is not over yet.
     desk: Desk,
@@ -68,6 +71,8 @@ pub(super) struct ConsoleState {
     /// What this desktop has settled about its days: the hours a row shows, the
     /// usual week, the job's hours, and how much work a day may hold.
     settings: plan::Settings,
+    /// What another device changed last, and when that was seen here.
+    elsewhere: Option<(Rc<layout::Changed>, std::time::Instant)>,
     /// The board as it was last gathered, and as it was last laid out.
     held: Option<Rc<Held>>,
     laid: Option<Rc<Laid>>,
@@ -102,7 +107,8 @@ impl ConsoleState {
         ConsoleState {
             soft: Rc::default(),
             plates: None,
-            picture: None,
+            pictures: lights::Pictures::default(),
+            night: lights::Night::default(),
             desk: Desk::default(),
             from: None,
             grabbed: None,
@@ -119,6 +125,7 @@ impl ConsoleState {
             menu: None,
             wheel_at: 0.0,
             settings,
+            elsewhere: None,
             held: None,
             laid: None,
         }
@@ -129,7 +136,7 @@ impl ConsoleState {
     pub(super) fn rest(&mut self) {
         self.soft = Rc::default();
         self.plates = None;
-        self.picture = None;
+        self.pictures = lights::Pictures::default();
         self.held = None;
         self.laid = None;
         self.menu = None;
@@ -160,6 +167,7 @@ struct Held {
     weather: [Vec<Reading>; 2],
     marks: Vec<layout::Landmark>,
     alert: Option<layout::Alert>,
+    cues: layout::Cues,
     tasks: Vec<ListRow>,
     /// The tasks as the list has them, from the top.
     order: Vec<u64>,
@@ -185,6 +193,7 @@ impl Held {
             parts: self.parts,
             weather: self.weather.clone(),
             marks: layout::landmarks(&plan),
+            cues: layout::cues(&plan),
             alert: layout::alert(&plan, self.parts, Some(&load)),
             tasks: layout::task_list(&plan, &self.order, Some(&load)),
             order: self.order.clone(),
@@ -243,29 +252,39 @@ impl TaskApp {
         let ground = ctx.layer_painter(egui::LayerId::background());
         ground.rect_filled(window, CornerRadius::ZERO, Color32::BLACK);
         let stage = look::stage(window, ctx.pixels_per_point());
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        ground.image(self.console_picture(&ctx).id(), stage, whole, Color32::WHITE);
+        self.console_behind(&ctx, &ground, stage);
         let plates = self.console.plates.get_or_insert_with(|| Rc::new(Plates::load(&ctx))).clone();
         let pen = Pen::new(ground.with_clip_rect(stage), stage, ctx.pixels_per_point(), self.console.soft.clone(), plates);
 
         // A window over the board owns the keys and the mouse, and so does the
         // menu, though that one is this screen's own.
-        let covered = modal_owned_frame || self.any_modal_open();
+        // In the dark nothing answers either, but to wake.
+        let covered = modal_owned_frame || self.any_modal_open() || self.console.night.is_deaf();
         self.console_begin();
         self.console_followed();
         self.console_keys(&ctx, covered);
         let laid = self.console_laid(&pen);
+        let shines = self.console_shines(&ctx, &laid);
 
         let under = covered || self.console.menu.is_some();
-        let mut spots = self.console_board(ui, &pen, &laid, under);
-        self.console_top(&pen, laid.shown());
-        let (deck, list, load) = self.console_side(ui, &pen, laid.shown(), under);
+        let elsewhere = self.console.elsewhere.as_ref().map(|(changed, _)| changed.clone());
+        let changed = elsewhere.as_deref().map(|changed| (changed, shines.changed));
+        let mut spots = self.console_board(ui, &pen, &laid, board::Lights { begins: shines.begins, last: shines.last, changed }, under);
+        let next_up = self.console_top(&pen, laid.shown());
+        let (deck, list, load) = self.console_side(ui, &pen, laid.shown(), changed, under);
         if !under {
             spots.extend(self.console_leads(ui, &pen, &laid, &load));
+        }
+        if shines.next_up > 0.0 {
+            side::next_up_shines(&pen, &next_up, laid.shown().cues.begins, shines.next_up);
+        }
+        if shines.alert > 0.0 && laid.shown().alert.as_ref().is_some_and(|alert| !alert.grave) {
+            side::alert_shines(&pen, shines.alert);
         }
         // The light on the glass lies over everything but what is dragged and
         // the menus.
         pen.cover();
+        self.console_veil(&pen);
         self.console_dragged(ui, &pen, &laid);
         spots.push([side::MENU_KEY[0], 0.0, side::MENU_KEY[1], 25.0]);
         if !under {
@@ -290,21 +309,6 @@ impl TaskApp {
             }
         }
         self.console_follow_midnight();
-    }
-
-    /// The chosen picture as it lies behind the glass, made again when another
-    /// is chosen. Its blur and brightness on the other skins do not count here:
-    /// nothing about the look is a setting.
-    fn console_picture(&mut self, ctx: &Context) -> TextureHandle {
-        let name = self.background_options.get(self.selected_background_index).cloned().unwrap_or_default();
-        if let Some((_, picture)) = self.console.picture.as_ref().filter(|(of, _)| *of == name) {
-            return picture.clone();
-        }
-        let photo = read_background(&self.dirs, &name);
-        let graded = look::picture::grade(photo.width() as usize, photo.height() as usize, photo.as_raw(), look::picture::LENS, look::picture::GRAIN);
-        let picture = ctx.load_texture("console picture", graded, egui::TextureOptions::LINEAR);
-        self.console.picture = Some((name, picture.clone()));
-        picture
     }
 
     // ------------------------------------------------------------ the board, read
@@ -336,6 +340,13 @@ impl TaskApp {
             return held.clone();
         }
         let held = Rc::new(if demo() { held_demo(source, &self.console.settings, &self.console.played) } else { self.console_gather(source) });
+        if let Some(before) = self.console.held.as_ref().filter(|before| before.source.version != held.source.version && before.source.changes == held.source.changes && before.plan.today == held.plan.today) {
+            // This screen has changed nothing meanwhile: it was another device.
+            let changed = layout::changed(&before.plan, &held.plan);
+            if changed != layout::Changed::default() {
+                self.console.elsewhere = Some((Rc::new(changed), std::time::Instant::now()));
+            }
+        }
         self.console.held = Some(held.clone());
         held
     }
@@ -366,6 +377,7 @@ impl TaskApp {
             tasks,
             finished: self.board.archive.entries().iter().filter(|row| row.outcome == Outcome::Finished && !row.is_event && row.recurrence.is_none()).count(),
             marks: layout::landmarks(&plan),
+            cues: layout::cues(&plan),
             alert: layout::alert(&plan, PARTS, Some(&load)),
             feeds,
             inbox: 0,
@@ -405,7 +417,7 @@ impl TaskApp {
 
     /// The board's windows: plates, rows and strips. Returns where the strips'
     /// keys are.
-    fn console_board(&mut self, ui: &mut Ui, pen: &Pen, laid: &Laid, covered: bool) -> Vec<[f32; 4]> {
+    fn console_board(&mut self, ui: &mut Ui, pen: &Pen, laid: &Laid, lights: board::Lights, covered: bool) -> Vec<[f32; 4]> {
         let (plan, view) = (&laid.held.plan, laid.view);
         let top = layout::BOARD_TOP as f32;
         let level = |window: BoardWindow| match window {
@@ -425,7 +437,7 @@ impl TaskApp {
         let steps = ui.ctx().animate_bool_with_time(egui::Id::new("console_steps_back"), placing, STEP_BACK);
         let strength = |front: bool, after: bool| 1.0 - (1.0 - if front { 1.0 } else if after { 0.82 } else { 0.5 }) * steps;
         for row in &laid.board.days {
-            board::day(pen, row, &plan.calendars, &laid.scale, strength(row.in_front, row.after_front));
+            board::day(pen, row, &plan.calendars, &laid.scale, strength(row.in_front, row.after_front), lights);
         }
         for row in &laid.board.weeks {
             board::week(pen, row, &plan.calendars, strength(false, false));
@@ -526,8 +538,9 @@ impl TaskApp {
 
     // ------------------------------------------------------------ around it
 
-    /// The top band: the clock, Next up and the landmarks.
-    fn console_top(&self, pen: &Pen, held: &Held) {
+    /// The top band: the clock, Next up and the landmarks. Returns where Next up
+    /// is.
+    fn console_top(&self, pen: &Pen, held: &Held) -> Frame {
         let plan = &held.plan;
         let lines = side::ClockLines {
             day: self.date.format("%a %-d %b").to_string().to_uppercase(),
@@ -538,8 +551,10 @@ impl TaskApp {
         let clock = side::clock(pen, &lines, &self.date.format("%H:%M").to_string());
         let frame = side::next_up_frame(clock);
         let measure = |text: &str, size: f32, semibold: bool| look::words_width(&pen.painter, text, size, semibold);
-        side::next_up(pen, &frame, &layout::headline(plan, side::next_up_room(&frame), &measure));
-        side::landmarks(pen, plan, &held.marks, held.alert.as_ref());
+        let asleep = self.console.night.asleep();
+        side::next_up(pen, &frame, &layout::headline(plan, side::next_up_room(&frame), &measure), held.cues, asleep);
+        side::landmarks(pen, plan, &held.marks, held.alert.as_ref(), asleep);
+        frame
     }
 
     /// What beside the board leads to a day: a landmark, and a week of the load.
@@ -675,7 +690,7 @@ impl TaskApp {
 
     /// The side column: the typed line, load, the tasks and the notes. Returns
     /// where things are in the first window, where the list is, and the load.
-    fn console_side(&mut self, ui: &mut Ui, pen: &Pen, held: &Held, covered: bool) -> (side::Placed, [f32; 4], Frame) {
+    fn console_side(&mut self, ui: &mut Ui, pen: &Pen, held: &Held, changed: Option<(&layout::Changed, f32)>, covered: bool) -> (side::Placed, [f32; 4], Frame) {
         let load_height = held.load.as_ref().map_or(side::LOAD_AT_REST, |load| side::load_height(side::load_notes(load, &held.plan).len()));
         let says = self.console_says(held);
         let placed = side::placed(pen, &says);
@@ -720,7 +735,7 @@ impl TaskApp {
             }
             let sight = layout::in_sight(&rows, scroll, room);
             self.console.found_scroll = sight.scroll;
-            side::tasks(pen, &tasks, &side::List { rows: &rows, sight, finished: held.finished, selected, found: Some((found.said(), marked)), lit: false }, &held.plan.calendars);
+            side::tasks(pen, &tasks, &side::List { rows: &rows, sight, finished: held.finished, selected, found: Some((found.said(), marked)), lit: false, changed }, &held.plan.calendars);
             sight
         } else {
             (self.console.found_scroll, self.console.found_shown) = (0.0, None);
@@ -728,7 +743,7 @@ impl TaskApp {
             self.console_show_selected(held, room);
             let sight = layout::in_sight(&held.tasks, self.console.scroll, room);
             self.console.scroll = sight.scroll;
-            side::tasks(pen, &tasks, &side::List { rows: &held.tasks, sight, finished: held.finished, selected, found: None, lit }, &held.plan.calendars);
+            side::tasks(pen, &tasks, &side::List { rows: &held.tasks, sight, finished: held.finished, selected, found: None, lit, changed }, &held.plan.calendars);
             sight
         };
 
@@ -820,7 +835,8 @@ impl TaskApp {
     /// yet, or the small one on an item.
     fn console_menu(&mut self, ui: &mut Ui, pen: &Pen, held: &Held, covered: bool) {
         let place = [side::MENU_KEY[0], 5.0, side::MENU_KEY[1], 20.0];
-        side::menu_key(pen, &Frame::new(1455.0, 2.0, 463.0, 0.0, 20.0), !covered && over(ui, pen, place));
+        // It lies over the light on the glass, but sleeps with the rest.
+        side::menu_key(&pen.faded(1.0 - side::SLEEPS * self.console.night.asleep()), &Frame::new(1455.0, 2.0, 463.0, 0.0, 20.0), !covered && over(ui, pen, place));
         if covered {
             self.console.menu = None;
             return;
@@ -990,6 +1006,7 @@ fn held_demo(source: Source, settings: &plan::Settings, played: &[Edit]) -> Held
         order: order_of(&tasks),
         tasks,
         marks: layout::landmarks(&demo.plan),
+        cues: layout::cues(&demo.plan),
         alert: layout::alert(&demo.plan, PARTS, Some(&load)),
         load: Some(load),
         parts: PARTS,

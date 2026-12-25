@@ -12,7 +12,7 @@ use super::{
     AMBER, AMBER_LINE, AMBER_TEXT, DIM, ETCHED, ETCHED_LIT, FAINT, Frame, GLASS_NOTES, GLASS_SIDE, GLASS_TOP, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, TEXT, WHITE, WORD, WORD_SEMI, ink, plate, set, strip, strong, ticks, words,
 };
 use crate::console::line::Ink;
-use crate::console::{Alert, EventRow, HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, moment, rough};
+use crate::console::{Alert, BOARD_TOP, Changed, Cues, EventRow, HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, moment, rough};
 use crate::plan::{Calendar, Load, Plan};
 
 /// The windows whose place never changes.
@@ -42,6 +42,11 @@ pub struct Beside<'a> {
     pub keys: Option<f32>,
     /// How much lower the legend sits.
     pub sink: f32,
+    /// The metal of the strip turns to these colours, from the left over 55 %
+    /// of its length to the right.
+    pub turns: Option<[Color32; 3]>,
+    /// The writing on it steps back so far.
+    pub dim: f32,
 }
 
 /// A window with its plate, its glass and its strip. Returns where the note
@@ -50,6 +55,11 @@ pub fn window(pen: &Pen, frame: &Frame, legend: &str, code: &str, glass: Color32
     plate(pen, frame);
     let [x, y, w, h] = frame.screen();
     pen.fill(x, y, w, h, glass);
+    if let Some([left, middle, right]) = beside.turns {
+        pen.across(x, frame.y + 3.0, w * 0.55, frame.strip, left, middle);
+        pen.across(x + w * 0.55, frame.y + 3.0, w * 0.45, frame.strip, middle, right);
+    }
+    let pen = &pen.faded(1.0 - beside.dim);
     let mut end = strip(pen, frame, legend, code, lit, beside.sink);
     let ink = if lit { ETCHED_LIT } else { ETCHED };
     let gap = pen.width(" ", LEGEND_LARGE);
@@ -463,20 +473,54 @@ pub fn next_up_room(frame: &Frame) -> f32 {
 
 /// One thing large and one line under it, with a bar for how much of it has
 /// passed.
-pub fn next_up(pen: &Pen, frame: &Frame, says: &Headline) {
-    window(pen, frame, "Next up", "M-02", GLASS_TOP, false, Beside::default());
+pub fn next_up(pen: &Pen, frame: &Frame, says: &Headline, cues: Cues, asleep: f32) {
+    let rgb = Color32::from_rgb;
+    let turns = if cues.begins {
+        Some([rgb(154, 106, 12), rgb(227, 169, 50), rgb(255, 220, 146)])
+    } else {
+        cues.soon.then(|| [rgb(107, 74, 12), rgb(185, 131, 31), rgb(238, 191, 98)])
+    };
+    window(pen, frame, "Next up", "M-02", GLASS_TOP, false, Beside { turns, dim: DIMMED * asleep, ..Beside::default() });
     let [x, y, w, h] = frame.screen();
     let bar = y + h - 3.0;
-    pen.fill(x, bar, w, 3.0, ink(178, 191, 200, 0.1));
+    let calm = &pen.faded(1.0 - asleep);
+    calm.fill(x, bar, w, 3.0, ink(178, 191, 200, 0.1));
     let far = (w * says.passed).round();
     pen.soften();
-    pen.glass(frame.x + 15.0, frame.y + 55.0, &says.large, set(WORD_SEMI, says.large_size).spaced(0.005 * says.large_size), WHITE, Halo::Primary);
-    pen.glass(frame.x + 15.0, frame.y + 80.0, &says.small, set(MONO, says.small_size).spaced(-0.02 * says.small_size), WHITE, Halo::Primary);
+    let quiet = |colour: Color32| WHITE.lerp_to_gamma(colour, asleep);
+    pen.glass(frame.x + 15.0, frame.y + 55.0, &says.large, set(WORD_SEMI, says.large_size).spaced(0.005 * says.large_size), quiet(rgb(233, 238, 242)), Halo::Primary);
+    pen.glass(frame.x + 15.0, frame.y + 80.0, &says.small, set(MONO, says.small_size).spaced(-0.02 * says.small_size), quiet(rgb(192, 200, 206)), Halo::Primary);
     let mut from = 0.0;
     while from < far {
-        pen.fill(x + from, bar, 4.0f32.min(far - from), 3.0, AMBER);
+        calm.fill(x + from, bar, 4.0f32.min(far - from), 3.0, AMBER);
         from += 6.0;
     }
+}
+
+/// How far the strips over the top band, and the landmarks under the alert,
+/// step back while the screen sleeps; and everything on the board and beside
+/// it.
+const DIMMED: f32 = 0.55;
+pub const SLEEPS: f32 = 0.72;
+
+/// What sinks into the picture while the screen sleeps: the board, and the side
+/// column.
+pub fn sleeping() -> [[f32; 4]; 2] {
+    let (across, down) = (1452.0, BOARD_TOP as f32 - 3.0);
+    [[0.0, down, across, super::SIZE.y - down], [across, 0.0, super::SIZE.x - across, super::SIZE.y]]
+}
+
+/// The light around Next up before a start, `light` of its strength, and the
+/// brighter one of the start itself.
+pub fn next_up_shines(pen: &Pen, frame: &Frame, begins: bool, light: f32) {
+    let around = [frame.x - 2.0, frame.y - 2.0, frame.w + 4.0, frame.h + 4.0];
+    let (spread, sigma, most) = if begins { (7.0, 15.0, 0.9) } else { (2.0, 7.0, 0.6) };
+    pen.shine(around, spread, sigma, ink(255, 200, 87, most * light));
+}
+
+/// The light around the alert when a block has just ended.
+pub fn alert_shines(pen: &Pen, light: f32) {
+    pen.shine(alert_plate(), 3.0, 8.0, ink(255, 200, 87, 0.8 * light));
 }
 
 /// Where the alert's plate is, over the landmarks.
@@ -506,11 +550,11 @@ pub fn load_rows(frame: &Frame) -> [[f32; 4]; 2] {
 
 /// The landmarks, the nearest three: how far off, what, and what is still to
 /// plan for it at which pace. What is wrong takes the place of the first two.
-pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Alert>) {
+pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Alert>, asleep: f32) {
     let rows = if alert.is_some() { 1 } else { 3 };
     let shown = landmark_rows(marks, alert.is_some()).len();
     let count = if shown < marks.len() { format!("{shown} of {}", marks.len()) } else if marks.is_empty() { String::new() } else { marks.len().to_string() };
-    window(pen, &LANDMARKS, "Landmarks", "M-03", GLASS_TOP, false, Beside { count: &count, ..Beside::default() });
+    window(pen, &LANDMARKS, "Landmarks", "M-03", GLASS_TOP, false, Beside { count: &count, dim: DIMMED * asleep, ..Beside::default() });
     let [x, mut top, w, _] = LANDMARKS.screen();
     if let Some(alert) = alert {
         if alert.grave {
@@ -520,8 +564,10 @@ pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Aler
         pen.fill(x, top, w, 41.0, if alert.grave { ink(104, 20, 40, 0.72) } else { ink(58, 69, 77, 0.7) });
         top += 42.0;
     }
+    // The alert stays bright while the screen sleeps, and only that.
+    let quiet = pen.faded(1.0 - DIMMED * asleep);
     for row in 0..marks.len().min(rows) {
-        pen.fill(x, top + 21.0 * row as f32, w, 20.0, ink(254, 255, 255, 0.035));
+        quiet.fill(x, top + 21.0 * row as f32, w, 20.0, ink(254, 255, 255, 0.035));
     }
     pen.soften();
     let halo = Halo::Screen;
@@ -536,6 +582,7 @@ pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Aler
         pen.cut(end, y + 21.5, room, &alert.head, super::set(WORD_SEMI, 20.0), WHITE, Some(halo));
         pen.cut(end, y + 36.5, room, &alert.text, super::set(WORD, 12.0), text, Some(halo));
     }
+    let pen = &quiet;
     if marks.is_empty() && alert.is_none() {
         pen.glass(x + 12.0, top + 35.0, "Star an event or a deadline, and it counts down here", words(12.0), DIM, halo);
     }
@@ -770,6 +817,8 @@ pub struct List<'a> {
     pub found: Option<(String, usize)>,
     /// The keys act on it.
     pub lit: bool,
+    /// What another device has just changed, and how strong the light on it is.
+    pub changed: Option<(&'a Changed, f32)>,
 }
 
 /// The task list in `frame`, whose heading says how many there are; or what a
@@ -785,6 +834,7 @@ pub fn tasks(pen: &Pen, frame: &Frame, list: &List, calendars: &[Calendar]) {
     window(pen, frame, legend, "M-06", GLASS_SIDE, list.lit, beside);
     let marked = list.found.as_ref().map(|(_, marked)| *marked);
     let finds = list.found.is_some();
+    let changed = list.changed;
     let [x, y, w, _] = frame.screen();
     let list = &pen.within(pen.rect(x, y, w, sight.height));
     list.soften();
@@ -802,6 +852,11 @@ pub fn tasks(pen: &Pen, frame: &Frame, list: &List, calendars: &[Calendar]) {
             ListRow::Task(task) if seen => {
                 if *selected == Some(task.id) && !finds {
                     selection(list, x, top, w, row.height());
+                }
+                if let Some((_, light)) = changed.filter(|(changed, _)| changed.tasks.contains(&task.id)) {
+                    let [r, g, b] = super::board::ELSEWHERE;
+                    list.fill(x, top, w, row.height(), ink(r, g, b, 0.34 * light));
+                    list.soften();
                 }
                 task_row(list, task, calendars, x, top, w);
             }

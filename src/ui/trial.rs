@@ -939,9 +939,12 @@ impl TaskApp {
     /// When the screen next reads differently, for the app to draw one frame
     /// then while it sleeps: the start of the next minute (the owner: "a
     /// clock that is synced up to the minute"; one frame is about a
-    /// millisecond or two). Every layout has the top bar's clock now.
+    /// millisecond or two). Every layout has the top bar's clock now. CONSOLE
+    /// falls asleep at night (§14.19), and may do so between two minutes.
     pub(crate) fn next_change(&self) -> Option<DateTime<Local>> {
-        Some(next_minute(crate::clock::now()))
+        let now = crate::clock::now();
+        let minute = next_minute(now);
+        Some(self.console_falls_asleep(now).map_or(minute, |at| at.min(minute)))
     }
 
     /// Concept B's right column: the next 24 hours of weather, the day list

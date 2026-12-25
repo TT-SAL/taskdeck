@@ -32,6 +32,41 @@ struct Linear {
     of: Vec<Rgb>,
 }
 
+/// When the picture is looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Day,
+    /// Darker and paler.
+    Night,
+    /// While the screen sleeps: hardly there, and further out of focus.
+    Asleep,
+}
+
+/// The picture for one of them, as `grade` makes it.
+pub fn look(width: usize, height: usize, rgba: &[u8], look: Look) -> ColorImage {
+    let (lens, colour, light) = match look {
+        Look::Day => return grade(width, height, rgba, LENS, GRAIN),
+        Look::Night => (LENS, 0.81, 0.6875),
+        Look::Asleep => (2.0 * LENS, 0.476, 0.3),
+    };
+    let mut picture = grade(width, height, rgba, lens, GRAIN);
+    dim(&mut picture, colour, light);
+    picture
+}
+
+/// Paler, so that `colour` of its colour is left, and then darker: on display
+/// values and with the weights a browser's filters have, for the numbers are
+/// the prototype's.
+fn dim(picture: &mut ColorImage, colour: f32, light: f32) {
+    const WEIGHTS: [f32; 3] = [0.213, 0.715, 0.072];
+    for pixel in &mut picture.pixels {
+        let [r, g, b, _] = pixel.to_array().map(f32::from);
+        let grey = WEIGHTS[0] * r + WEIGHTS[1] * g + WEIGHTS[2] * b;
+        let [r, g, b] = [r, g, b].map(|v| ((grey + (v - grey) * colour).clamp(0.0, 255.0) * light + 0.5) as u8);
+        *pixel = Color32::from_rgb(r, g, b);
+    }
+}
+
 /// `picture` (its width, height and RGBA bytes) as it lies behind the glass.
 pub fn grade(width: usize, height: usize, rgba: &[u8], lens: f32, grain: f32) -> ColorImage {
     if width == 0 || height == 0 || rgba.len() < width * height * 4 {
@@ -280,6 +315,21 @@ mod tests {
             }
         }
         sum.map(|v| (v / of.pixels.len() as f64) as f32)
+    }
+
+    /// The night takes brightness and colour, the sleep more of both, as a
+    /// browser's filters do.
+    #[test]
+    fn the_night_is_darker_and_paler() {
+        let mut picture = ColorImage::filled([2, 1], Color32::from_rgb(200, 100, 50));
+        picture.pixels[1] = Color32::from_rgb(120, 120, 120);
+        dim(&mut picture, 0.5, 0.5);
+        // The grey of the first is 0.213 · 200 + 0.715 · 100 + 0.072 · 50 = 117.7.
+        assert_eq!(picture.pixels, [Color32::from_rgb(79, 54, 42), Color32::from_rgb(60, 60, 60)]);
+        let photo = even(64, 36, [90, 120, 160]);
+        let [day, night, asleep] = [Look::Day, Look::Night, Look::Asleep].map(|at| mean(&look(64, 36, &photo, at)));
+        let part = |of: [f32; 3]| of[1] / day[1];
+        assert!((part(night) - 0.69).abs() < 0.03 && (part(asleep) - 0.3).abs() < 0.03, "{day:?} {night:?} {asleep:?}");
     }
 
     /// A grey picture stays as bright as it was and turns a little blue; what

@@ -1994,6 +1994,13 @@ impl ApplicationHandler for App<'_> {
                     return;
                 }
                 self.handle_redraw(event_loop);
+                // The one frame for the next change began something that moves
+                // by itself (CONSOLE's cue before a start, §14.19): the rest is
+                // over until that is.
+                if self.in_sleep && self.task_app.in_motion() {
+                    self.in_sleep = false;
+                    self.last_active = None;
+                }
 
                 if !self.in_sleep && !self.occluded {
                     self.sleep_wake_at = None;

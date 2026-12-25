@@ -9278,6 +9278,13 @@ impl TaskApp {
         let ctx_owned = ui.ctx().clone();
         let ctx = &ctx_owned;
 
+        // At night CONSOLE sleeps while nobody uses it (§14.19). The key or the
+        // click that wakes it does nothing else, so it is taken out before
+        // anything reads the input.
+        if self.skin().own_screen {
+            self.console_watch(ctx);
+        }
+
         // Captured **before** anything is drawn, and for the same reason
         // `naming_owned_frame` is: a window closes itself during its own draw,
         // so by the end of the frame it looks as though nothing was ever open —
@@ -11618,7 +11625,7 @@ mod tests {
             include_str!("sheet_print.rs"), include_str!("subscriptions.rs"), include_str!("tasks.rs"),
             include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
             include_str!("daydock.rs"), include_str!("ui/trial.rs"), include_str!("ui/console.rs"),
-            include_str!("ui/console/hands.rs"), include_str!("ui/console/typing.rs"), include_str!("console/line.rs"),
+            include_str!("ui/console/hands.rs"), include_str!("ui/console/lights.rs"), include_str!("ui/console/typing.rs"), include_str!("console/line.rs"),
             include_str!("console/desk.rs"), include_str!("console/offer.rs"), include_str!("console/write.rs"), include_str!("plan/typed.rs"),
             include_str!("plan.rs"), include_str!("console.rs"), include_str!("console/gather.rs"),
             include_str!("skin/console.rs"), include_str!("skin/console/board.rs"), include_str!("skin/console/side.rs"),

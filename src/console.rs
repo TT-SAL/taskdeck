@@ -463,6 +463,8 @@ pub struct Bar {
     pub size: f32,
     /// Over: drawn at 62 %.
     pub over: bool,
+    /// It begins at this very minute.
+    pub begins: bool,
     /// What is being done with it.
     pub lit: Lit,
 }
@@ -1366,6 +1368,7 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
             second: build.two_lines.then(|| item.detail.clone()),
             size: if build.two_lines { 12.0 } else if rest > 0 { rest as f32 } else { 11.0 },
             over: day == 0 && item.end <= now && state != State::Waiting,
+            begins: day == 0 && item.start == now && !matches!(state, State::Proposed | State::Marked | State::Cancelled),
         });
     }
 
@@ -1976,18 +1979,18 @@ pub struct Headline {
     pub soon: bool,
 }
 
-/// Whether the screen has its night look at this minute.
-pub fn is_night(plan: &Plan) -> bool {
-    let night = plan.settings.night;
-    night.on && if night.from > night.to { plan.now >= night.from || plan.now < night.to } else { (night.from..night.to).contains(&plan.now) }
+/// Whether a minute of the day is in the night.
+pub fn night_at(night: plan::Night, minute: i32) -> bool {
+    night.on && if night.from > night.to { minute >= night.from || minute < night.to } else { (night.from..night.to).contains(&minute) }
 }
 
-/// `nowNext` and `hud`: what runs now and what comes next, today and tomorrow,
-/// in the longest words that fit `room` points at full size; names give way
-/// before the type shrinks.
-pub fn headline(plan: &Plan, room: f32, measure: Measure) -> Headline {
-    let now = plan.now;
-    let to = plan.window().1;
+/// Whether the screen has its night look at this minute.
+pub fn is_night(plan: &Plan) -> bool {
+    night_at(plan.settings.night, plan.now)
+}
+
+/// What takes time from yesterday to tomorrow, the earliest first.
+fn entries(plan: &Plan) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
     for day in -1..=1 {
         let shift = day * plan::DAY;
@@ -2000,6 +2003,11 @@ pub fn headline(plan: &Plan, room: f32, measure: Measure) -> Headline {
         }
     }
     entries.sort_by_key(|entry| (entry.start, entry.end));
+    entries
+}
+
+/// What runs now, and what starts next.
+fn now_and_next(entries: &[Entry], now: i32) -> (Option<&Entry>, Option<&Entry>) {
     let weight = |entry: &Entry| match entry.kind {
         EntryKind::Block => 0,
         EntryKind::Event => 1,
@@ -2007,7 +2015,66 @@ pub fn headline(plan: &Plan, room: f32, measure: Measure) -> Headline {
     };
     let runs = |entry: &&Entry| entry.start <= now && entry.end > now;
     let current = entries.iter().filter(runs).min_by_key(|entry| (weight(entry), -entry.start, entry.end));
-    let next = entries.iter().find(|entry| entry.start > now);
+    (current, entries.iter().find(|entry| entry.start > now))
+}
+
+/// How soon something asks for a glance before it starts, or a block before it
+/// ends, in minutes.
+const SOON: i32 = 5;
+
+/// What of a board another hand has changed: tasks that are new or say
+/// something else, and blocks that are new or have moved.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Changed {
+    pub tasks: std::collections::HashSet<u64>,
+    /// By their keys on the screen.
+    pub blocks: std::collections::HashSet<u64>,
+}
+
+/// What is not the same on two boards of one day. The marks of this desktop do
+/// not count: nobody else makes them.
+pub fn changed(before: &Plan, after: &Plan) -> Changed {
+    let says = |task: &Task| (task.name.clone(), task.due, task.horizon, task.estimate, task.severity);
+    let known: std::collections::HashMap<u64, _> = before.tasks.iter().map(|task| (task.id, says(task))).collect();
+    let place = |block: &plan::Block| (block.task, block.day, block.start, block.end);
+    let there: std::collections::HashSet<_> = before.blocks.iter().map(place).collect();
+    let mut changed = Changed { tasks: after.tasks.iter().filter(|task| known.get(&task.id) != Some(&says(task))).map(|task| task.id).collect(), ..Changed::default() };
+    for block in after.blocks.iter().filter(|block| block.gone.is_none() && !there.contains(&place(block))) {
+        changed.blocks.insert(block.id);
+        changed.tasks.insert(block.task);
+    }
+    changed
+}
+
+/// What asks for a glance at this minute (`cueState`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cues {
+    /// Something starts soon, or the block that runs is nearly over.
+    pub soon: bool,
+    /// Something starts now.
+    pub begins: bool,
+    /// A block has just ended, and nobody has said what became of it.
+    pub ended: bool,
+}
+
+pub fn cues(plan: &Plan) -> Cues {
+    let (now, entries) = (plan.now, entries(plan));
+    let (current, next) = now_and_next(&entries, now);
+    Cues {
+        soon: next.is_some_and(|next| next.start - now <= SOON) || current.is_some_and(|entry| entry.kind == EntryKind::Block && entry.end - now <= SOON),
+        begins: current.is_some_and(|entry| entry.start == now),
+        ended: plan.waiting().iter().any(|block| block.day == 0 && block.end == now),
+    }
+}
+
+/// `nowNext` and `hud`: what runs now and what comes next, today and tomorrow,
+/// in the longest words that fit `room` points at full size; names give way
+/// before the type shrinks.
+pub fn headline(plan: &Plan, room: f32, measure: Measure) -> Headline {
+    let now = plan.now;
+    let to = plan.window().1;
+    let entries = entries(plan);
+    let (current, next) = now_and_next(&entries, now);
     // The first moment when nothing that runs now is still running.
     let mut clear = current.map_or(now, |entry| entry.end);
     if current.is_some() {
@@ -2034,7 +2101,7 @@ pub fn headline(plan: &Plan, room: f32, measure: Measure) -> Headline {
     let free = until - now;
     let short = |entry: &Entry| if entry.title == "Off" { "off".to_string() } else { entry.title.clone() };
     let at = |entry: &Entry| format!("{}{}", if entry.day > 0 { "tomorrow " } else { "" }, clock(entry.start.rem_euclid(plan::DAY)));
-    let soon = next.filter(|next| next.start - now <= 5);
+    let soon = next.filter(|next| next.start - now <= SOON);
     let letters = room / 10.5;
     let fits = |lines: Vec<String>| {
         let last = lines.len() - 1;
@@ -2491,6 +2558,7 @@ pub mod hit;
 pub mod line;
 pub mod marks;
 pub mod offer;
+pub mod watch;
 pub mod write;
 
 #[cfg(any(test, debug_assertions))]

@@ -1781,6 +1781,8 @@ until it is finished the old screen stays as it is, one F4 away.
   (`src/console/desk/played.json`, and `previewed.json` for the previews), and compare the state after
   every one.
 - `src/console/days.rs`: the usual week and the hours in `userconfig.toml` (§11).
+- `src/console/watch.rs`: what the screen does by itself: how the lights breathe and pulse, and when it
+  sleeps at night. `src/ui/console/lights.rs` is where that meets the window.
 - `src/console/write.rs`: carries those changes out through `Deck::apply`, a command each, and
   `src/console/marks.rs`: what the board has no field for, in this desktop's own file.
 - `src/console.rs`: where everything stands, as functions from that data to positions: the height of
@@ -1963,13 +1965,33 @@ it back. The small keys on the title strips do the same, and roll a window up. T
 menu has Settings, the archive, `f` and `g`, the replaced plans and Quit, and its strip says how sync
 stands.
 
+**From the chair.** Nothing pops up and nothing makes a sound; the light does it.
+
+- Five minutes before something starts, the strip of Next up turns amber, the window counts down ("In 4 min:
+  Christmas market") and a light around it breathes, once in 2.6 seconds. The last five minutes of a block
+  show the same way. At the minute of the start the window and the bar on the board pulse six times, and
+  when a block has ended without an answer, the alert does. A deadline breathes in red in its last quarter
+  of an hour.
+- What another device has just changed glows on the board and in the list, and fades over ten seconds.
+- Between `night_hours` (§11) the picture is darker and paler. Two minutes after the last key, click, turn
+  of the wheel or real move of the pointer the screen **sleeps**: over three seconds everything but the
+  clock, Next up and the alert sinks into a still darker picture. Anything wakes it, in half a second, and
+  the key or the click that does so does nothing else, for in the dark nobody sees what it would do: it is
+  taken out of the frame's input before any part of the app reads it (`TaskApp::console_watch`). A window
+  over the board keeps the screen awake.
+- The app rests ten seconds after it lost the focus and the pointer, and then draws once a minute
+  (`next_change`, §14.7). All of this begins on a whole minute but falling asleep, whose moment
+  `next_change` names as well. While something breathes, pulses or fades, the app does not rest
+  (`TaskApp::in_motion`).
+
 **To compare it with the pictures**, a debug build shows the handover's demo board when it is started
 with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release build has neither the
 demo board nor the switch.
 
-What waits for its step: the cues before a start, the night, the sheet with all keys, and the pages for
-settings and the archive, which open as windows until then, so that the usual week and the hours are set
-in `userconfig.toml` for now; the inbox. What the other screen can do and this one cannot yet is one F4
+What waits for its step: the sheet with all keys, and the pages for settings and the archive, which open as
+windows until then, so that the usual week and the hours are set in `userconfig.toml` for now; the inbox.
+The two-note sound that the handover offers with a start and a block's end is left out: the app has nothing
+that plays sound, and a new dependency is the owner's to allow (`deny.toml`, `supply-chain/`). What the other screen can do and this one cannot yet is one F4
 away.
 
 ---

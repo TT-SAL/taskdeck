@@ -300,6 +300,19 @@ impl Pen {
         self.soft.borrow_mut().rect(self.rect(x, y, w, h), sigma, self.tint(colour));
     }
 
+    /// Light that a box throws outward, none of it on the box itself: `spread`
+    /// wider than it, and blurred by `sigma` points. What is painted next lies
+    /// over it.
+    pub fn shine(&self, [x, y, w, h]: [f32; 4], spread: f32, sigma: f32, colour: Color32) {
+        let far = spread + 3.0 * sigma;
+        for [left, top, wide, tall] in [[x - far, y - far, w + 2.0 * far, far], [x - far, y + h, w + 2.0 * far, far], [x - far, y, far, h], [x + w, y, far, h]] {
+            let part = self.within(self.rect(left, top, wide, tall));
+            part.soften();
+            part.glow(x - spread, y - spread, w + 2.0 * spread, h + 2.0 * spread, sigma, colour);
+        }
+        self.soften();
+    }
+
     /// The same pen, drawing only inside `rect` (a rectangle of the window).
     pub fn within(&self, rect: Rect) -> Pen {
         Pen { painter: self.painter.with_clip_rect(rect.intersect(self.painter.clip_rect())), ..self.clone() }

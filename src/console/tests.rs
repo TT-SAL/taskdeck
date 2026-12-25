@@ -358,6 +358,67 @@ fn the_task_list_says_what_is_left() {
     assert_eq!(rows.iter().filter(|row| matches!(row, ListRow::Task(row) if row.tall)).count(), 12);
 }
 
+/// What another device did stands out: a task that is new or says something
+/// else, and a block that is new or has moved, with its task. This desktop's
+/// marks are nobody else's.
+#[test]
+fn what_changed_elsewhere_is_found() {
+    let before = Demo::read(None, WINDOW).plan;
+    assert_eq!(changed(&before, &before), Changed::default());
+    let mut after = before.clone();
+    after.tasks[3].name += "!";
+    after.tasks[5].star = !after.tasks[5].star;
+    after.tasks.push(Task::new(9001, "Return library books"));
+    let at = after.blocks.iter().position(|block| block.day == 1).unwrap();
+    after.blocks[at].start += 30;
+    after.blocks[at].end += 30;
+    after.blocks[at].done = true;
+    after.key_blocks();
+    let moved = after.blocks[at].clone();
+    let found = changed(&before, &after);
+    assert_eq!(found.tasks, [after.tasks[3].id, 9001, moved.task].into());
+    assert_eq!(found.blocks, [moved.id].into());
+    // A minute, and a mark, are no news.
+    after = before.clone();
+    after.now += 1;
+    after.blocks[at].done = true;
+    assert_eq!(changed(&before, &after), Changed::default());
+}
+
+/// What asks for a glance does so at its minute: five minutes before a start or
+/// before a block is over, at the start, and when a block has ended without an
+/// answer. What begins is lit on the board, too.
+#[test]
+fn cues_come_at_their_minute() {
+    let at = |hour, minute| Demo::read(chrono::NaiveDate::from_ymd_opt(2026, 12, 19).unwrap().and_hms_opt(hour, minute, 0), (480, 1440)).plan;
+    let (none, soon) = (Cues::default(), Cues { soon: true, ..Cues::default() });
+    // Buying gifts is planned until 11:30, the market starts at 12.
+    for ((hour, minute), expected) in [
+        ((11, 24), none),
+        ((11, 25), soon),
+        ((11, 29), soon),
+        ((11, 30), Cues { ended: true, ..none }),
+        ((11, 31), none),
+        ((11, 54), none),
+        ((11, 55), soon),
+        ((12, 0), Cues { begins: true, ..none }),
+        ((12, 1), none),
+        ((13, 58), none),
+    ] {
+        assert_eq!(cues(&at(hour, minute)), expected, "{hour}:{minute:02}");
+    }
+    let begins = |hour, minute| {
+        let plan = at(hour, minute);
+        let load = plan.load();
+        let measure = |text: &str, size: f32, _: bool| text.chars().count() as f32 * size * 0.45;
+        let laid = board(&Input { plan: &plan, view: View::default(), parts: ALL, load: Some(&load), weather: [&[], &[]], measure: &measure, acting: &IDLE });
+        laid.days.iter().flat_map(|row| &row.bars).filter(|bar| bar.begins).map(|bar| bar.name.clone()).collect::<Vec<String>>()
+    };
+    assert_eq!(begins(12, 0), ["12:00 Christmas market"]);
+    assert_eq!(begins(10, 0), ["▶ Buy gifts for Mum and Noa · 1h30"]);
+    assert_eq!(begins(12, 1), [""; 0], "and only for that minute");
+}
+
 /// Each case of the headline, by the minute.
 #[test]
 fn next_up_says_one_thing_large_and_one_under_it() {

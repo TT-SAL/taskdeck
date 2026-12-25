@@ -7,7 +7,7 @@ use egui::Color32;
 use super::soft::Halo;
 use super::{AMBER, AMBER_LINE, AMBER_TEXT, DIM, HOURS, LEGEND, MONO, MONO_SEMI, Pen, TEXT, Type, WHITE, WORD, WORD_SEMI, ink, set, strong};
 use crate::console::{
-    BOARD_TOP, Backdrop, Band, Bar, CELL, Cell, CellFrame, DayRow, Free, Held, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, rough,
+    BOARD_TOP, Backdrop, Band, Bar, CELL, Cell, CellFrame, Changed, DayRow, Free, Held, Item, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, rough,
 };
 use crate::plan::{Calendar, DayType};
 
@@ -111,10 +111,24 @@ pub fn key_cap(pen: &Pen, x: f32, y: f32, tall: f32, side: f32, name: &str) -> f
 
 // ---------------------------------------------------------------- a day
 
+/// The lights that do not stand still, and how strong they are at this moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lights<'a> {
+    /// Around what begins at this minute.
+    pub begins: f32,
+    /// Along a deadline in its last quarter of an hour.
+    pub last: f32,
+    /// On what another device has just changed.
+    pub changed: Option<(&'a Changed, f32)>,
+}
+
+/// The colour of that light.
+pub const ELSEWHERE: [u8; 3] = [185, 168, 245];
+
 /// A day's row (`renderDay`'s drawing). While a block is in hand the other
 /// days step back: `strength` is how strong this one stays, but for what
 /// belongs to the selected task.
-pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, strength: f32) {
+pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, strength: f32, lights: Lights) {
     let (top, h) = ((BOARD_TOP + row.y) as f32, row.h as f32);
     let pen = &pen.within(pen.rect(0.0, top, WIDE, h + SEAM));
     let halo = if row.day == 0 { Halo::Primary } else { Halo::Screen };
@@ -206,6 +220,18 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     pen.soften();
     for bar in row.bars.iter().filter(|bar| !above(bar)) {
         glow(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, row.day);
+        if bar.begins && lights.begins > 0.0 {
+            let around = [LEFT + bar.x as f32 - 2.0, top + bar.y as f32 - 2.0, bar.w as f32 + 4.0, bar.h as f32 + 4.0];
+            pen.shine(around, 3.0, 5.0, of(HAND, 0.95 * lights.begins));
+        }
+        if let Some((changed, light)) = lights.changed
+            && let Item::Block(id) = bar.item
+            && changed.blocks.contains(&id)
+        {
+            let [x, y, w, h] = [LEFT + bar.x as f32 - 2.0, top + bar.y as f32 - 2.0, bar.w as f32 + 4.0, bar.h as f32 + 4.0];
+            pen.shine([x, y, w, h], 5.0, 9.0, of(ELSEWHERE, 0.75 * light));
+            pen.ring(x, y, w, h, 2.0, of(ELSEWHERE, light));
+        }
     }
     for bar in row.bars.iter().filter(|bar| !above(bar)) {
         self::bar(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, row.day);
@@ -222,6 +248,11 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     }
     for pin in &row.pins {
         self::pin(strong_for(pin.lit), pin, top);
+        if pin.urgency == Urgency::Final && lights.last > 0.0 {
+            for (from, to) in &pin.pieces {
+                pen.shine([LEFT + pin.x as f32 - 4.0, top + from, 8.0, to - from], 3.0, 6.0, ink(255, 107, 127, 0.85 * lights.last));
+            }
+        }
     }
     for bar in row.bars.iter().filter(above) {
         self::bar(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, row.day);
