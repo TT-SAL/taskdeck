@@ -54,7 +54,8 @@ pub fn hit(board: &Board, scale: &Scale, x: f32, y: f32) -> Option<Hit> {
         // An event outside the window is a line on the label or in the cap.
         let on = |top: i32| (top as f32..(top + 13) as f32).contains(&down);
         let listed = if across < 0.0 {
-            row.label.before.iter().enumerate().find(|(n, _)| on(row.label.line(compact, *n)))
+            // An earlier day's label shows none of them.
+            row.label.before.iter().enumerate().find(|(n, _)| row.day >= 0 && on(row.label.line(compact, *n)))
         } else {
             row.later.iter().enumerate().find(|(n, _)| on(cap_line(*n)))
         };
