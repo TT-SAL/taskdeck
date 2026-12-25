@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use super::line::{self, Does, For, Found, Ink, Line, Made, Words, Would};
+use super::line::{self, Does, For, Found, Ink, Line, Made, Was, Words, Would};
 use super::offer::{Of, Offer};
 use super::{Item, Parts, Scale, Step, View, clock, day_name, duration, plan};
 use crate::plan::edit::Edit;
@@ -273,6 +273,8 @@ pub struct Desk {
     numbers: BTreeMap<i32, Vec<Span>>,
     /// The board has changed by what was done here.
     mine: bool,
+    /// Midnight has passed since the board was last followed.
+    new_day: bool,
 }
 
 impl Desk {
@@ -448,6 +450,9 @@ impl Desk {
                 self.warn("The block in hand has changed elsewhere and was put away");
             }
         }
+        if std::mem::take(&mut self.new_day) {
+            self.line.date_again(plan);
+        }
         let there = match self.line.purpose {
             For::Task(id) => plan.task(id).is_some(),
             For::Event(id) | For::Routine(id) => plan.event(EventId::Item(id)).is_some(),
@@ -497,9 +502,8 @@ impl Desk {
             self.hand = Some(hand);
         }
         self.numbers.clear();
-        if let For::Job(day, _) = &mut self.line.purpose {
-            *day -= days;
-        }
+        self.line.after_midnight(days);
+        self.new_day = true;
         if self.offer.is_some() {
             self.put_away();
             self.warn("Midnight: the preview was put away · nothing was changed");
@@ -903,8 +907,8 @@ impl Desk {
     fn next_item(&self, plan: &Plan, day: i32, on: bool) -> Option<Item> {
         let (from, to) = plan.window();
         let mut items: Vec<(i32, i32, Item)> = plan
-            .timed(day)
-            .filter(|event| !event.is_zone() && event.end > from && event.start < to)
+            .events_on(day)
+            .filter(|event| event.is_item() && event.end.max(event.start + 1) > from && event.start < to)
             .map(|event| (event.start, event.end, Item::Event(event.id)))
             .chain(plan.blocks_on(day).filter(|block| block.gone.is_none()).map(|block| (block.start, block.end, Item::Block(block.id))))
             .collect();
@@ -1372,7 +1376,7 @@ impl Desk {
     /// Opens the line for something, with these words in it.
     pub(super) fn open_line(&mut self, plan: &Plan, purpose: For, text: String) {
         self.close_line();
-        self.line = Line { purpose, text, open: true, opened: self.line.opened + 1, ..Line::default() };
+        self.line = Line { purpose, text, open: true, opened: self.line.opened + 1, was: Was::of(plan, purpose), ..Line::default() };
         self.turn_page(plan);
     }
 
@@ -1710,7 +1714,7 @@ impl Desk {
         let Some((event, day)) = event else { return self.warn("Nothing by that name") };
         (self.view.front, self.view.back) = (Some(day), 0);
         self.view.weeks_on = super::page_for(plan, &self.view);
-        self.picked = Some(Item::Event(event.id)).filter(|_| event.takes_time());
+        self.picked = Some(Item::Event(event.id)).filter(|_| event.is_item());
         let when = match day {
             0 => "today".into(),
             1 => "tomorrow".into(),

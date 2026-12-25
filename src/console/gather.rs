@@ -14,7 +14,7 @@ use crate::console::{DAYS_BACK, Reading};
 use crate::plan::edit::Routine;
 use crate::plan::feeds::{Named, is_called_off, named};
 use crate::plan::sorting::{Entry, OfEvent, Role, Sorting};
-use crate::plan::{Block, Calendar, DAY, Event, EventId, Horizon, JOB, OWN, Plan, Settings, Task, abs, one_line};
+use crate::plan::{Block, Calendar, DAY, Event, EventId, FARTHEST, Horizon, JOB, OWN, Plan, Settings, Task, abs, one_line};
 use crate::planner;
 use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
 use crate::tasks::Active;
@@ -40,7 +40,7 @@ pub struct Gathered {
     pub feeds: HashMap<u64, FeedEvent>,
 }
 
-/// The plan at `sources.now`, `ahead` days on.
+/// The plan at `sources.now`, with what repeats `ahead` days on.
 pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
     let now = sources.now.naive_local();
     let today = now.date();
@@ -54,7 +54,8 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
         if let Some(routine) = routine_of(item, today) {
             plan.add_routine(&routine, ahead);
         } else if item.is_event {
-            plan.events.extend(event_of(item, today, marks).filter(|event| (-DAYS_BACK..ahead).contains(&event.day)));
+            // However far ahead: a landmark is counted down to, and found.
+            plan.events.extend(event_of(item, today, marks).filter(|event| event.day >= -DAYS_BACK));
         } else {
             plan.tasks.push(task_of(item, today, marks));
             for session in &item.sessions {
@@ -111,7 +112,7 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
     };
     let prepares: Vec<Option<EventId>> = plan.tasks.iter().map(|task| prepares(task.id)).collect();
     drop(known);
-    (plan.entries, plan.sorting, plan.reach) = (Rc::new(entries), Rc::new(marks.sorting.clone()), ahead);
+    (plan.entries, plan.sorting) = (Rc::new(entries), Rc::new(marks.sorting.clone()));
     plan.changes.clone_from(&marks.changes);
     plan.sort_out();
     // Now that the events are there: what a task prepares for.
@@ -122,10 +123,12 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
     Gathered { plan, feeds }
 }
 
-/// The day of a time, counted from `today`, and its minute.
+/// The day of a time, counted from `today`, and its minute. The board takes
+/// years up to 9999, of which the minutes would be too many to count.
 pub(super) fn moment(today: NaiveDate, time: DateTime<Local>) -> (i32, i32) {
     let local = time.naive_local();
-    (i32::try_from((local.date() - today).num_days()).unwrap_or(i32::MAX), (local.hour() * 60 + local.minute()) as i32)
+    let days = (local.date() - today).num_days().clamp(-i64::from(FARTHEST), i64::from(FARTHEST));
+    (days as i32, (local.hour() * 60 + local.minute()) as i32)
 }
 
 /// How soon a task without a deadline is wanted, by the board's own numbers.
@@ -210,6 +213,8 @@ pub(super) struct Whole<'a> {
     pub day: i32,
     pub end: i32,
     pub days: i32,
+    /// Which one it is of those that are called the same and begin together.
+    pub nth: u32,
 }
 
 /// The places of the calendars that are switched on, among the plan's.
@@ -231,24 +236,28 @@ pub(super) fn wholes<'a>(overlay: &'a Overlay, places: &HashMap<u64, usize>, tod
         .collect();
     shown.sort_by(|(a, x), (b, y)| (a, x.start, x.end, places[&x.subscription], &x.summary).cmp(&(b, y.start, y.end, places[&y.subscription], &y.summary)));
     let mut wholes: Vec<Whole> = Vec::with_capacity(shown.len());
-    // The last one each run of days could still go on from.
-    let mut running: HashMap<(u64, bool, &str), usize> = HashMap::new();
+    // Those that each run of days could still go on from: two of one name may
+    // go on side by side.
+    let mut running: HashMap<(u64, bool, &str), Vec<usize>> = HashMap::new();
+    let mut twins: HashMap<(u64, bool, &str, i32, i32), u32> = HashMap::new();
     for (day, event) in shown {
-        let run = (event.subscription, event.all_day, event.summary.as_str());
-        if let Some(&at) = running.get(&run) {
-            let last: &mut Whole = &mut wholes[at];
-            if event.all_day && last.day + last.days == day {
+        let run = running.entry((event.subscription, event.all_day, event.summary.as_str())).or_default();
+        run.retain(|at| wholes[*at].day + wholes[*at].days >= day);
+        // An all-day one goes on where it ended yesterday; another one at
+        // midnight, if that is not longer than the night: the same evening.
+        let goes_on = |last: &Whole| if event.all_day { last.day + last.days == day } else { event.start == 0 && event.end < DAY / 2 && last.end == DAY && last.day + 1 == day };
+        if let Some(last) = run.iter().find(|at| goes_on(&wholes[**at])).map(|at| &mut wholes[*at]) {
+            if event.all_day {
                 last.days += 1;
-                continue;
-            }
-            // At midnight and not longer than the night: the same evening.
-            if !event.all_day && event.start == 0 && last.end == DAY && last.day + 1 == day && event.end < DAY / 2 {
+            } else {
                 last.end = DAY + event.end;
-                continue;
             }
+            continue;
         }
-        running.insert(run, wholes.len());
-        wholes.push(Whole { event, day, end: event.end, days: 1 });
+        run.push(wholes.len());
+        let nth = twins.entry((event.subscription, event.all_day, event.summary.as_str(), day, event.start)).or_default();
+        wholes.push(Whole { event, day, end: event.end, days: 1, nth: *nth });
+        *nth += 1;
     }
     wholes
 }
@@ -262,11 +271,11 @@ fn entries(plan: &Plan, sources: &Sources) -> Vec<Entry> {
     // A name is read once, however often it comes.
     let mut names: HashMap<(&str, &str), Named> = HashMap::new();
     let mut entries: Vec<Entry> = Vec::new();
-    for Whole { event, day, end, days } in wholes(sources.overlay, &places, plan.today, |event| sources.filters.hides(event)) {
+    for Whole { event, day, end, days, nth } in wholes(sources.overlay, &places, plan.today, |event| sources.filters.hides(event)) {
         let (start, end) = if event.all_day { plan.settings.window } else { (event.start, end) };
         let (summary, location) = (event.summary.as_str(), event.location.trim());
         let named = names.entry((summary, location)).or_insert_with(|| named(summary, location)).clone();
-        let by = FeedEvent { calendar: event.subscription, title: event.summary.clone(), day: event.day, start: event.start };
+        let by = FeedEvent { calendar: event.subscription, title: event.summary.clone(), day: event.day, start: event.start, nth };
         let mut entry = Entry {
             id: Entry::id_of(&by, event.all_day),
             calendar: places[&event.subscription],
@@ -506,6 +515,32 @@ mod tests {
         assert_eq!(plan.waiting().iter().map(|b| b.day).collect::<Vec<_>>(), [0, 3], "today's, and the one the period now lies on");
         assert_eq!(plan.events.iter().map(|e| (e.title.as_str(), e.star, e.backdrop)).collect::<Vec<_>>(), [("dinner", true, true), ("period", false, false)]);
         assert_eq!(gathered.feeds.len(), 2, "the hidden one is still known");
+    }
+
+    /// A landmark is counted down to from any distance, the board's own as well
+    /// as a calendar's, and what is far ahead is found by its name. A deadline
+    /// in a year that nobody plans for takes nothing down.
+    #[test]
+    fn what_is_far_ahead_is_known() {
+        let mut exam = item(2, "Exam in Statistics");
+        (exam.is_event, exam.deadline, exam.duration_minutes) = (true, Local.with_ymd_and_hms(2027, 4, 14, 9, 0, 0).single(), Some(180));
+        let mut never = item(3, "tax for the year 9999");
+        (never.deadline, never.duration_minutes) = (Local.with_ymd_and_hms(9999, 12, 31, 23, 59, 0).single(), Some(60));
+        let far = OverlayEvent { day: NaiveDate::from_ymd_opt(2027, 5, 20).unwrap(), ..entry(7, 18, 600, 720, "Defence") };
+        let mut marks = Marks::from(at(16, 12, 0));
+        marks.mark_item(2, |mark| mark.star = true);
+        let events = || vec![far.clone(), entry(7, 21, 600, 660, "Seminar")];
+        let first = marked(vec![], vec![], events(), FeedFilters::default(), &marks);
+        let defence = first.feeds.values().find(|feed| feed.title == "Defence").unwrap().clone();
+        marks.mark_event(&defence, |mark| mark.star = Some(true));
+        let plan = marked(vec![exam, never], vec![], events(), FeedFilters::default(), &marks).plan;
+        assert_eq!(crate::console::landmarks(&plan).iter().map(|mark| (mark.title.as_str(), mark.day)).collect::<Vec<_>>(), [("Exam in Statistics", 117), ("Defence", 153)]);
+        let found = crate::console::line::find(&plan, &[3], &["defence".to_string()]);
+        assert_eq!(found.events.iter().map(|(_, day)| *day).collect::<Vec<_>>(), [153]);
+        let load = plan.load();
+        assert_eq!((plan.task(3).unwrap().due, load.short), (Some((FARTHEST, DAY)), 0));
+        let (edits, _) = crate::console::offer::Offer::fill(&plan, 1, crate::plan::planner::Fill::Room, None).unwrap().accept(&plan, 0);
+        assert!(edits.len() <= 1);
     }
 
     /// Two letters each, never the same twice.

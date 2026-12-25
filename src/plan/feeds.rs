@@ -18,12 +18,26 @@ pub struct Named {
     pub room: String,
 }
 
-/// What a calendar without cancellations of its own writes before the name.
-const CALLED_OFF: &str = "PERUTTU! ";
+/// What calendars write before the name of something that is cancelled, where
+/// they do not say it otherwise: a timetable "PERUTTU! ", a mail program
+/// "Canceled: ", each in its own language.
+const CALLED_OFF: [&str; 9] = ["peruttu", "peruutettu", "canceled", "cancelled", "inställt", "inställd", "inställda", "avbokat", "avbokad"];
+
+/// What follows the word that calls it off, if the name begins with one. A
+/// sign has to stand between them: "Cancelled flights" is a name.
+fn after_called_off(name: &str) -> Option<&str> {
+    let name = name.trim_start();
+    CALLED_OFF.iter().find_map(|word| {
+        // A letter can be of another length in small, so by characters.
+        let at = name.char_indices().nth(word.chars().count())?.0;
+        let rest = Some(&name[at..]).filter(|_| name[..at].to_lowercase() == **word)?;
+        [":", "!", " -", " –", " —"].iter().find_map(|sign| rest.strip_prefix(sign)).filter(|rest| rest.starts_with(char::is_whitespace)).map(str::trim_start)
+    })
+}
 
 /// Whether the name itself says that it is cancelled.
 pub fn is_called_off(summary: &str) -> bool {
-    summary.trim_start().starts_with(CALLED_OFF)
+    after_called_off(summary).is_some_and(|name| !name.is_empty())
 }
 
 /// Two to six capitals, perhaps a dash and one more, two to five digits, and
@@ -67,7 +81,7 @@ fn is_exam(text: &str) -> bool {
 pub fn named(summary: &str, place: &str) -> Named {
     let (summary, place) = (super::one_line(summary), super::one_line(place));
     let (whole, place) = (summary.trim(), place.trim());
-    let text = whole.strip_prefix(CALLED_OFF).unwrap_or(whole);
+    let text = after_called_off(whole).filter(|name| !name.is_empty()).unwrap_or(whole);
     // A course site: "What / CODE - Course, mode, period".
     for (at, _) in text.match_indices(" / ") {
         let Some((code, rest)) = text[at + 3..].split_once(" - ") else { continue };
@@ -241,5 +255,12 @@ mod tests {
         assert_eq!(meets("Seminar 18.12. 9:30-12:30", due), Some((NaiveDate::from_ymd_opt(2026, 12, 18).unwrap(), 570, 750)));
         assert_eq!(meets("Seminar 29.2. 9:30-12:30", due), None, "no such day");
         assert!(is_called_off("PERUTTU! Lecture") && !is_called_off("PERUTTU"));
+        for name in ["Canceled: Budget review", "CANCELLED - Lab", "Peruttu: Luento", "Peruutettu! Kokous", "Inställt: Möte", "inställd – Kurs", " Cancelled: x"] {
+            assert!(is_called_off(name), "{name}");
+        }
+        for name in ["Cancelled flights talk", "Canceled:", "Cancelled:urgent", "Peruttujen lista: maanantai", "Not cancelled: Lab", "İnställt: x", ""] {
+            assert!(!is_called_off(name), "{name}");
+        }
+        assert_eq!(named("Canceled: Budget review", "").course, "Budget review");
     }
 }

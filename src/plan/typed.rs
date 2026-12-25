@@ -20,7 +20,7 @@
 use chrono::{Datelike, NaiveDate};
 
 use super::edit::Routine;
-use super::{DAY, EVERY_DAY, Event, EventId, Horizon, Plan, ROUTINES, Task};
+use super::{DAY, EVERY_DAY, Event, EventId, FARTHEST, Horizon, Plan, ROUTINES, Task};
 
 const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_WORDS: [&str; 9] = ["today", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -372,7 +372,7 @@ impl Plan {
             let days = if w.eat("d") { count } else if w.eat("w") { count * 7 } else { return None };
             return w.ended().then_some(days);
         }
-        let from_today = |date: NaiveDate| i32::try_from((date - self.today).num_days()).ok();
+        let from_today = |date: NaiveDate| i32::try_from((date - self.today).num_days()).ok().filter(|day| day.abs() <= FARTHEST);
         let day = w.digits(1, 2)? as u32;
         let sign = w.eat_any(&[".", "/"])?;
         if w.ended() {

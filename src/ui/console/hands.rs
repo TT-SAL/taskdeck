@@ -130,14 +130,15 @@ impl TaskApp {
         let held = self.console_held();
         let (overlay, subscriptions) = (self.board.overlay(), self.board.subscriptions());
         let before = self.console.said.clone();
-        let now = Said::of(overlay, subscriptions, self.date);
+        let look = Look { plan: &held.plan, marks: &self.console.marks, filters: &self.feed_filters, subscriptions, until: covers.until };
+        let now = Said::of(overlay, subscriptions, self.date, &before);
         let read = |calendar| before.was_read(overlay, calendar);
-        let noticed = Look { plan: &held.plan, marks: &self.console.marks, filters: &self.feed_filters, subscriptions, until: covers.until }.notice(&before, &now, read);
+        let noticed = look.notice(&before, &now, read);
         let after = now.after(&before, subscriptions, read);
-        let changed = !noticed.moved.is_empty() || noticed.changes != self.console.marks.changes;
+        let changed = !noticed.moved.is_empty() || !noticed.renamed.is_empty() || noticed.changes != self.console.marks.changes;
         if changed {
             // The marks first: they are what knows the items by the entries.
-            self.console.marks.follow(&noticed.moved);
+            self.console.marks.follow(&noticed.moved, &noticed.renamed);
             self.console.marks.changes = noticed.changes;
             self.console.changes += 1;
             self.console_save_marks();

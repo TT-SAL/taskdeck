@@ -5,7 +5,7 @@
 //! decision is taken back by putting the former data in its place, and the
 //! next fetch changes nothing that was decided.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use chrono::NaiveDate;
@@ -24,6 +24,15 @@ pub struct FeedEvent {
     pub title: String,
     pub day: NaiveDate,
     pub start: i32,
+    /// Which one it is of those that are called the same and begin together:
+    /// a calendar that is published without its names has many a "Busy", and a
+    /// course site an "Assignment 1" for each course.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub nth: u32,
+}
+
+fn is_first(nth: &u32) -> bool {
+    *nth == 0
 }
 
 /// What this desktop has marked on an event of a calendar.
@@ -227,8 +236,9 @@ pub struct Sorting {
     pub decided: Vec<Decided>,
 }
 
-/// More decisions than this are not kept; the oldest go.
-const DECIDED_MAX: usize = 3000;
+/// More decisions about single entries than this are not kept; the oldest go.
+/// Those about what is long over are forgotten before (`Marks::tidy`).
+const DECIDED_MAX: usize = 20_000;
 
 impl Sorting {
     pub fn role(&self, calendar: u64) -> Role {
@@ -239,8 +249,58 @@ impl Sorting {
     pub fn decide(&mut self, which: Which, becomes: Becomes) {
         self.decided.retain(|decided| decided.which != which);
         self.decided.push(Decided { which, becomes });
-        let more = self.decided.len().saturating_sub(DECIDED_MAX);
-        self.decided.drain(..more);
+        let mut more = self.decided.len().saturating_sub(DECIDED_MAX);
+        if more > 0 {
+            self.decided.retain(|decided| {
+                let goes = more > 0 && matches!(decided.which, Which::One(_));
+                more -= usize::from(goes);
+                !goes
+            });
+        }
+    }
+
+    /// This with what is different in `to` than in `from`: what was decided
+    /// otherwise meanwhile, by a rule or by a calendar that moved something,
+    /// stays. `None` where that is about the same.
+    pub fn with(&self, from: &Sorting, to: &Sorting) -> Option<Sorting> {
+        /// `mine` with what `from` and `to` have not in common.
+        fn map<K: Ord + Clone, V: PartialEq + Clone>(mine: &mut BTreeMap<K, V>, from: &BTreeMap<K, V>, to: &BTreeMap<K, V>) -> bool {
+            let keys: std::collections::BTreeSet<&K> = from.keys().chain(to.keys()).collect();
+            keys.into_iter().filter(|key| from.get(key) != to.get(key)).all(|key| {
+                let same = mine.get(key) == from.get(key);
+                match to.get(key) {
+                    Some(value) => drop(mine.insert(key.clone(), value.clone())),
+                    None => drop(mine.remove(key)),
+                }
+                same
+            })
+        }
+        /// The same for a list, whose entries are known by `key`.
+        fn list<T: PartialEq + Clone, K: std::hash::Hash + Eq>(mine: &mut Vec<T>, from: &[T], to: &[T], key: impl Fn(&T) -> K, same: impl Fn(&T, &T) -> bool) -> bool {
+            let (before, after): (HashMap<K, &T>, HashMap<K, &T>) = (from.iter().map(|one| (key(one), one)).collect(), to.iter().map(|one| (key(one), one)).collect());
+            let mut holds = true;
+            for one in from.iter().filter(|one| after.get(&key(one)).is_none_or(|now| !same(now, one))) {
+                let at = mine.iter().position(|other| key(other) == key(one));
+                holds &= at.is_some_and(|at| same(&mine[at], one));
+                match (at, after.get(&key(one))) {
+                    (Some(at), Some(now)) => mine[at] = (*now).clone(),
+                    (Some(at), None) => drop(mine.remove(at)),
+                    (None, _) => {}
+                }
+            }
+            for one in to.iter().filter(|one| !before.contains_key(&key(one))) {
+                holds &= !mine.iter().any(|other| key(other) == key(one));
+                mine.push(one.clone());
+            }
+            holds
+        }
+        let mut now = self.clone();
+        let holds = map(&mut now.calendars, &from.calendars, &to.calendars)
+            && map(&mut now.names, &from.names, &to.names)
+            // How often a rule was used is no other rule.
+            && list(&mut now.rules, &from.rules, &to.rules, |rule| rule.kind.clone(), |a, b| (a.how, &a.label) == (b.how, &b.label))
+            && list(&mut now.decided, &from.decided, &to.decided, |decided| decided.which.clone(), PartialEq::eq);
+        holds.then_some(now)
     }
 
     pub fn rule(&self, kind: &Kind) -> Option<&Rule> {
@@ -265,9 +325,14 @@ impl<'a> Decisions<'a> {
         Decisions(sorting.decided.iter().map(|decided| (&decided.which, decided.becomes)).collect())
     }
 
+    /// Of one entry for it alone.
+    pub fn alone(&self, by: &FeedEvent) -> Option<Becomes> {
+        self.0.get(&Which::One(by.clone())).copied()
+    }
+
     /// Of one entry: for it alone, or for its series.
     pub fn about(&self, entry: &Entry) -> Option<Becomes> {
-        self.0.get(&Which::One(entry.by.clone())).or_else(|| self.0.get(&Which::All(entry.series()))).copied()
+        self.alone(&entry.by).or_else(|| self.0.get(&Which::All(entry.series())).copied())
     }
 }
 
@@ -338,6 +403,9 @@ impl Entry {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
         (by.calendar, &by.title, by.day, by.start, all_day).hash(&mut hasher);
+        if by.nth > 0 {
+            by.nth.hash(&mut hasher);
+        }
         hasher.finish()
     }
 
@@ -463,9 +531,9 @@ fn has_word(words: &str, title: &str) -> bool {
 type Alike = (Kind, Result<(i64, i32, i32), Series>);
 
 impl Plan {
-    /// Makes of the calendars' entries what was decided of them: events up to
-    /// `reach` days on, deadlines that wait, and the inbox. First in that is
-    /// what a calendar has changed.
+    /// Makes of the calendars' entries what was decided of them: events,
+    /// deadlines that wait, and the inbox. First in that is what a calendar has
+    /// changed.
     pub fn sort_out(&mut self) {
         let (entries, sorting) = (self.entries.clone(), self.sorting.clone());
         let ids: Rc<HashMap<u64, usize>> = Rc::new(entries.iter().enumerate().map(|(at, entry)| (entry.id, at)).collect());
@@ -479,13 +547,43 @@ impl Plan {
         let decided = Decisions::of(&sorting);
         let now = abs(0, self.now);
         let role = |entry: &Entry| sorting.role(entry.by.calendar);
+        let becomes_of: Vec<Option<Becomes>> = entries.iter().map(|entry| decided.about(entry)).collect();
         let what_opens = |entry: &Entry| opens(entry.named.what()).map(|what| (entry.named.code.clone(), what.to_string()));
+        let what_is_due = |entry: &Entry| (entry.named.code.clone(), is_due(entry.named.what()).unwrap_or(entry.named.what()).to_string());
         let opening: HashMap<(Option<String>, String), (i32, i32)> =
             entries.iter().filter(|entry| entry.is(role(entry)) == Is::Opens).filter_map(|entry| Some((what_opens(entry)?, (entry.day, entry.start)))).collect();
+        // Something that opens is only said of what closes again. Where nothing
+        // does, it is an event like any other; but not in a calendar of tasks,
+        // for there is nothing to be done by then.
+        let closing: HashSet<(Option<String>, String)> = if opening.is_empty() { HashSet::new() } else { entries.iter().filter(|entry| entry.is(role(entry)) == Is::Due).map(what_is_due).collect() };
+        let kind_of = |entry: &Entry| match entry.is(role(entry)) {
+            Is::Opens if role(entry) != Role::Task && what_opens(entry).is_none_or(|what| !closing.contains(&what)) => Is::Event,
+            is => is,
+        };
 
         // The same session from two calendars, or once for each of its rooms,
-        // is one: by its course, day and start.
-        let mut sessions: HashMap<(String, i32, i32, i32), Option<usize>> = HashMap::new();
+        // is one: by its course, day and start. Which of them was decided about
+        // stands for it, whichever calendar comes first; and a deadline that
+        // two calendars have is one, too.
+        let session_of = |entry: &Entry| match &entry.named.code {
+            Some(code) => (code.clone(), entry.day, entry.start, 0),
+            None => (entry.named.course.clone(), entry.day, entry.start, entry.end),
+        };
+        let deadline_of = |entry: &Entry| (what_is_due(entry), entry.due());
+        let (mut settled, mut settled_due) = (HashMap::new(), HashMap::new());
+        for (entry, _) in entries.iter().zip(&becomes_of).filter(|(entry, becomes)| becomes.is_some() && !entry.gone) {
+            match kind_of(entry) {
+                Is::Event => drop(settled.entry(session_of(entry)).or_insert(entry.id)),
+                Is::Due => drop(settled_due.entry(deadline_of(entry)).or_insert(entry.by.calendar)),
+                Is::Opens => {}
+            }
+        }
+        let mut sessions: HashMap<(String, i32, i32, i32), (Option<usize>, &Entry)> = HashMap::new();
+        let mut deadlines: HashMap<((Option<String>, String), (i32, i32)), u64> = HashMap::new();
+        // Of something that comes again and again, and becomes a task each time,
+        // only the dates in view are made tasks; the rest follow in their time.
+        let each_a_task: HashSet<&Kind> = sorting.rules.iter().filter(|rule| matches!(rule.how.becomes, Becomes::Task | Becomes::Event)).map(|rule| &rule.kind).collect();
+        let mut came: HashSet<Series> = HashSet::new();
         // A series keeps its place in the inbox when the first of it is sorted
         // alone, so that the rest is still at hand.
         let mut series: HashMap<Series, usize> = HashMap::new();
@@ -505,20 +603,23 @@ impl Plan {
         };
         // What is gone comes last: where another calendar still has it, nothing
         // was cancelled.
-        let there = |gone: bool| entries.iter().filter(move |entry| entry.gone == gone && !entry.marked.hidden);
-        for entry in there(false).chain(there(true)) {
+        let there = |gone: bool| entries.iter().zip(&becomes_of).filter(move |(entry, _)| entry.gone == gone && !entry.marked.hidden);
+        for (entry, becomes) in there(false).chain(there(true)) {
+            let becomes = *becomes;
             let change = changed.get(&entry.by).copied().filter(|was| was.is_some() || entry.gone);
             if entry.gone && change.is_none() {
                 // That has been seen.
                 continue;
             }
             let (id, role) = (EventId::Feed(entry.id), role(entry));
-            let is = entry.is(role);
+            let is = kind_of(entry);
             if is == Is::Opens {
                 continue;
             }
+            if !each_a_task.is_empty() && each_a_task.contains(&Self::kind(entry, is == Is::Due)) && !came.insert(entry.series()) && becomes.is_none() && entry.day >= self.days() {
+                continue;
+            }
             let title = titles.title(&entry.named, is == Is::Due);
-            let becomes = decided.about(entry);
             let over = entry.is_over(now);
             if let (Some(was), Some(Becomes::Task | Becomes::Event)) = (change, becomes) {
                 // What was made of it is the user's, and is there or not.
@@ -529,6 +630,12 @@ impl Plan {
             }
             if is == Is::Due {
                 let due = entry.due();
+                let of = deadline_of(entry);
+                let elsewhere = |calendar: &u64| *calendar != entry.by.calendar;
+                if becomes.is_none() && settled_due.get(&of).is_some_and(elsewhere) || deadlines.get(&of).is_some_and(elsewhere) {
+                    continue;
+                }
+                deadlines.entry(of).or_insert(entry.by.calendar);
                 if becomes.is_none() && (entry.waited || abs(due.0, due.1) > now) {
                     let what = entry.named.what();
                     let opens = opening.get(&(entry.named.code.clone(), is_due(what).unwrap_or(what).to_string())).copied();
@@ -538,11 +645,13 @@ impl Plan {
                 }
                 continue;
             }
-            let session = match &entry.named.code {
-                Some(code) => (code.clone(), entry.day, entry.start, 0),
-                None => (entry.named.course.clone(), entry.day, entry.start, entry.end),
-            };
-            if let Some(there) = sessions.get(&session) {
+            let session = session_of(entry);
+            if becomes.is_none() && settled.get(&session).is_some_and(|other| *other != entry.id) {
+                continue;
+            }
+            // A lecture that is gone is not the exercise that is in its place.
+            let another = |other: &Entry| entry.gone && other.by.calendar == entry.by.calendar && other.named.what() != entry.named.what();
+            if let Some((there, _)) = sessions.get(&session).filter(|(_, other)| !another(other)) {
                 // Its room may be another one.
                 if let Some(event) = there.map(|at| &mut self.events[at]).filter(|event| !event.place.contains(&entry.place)) {
                     event.place = if event.place.is_empty() { entry.place.clone() } else { format!("{} / {}", event.place, entry.place) };
@@ -552,9 +661,8 @@ impl Plan {
             if !over {
                 begins.entry(entry.series()).or_insert((entry.day, entry.start));
             }
-            let shown = !matches!(becomes, Some(Becomes::Skip | Becomes::Task | Becomes::Event));
-            sessions.insert(session, (shown && entry.day < self.reach).then_some(self.events.len()));
-            if !shown {
+            sessions.insert(session.clone(), (None, entry));
+            if matches!(becomes, Some(Becomes::Skip | Becomes::Task | Becomes::Event)) {
                 continue;
             }
             let change = change.filter(|_| becomes.is_some());
@@ -575,9 +683,6 @@ impl Plan {
                     ids.push(id);
                 }
             }
-            if entry.day >= self.reach {
-                continue;
-            }
             let by_itself = match becomes {
                 Some(Becomes::Attend) => false,
                 Some(Becomes::Backdrop) => true,
@@ -593,6 +698,7 @@ impl Plan {
                 Some(When(day, start, end)) => Change::Moved { day: i32::try_from((day - self.today).num_days()).unwrap_or(i32::MIN), start, end },
                 None => Change::Cancelled,
             });
+            sessions.insert(session, (Some(self.events.len()), entry));
             self.events.push(event);
         }
         self.inbox.sort_by_key(|waiting| {
@@ -626,6 +732,12 @@ impl Plan {
     /// How many more of its kind wait in the inbox.
     pub fn alike(&self, waiting: &Waiting) -> usize {
         self.inbox.iter().filter(|other| !other.is_change() && other.kind == waiting.kind).count().saturating_sub(1)
+    }
+
+    /// On how many of the days in view the series is that waits with an entry.
+    pub fn dates_in_view(&self, id: EventId) -> usize {
+        let waiting = self.inbox.iter().find(|waiting| !waiting.is_change() && waiting.entries().contains(&id));
+        waiting.map_or(0, |waiting| waiting.entries().iter().filter(|id| self.entry(**id).is_some_and(|entry| entry.day < self.days())).count())
     }
 
     fn title(&self, entry: &Entry, due: bool) -> String {
@@ -808,7 +920,7 @@ mod tests {
     }
 
     fn entry(calendar: u64, day: i32, start: i32, end: i32, title: &str) -> Entry {
-        let by = FeedEvent { calendar, title: title.into(), day: date(day), start };
+        let by = FeedEvent { calendar, title: title.into(), day: date(day), start, nth: 0 };
         let named = named(title, "");
         let id = 1000 * (day + 100) as u64 + 10 * start as u64 + calendar + title.len() as u64 * 1_000_000;
         Entry { id, by, calendar: (calendar - 4) as usize, day, start, end, all_day: false, days: 1, frames: end - start >= 720, place: named.room.clone(), named, marked: OfEvent::default(), note: None, waited: false, gone: false }

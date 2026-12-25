@@ -7,6 +7,7 @@
 //! otherwise is said before Enter, and what it cannot keep at all is refused:
 //! nothing is made that is not what the line says.
 
+use chrono::Datelike;
 use taskdeck_core::time::{event_span, fit_length};
 
 use super::{clock, count, day_name, duration, plan};
@@ -77,6 +78,139 @@ pub struct Line {
     pub chosen: usize,
     /// The weeks that were in view before a far date turned the page.
     pub weeks_before: Option<i32>,
+    /// What it was opened on.
+    pub was: Was,
+}
+
+/// The item of the board that a line changes, as it was when the line was
+/// opened. While that is open another device may change the same one, and then
+/// only what was changed here is changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Was {
+    #[default]
+    Nothing,
+    Task(Box<Task>),
+    Event(Box<Event>),
+    Routine(Routine),
+}
+
+/// Where a line says what it said when it was opened, the board's word holds.
+fn hold<T: Clone + PartialEq>(to: &mut T, was: &T, now: &T) {
+    if to == was {
+        to.clone_from(now);
+    }
+}
+
+impl Was {
+    pub fn of(plan: &Plan, purpose: For) -> Was {
+        let was = match purpose {
+            For::Task(id) => plan.task(id).map(|task| Was::Task(Box::new(task.clone()))),
+            For::Event(id) => plan.event(EventId::Item(id)).map(|event| Was::Event(Box::new(event.clone()))),
+            For::Routine(id) => plan.routine(id).map(Was::Routine),
+            _ => None,
+        };
+        was.unwrap_or_default()
+    }
+
+    fn task(&self) -> Option<&Task> {
+        if let Was::Task(task) = self { Some(task) } else { None }
+    }
+
+    fn event(&self) -> Option<&Event> {
+        if let Was::Event(event) = self { Some(event) } else { None }
+    }
+
+    fn routine(&self) -> Option<&Routine> {
+        if let Was::Routine(routine) = self { Some(routine) } else { None }
+    }
+
+    /// Whether the line would be another one if it were opened now.
+    fn has_changed(&self, plan: &Plan) -> bool {
+        match self {
+            Was::Nothing => false,
+            Was::Task(was) => plan.task(was.id).is_some_and(|now| plan.task_line(now) != plan.task_line(was)),
+            Was::Event(was) => plan.event(was.id).is_some_and(|now| plan.event_line(now) != plan.event_line(was)),
+            Was::Routine(was) => plan.routine(was.id).is_some_and(|now| Routine { day: was.day, ..now } != *was),
+        }
+    }
+
+    /// What was changed in the line, on the item as the board has it now.
+    fn onto(&self, plan: &Plan, kept: Kept) -> Kept {
+        match kept {
+            Kept::Task(to) => {
+                let Some((was, now)) = self.task().and_then(|was| Some((was, plan.task(was.id)?))) else { return Kept::Task(to) };
+                let mut to = Task { done: now.done, made_of: now.made_of, ..to };
+                hold(&mut to.name, &was.name, &now.name);
+                hold(&mut to.estimate, &was.estimate, &now.estimate);
+                hold(&mut to.due, &was.due, &now.due);
+                hold(&mut to.horizon, &was.horizon, &now.horizon);
+                hold(&mut to.severity, &was.severity, &now.severity);
+                hold(&mut to.prepares, &was.prepares, &now.prepares);
+                Kept::Task(to)
+            }
+            Kept::Event(to) => {
+                let Some((was, now)) = self.event().and_then(|was| Some((was, plan.event(was.id)?))) else { return Kept::Event(to) };
+                let mut new = Event { star: to.star, calendar: to.calendar, title: to.title, ..now.clone() };
+                hold(&mut new.title, &was.title, &now.title);
+                if (to.day, to.start, to.end) != (was.day, was.start, was.end) {
+                    (new.day, new.start, new.end) = (to.day, to.start, to.end);
+                }
+                Kept::Event(new)
+            }
+            Kept::Routine(mut to, rest) => {
+                let Some((was, now)) = self.routine().and_then(|was| Some((was, plan.routine(was.id)?))) else { return Kept::Routine(to, rest) };
+                hold(&mut to.name, &was.name, &now.name);
+                hold(&mut to.weekdays, &was.weekdays, &now.weekdays);
+                hold(&mut to.day, &was.day, &now.day);
+                if rest.is_none() && (to.start, to.end) == (was.start, was.end) {
+                    (to.start, to.end) = (now.start, now.end);
+                }
+                Kept::Routine(to, rest)
+            }
+            kept => kept,
+        }
+    }
+
+    /// The day it is on, or due.
+    fn day_mut(&mut self) -> Option<&mut i32> {
+        match self {
+            Was::Nothing => None,
+            Was::Task(task) => task.due.as_mut().map(|(day, _)| day),
+            Was::Event(event) => Some(&mut event.day),
+            Was::Routine(routine) => Some(&mut routine.day),
+        }
+    }
+}
+
+impl Line {
+    /// When `days` midnights have passed.
+    pub fn after_midnight(&mut self, days: i32) {
+        if let For::Job(day, _) = &mut self.purpose {
+            *day -= days;
+        }
+        if let Some(day) = self.was.day_mut() {
+            *day -= days;
+        }
+    }
+
+    /// Today is another day in `plan`. A date that is written without its year
+    /// may mean another one now: 18.12 is next year's on the day after. So the
+    /// day that the line was opened with is written again.
+    pub fn date_again(&mut self, plan: &Plan) {
+        let Some(day) = self.was.day_mut().copied() else { return };
+        let (date, now) = (plan.date(day), plan.day_written(day));
+        let short = format!("{}.{}", date.day(), date.month());
+        // After the name, which is in quotes.
+        let from = self.text.rfind('"').map_or(0, |at| at + 1);
+        let whole = |at: usize| {
+            let (before, after) = (self.text[..at].chars().next_back(), self.text[at + short.len()..].chars().next());
+            before.is_none_or(char::is_whitespace) && after.is_none_or(char::is_whitespace)
+        };
+        let at = self.text[from..].match_indices(short.as_str()).map(|(at, _)| from + at).find(|at| whole(*at));
+        if let Some(at) = at.filter(|_| now != short) {
+            self.text.replace_range(at..at + short.len(), &now);
+        }
+    }
 }
 
 /// How a piece of what is said is written.
@@ -183,8 +317,11 @@ enum Kept {
 pub fn made(plan: &Plan, line: &Line, front: i32) -> Option<Made> {
     let typed = typed(plan, line, front)?;
     let mut notes = typed.notes.clone();
-    let kept = keep(plan, line.purpose, &typed, &mut notes);
+    let kept = keep(plan, line, &typed, &mut notes).map(|kept| line.was.onto(plan, kept));
     let saves = line.purpose.changes();
+    if saves && line.was.has_changed(plan) {
+        notes.push("changed elsewhere meanwhile: what you leave alone stays as it is there".into());
+    }
 
     let mut says: Words = Vec::new();
     let mut warn = |text: String| says.extend([(Ink::Warn, text), (Ink::Plain, " · ".into())]);
@@ -214,6 +351,7 @@ pub fn made(plan: &Plan, line: &Line, front: i32) -> Option<Made> {
     }
     match line.purpose {
         For::Prepare(_) => says.push((Ink::Dim, " · new".into())),
+        For::Sort { entry, becomes: Becomes::Task, kind: true } if plan.dates_in_view(entry) > 1 => says.push((Ink::Warn, format!(" · from the inbox, one for each of its {} dates in view, and the rest as they come", plan.dates_in_view(entry)))),
         For::Sort { .. } => says.push((Ink::Dim, " · from the inbox".into())),
         // A task that is written over as days off is no task less.
         _ if saves && matches!(kept, Ok(Kept::Off(..))) => says.push((Ink::Dim, " · the original stays".into())),
@@ -244,7 +382,9 @@ pub fn made(plan: &Plan, line: &Line, front: i32) -> Option<Made> {
 
 /// What the board keeps of a reading: lengths and times as it knows them, with
 /// a note for each thing that is not as it was typed; or why it keeps nothing.
-fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Result<Kept, String> {
+fn keep(plan: &Plan, line: &Line, typed: &Typed, notes: &mut Vec<String>) -> Result<Kept, String> {
+    let Line { purpose, was: opened, .. } = line;
+    let purpose = *purpose;
     // Only the board's own calendars can be written in.
     let calendar = typed.calendar.filter(|at| {
         let own = matches!(*at, OWN | ROUTINES | JOB);
@@ -268,7 +408,7 @@ fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Re
     }
     match typed.what {
         What::Task { estimate, due, horizon, severity, prepares } => {
-            let was = if let For::Task(id) = purpose { plan.task(id) } else { None };
+            let was = opened.task().filter(|_| purpose.changes());
             let new = Task { horizon: Horizon::Whenever, ..Task::new(0, "") };
             let mut task = Task { name: typed.title.clone(), due, star: typed.star, job, prepares, ..was.cloned().unwrap_or(new) };
             task.estimate = match (estimate, was.and_then(|was| was.estimate)) {
@@ -299,9 +439,9 @@ fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Re
         What::Event { day, start, end, off, repeats } => {
             // What is written over a routine stays one, unless its calendar is
             // named.
-            let was = if let For::Routine(id) = purpose { plan.routine(id) } else { None };
+            let was = opened.routine().filter(|_| purpose.changes());
             if repeats.is_none() && !off && calendar != Some(ROUTINES) && (was.is_none() || calendar.is_some()) {
-                let was = if let For::Event(id) = purpose { plan.event(EventId::Item(id)) } else { None };
+                let was = opened.event().filter(|_| purpose.changes());
                 // One that is left at its time stays as it is, also off the
                 // quarters or without a length.
                 let left = was.filter(|was| (was.day, was.start) == (day, start) && (was.end == end || typed.open && was.end == was.start));
@@ -326,9 +466,9 @@ fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Re
                 Some(Repeat::Daily) => EVERY_DAY,
                 Some(Repeat::Weekdays) => WEEKDAYS,
                 Some(Repeat::Weekly) => 1 << plan.weekday(day),
-                None => was.as_ref().map_or(0, |was| was.weekdays),
+                None => was.map_or(0, |was| was.weekdays),
             };
-            let (from, minutes) = match &was {
+            let (from, minutes) = match was {
                 Some(was) if (was.start, was.end) == (start, end) => (start, (end - start).cast_unsigned()),
                 _ => fit_length(i64::from(start), i64::from(end.min(DAY) - start)),
             };
@@ -540,7 +680,7 @@ pub fn find(plan: &Plan, order: &[u64], words: &[String]) -> Found {
     let calendar = |at: usize| plan.calendars.get(at).map_or("", |calendar| calendar.name.as_str());
     let with = |name: &str, at: Option<usize>| has(&format!("{name} {}", at.map_or("", calendar)), words);
     let tasks = order.iter().copied().filter(|id| plan.task(*id).is_some_and(|task| with(&task.name, task.job.then_some(JOB)))).collect();
-    let mut events: Vec<&Event> = plan.events.iter().filter(|event| event.day >= 0 && event.day < plan.days() && !event.is_zone() && with(&event.title, Some(event.calendar))).collect();
+    let mut events: Vec<&Event> = plan.events.iter().filter(|event| event.day >= 0 && !event.is_zone() && with(&event.title, Some(event.calendar))).collect();
     events.sort_by_key(|event| (event.day, event.start));
     let mut named = std::collections::HashSet::new();
     events.retain(|event| named.insert(event.title.as_str()));

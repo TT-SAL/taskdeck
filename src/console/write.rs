@@ -121,7 +121,7 @@ impl Desktop<'_> {
             Edit::Event { from: Some(from), .. } => self.item(item_of(from)).and_then(|item| event_of(item, self.today, self.marks)).is_some_and(|event| Event { made_of: from.made_of, ..event } == *from),
             Edit::Routine { from: Some(from), .. } => self.item(from.id).and_then(|item| routine_of(item, self.today)).is_some_and(|routine| same_rule(&routine, from)),
             Edit::Restore(id) => self.archived(*id).is_some(),
-            Edit::Sorting { from, .. } => self.marks.sorting == **from,
+            Edit::Sorting { from, to } => self.marks.sorting.with(from, to).is_some(),
             Edit::Changes { from, .. } => self.marks.changes == *from,
             _ => true,
         })
@@ -180,7 +180,8 @@ impl Desktop<'_> {
                 let event = feed(*id)?;
                 self.marks.mark_event(&event, |mark| mark.backdrop = Some(*on));
             }
-            Edit::Sorting { to, .. } => self.marks.sorting = (**to).clone(),
+            // What a rule or a calendar has decided since is not taken back.
+            Edit::Sorting { from, to } => self.marks.sorting = self.marks.sorting.with(from, to).unwrap_or_else(|| (**to).clone()),
             Edit::Changes { to, .. } => self.marks.changes.clone_from(to),
             Edit::Hide(EventId::Feed(id), on) => {
                 let event = feed(*id)?;
@@ -707,6 +708,38 @@ mod tests {
         let longer = Edit::Task { from: Some(was.clone()), to: Some(Task { estimate: Some(30), ..was }) };
         let feeds = desk.read().feeds;
         assert!(Desktop { deck: &mut desk.deck, marks: &mut desk.marks, feeds: &feeds, today: now().date_naive() }.can(&[longer]));
+    }
+
+    /// What was sorted last is taken back also after a rule has sorted more, or
+    /// a calendar has moved something: those stay. Not where the same thing was
+    /// decided otherwise since.
+    #[test]
+    fn what_was_sorted_is_taken_back_alone() {
+        use crate::plan::sorting::{Becomes, Decided, How, Kind, Rule, Series, Sorting, Which};
+        use std::rc::Rc;
+        let one = |title: &str| Which::One(FeedEvent { calendar: 7, title: title.into(), day: now().date_naive(), start: 600, nth: 0 });
+        let rule = |shape: &str, becomes: Becomes, used| Rule { kind: Kind { calendar: 7, due: true, code: None, shape: shape.into() }, label: shape.into(), how: How::from(becomes), used };
+        let of = |decided: &[(&str, Becomes)], rules: Vec<Rule>| Sorting { decided: decided.iter().map(|(title, becomes)| Decided { which: one(title), becomes: *becomes }).collect(), rules, ..Sorting::default() };
+        let before = of(&[("Quiz 1", Becomes::Task)], vec![rule("quiz #", Becomes::Task, 1)]);
+        let after = of(&[("Quiz 1", Becomes::Task), ("Dinner", Becomes::Skip)], vec![rule("quiz #", Becomes::Task, 1), rule("dinner", Becomes::Skip, 1)]);
+        let edit = Edit::Sorting { from: Rc::new(before), to: Rc::new(after.clone()) };
+        let mut desk = Desk::new();
+        desk.marks.sorting = after;
+        // A rule handles the next quiz.
+        desk.marks.sorting.decide(one("Quiz 2"), Becomes::Task);
+        desk.marks.sorting.rules[0].used += 1;
+        desk.marks.sorting.decide(Which::All(Series { calendar: 7, code: None, name: "Choir".into() }), Becomes::Attend);
+        let back = [edit.inverse()];
+        let can = |desk: &mut Desk| Desktop { deck: &mut desk.deck, marks: &mut desk.marks, feeds: &HashMap::new(), today: now().date_naive() }.can(&back);
+        assert!(can(&mut desk));
+        let mut otherwise = desk.marks.clone();
+        assert!(desk.write(&back).refused.is_none());
+        let names: Vec<String> = desk.marks.sorting.decided.iter().map(|decided| match &decided.which { Which::One(event) => event.title.clone(), Which::All(series) => series.name.clone() }).collect();
+        assert_eq!((names, desk.marks.sorting.rules.len(), desk.marks.sorting.rules[0].used), (vec!["Quiz 1".into(), "Quiz 2".into(), "Choir".into()], 1, 2));
+        assert!(!can(&mut desk), "it is taken back already");
+        otherwise.sorting.decide(one("Dinner"), Becomes::Attend);
+        desk.marks = otherwise;
+        assert!(!can(&mut desk), "that was decided otherwise since");
     }
 
     /// The board, the keys and what the last change was, as the window has them.

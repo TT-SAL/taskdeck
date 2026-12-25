@@ -17,6 +17,10 @@ use chrono::{Datelike, Days, NaiveDate};
 /// The minutes of a day.
 pub const DAY: i32 = 1440;
 
+/// The farthest day that is counted, in both directions: some 2,700 years. The
+/// minutes of days much farther on are more than an `i32` holds.
+pub const FARTHEST: i32 = 1_000_000;
+
 /// Minute `m` of day `d`, counted from today's midnight.
 pub fn abs(d: i32, m: i32) -> i32 {
     d * DAY + m
@@ -290,6 +294,12 @@ impl Event {
         !self.all_day && !self.backdrop && self.change != Some(Change::Cancelled) && self.end > self.start
     }
 
+    /// Something at its hour that can be picked: what takes time, and a mere
+    /// moment, as the app's older dialogs make them.
+    pub fn is_item(&self) -> bool {
+        !self.all_day && !self.backdrop && self.change != Some(Change::Cancelled) && !self.is_zone()
+    }
+
     /// The same every day or every weekday.
     pub fn every_day(&self) -> bool {
         self.routine == Some(Cadence::Daily)
@@ -458,14 +468,13 @@ pub struct Plan {
     /// The plans the last resets replaced, the newest first.
     pub old_plans: Vec<OldPlan>,
     /// What the subscribed calendars say, all of it, and what was decided of
-    /// that. The events of theirs, `arrivals` and `inbox` are made
-    /// from these (`sort_out`), the events of the days before `reach`.
+    /// that. The events of theirs, `arrivals` and `inbox` are made from these
+    /// (`sort_out`).
     pub entries: Rc<Vec<sorting::Entry>>,
     pub sorting: Rc<sorting::Sorting>,
     pub inbox: Vec<sorting::Waiting>,
     /// What the calendars have changed of what was sorted, until that was seen.
     pub changes: Vec<sorting::Changed>,
-    pub reach: i32,
     /// Where each entry stands among `entries`.
     entry_at: Rc<HashMap<u64, usize>>,
     /// The events of each day, by their place in `events`, and the blocks.
@@ -492,7 +501,6 @@ impl Plan {
             sorting: Rc::default(),
             inbox: Vec::new(),
             changes: Vec::new(),
-            reach: i32::MAX,
             entry_at: Rc::default(),
             events_of: HashMap::new(),
             blocks_of: HashMap::new(),

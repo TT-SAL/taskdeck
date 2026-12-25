@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::gather;
 pub use crate::plan::sorting::{FeedEvent, OfEvent};
-use crate::plan::sorting::{Changed, Sorting, Which};
+use crate::plan::sorting::{Changed, Series, Sorting, Which};
 use crate::plan::{Block, ByHand, Event, EventId, JOB, OldPlan, Why};
 use crate::planner;
 use crate::tasks::{Active, Session};
@@ -226,9 +226,15 @@ impl Marks {
         self.items.iter().map(|(id, mark)| (*id, mark))
     }
 
-    /// Entries of the calendars are at another time now, or have another name:
-    /// everything that is known of them goes along.
-    pub fn follow(&mut self, moved: &[(FeedEvent, FeedEvent)]) {
+    /// Entries of the calendars are at another time now, or have another name,
+    /// and so have whole series: everything that is known of them goes along.
+    pub fn follow(&mut self, moved: &[(FeedEvent, FeedEvent)], renamed: &[(Series, Series)]) {
+        // Where something comes to stand in the place of another, that one's
+        // decision is over.
+        let from: std::collections::HashSet<&FeedEvent> = moved.iter().map(|(from, _)| from).collect();
+        let taken: std::collections::HashSet<&FeedEvent> = moved.iter().map(|(_, to)| to).filter(|to| !from.contains(to)).collect();
+        self.events.retain(|mark| !taken.contains(&mark.event));
+        self.sorting.decided.retain(|decided| !matches!(&decided.which, Which::One(event) if taken.contains(event)));
         let to: std::collections::HashMap<&FeedEvent, &FeedEvent> = moved.iter().map(|(from, to)| (from, to)).collect();
         let follow = |event: &mut FeedEvent| {
             if let Some(to) = to.get(event) {
@@ -245,6 +251,12 @@ impl Marks {
         for decided in &mut self.sorting.decided {
             if let Which::One(event) = &mut decided.which {
                 follow(event);
+            }
+        }
+        for (old, new) in renamed {
+            let of = |series: &Series| self.sorting.decided.iter().position(|decided| decided.which == Which::All(series.clone()));
+            if let (Some(at), None) = (of(old), of(new)) {
+                self.sorting.decided[at].which = Which::All(new.clone());
             }
         }
     }
@@ -341,6 +353,7 @@ impl Marks {
             }
         });
         self.events.retain(|mark| mark.event.day > old.date_naive());
+        self.sorting.decided.retain(|decided| !matches!(&decided.which, Which::One(event) if event.day <= old.date_naive()));
         self.days.retain(|date, _| *date > old.date_naive());
     }
 }
@@ -355,7 +368,7 @@ mod tests {
     }
 
     fn lecture() -> FeedEvent {
-        FeedEvent { calendar: 7, title: "Lecture".into(), day: NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(), start: 600 }
+        FeedEvent { calendar: 7, title: "Lecture".into(), day: NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(), start: 600, nth: 0 }
     }
 
     /// What is marked is read back from the file as it was; without one, and

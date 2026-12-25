@@ -463,7 +463,7 @@ mod tests {
         plan.calendars = [("Mine", "ME"), ("Routines", "RT"), ("Work", "WK"), ("Uni", "UN")].map(|(name, letters)| Calendar { name: name.into(), letters: letters.into(), colour: [0; 3], work: false }).to_vec();
         let entry = |(n, (day, start, length, title)): (usize, &(i32, i32, i32, &str))| Entry {
             id: n as u64 + 1,
-            by: FeedEvent { calendar: 9, title: (*title).into(), day: plan.date(*day), start: *start },
+            by: FeedEvent { calendar: 9, title: (*title).into(), day: plan.date(*day), start: *start, nth: 0 },
             calendar: 3,
             day: *day,
             start: *start,

@@ -205,18 +205,19 @@ fn notes() -> Place {
 fn the_archive_forgets_what_it_asked_about() {
     let mut bench = Bench::new("2026-12-18T13:13:20", |deck| {
         some_tasks(deck);
-        for item in deck.items.clone().iter().take(2) {
-            deck.apply(Command::Complete { id: item.id, at: None }).unwrap();
+        for (name, at) in [("report", "2026-12-18T09:00:00"), ("essay", "2026-12-18T10:00:00")] {
+            let id = deck.items.iter().find(|item| item.name == name).unwrap().id;
+            deck.apply(Command::Complete { id, at: Some(moment(at)) }).unwrap();
         }
     });
-    assert_eq!(bench.archive().len(), 2);
+    assert_eq!(bench.archive(), ["essay", "report"]);
     bench.keys(&[Key::A, Key::J, Key::F]);
     assert!(bench.shows("press f again"), "{:?}", bench.texts);
     let letters = bench.task("letters");
-    bench.elsewhere(Command::Complete { id: letters, at: None });
+    bench.elsewhere(Command::Complete { id: letters, at: Some(moment("2026-12-18T11:00:00")) });
     assert_eq!(bench.archive().len(), 3);
     bench.keys(&[Key::F]);
-    assert_eq!(bench.archive(), ["letters", "essay"]);
+    assert_eq!(bench.archive(), ["letters", "essay"], "the report is gone for good");
     // What is asked about is put back on another device: there is nothing to
     // forget then.
     bench.keys(&[Key::F]);
@@ -253,6 +254,33 @@ fn notes_from_another_device_are_not_written_over() {
     bench.elsewhere(Command::SetNotes { text: "z".into() });
     bench.types("!");
     assert!(bench.app.notes_input.starts_with(['x', 'y']) && bench.app.notes_input.ends_with('!'), "{:?}", bench.app.notes_input);
+}
+
+/// Wherever the notes are clicked, what is typed next is written there, at
+/// their end: also under the last line, and where there is none.
+#[test]
+fn a_click_anywhere_in_the_notes_writes_there() {
+    let [x, y, w, h] = side::notes_text();
+    for text in ["", "one", "one\ntwo\nthree\nfour\nfive\nsix\nseven"] {
+        for down in [2.0, h / 2.0, h - 2.0] {
+            let mut bench = Bench::new("2026-12-18T13:13:20", |deck| {
+                some_tasks(deck);
+                deck.apply(Command::SetNotes { text: text.into() }).unwrap();
+            });
+            bench.keys(&[Key::J]);
+            bench.click((x + w / 2.0, y + down));
+            bench.keys(&[Key::X]);
+            assert_eq!((bench.app.notes_focused, bench.app.board.items.len(), bench.app.notes_input.len()), (true, 3, text.len() + 1), "{text:?} {down}");
+            if text.len() < 4 {
+                assert_eq!(bench.app.notes_input, format!("{text}x"), "{down}");
+            }
+            // A second click there leaves it as it is, and one beside it ends it.
+            bench.click((x + w / 2.0, y + down));
+            assert!(bench.app.notes_focused, "{text:?} {down}");
+            bench.click((700.0, 1070.0));
+            assert!(!bench.app.notes_focused, "{text:?} {down}");
+        }
+    }
 }
 
 /// Tab indents in the notes, and the next letters are for them, too.

@@ -81,7 +81,7 @@ fn finished(id: u64, row: &Value) -> Option<Archived> {
 fn entry(plan: &Plan, id: u64, calendar: usize, (day, start, end): (i32, i32, i32), name: &str, note: Option<&str>) -> Entry {
     Entry {
         id,
-        by: FeedEvent { calendar: calendar as u64, title: name.into(), day: plan.date(day), start },
+        by: FeedEvent { calendar: calendar as u64, title: name.into(), day: plan.date(day), start, nth: 0 },
         calendar,
         day,
         start,

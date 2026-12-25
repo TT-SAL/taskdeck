@@ -916,6 +916,18 @@ impl TaskApp {
                 self.show_error(error.message);
             }
         }
+        // egui makes the field only as high as its words. What is clicked under
+        // them is meant for the notes, too: the next letters must not be keys.
+        let under = Rect::from_min_max(pos2(response.rect.left(), response.rect.bottom()), pen.rect(x, y - 4.0, w, h + 8.0).max);
+        if !covered && under.is_positive() && {
+            let under = ui.interact(under, egui::Id::new("console_notes_under"), egui::Sense::CLICK).on_hover_cursor(egui::CursorIcon::Text);
+            under.is_pointer_button_down_on() || under.clicked()
+        } {
+            response.request_focus();
+            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), response.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.notes_input.chars().count()))));
+            state.store(ui.ctx(), response.id);
+        }
         self.notes_focused = response.has_focus();
         if response.lost_focus() {
             self.flush_notes();

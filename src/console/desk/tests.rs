@@ -1426,7 +1426,7 @@ fn entry_of(e: &Value, plan: &Plan) -> crate::plan::sorting::Entry {
     let named = named(summary, place);
     Entry {
         id: e["uid"].as_str().unwrap()[1..].parse().unwrap(),
-        by: FeedEvent { calendar: calendar as u64, title: summary.into(), day: plan.date(day), start },
+        by: FeedEvent { calendar: calendar as u64, title: summary.into(), day: plan.date(day), start, nth: 0 },
         calendar,
         day,
         start,
@@ -1686,4 +1686,101 @@ fn what_leaves_elsewhere_is_let_go() {
     t.write("\"letters\" mon 9-10");
     t.press(Press::Enter);
     assert!(t.said().starts_with("Saved: letters"), "{}", t.said());
+}
+
+/// The events of the app's older dialogs have no length, only an hour. The
+/// keys reach them like any other.
+#[test]
+fn an_event_without_a_length_is_picked_with_the_keys() {
+    let mut t = table();
+    t.plan.events = vec![Event::new(EventId::Item(21), 0, 900, 900, "optician", 0), Event::new(EventId::Item(22), 0, 1000, 1060, "call", 0)];
+    t.plan.key_blocks();
+    let picked = |t: &Table| t.desk.picked;
+    t.press(Press::Tab);
+    assert_eq!(picked(&t), Some(Item::Event(EventId::Item(21))));
+    t.press(Press::Tab);
+    assert_eq!(picked(&t), Some(Item::Event(EventId::Item(22))));
+    t.press(Press::BackTab);
+    t.press(Press::Enter);
+    assert_eq!(t.desk.line.text, "\"optician\" 18.12 15:00 @me");
+    t.keys(&[Press::Escape, Press::Key('/')]);
+    t.write("opti");
+    t.press(Press::Enter);
+    assert_eq!(picked(&t), Some(Item::Event(EventId::Item(21))));
+}
+
+/// While a line is open another device changes the same item. Only what was
+/// changed in the line is written then, and the line says that there is more.
+#[test]
+fn a_line_puts_nothing_back_that_changed_elsewhere() {
+    const NEWS: &str = "changed elsewhere meanwhile: what you leave alone stays as it is there";
+    let follow = |t: &mut Table| t.desk.follow(&Scene { plan: &t.plan, order: &t.order, parts: ALL });
+    let mut t = table();
+    t.type_keys("je");
+    assert_eq!(t.desk.line.text, "\"report\" 2h by 19.12 21:00");
+    let task = &mut t.plan.tasks[0];
+    (task.due, task.estimate, task.star, task.severity) = (Some((6, 1200)), Some(180), true, Some(5));
+    follow(&mut t);
+    t.write("\"report, final\" 2h by 19.12 21:00");
+    assert!(t.line_says().starts_with(NEWS) && t.line_says().contains("report, final · 3h · due Thu 24 Dec 20:00 · severity 5"), "{}", t.line_says());
+    t.press(Press::Enter);
+    let task = t.plan.task(1).unwrap();
+    assert_eq!((task.name.as_str(), task.due, task.estimate, task.severity), ("report, final", Some((6, 1200)), Some(180), Some(5)));
+    // What was changed on both is what this line says, for it is the last.
+    t.type_keys("e");
+    t.plan.tasks[0].estimate = Some(60);
+    follow(&mut t);
+    t.write(&t.desk.line.text.replace("3h", "4h"));
+    t.press(Press::Enter);
+    assert_eq!(t.plan.task(1).unwrap().estimate, Some(240));
+
+    // An event that was moved elsewhere is only named anew.
+    t.click(Hit::Event { id: EventId::Item(11), day: 1, minute: 750.0, compact: false });
+    t.press(Press::Enter);
+    let event = t.plan.events.iter_mut().find(|event| event.id == EventId::Item(11)).unwrap();
+    (event.day, event.start, event.end) = (2, 600, 660);
+    t.plan.index();
+    follow(&mut t);
+    t.write(&t.desk.line.text.replace("market", "flea market"));
+    assert!(t.line_says().contains("flea market · Sun 20 Dec 10:00–11:00"), "{}", t.line_says());
+    t.press(Press::Enter);
+    let event = t.event("flea market");
+    assert_eq!((event.day, event.start, event.end), (2, 600, 660));
+
+    // Nobody has changed anything: there is nothing to say.
+    t.type_keys("je");
+    assert!(!t.line_says().contains("elsewhere"), "{}", t.line_says());
+}
+
+/// A line that is open over midnight means the same day as before: "18.12"
+/// alone would be next year's then.
+#[test]
+fn a_line_that_is_open_over_midnight_keeps_its_day() {
+    let mut t = table();
+    t.plan.tasks[0].due = Some((0, 1440));
+    t.plan.tasks[0].name = "work of 18.12".into();
+    t.type_keys("je");
+    assert_eq!(t.desk.line.text, "\"work of 18.12\" 2h by 18.12");
+    t.write("\"work of 18.12\" 3h by 18.12");
+    let midnight = |t: &mut Table| {
+        t.plan.today = t.plan.today.succ_opt().unwrap();
+        t.plan.now = 1;
+        t.plan.tasks.iter_mut().filter_map(|task| task.due.as_mut()).for_each(|due| due.0 -= 1);
+        t.plan.events.iter_mut().for_each(|event| event.day -= 1);
+        t.plan.index();
+        t.desk.after_midnight(1);
+        t.desk.follow(&Scene { plan: &t.plan, order: &t.order, parts: ALL });
+    };
+    midnight(&mut t);
+    assert_eq!(t.desk.line.text, "\"work of 18.12\" 3h by 18.12.2026");
+    t.press(Press::Enter);
+    let task = t.plan.task(1).unwrap();
+    assert_eq!((task.due, task.estimate), (Some((-1, 1440)), Some(180)));
+    // One that is still to come is written as it was, and nothing is changed.
+    t.type_keys("ke");
+    let before = t.desk.line.text.clone();
+    midnight(&mut t);
+    assert_eq!(t.desk.line.text, before);
+    t.press(Press::Enter);
+    assert_eq!(t.said(), "Nothing has changed");
 }
