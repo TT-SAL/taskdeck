@@ -273,8 +273,8 @@ pub struct Desk {
     numbers: BTreeMap<i32, Vec<Span>>,
     /// The board has changed by what was done here.
     mine: bool,
-    /// Midnight has passed since the board was last followed.
-    new_day: bool,
+    /// How many midnights have passed since the board was last followed.
+    passed: i32,
 }
 
 impl Desk {
@@ -465,8 +465,9 @@ impl Desk {
                 self.warn("The block in hand has changed elsewhere and was put away");
             }
         }
-        if std::mem::take(&mut self.new_day) {
-            self.line.date_again(plan);
+        match std::mem::take(&mut self.passed) {
+            0 => {}
+            days => self.line.dates_again(plan, days),
         }
         let there = match self.line.purpose {
             For::Task(id) => plan.task(id).is_some(),
@@ -518,7 +519,7 @@ impl Desk {
         }
         self.numbers.clear();
         self.line.after_midnight(days);
-        self.new_day = true;
+        self.passed += days;
         if self.offer.is_some() {
             self.put_away();
             self.warn("Midnight: the preview was put away · nothing was changed");

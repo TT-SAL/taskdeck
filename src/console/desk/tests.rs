@@ -1747,6 +1747,35 @@ fn a_line_puts_nothing_back_that_changed_elsewhere() {
     let event = t.event("flea market");
     assert_eq!((event.day, event.start, event.end), (2, 600, 660));
 
+    // The day and the hours are two things: what one device has done to the one
+    // and this one to the other both holds. So it is with a deadline.
+    t.press(Press::Escape);
+    t.click(Hit::Event { id: EventId::Item(11), day: 2, minute: 610.0, compact: false });
+    t.press(Press::Enter);
+    let line = t.desk.line.text.clone();
+    assert!(line.contains("20.12 10:00-11:00"), "{line}");
+    let event = t.plan.events.iter_mut().find(|event| event.id == EventId::Item(11)).unwrap();
+    event.day = 5;
+    t.plan.index();
+    follow(&mut t);
+    t.write(&line.replace("10:00-11:00", "16:00-17:00"));
+    t.press(Press::Enter);
+    let event = t.event("flea market");
+    assert_eq!((event.day, event.start, event.end), (5, 960, 1020));
+    t.keys(&[Press::Escape, Press::Escape]);
+    t.type_keys("j");
+    while t.desk.selected != Some(1) {
+        t.type_keys("j");
+    }
+    t.type_keys("e");
+    let line = t.desk.line.text.clone();
+    assert!(line.contains("by 24.12 20:00"), "{line}");
+    t.plan.tasks[0].due = Some((10, 1200));
+    follow(&mut t);
+    t.write(&line.replace("20:00", "16:00"));
+    t.press(Press::Enter);
+    assert_eq!(t.plan.task(1).unwrap().due, Some((10, 960)));
+
     // Nobody has changed anything: there is nothing to say.
     t.type_keys("je");
     assert!(!t.line_says().contains("elsewhere"), "{}", t.line_says());
@@ -1776,6 +1805,13 @@ fn a_line_that_is_open_over_midnight_keeps_its_day() {
     t.press(Press::Enter);
     let task = t.plan.task(1).unwrap();
     assert_eq!((task.due, task.estimate), (Some((-1, 1440)), Some(180)));
+    // Nor is a day that was typed into it, or into a new line, another one now.
+    t.type_keys("n");
+    let today = t.plan.day_written(0);
+    t.write(&format!("Party {today} 23-1"));
+    midnight(&mut t);
+    assert_eq!(t.desk.line.text, format!("Party {today}.2026 23-1"));
+    t.press(Press::Escape);
     // One that is still to come is written as it was, and nothing is changed.
     t.type_keys("ke");
     let before = t.desk.line.text.clone();

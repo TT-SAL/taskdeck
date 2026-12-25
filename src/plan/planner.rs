@@ -746,33 +746,38 @@ impl Plan {
             fixed.sort_by_key(|span| span.0);
             fixed
         };
-        let (others, jobs) = (stays(false), stays(true));
+        let stays = [stays(false), stays(true)];
         let mut late = Late::default();
-        let mut at = quarter_up(self.now);
+        // Each kind keeps its order. What comes behind the job does not take
+        // the job's own work along.
+        let mut at = [quarter_up(self.now); 2];
         for block in open {
-            let fixed = if self.is_job(block.task) { &jobs } else { &others };
+            let kind = usize::from(self.is_job(block.task));
+            let mut fixed: Vec<Span> = stays[kind].clone();
+            fixed.extend(late.put.iter().map(|(_, start, end)| (*start, *end)));
+            fixed.sort_by_key(|span| span.0);
             if block.start <= self.now {
                 let end = fixed.iter().filter(|span| span.0 >= block.end).map(|span| span.0).fold((block.end + by).min(to), i32::min);
                 let end = quarter_down(end).max(block.end);
                 late.short = block.end + by - end;
                 late.put.push((block.id, block.start, end));
-                at = end;
+                at = [end; 2];
                 continue;
             }
             let length = block.minutes();
-            let mut start = quarter_up(block.start + by).max(at);
+            let mut start = quarter_up(block.start + by).max(at[kind]);
             for (from, until) in fixed {
-                if *until <= start {
+                if until <= start {
                     continue;
                 }
                 if from - start >= length {
                     break;
                 }
-                start = start.max(quarter_up(*until));
+                start = start.max(quarter_up(until));
             }
             if start + length <= to {
                 late.put.push((block.id, start, start + length));
-                at = start + length;
+                at[kind] = start + length;
             } else {
                 late.back.push(block.id);
             }
@@ -1674,15 +1679,26 @@ mod tests {
     #[test]
     fn the_job_s_own_work_is_pushed_within_its_hours() {
         let block = |id: u64, start: i32, end: i32| Block::new(id, id, 0, start, end);
+        let job = |start: i32, end: i32| {
+            let mut job = super::super::Event::new(super::super::EventId::Job(0, 0), 0, start, end, "Job", super::super::JOB);
+            job.job = Some(super::super::JobPiece { of: super::super::DayType::Remote, work: true });
+            job
+        };
         let mut plan = day_of(945, vec![block(1, 960, 1020), block(2, 1140, 1200)]);
-        let mut job = super::super::Event::new(super::super::EventId::Job(0, 0), 0, 930, 1110, "Job", super::super::JOB);
-        job.job = Some(super::super::JobPiece { of: super::super::DayType::Remote, work: true });
-        plan.events.push(job);
+        plan.events.push(job(930, 1110));
         plan.tasks.iter_mut().find(|task| task.id == 1).unwrap().job = true;
         plan.index();
         assert_eq!(plan.push(30).put, [(1, 990, 1050), (2, 1170, 1230)]);
         plan.tasks.iter_mut().find(|task| task.id == 1).unwrap().job = false;
         assert_eq!(plan.push(30).put[0], (1, 1110, 1170), "another task's goes behind the job");
+
+        // Another task's block before them goes behind the job, and they stay
+        // in it.
+        let mut plan = day_of(465, vec![block(1, 495, 540), block(2, 570, 630), block(3, 780, 840)]);
+        plan.events.push(job(540, 1020));
+        plan.tasks.iter_mut().for_each(|task| task.job = task.id != 1);
+        plan.index();
+        assert_eq!(plan.push(15).put, [(1, 1020, 1065), (2, 585, 645), (3, 900, 960)], "the last behind lunch, but in the job");
     }
 
     /// A block by hand against one of its task is one block, and the user's;

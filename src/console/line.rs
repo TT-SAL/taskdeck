@@ -142,7 +142,14 @@ impl Was {
                 let mut to = Task { done: now.done, made_of: now.made_of, ..to };
                 hold(&mut to.name, &was.name, &now.name);
                 hold(&mut to.estimate, &was.estimate, &now.estimate);
-                hold(&mut to.due, &was.due, &now.due);
+                match (&mut to.due, was.due, now.due) {
+                    // The day and the hour are two things.
+                    (Some(to), Some(was), Some(now)) => {
+                        hold(&mut to.0, &was.0, &now.0);
+                        hold(&mut to.1, &was.1, &now.1);
+                    }
+                    (to, was, now) => hold(to, &was, &now),
+                }
                 hold(&mut to.horizon, &was.horizon, &now.horizon);
                 hold(&mut to.severity, &was.severity, &now.severity);
                 hold(&mut to.prepares, &was.prepares, &now.prepares);
@@ -152,8 +159,11 @@ impl Was {
                 let Some((was, now)) = self.event().and_then(|was| Some((was, plan.event(was.id)?))) else { return Kept::Event(to) };
                 let mut new = Event { star: to.star, calendar: to.calendar, title: to.title, ..now.clone() };
                 hold(&mut new.title, &was.title, &now.title);
-                if (to.day, to.start, to.end) != (was.day, was.start, was.end) {
-                    (new.day, new.start, new.end) = (to.day, to.start, to.end);
+                if to.day != was.day {
+                    new.day = to.day;
+                }
+                if (to.start, to.end) != (was.start, was.end) {
+                    (new.start, new.end) = (to.start, to.end);
                 }
                 Kept::Event(new)
             }
@@ -193,11 +203,22 @@ impl Line {
         }
     }
 
-    /// Today is another day in `plan`. A date that is written without its year
-    /// may mean another one now: 18.12 is next year's on the day after. So the
-    /// day that the line was opened with is written again.
-    pub fn date_again(&mut self, plan: &Plan) {
-        let Some(day) = self.was.day_mut().copied() else { return };
+    /// Today is another day in `plan`, `days` later. A date that is written
+    /// without its year may mean another one now: 18.12 is next year's on the
+    /// day after. So the day that the line was opened with is written again, and
+    /// so are those that have passed meanwhile, which somebody may have typed.
+    pub fn dates_again(&mut self, plan: &Plan, days: i32) {
+        if matches!(self.purpose, For::Find | For::ShortName(_) | For::Worked(_) | For::Push) {
+            // No date is read there.
+            return;
+        }
+        let opened = self.was.day_mut().copied();
+        for day in opened.into_iter().chain((-days.min(366)..0).filter(|day| Some(*day) != opened)) {
+            self.date_again(plan, day);
+        }
+    }
+
+    fn date_again(&mut self, plan: &Plan, day: i32) {
         let (date, now) = (plan.date(day), plan.day_written(day));
         let short = format!("{}.{}", date.day(), date.month());
         // After the name, which is in quotes.
