@@ -67,13 +67,27 @@ const GRAIN: &[u8] = include_bytes!("../../../images/skins/console/grain.png");
 const SHEEN: &[u8] = include_bytes!("../../../images/skins/console/sheen.png");
 const REFLECT: &[u8] = include_bytes!("../../../images/skins/console/reflect.png");
 
-/// The masks' insets: top, right, bottom, left.
-fn plate_insets(strip: f32) -> [f32; 4] {
-    match strip as i32 {
-        20 => [28.0, 20.0, 8.0, 20.0],
-        16 => [24.0, 20.0, 8.0, 20.0],
-        _ => [8.0; 4],
+/// The insets of a mask: top, right, bottom, left.
+fn insets(name: &str) -> [f32; 4] {
+    match name.split_once(' ') {
+        Some(("recess", _)) => [24.0; 4],
+        Some((_, "20")) => [28.0, 20.0, 8.0, 20.0],
+        Some((_, "16")) => [24.0, 20.0, 8.0, 20.0],
+        Some(_) => [8.0; 4],
+        None => [48.0; 4],
     }
+}
+
+/// A mask on the page.
+struct Mask {
+    name: &'static str,
+    /// Where, in pixels: x, y, width, height.
+    at: [usize; 4],
+    insets: [f32; 4],
+    /// Its middle pixel is clear. It would be stretched over all of a window,
+    /// and so it is left out: together that was nearly four screens of nothing
+    /// in every frame.
+    hollow: bool,
 }
 
 /// One page that holds all masks, so that all of them are one draw call.
@@ -86,8 +100,7 @@ pub struct Plates {
     /// A tile of the brushed metal without the ceiling's light on it: for the
     /// strip of a page, which lies in front of the plates.
     plain: TextureHandle,
-    /// Where each mask is on the page, in pixels: x, y, width, height.
-    places: Vec<(&'static str, [usize; 4])>,
+    places: Vec<Mask>,
 }
 
 /// A picture's pixels, width and height. The app's own files all decode.
@@ -100,7 +113,7 @@ fn picture(from: &image::RgbaImage) -> ColorImage {
 }
 
 /// The masks side by side on one page, a point apart.
-fn page() -> (ColorImage, Vec<(&'static str, [usize; 4])>) {
+fn page() -> (ColorImage, Vec<Mask>) {
     let mut page = ColorImage::filled([PAGE, PAGE], Color32::TRANSPARENT);
     let (mut x, mut y, mut row) = (0, 0, 0);
     let mut places = Vec::new();
@@ -114,7 +127,9 @@ fn page() -> (ColorImage, Vec<(&'static str, [usize; 4])>) {
             let at = (y + line) * PAGE + x;
             page.pixels[at..at + w].copy_from_slice(from);
         }
-        places.push((name, [x, y, w, h]));
+        let insets = insets(name);
+        let middle = page.pixels[(y + insets[0] as usize) * PAGE + x + insets[3] as usize];
+        places.push(Mask { name, at: [x, y, w, h], insets, hollow: middle == Color32::TRANSPARENT });
         x += w + 1;
         row = row.max(h);
     }
@@ -208,11 +223,13 @@ impl Plates {
     }
 
     /// The mask `name` over a box of the stage.
-    #[allow(clippy::too_many_arguments)]
-    fn mask(&self, pen: &Pen, name: &str, insets: [f32; 4], x: f32, y: f32, w: f32, h: f32, tint: Color32) {
-        let Some((_, [mx, my, mw, mh])) = self.places.iter().find(|(of, _)| *of == name) else { return };
+    fn mask(&self, pen: &Pen, name: &str, [x, y, w, h]: [f32; 4], tint: Color32) {
+        let Some(Mask { at: [mx, my, mw, mh], insets, hollow, .. }) = self.places.iter().find(|mask| mask.name == name) else { return };
         let mut mesh = Mesh::with_texture(self.masks.id());
-        for ([x0, y0, x1, y1], [u0, v0, u1, v1]) in nine([*mw as f32, *mh as f32], insets, w, h) {
+        for ([x0, y0, x1, y1], [u0, v0, u1, v1]) in nine([*mw as f32, *mh as f32], *insets, w, h) {
+            if *hollow && u0 == u1 && v0 == v1 {
+                continue;
+            }
             let uv = |u: f32, v: f32| pos2((*mx as f32 + u) / PAGE as f32, (*my as f32 + v) / PAGE as f32);
             mesh.add_rect_with_uv(pen.rect(x + x0, y + y0, x1 - x0, y1 - y0), Rect::from_min_max(uv(u0, v0), uv(u1, v1)), tint);
         }
@@ -244,9 +261,9 @@ impl Plates {
             }
         }
         pen.painter.add(Shape::mesh(mesh));
-        let (strip, insets) = (frame.strip as i32, plate_insets(frame.strip));
+        let strip = frame.strip as i32;
         for (name, tint) in [("shade", Color32::BLACK), ("light", light([255; 3], 1.0)), ("spill", frame.level.spill())] {
-            self.mask(pen, &format!("{name} {strip}"), insets, px, py, pw, ph, tint);
+            self.mask(pen, &format!("{name} {strip}"), frame.plate(), tint);
         }
     }
 
@@ -257,8 +274,8 @@ impl Plates {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
-        self.mask(pen, &format!("recess {}", frame.strip as i32), [24.0; 4], x, y, w, h, ink(2, 3, 6, 0.9));
-        self.mask(pen, "corners", [48.0; 4], x, y, w, h, Color32::BLACK);
+        self.mask(pen, &format!("recess {}", frame.strip as i32), frame.screen(), ink(2, 3, 6, 0.9));
+        self.mask(pen, "corners", frame.screen(), Color32::BLACK);
         let mut mesh = Mesh::with_texture(self.reflect.id());
         let uv = Rect::from_min_max(pos2(x / SIZE.x, y / SIZE.y), pos2((x + w) / SIZE.x, (y + h) / SIZE.y));
         mesh.add_rect_with_uv(pen.rect(x, y, w, h), uv, light([222, 236, 255], 0.07));
@@ -281,19 +298,15 @@ mod tests {
     fn the_masks_are_nine_slices_with_a_middle_of_one_pixel() {
         let (page, places) = page();
         assert_eq!(places.len(), FILES.len());
-        for (name, [x, y, w, h]) in &places {
-            let [top, right, bottom, left] = match name.split_once(' ') {
-                Some(("recess", _)) => [24.0; 4],
-                Some((_, strip)) => plate_insets(strip.parse().unwrap()),
-                None => [48.0; 4],
-            };
+        for Mask { name, at: [x, y, w, h], insets: [top, right, bottom, left], hollow } in &places {
             assert_eq!([*w as f32, *h as f32], [left + 1.0 + right, top + 1.0 + bottom], "{name}");
+            assert_eq!(*hollow, *name != "corners", "{name}: only the corners darken the middle, too");
             assert!(x + w <= PAGE && y + h <= PAGE, "{name} is on the page");
             let some = (0..*h).any(|row| page.pixels[(y + row) * PAGE + x..][..*w].iter().any(|p| p.a() > 0));
             assert!(some, "{name} is not empty");
         }
-        for (at, (name, [x, y, w, h])) in places.iter().enumerate() {
-            for (other, [x2, y2, w2, h2]) in &places[at + 1..] {
+        for (at, Mask { name, at: [x, y, w, h], .. }) in places.iter().enumerate() {
+            for Mask { name: other, at: [x2, y2, w2, h2], .. } in &places[at + 1..] {
                 assert!(x + w < *x2 || x2 + w2 < *x || y + h < *y2 || y2 + h2 < *y, "{name} and {other} keep apart");
             }
         }
