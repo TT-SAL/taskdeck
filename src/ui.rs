@@ -2302,7 +2302,7 @@ pub struct TaskApp {
 
 impl TaskApp {
     pub fn new(config: TaskAppConfig) -> Self {
-        let now = Local::now();
+        let now = crate::clock::now();
         // Settings → SYNC's worker threads wake the event loop when done.
         let sync_wake: deck_sync::Wake = {
             let proxy = config.event_proxy.clone();
@@ -3946,7 +3946,7 @@ impl TaskApp {
     /// the point of the tray: "owed today and not yet planned" is the one list
     /// a day planner should lead with.
     fn planner_backlog_items(&self) -> (Vec<BacklogCard>, Vec<BacklogCard>) {
-        let now = Local::now();
+        let now = crate::clock::now();
         let mut items: Vec<(f32, &Active)> = self
             .board.items
             .iter()
@@ -3990,7 +3990,7 @@ impl TaskApp {
     /// Minutes of `day`'s booked work already behind the now-line — the
     /// masthead's "behind" figure. Zero on any day but today, which has no now.
     fn planner_behind_minutes(&self, day: NaiveDate) -> i32 {
-        self.board.behind_minutes(day, Local::now())
+        self.board.behind_minutes(day, crate::clock::now())
     }
 
     /// Slide `day`'s remaining work past now, in order, around events and
@@ -3999,7 +3999,7 @@ impl TaskApp {
     fn reflow_day(&mut self, day: NaiveDate) -> usize {
         // With this desk's own now, so a copy queued for a server slides the
         // day the way it slid here, however much later it is replayed.
-        let from = planner::now_marker(day, Local::now());
+        let from = planner::now_marker(day, crate::clock::now());
         self.apply_or_report(board::Command::Reflow { day, from })
             .and_then(|reply| reply.moved)
             .unwrap_or(0)
@@ -6735,7 +6735,7 @@ impl TaskApp {
                 return;
             }
 
-            let now = Local::now();
+            let now = crate::clock::now();
             egui::ScrollArea::vertical()
                 .id_salt("planner_backlog")
                 .max_height((body_height - 96.0).max(120.0))
@@ -7800,8 +7800,8 @@ impl TaskApp {
         // that quietly eats the task. A stale confirmation for an item that
         // is already gone is simply dismissed, not reported.
         let command = match outcome {
-            Outcome::Finished => board::Command::Complete { id, at: Some(Local::now()) },
-            Outcome::Dropped => board::Command::Delete { id, at: Some(Local::now()) },
+            Outcome::Finished => board::Command::Complete { id, at: Some(crate::clock::now()) },
+            Outcome::Dropped => board::Command::Delete { id, at: Some(crate::clock::now()) },
         };
         if let Err(error) = self.apply(command)
             && error.status != 410
@@ -9338,7 +9338,7 @@ impl TaskApp {
         let photo_under_all = matches!(self.skin().panels, crate::skin::Panels::Sashes(_)).then(|| ctx.layer_painter(egui::LayerId::background()).add(egui::Shape::Noop));
 
         let old_date = self.date;
-        self.date = chrono::Local::now();
+        self.date = crate::clock::now();
         if self.date.day() != old_date.day() {
             self.summarize_calendar();
             self.next_three_weekdays = next_three_weekdays(self.date);

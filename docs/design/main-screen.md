@@ -94,6 +94,8 @@ Nothing for this is in the repository. What worked, on Linux:
 1. `apt-get install xvfb faketime xdotool imagemagick mesa-vulkan-drivers`.
 2. A folder with `images/` and a copy of `fixtures/boards/small` as `taskdeck_data`, its dates moved to
    the week you want; `userconfig.toml` in it chooses `trial_skin`, `trial_layout` and the rest.
+   `TASKDECK_NOW=2026-12-16T20:15` starts the clock at a moment without `faketime` (it
+   runs on from there; `faketime` is still the way to freeze it for comparing pixels).
 3. `Xvfb :99 -screen 0 1920x1080x24`, then with `DISPLAY=:99 TZ=UTC TASKDECK_HOME=<folder>` and
    `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`:
    `faketime -m --exclude-monotonic '2026-12-16 20:15:00' target/release/TaskDeck`.

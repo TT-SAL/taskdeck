@@ -941,7 +941,7 @@ impl TaskApp {
     /// clock that is synced up to the minute"; one frame is about a
     /// millisecond or two). Every layout has the top bar's clock now.
     pub(crate) fn next_change(&self) -> Option<DateTime<Local>> {
-        Some(next_minute(Local::now()))
+        Some(next_minute(crate::clock::now()))
     }
 
     /// Concept B's right column: the next 24 hours of weather, the day list

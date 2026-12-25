@@ -156,6 +156,12 @@ The `<root>` is:
 > the shell's directory when started from a terminal. The config and the backgrounds could
 > therefore land somewhere other than the tasks, or nowhere at all.
 
+**A clock to test with.** With `TASKDECK_HOME` set, `TASKDECK_NOW=2026-12-18T13:13` starts the
+desktop at that local time and lets it run on (`clock::now`), so that a picture of the screen can be
+compared with another of the same moment. Without a data folder of its own a run ignores it: a stray
+variable must not file a finished task of the real board under an invented day. The sync and the
+fetchers keep the system's clock.
+
 Files inside `taskdeck_data/`:
 
 | File | Format | Written by |

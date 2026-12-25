@@ -1546,7 +1546,7 @@ impl<'a> App<'a> {
     /// besides. The owner: "a clock that is synced up to the minute", at one
     /// frame a minute, without leaving the sleep.
     fn arm_change_wake(&mut self, event_loop: &ActiveEventLoop) {
-        self.sleep_wake_at = change_wake(self.task_app.next_change(), chrono::Local::now(), Instant::now());
+        self.sleep_wake_at = change_wake(self.task_app.next_change(), crate::clock::now(), Instant::now());
         event_loop.set_control_flow(match self.sleep_wake_at {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,

@@ -1,4 +1,6 @@
 pub mod archive;
+// The desktop's clock: the system's, or a moment to test with.
+pub mod clock;
 pub mod tasks;
 // The window and everything that only it needs. Behind `desk` so the library
 // can be built and tested without a graphics toolkit — see Cargo.toml.
