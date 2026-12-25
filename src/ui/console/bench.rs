@@ -769,3 +769,114 @@ fn the_nights_pictures_are_ready_in_time() {
     bench.quiet(1);
     assert_eq!(there(&bench), [true, false, false]);
 }
+
+/// So does one into the typed line: it opens, and has the letter.
+#[test]
+fn a_click_beside_a_menu_opens_the_line() {
+    let [x, y, _, h] = side::FIELD;
+    for menu in ["the app's", "a day's"] {
+        let mut bench = Bench::new("2026-12-18T13:13:20", some_tasks);
+        bench.keys(&[Key::J]);
+        if menu == "a day's" {
+            bench.app.console.menu = Some(Menu::Day { day: 0, at: [400.0, 400.0] });
+        } else {
+            let [x, w] = side::MENU_KEY;
+            bench.click((x + w / 2.0, 12.0));
+        }
+        // At once, before the menu has settled.
+        bench.quiet(1);
+        assert!(bench.app.console.menu.is_some());
+        bench.click((x + 60.0, y + h / 2.0));
+        bench.frame(down(Key::X));
+        bench.frame(vec![pressed(Key::X, false)]);
+        bench.quiet(2);
+        assert_eq!((bench.app.board.items.len(), bench.desk().line.text.as_str(), bench.app.console.menu.is_none()), (3, "x", true), "{menu}");
+    }
+}
+
+/// When another device writes in the notes while the keyboard is there, the
+/// cursor stays behind the word it was behind, and `Ctrl+Z` takes back only
+/// what was typed here.
+#[test]
+fn the_cursor_stays_at_its_word() {
+    let mut bench = Bench::new("2026-12-18T13:13:20", |deck| deck.apply(Command::SetNotes { text: "eggs".into() }).map(drop).unwrap());
+    bench.click(notes());
+    let [_, y, _, h] = side::notes_text();
+    bench.click((notes().0, y + h - 4.0));
+    bench.elsewhere(Command::SetNotes { text: "bread and butter\neggs".into() });
+    bench.types("!");
+    assert_eq!(bench.app.notes_input, "bread and butter\neggs!");
+    // Until it is saved, one's own letter stands.
+    bench.app.flush_notes();
+    bench.quiet(2);
+    assert!(!bench.app.board.notes_unsaved());
+    bench.elsewhere(Command::SetNotes { text: "bread and butter\neggs!\nmilk".into() });
+    bench.types("?");
+    assert_eq!(bench.app.notes_input, "bread and butter\neggs!?\nmilk");
+    for _ in 0..3 {
+        bench.modifiers = Modifiers::COMMAND | Modifiers::CTRL;
+        let modifiers = bench.modifiers;
+        bench.frame(vec![Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        bench.modifiers = Modifiers::NONE;
+        bench.frame(vec![pressed(Key::Z, false)]);
+    }
+    assert_eq!(bench.app.notes_input, "bread and butter\neggs!\nmilk");
+}
+
+#[test]
+fn a_cursor_is_carried_along() {
+    for (old, new, at, there) in [("eggs", "bread\neggs", 4, 10), ("eggs", "bread\neggs", 0, 0), ("eggs", "eggs\nmilk", 4, 4), ("a b c", "a x c", 5, 5), ("a b c", "a x c", 2, 2), ("a bbb c", "a c", 4, 2), ("", "new", 0, 0), ("old", "", 2, 0), ("aaa", "aaaa", 3, 3), ("x", "x", 1, 1)] {
+        let at = super::carried(old, new, at);
+        assert!(at <= new.chars().count());
+        assert_eq!(at, there, "{old:?} to {new:?}");
+    }
+}
+
+/// In one slow frame, too, a key acts on what was clicked before it: on the
+/// task, or in the field, wherever the keyboard was.
+#[test]
+fn a_key_waits_for_the_click_before_it() {
+    let click = |(x, y): Place| [true, false].map(|pressed| Event::PointerButton { pos: pos2(x, y), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    let slow = |bench: &mut Bench, at: Place| {
+        bench.frame(vec![Event::PointerMoved(at.into())]);
+        bench.frame([click(at).to_vec(), down(Key::X), vec![pressed(Key::X, false)]].concat());
+        bench.quiet(3);
+    };
+    let names = |bench: &Bench| bench.app.board.items.iter().map(|item| item.name.clone()).collect::<Vec<_>>();
+    let mut bench = Bench::new("2026-12-18T13:13:20", some_tasks);
+    bench.keys(&[Key::J]);
+    let first = bench.desk().selected;
+    let other = bench.app.board.items.iter().find(|item| Some(item.id) != first).unwrap().name.clone();
+    let at = bench.text(&other, 1455.0);
+    slow(&mut bench, at);
+    assert!(!names(&bench).contains(&other) && names(&bench).len() == 2, "{other} was clicked: {:?}", names(&bench));
+
+    let [x, y, _, h] = side::FIELD;
+    let line = (x + 60.0, y + h / 2.0);
+    let mut bench = Bench::new("2026-12-18T13:13:20", some_tasks);
+    bench.keys(&[Key::N]);
+    bench.types("abc");
+    slow(&mut bench, notes());
+    assert_eq!((bench.desk().line.text.as_str(), bench.app.notes_input.as_str()), ("abc", "x"));
+    slow(&mut bench, line);
+    assert_eq!((bench.desk().line.text.contains('x'), bench.app.notes_input.as_str()), (true, "x"));
+    assert_eq!(names(&bench).len(), 3);
+}
+
+/// Where the night ends before the day's picture is ready, the night's stays
+/// until it is: there is never nothing behind the board.
+#[test]
+fn a_picture_is_always_there() {
+    let mut bench = Bench::new("2026-12-18T23:00:20", some_tasks);
+    assert_eq!(bench.app.console.pictures.there(), [false, true, false]);
+    bench.app.console.settings.night.on = false;
+    let begun = std::time::Instant::now();
+    while bench.app.console.pictures.there() != [true, false, false] && begun.elapsed().as_secs() < 120 {
+        bench.after(0.3, Vec::new());
+        assert!(bench.app.console.pictures.there().contains(&true));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    bench.after(10.0, Vec::new());
+    bench.quiet(1);
+    assert_eq!(bench.app.console.pictures.there(), [true, false, false]);
+}

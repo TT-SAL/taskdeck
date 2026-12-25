@@ -217,6 +217,30 @@ struct Held {
     feeds: HashMap<u64, FeedEvent>,
 }
 
+/// Where a cursor stands, by its letters from the start, once `old` has become
+/// `new`: at the same word, unless that is one of those that changed.
+fn carried(old: &str, new: &str, at: usize) -> usize {
+    let same = |mut a: Box<dyn Iterator<Item = char> + '_>, mut b: Box<dyn Iterator<Item = char> + '_>| {
+        let mut n = 0;
+        while let (Some(x), Some(y)) = (a.next(), b.next())
+            && x == y
+        {
+            n += 1;
+        }
+        n
+    };
+    let (was, is) = (old.chars().count(), new.chars().count());
+    let first = same(Box::new(old.chars()), Box::new(new.chars()));
+    let last = same(Box::new(old.chars().rev()), Box::new(new.chars().rev())).min(was.min(is) - first);
+    if at <= first {
+        at
+    } else if at + last >= was {
+        is - was.saturating_sub(at)
+    } else {
+        is - last
+    }
+}
+
 /// The tasks of a list, from the top.
 fn order_of(rows: &[ListRow]) -> Vec<u64> {
     rows.iter().filter_map(|row| if let ListRow::Task(task) = row { Some(task.id) } else { None }).collect()
@@ -322,7 +346,7 @@ impl TaskApp {
             // What was being written lies under it.
             ctx.memory_mut(|memory| memory.stop_text_input());
         }
-        self.console_keys(&ctx, &pen, deaf);
+        self.console_keys(&ctx, deaf);
         // A page lies over all of it, and has the keys now.
         let covered = deaf || self.console.page.is_some();
         let laid = self.console_laid(&pen);
@@ -335,7 +359,7 @@ impl TaskApp {
         let needs = self.console_engine().and_then(|status| deck_sync::needs_you(&status));
         let alert = layout::with_sync(laid.shown().alert.clone(), needs.clone());
         let next_up = self.console_top(&pen, laid.shown(), alert.as_ref());
-        let (deck, list, load) = self.console_side(ui, &pen, laid.shown(), changed, under);
+        let (deck, list, load) = self.console_side(ui, &pen, laid.shown(), changed, under, covered);
         if !under {
             spots.extend(self.console_leads(ui, &pen, &laid, &load, alert.as_ref(), needs.is_some()));
         }
@@ -788,9 +812,11 @@ impl TaskApp {
         side::Says { line, hints, syntax, note, sheet, waiting: waiting.len(), question, inbox: plan.inbox.len(), changes: plan.inbox.iter().filter(|waiting| waiting.is_change()).count(), card, aside: matches!(mode, Mode::Typing | Mode::Hand | Mode::Picked | Mode::Offered) }
     }
 
-    /// The side column: the typed line, load, the tasks and the notes. Returns
-    /// where things are in the first window, where the list is, and the load.
-    fn console_side(&mut self, ui: &mut Ui, pen: &Pen, held: &Held, changed: Option<(&layout::Changed, f32)>, covered: bool) -> (side::Placed, [f32; 4], Frame) {
+    /// The side column: the typed line, load, the tasks and the notes. Under a
+    /// menu nothing of it answers but the two fields; where a window or a page
+    /// lies over the screen, the line `rests` as well. Returns where things are
+    /// in the first window, where the list is, and the load.
+    fn console_side(&mut self, ui: &mut Ui, pen: &Pen, held: &Held, changed: Option<(&layout::Changed, f32)>, covered: bool, rests: bool) -> (side::Placed, [f32; 4], Frame) {
         let load_height = held.load.as_ref().map_or(side::LOAD_AT_REST, |load| side::load_height(side::load_notes(load, &held.plan).len()));
         let says = self.console_says(held);
         let placed = side::placed(pen, &says);
@@ -811,7 +837,9 @@ impl TaskApp {
         }
 
         side::deck(pen, &says, &placed, &held.plan.calendars);
-        self.console_field(ui, pen, covered);
+        // A click into the line beside an open menu puts that away and opens the
+        // line: were the next letter the board's, `x` would finish a task.
+        self.console_field(ui, pen, rests);
         match &held.load {
             Some(says) => side::load(pen, &load, says, &held.plan),
             None => {
@@ -893,9 +921,23 @@ impl TaskApp {
         // What another device has written is here at once, also while the
         // keyboard is in the notes: the next letter would write over it. Only
         // words of one's own that are not saved yet stand.
-        let version = self.board.version();
+        let (version, id) = (self.board.version(), egui::Id::new("console_notes_text"));
         if std::mem::replace(&mut self.console.notes_of, version) != version && self.notes_focused && !self.board.notes_unsaved() {
-            self.notes_input = self.board.notes_text();
+            let text = self.board.notes_text();
+            if text != self.notes_input {
+                // The cursor stays at the word it was at, and `Ctrl+Z` takes back
+                // only what was typed here.
+                let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                if let Some(mut range) = state.cursor.char_range() {
+                    for cursor in [&mut range.primary, &mut range.secondary] {
+                        cursor.index = egui::text::CharIndex(carried(&self.notes_input, &text, cursor.index.0));
+                    }
+                    state.cursor.set_char_range(Some(range));
+                }
+                state.clear_undoer();
+                state.store(ui.ctx(), id);
+                self.notes_input = text;
+            }
         }
         let merging = self.board.notes_merge_open();
         let note = if merging { "not saved · Settings" } else if self.board.notes_unsaved() { "unsaved" } else { "" };
@@ -951,7 +993,7 @@ impl TaskApp {
             .show(&mut inside, |ui| {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.notes_input)
-                        .id_salt("console_notes_text")
+                        .id(id)
                         // One beside an open menu or window does: were the letter
                         // after it the board's, `x` would finish a task.
                         .interactive(!only_wakes)
@@ -1024,7 +1066,11 @@ impl TaskApp {
             Menu::Day { day, at } => (at, day_menu(&held.plan, day), Vec::new(), Vec::new()),
         };
         let place = side::menu_box(corner, &lines, |text| look::words_width(&pen.painter, text, 12.0, false));
-        let area = egui::Area::new(egui::Id::new("console_menu_lines")).order(egui::Order::Foreground).fade_in(false).fixed_pos(pen.rect(place[0], place[1], 1.0, 1.0).min);
+        // As large as it is, and where it is: egui would begin with 600 points,
+        // push that back into the window, and let nothing through under it for
+        // half a second.
+        let there = pen.rect(place[0], place[1], place[2], place[3]);
+        let area = egui::Area::new(egui::Id::new("console_menu_lines")).order(egui::Order::Foreground).fade_in(false).fixed_pos(there.min).default_size(there.size()).constrain(false);
         let chosen = area
             .show(ui.ctx(), |ui| {
                 let [x, y, w, h] = place;

@@ -199,13 +199,12 @@ impl TaskApp {
 
     /// The keys act on the board, or write in the typed line; nothing answers
     /// while the notes have the keyboard or a window lies over the board.
-    pub(super) fn console_keys(&mut self, ctx: &Context, pen: &Pen, covered: bool) {
+    pub(super) fn console_keys(&mut self, ctx: &Context, covered: bool) {
         let mut keyboard = std::mem::take(&mut self.console.keyboard);
         // What had the keyboard when the frame began: Escape has let go of the
         // notes by now, and was meant for them. Under a page they have nothing.
         let elsewhere = self.notes_focused && self.console.page.is_none();
-        let fields = [side::FIELD, side::notes_text()].map(|[x, y, w, h]| pen.rect(x, y, w, h));
-        keyboard.keys(self, ctx, &fields, covered, elsewhere);
+        keyboard.keys(self, ctx, covered, elsewhere);
         self.console.keyboard = keyboard;
     }
 
@@ -385,7 +384,8 @@ impl TaskApp {
     /// not be read, nor where the board could not be opened, which another
     /// window may have.
     fn console_keeps(&self) -> bool {
-        !self.console.files_rest && self.board.device().is_some()
+        // The demo board's marks are nobody's.
+        !demo() && !self.console.files_rest && self.board.device().is_some()
     }
 
     pub(super) fn console_save_marks(&mut self) {

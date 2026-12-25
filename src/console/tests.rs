@@ -1055,6 +1055,7 @@ fn a_moment_is_announced_and_never_lost() {
     assert_eq!(said(840, &dentist), is("Now: Dentist", "at 14:00 · then free until 15:00, then Call", false, true));
     assert_eq!(said(841, &dentist), is("Free until 15:00", "59m · then Call", false, false));
     assert_eq!(said(840, &dentist[..1]).1, "at 14:00 · nothing more today");
+    assert_eq!(said(840, &[(0, 840, 840, "Dentist"), (0, 843, 900, "Call")]).1, "now Dentist");
     // With something that lasts, that is what goes on.
     assert_eq!(said(840, &[(0, 840, 840, "Dentist"), (0, 840, 900, "Call")]).0, "Now: Dentist");
     assert_eq!(said(841, &[(0, 840, 840, "Dentist"), (0, 840, 900, "Call")]).0, "Now: Call");

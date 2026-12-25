@@ -95,17 +95,32 @@ impl Keyboard {
     /// Before anything is laid out: the keys of this frame go to the board, up
     /// to one that opens the line, or are parted for the field. Neither has
     /// them where a window lies over the board (`covered`) or the notes are
-    /// being written (`elsewhere`). What is pressed after a click into one of
-    /// the `fields` is written there.
-    pub(super) fn keys(&mut self, on: &mut impl Keyed, ctx: &Context, fields: &[Rect], covered: bool, elsewhere: bool) {
+    /// being written (`elsewhere`).
+    pub(super) fn keys(&mut self, on: &mut impl Keyed, ctx: &Context, covered: bool, elsewhere: bool) {
         // What the last frame did not come to is first.
         let later = std::mem::take(&mut self.later);
         if covered {
             return;
         }
-        if !later.is_empty() {
-            ctx.input_mut(|i| drop(i.events.splice(0..0, later)));
+        // A slow frame may have a click and the key after it. That key is meant
+        // for what was clicked, whatever that is, and waits for the next frame:
+        // the mouse has its turn after the keys.
+        let mut after = Vec::new();
+        ctx.input_mut(|i| {
+            drop(i.events.splice(0..0, later));
+            if let Some(click) = i.events.iter().position(|event| matches!(event, Event::PointerButton { pressed: true, .. })) {
+                after = i.events.extract_if(click.., |event| from_keyboard(event)).collect();
+            }
+        });
+        self.go_through(on, ctx, elsewhere);
+        if !after.is_empty() {
+            self.later.append(&mut after);
+            ctx.request_repaint();
         }
+    }
+
+    /// The keys that this frame comes to.
+    fn go_through(&mut self, on: &mut impl Keyed, ctx: &Context, elsewhere: bool) {
         if !elsewhere {
             // Tab and the arrows are the board's, the line's or a page's; egui
             // would give the next field the keyboard, and that is the notes.
@@ -121,16 +136,6 @@ impl Keyboard {
         let events = ctx.input(|i| i.events.clone());
         let mut by = None;
         for (at, event) in events.iter().enumerate() {
-            if let Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } = event
-                && fields.iter().any(|field| field.contains(*pos))
-            {
-                self.later = events[at..].iter().filter(|event| from_keyboard(event)).cloned().collect();
-                if !self.later.is_empty() {
-                    ctx.input_mut(|i| i.events = events[..at].iter().chain(events[at..].iter().filter(|event| !from_keyboard(event))).cloned().collect());
-                    ctx.request_repaint();
-                }
-                return;
-            }
             let written_by = by.filter(|_| matches!(event, Event::Text(_)));
             if matches!(event, Event::Key { pressed: true, .. }) {
                 by = Some(event);
@@ -310,7 +315,7 @@ mod tests {
             let (ctx, mut keyboard) = (self.ctx.clone(), std::mem::take(&mut self.keyboard));
             let input = egui::RawInput { events, screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), look::SIZE)), ..Default::default() };
             let _ = ctx.clone().run_ui(input, |ui| {
-                keyboard.keys(self, &ctx, &[], false, false);
+                keyboard.keys(self, &ctx, false, false);
                 let [x, y, w, h] = side::FIELD;
                 keyboard.field(self, ui, Rect::from_min_size(pos2(x, y), vec2(w, h)), false);
                 keyboard.own(self, &ctx);

@@ -2393,6 +2393,7 @@ pub fn headline(plan: &Plan, room: f32, measure: Measure) -> Headline {
         (None, None) => "Free for the rest of the day".to_string(),
     };
     let mut small = match (current, soon, today, next) {
+        (Some(entry), Some(_), ..) if entry.is_moment() => format!("now {}", entry.title),
         (Some(entry), Some(_), ..) => format!("now {} · {} left", entry.title, duration(entry.end - now)),
         (Some(entry), None, today, _) => {
             let rest = match today {

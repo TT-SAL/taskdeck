@@ -236,15 +236,22 @@ impl TaskApp {
             let look = if dark < 1.0 { picture::Look::Day } else { picture::Look::Night };
             of.put(ctx, look, graded(&self.dirs, &name, look));
         }
-        if dark == 0.0 && !near {
-            (of.night, of.asleep) = (None, None);
-            of.make(ctx, &self.dirs, &[picture::Look::Day]);
-        } else {
+        let night_comes = near || layout::night_at(self.console.settings.night, minute_of(self.date));
+        if night_comes {
             of.make(ctx, &self.dirs, &[picture::Look::Night, picture::Look::Asleep, picture::Look::Day]);
+        } else {
+            of.make(ctx, &self.dirs, &[picture::Look::Day]);
+            if dark == 0.0 && of.day.is_some() {
+                (of.night, of.asleep) = (None, None);
+            }
         }
-        // Until the darker one is there, the one before it stays.
+        // Until the other one is there, the one before it stays.
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let night = if of.night.is_some() { dark } else { 0.0 };
+        let night = match (&of.day, &of.night) {
+            (_, None) => 0.0,
+            (None, Some(_)) => 1.0,
+            (Some(_), Some(_)) => dark,
+        };
         let sleeps = if of.asleep.is_some() { asleep } else { 0.0 };
         for (texture, strength) in [(&of.day, if night < 1.0 { 1.0 } else { 0.0 }), (&of.night, if sleeps < 1.0 { night } else { 0.0 }), (&of.asleep, sleeps)] {
             if let Some(texture) = texture.as_ref().filter(|_| strength > 0.0) {
