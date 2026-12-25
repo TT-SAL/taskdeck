@@ -844,14 +844,21 @@ impl TaskApp {
         // happened to the board's devices and keys.
         let notices = deck_sync::open_notices(device.view().notices()).count() + engine.banners.iter().filter(|banner| !banner.acked).count();
         let (lamp, words) = match (live, engine.queued) {
+            // Its connection may be up all the same.
+            (_, 0) if !engine.stops.is_empty() => (side::Lamp::Offline, "sync stopped".to_string()),
+            (_, waiting) if !engine.stops.is_empty() => (side::Lamp::Waiting, format!("sync stopped · {waiting} waiting")),
             (true, 0) if notices > 0 => (side::Lamp::InSync, format!("in sync · {}", layout::count(notices, "notice"))),
             (true, 0) => (side::Lamp::InSync, format!("in sync · {devices} device{}", if devices == 1 { "" } else { "s" })),
             (true, waiting) => (side::Lamp::Waiting, format!("sending {waiting}")),
             (false, 0) => (side::Lamp::Offline, "offline".to_string()),
             (false, waiting) => (side::Lamp::Waiting, format!("offline · {waiting} waiting")),
         };
-        let more = if notices > 0 { format!("\n{} in Settings → SYNC", layout::count(notices, "notice")) } else { String::new() };
-        (Some(lamp), words, deck_sync::sync_line(&engine, chrono::Utc::now().timestamp_millis()) + &more)
+        let mut hint = vec![deck_sync::sync_line(&engine, chrono::Utc::now().timestamp_millis())];
+        hint.extend(engine.stops.iter().map(deck_sync::stop_line));
+        if notices > 0 {
+            hint.push(format!("{} in Settings → SYNC", layout::count(notices, "notice")));
+        }
+        (Some(lamp), words, hint.join("\n"))
     }
 
     /// The sync's own state, on a board that is synced.

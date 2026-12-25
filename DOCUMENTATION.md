@@ -2095,9 +2095,9 @@ screen falls asleep.
 - What another device has just changed glows on the board and in the list, and fades over ten seconds. Two
   whole plans that were made apart lie on top of each other when the devices meet again: that is said, with
   the key that makes one of them, `g`. What the sync has refused or replaced, and what has happened to the
-  board's devices and keys, is counted by its mark. When it has stopped and waits for the user, or the clock is
-  not the relay's, the alert over the landmarks says so, and a click on it opens the settings; the old screen
-  says only "offline" then.
+  board's devices and keys, is counted by its mark, which also says when the sync has stopped. When it waits for
+  the user then, or the clock is not the relay's, the alert over the landmarks says so, and a click on it opens
+  the settings.
 - Between `night_hours` (§11) the picture is darker and paler. Two minutes after the last key, click, turn
   of the wheel or real move of the pointer the screen **sleeps**: over three seconds everything but the
   clock, Next up and the alert sinks into a still darker picture. Anything wakes it, in half a second, and
