@@ -436,3 +436,98 @@ fn a_menu_does_not_go_over_midnight() {
     bench.quiet(1);
     assert!(bench.app.console.menu.is_none());
 }
+
+/// Whatever is written in a field, its layout has as many letters as it has
+/// itself, in each of the typefaces a field is written in: egui counts by that,
+/// and would end the app where a cursor is past the end.
+#[test]
+fn a_field_counts_its_letters() {
+    let bench = Bench::new("2026-12-18T13:13:20", |_| {});
+    let bits: Vec<char> = "שלוםمرحبaé\u{301}\u{5b0}\u{64e}👨👩\u{200d}\u{200b}\u{202e}\u{202b}\u{2067} bx日本\n\t\u{feff}ﬃ\u{fe0f}❤👍🏽\u{ad}\u{2028}.-3กำไทย".chars().collect();
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move |of: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % of as u64) as usize
+    };
+    let mut wrong = Vec::new();
+    let _ = bench.ctx.run_ui(egui::RawInput::default(), |ui| {
+        for n in 0..4_000 {
+            // Each alone first, then any together.
+            let text: String = bits.get(n).map_or_else(|| (0..1 + next(14)).map(|_| bits[next(bits.len())]).collect(), char::to_string);
+            for (set, width) in [(look::words(15.0), f32::INFINITY), (look::set(look::WORD, 13.0), 300.0), (crate::skin::console::page::VALUE, f32::INFINITY), (look::set(look::MONO_SEMI, 10.0), f32::INFINITY)] {
+                let galley = look::laid_out(ui, &text, set, Color32::WHITE, 17.0, width);
+                if galley.end().index.0 != text.chars().count() {
+                    wrong.push(format!("{text:?} {}", galley.end().index.0));
+                }
+            }
+        }
+    });
+    assert!(wrong.is_empty(), "{} of them: {:?}", wrong.len(), wrong.iter().min_by_key(|text| text.len()));
+}
+
+/// Anything that is typed or pasted into a field of the settings, and every key
+/// that edits: none of it ends the app.
+#[test]
+fn a_field_of_the_settings_takes_anything() {
+    let written = |bench: &Bench| bench.app.console.page.as_ref().unwrap().open.writes.clone();
+    let bits = ["שלום", "مرحبا", "é", "e\u{301}", "👨‍👩‍👧", "\u{200b}", "\u{202e}x", " ", "abc", "3h", "日本", "\r", "\n", "\t", ".", "mon 16", "\u{feff}", "ﬃ", "❤\u{fe0f}"];
+    let edits = [Key::Delete, Key::Backspace, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End, Key::A, Key::Z, Key::Y, Key::K, Key::U, Key::W, Key::ArrowUp, Key::ArrowDown];
+    let mut bench = Bench::new("2026-12-18T13:13:20", |deck| {
+        deck.apply(Command::AddSubscription { name: "Uni".into(), url: "https://127.0.0.1:9/a.ics".into(), color: None }).unwrap();
+    });
+    bench.keys(&[Key::S]);
+    while written(&bench).is_none() {
+        bench.keys(&[Key::Tab]);
+    }
+    // Past the two letters and the list, to the words that star an event.
+    bench.keys(&[Key::Tab, Key::Tab]);
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move |of: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % of as u64) as usize
+    };
+    for _ in 0..600 {
+        let events = match next(8) {
+            0..=2 => {
+                let text: String = (0..1 + next(3)).map(|_| bits[next(bits.len())]).collect();
+                vec![if next(2) == 0 { Event::Paste(text) } else { Event::Text(text) }]
+            }
+            3..=6 => {
+                bench.modifiers = [Modifiers::NONE, Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::CTRL | Modifiers::COMMAND, Modifiers::ALT][next(5)];
+                // Two in one frame, so that nothing mends the cursor between them.
+                (0..2).map(|_| Event::Key { key: edits[next(edits.len())], physical_key: None, pressed: true, repeat: false, modifiers: bench.modifiers }).collect()
+            }
+            _ => vec![Event::Cut],
+        };
+        bench.frame(events);
+        bench.modifiers = Modifiers::NONE;
+        assert!(written(&bench).is_some());
+    }
+}
+
+/// A plan that another device has made of the same tasks lies on top of the one
+/// here. That is said, with what makes one plan of them again.
+#[test]
+fn a_second_plan_from_another_device_is_said() {
+    let day = moment("2026-12-19T00:00:00").date_naive();
+    let mut bench = Bench::new("2026-12-18T13:13:20", |deck| {
+        some_tasks(deck);
+        for (n, item) in deck.items.clone().iter().enumerate() {
+            deck.apply(Command::SetEstimate { id: item.id, minutes: 60 }).unwrap();
+            deck.apply(Command::AddBlock { id: item.id, day, start: 600 + 60 * n as i32, minutes: Some(60) }).unwrap();
+        }
+    });
+    let said = |bench: &Bench| bench.desk().said.as_ref().map(|said| said.text.clone());
+    assert_eq!(said(&bench), None);
+    let ids: Vec<u64> = bench.app.board.items.iter().map(|item| item.id).collect();
+    for (n, id) in ids.iter().enumerate() {
+        bench.app.board.apply(Command::AddBlock { id: *id, day, start: 900 + 60 * n as i32, minutes: Some(60) }).unwrap();
+    }
+    bench.app.after_board_change(false);
+    bench.quiet(2);
+    assert_eq!(said(&bench).as_deref(), Some("Planned on another device, too: 3 tasks have more time than they need · g makes one plan of it"));
+}

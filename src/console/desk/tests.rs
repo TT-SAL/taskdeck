@@ -1096,7 +1096,7 @@ fn what_the_board_cannot_keep_is_said() {
     assert_eq!(reads("call 10:05-10:20"), "the board keeps quarters of an hour · EVENT call · today 10:00–10:15 · Mine");
     assert_eq!(reads("seminar mon 10-12 @lectures"), "“Lectures” is only read, so it is yours · EVENT seminar · Mon 21 Dec 10:00–12:00 · Mine");
     assert_eq!(reads("walk 8-9 daily *"), "a routine is no landmark · ROUTINE walk · today 08:00–09:00 · Routines · daily");
-    assert_eq!(reads("meet 2.3 9.75 !4"), "not read as a time or date: 9.75 · TASK meet 9.75 · no estimate · due Tue 2 Mar · severity 4 · the weeks ahead have moved to it");
+    assert_eq!(reads("meet 2.3 9.75 !4"), "read “2.3” as a date · \"quote\" the name to keep it · not read as a time or date: 9.75 · TASK meet 9.75 · no estimate · due Tue 2 Mar · severity 4 · the weeks ahead have moved to it");
     assert!(reads("pages 2.3").starts_with("read “2.3” as a date · \"quote\" the name to keep it · no all-day events yet"));
     // Enter does nothing with what cannot be kept, and the words stay.
     t.add("trip 26.12-28.12");

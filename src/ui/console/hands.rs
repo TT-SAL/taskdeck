@@ -113,6 +113,11 @@ impl TaskApp {
                 (grabbed.drag, grabbed.moved) = (None, true);
                 self.console.desk.warn("What was dragged has changed elsewhere and was let go");
             }
+            if let Some(tasks) = self.console.twice.take()
+                && self.console.desk.mode() == Mode::Rest
+            {
+                self.console.desk.warn(format!("Planned on another device, too: {tasks} tasks have more time than they need · g makes one plan of it"));
+            }
         }
         held
     }

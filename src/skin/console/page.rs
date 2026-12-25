@@ -25,7 +25,7 @@ const ARCHIVE: [f32; 3] = [470.0, 82.0, 980.0];
 const LOWEST: f32 = 1046.0;
 
 const BODY: Type = words(13.0);
-const VALUE: Type = set(MONO, 12.0).spaced(-0.12);
+pub const VALUE: Type = set(MONO, 12.0).spaced(-0.12);
 /// A box, a button, and how tall a line of words is.
 const BOX: f32 = 24.0;
 const LINE: f32 = 19.0;

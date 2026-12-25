@@ -11,7 +11,7 @@ use crate::skin::console::page as paint;
 
 /// The page in front.
 pub(super) struct Opened {
-    open: Open,
+    pub(super) open: Open,
     /// How far what it holds is scrolled, and what it was last scrolled for:
     /// the control or the row the keys act on.
     scroll: f32,
@@ -417,8 +417,7 @@ fn console_words(ui: &mut Ui, pen: &Pen, (field, colour): (Field, Color32), at: 
     inside.visuals_mut().text_cursor.stroke = Stroke::new(1.0, look::AMBER);
     inside.visuals_mut().selection.bg_fill = look::ink(255, 200, 87, 0.3);
     let mut lines = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
-        let job = look::lines(text.as_str(), set, colour, 16.0, f32::INFINITY);
-        ui.fonts_mut(|fonts| fonts.layout_job(job))
+        look::laid_out(ui, text.as_str(), set, colour, 16.0, f32::INFINITY)
     };
     let field = egui::TextEdit::singleline(text)
         .id(id)

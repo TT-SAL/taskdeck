@@ -737,14 +737,20 @@ impl Plan {
         let to = self.window().1;
         let mut open: Vec<&Block> = self.blocks_on(0).filter(|block| !block.done && block.gone.is_none() && block.end > self.now).collect();
         open.sort_by_key(|block| block.start);
-        // What stays where it is.
-        let mut fixed: Vec<Span> = self.timed(0).map(|event| (event.start, event.end)).collect();
-        fixed.extend(self.running_on(0).filter(|event| event.takes_time()).map(|event| (0, event.end - DAY)));
-        fixed.extend(self.blocks_on(0).filter(|block| !open.iter().any(|o| o.id == block.id)).map(|block| (block.start, block.end)));
-        fixed.sort_by_key(|span| span.0);
+        // What stays where it is. The job's hours are where a job task's blocks
+        // belong; the prototype puts these after the job.
+        let stays = |job: bool| {
+            let mut fixed: Vec<Span> = self.timed(0).filter(|event| !(job && event.job.is_some_and(|piece| piece.work))).map(|event| (event.start, event.end)).collect();
+            fixed.extend(self.running_on(0).filter(|event| event.takes_time()).map(|event| (0, event.end - DAY)));
+            fixed.extend(self.blocks_on(0).filter(|block| !open.iter().any(|o| o.id == block.id)).map(|block| (block.start, block.end)));
+            fixed.sort_by_key(|span| span.0);
+            fixed
+        };
+        let (others, jobs) = (stays(false), stays(true));
         let mut late = Late::default();
         let mut at = quarter_up(self.now);
         for block in open {
+            let fixed = if self.is_job(block.task) { &jobs } else { &others };
             if block.start <= self.now {
                 let end = fixed.iter().filter(|span| span.0 >= block.end).map(|span| span.0).fold((block.end + by).min(to), i32::min);
                 let end = quarter_down(end).max(block.end);
@@ -755,7 +761,7 @@ impl Plan {
             }
             let length = block.minutes();
             let mut start = quarter_up(block.start + by).max(at);
-            for (from, until) in &fixed {
+            for (from, until) in fixed {
                 if *until <= start {
                     continue;
                 }
@@ -1661,6 +1667,22 @@ mod tests {
         assert_eq!(late.put[0], (1, 660, 840));
         assert_eq!(late.short, 60, "lunch is in the way");
         assert_eq!(day_of(700, vec![block(1, 1380, 1440)]).push(15).back, [1]);
+    }
+
+    /// A job task's block stays in the job's hours when the day is pushed; the
+    /// prototype puts it behind them.
+    #[test]
+    fn the_job_s_own_work_is_pushed_within_its_hours() {
+        let block = |id: u64, start: i32, end: i32| Block::new(id, id, 0, start, end);
+        let mut plan = day_of(945, vec![block(1, 960, 1020), block(2, 1140, 1200)]);
+        let mut job = super::super::Event::new(super::super::EventId::Job(0, 0), 0, 930, 1110, "Job", super::super::JOB);
+        job.job = Some(super::super::JobPiece { of: super::super::DayType::Remote, work: true });
+        plan.events.push(job);
+        plan.tasks.iter_mut().find(|task| task.id == 1).unwrap().job = true;
+        plan.index();
+        assert_eq!(plan.push(30).put, [(1, 990, 1050), (2, 1170, 1230)]);
+        plan.tasks.iter_mut().find(|task| task.id == 1).unwrap().job = false;
+        assert_eq!(plan.push(30).put[0], (1, 1110, 1170), "another task's goes behind the job");
     }
 
     /// A block by hand against one of its task is one block, and the user's;

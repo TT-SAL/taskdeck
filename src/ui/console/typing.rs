@@ -186,8 +186,7 @@ impl Keyboard {
         inside.visuals_mut().selection.bg_fill = look::ink(255, 200, 87, 0.3);
         let colour = if open { Color32::WHITE } else { Color32::from_rgb(244, 248, 252) };
         let mut lines = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
-            let job = look::lines(text.as_str(), look::words(15.0), colour, 18.0, f32::INFINITY);
-            ui.fonts_mut(|fonts| fonts.layout_job(job))
+            look::laid_out(ui, text.as_str(), look::words(15.0), colour, 18.0, f32::INFINITY)
         };
         let mut text = line.text.clone();
         let field = egui::TextEdit::singleline(&mut text)

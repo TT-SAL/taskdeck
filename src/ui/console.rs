@@ -81,6 +81,9 @@ pub(super) struct ConsoleState {
     keyboard: Keyboard,
     /// The version of the board that the notes were last looked at in.
     notes_of: u64,
+    /// So many tasks have more time than they need since another device has
+    /// planned them, too; until that is said.
+    twice: Option<usize>,
     menu: Option<Menu>,
     /// The page that lies over the board.
     page: Option<pages::Opened>,
@@ -147,6 +150,7 @@ impl ConsoleState {
             found_shown: None,
             keyboard: Keyboard::default(),
             notes_of: 0,
+            twice: None,
             menu: None,
             page: None,
             wheel_at: 0.0,
@@ -289,7 +293,9 @@ impl TaskApp {
         // A window over the board owns the keys and the mouse, and so does the
         // menu, though that one is this screen's own.
         // In the dark nothing answers either, but to wake.
-        let deaf = modal_owned_frame || self.any_modal_open() || self.console.night.is_deaf();
+        // And so does a sheet with a code or a seed, also after the settings
+        // that it came from were closed.
+        let deaf = modal_owned_frame || self.any_modal_open() || self.wants_capture_excluded() || self.console.night.is_deaf();
         self.console_begin();
         self.console_followed();
         if self.console.page.is_some() && !self.console_page_writes() {
@@ -392,6 +398,10 @@ impl TaskApp {
         if let Some(before) = self.console.held.as_ref().filter(|before| before.source.version != held.source.version && before.source.changes == held.source.changes && before.plan.today == held.plan.today) {
             // This screen has changed nothing meanwhile: it was another device.
             let changed = layout::changed(&before.plan, &held.plan);
+            // Two whole plans that were made apart lie on top of each other.
+            let over = |plan: &Plan| plan.tasks.iter().filter(|task| task.estimate.is_some_and(|estimate| plan.planned(task) >= estimate + 15)).count();
+            let (few, many) = (over(&before.plan), over(&held.plan));
+            self.console.twice = Some(many).filter(|many| *many >= few + 3);
             if changed != layout::Changed::default() {
                 self.console.elsewhere = Some((Rc::new(changed), std::time::Instant::now()));
             }
@@ -821,13 +831,17 @@ impl TaskApp {
         let Some(engine) = status.engine.as_ref().filter(|_| status.mode == taskdeck_device::Mode::Synced) else { return nothing };
         let live = engine.session == taskdeck_sync::SessionState::Live;
         let devices = engine.devices.iter().filter(|device| device.status == taskdeck_sync::DeviceStatus::Current).count();
+        let notices = deck_sync::open_notices(device.view().notices()).count();
         let (lamp, words) = match (live, engine.queued) {
+            // What the sync has refused or replaced of one's own.
+            (true, 0) if notices > 0 => (side::Lamp::InSync, format!("in sync · {}", layout::count(notices, "notice"))),
             (true, 0) => (side::Lamp::InSync, format!("in sync · {devices} device{}", if devices == 1 { "" } else { "s" })),
             (true, waiting) => (side::Lamp::Waiting, format!("sending {waiting}")),
             (false, 0) => (side::Lamp::Offline, "offline".to_string()),
             (false, waiting) => (side::Lamp::Waiting, format!("offline · {waiting} waiting")),
         };
-        (Some(lamp), words, deck_sync::sync_line(engine, chrono::Utc::now().timestamp_millis()))
+        let more = if notices > 0 { format!("\n{} in Settings → SYNC", layout::count(notices, "notice")) } else { String::new() };
+        (Some(lamp), words, deck_sync::sync_line(engine, chrono::Utc::now().timestamp_millis()) + &more)
     }
 
     /// The notes: the same text and the same saving as the old notepad's
@@ -884,8 +898,7 @@ impl TaskApp {
         inside.visuals_mut().text_cursor.stroke = Stroke::new(1.0, look::AMBER);
         inside.visuals_mut().selection.bg_fill = look::ink(255, 200, 87, 0.3);
         let mut lines = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
-            let job = look::lines(text.as_str(), look::set(look::WORD, 13.0), look::TEXT, 17.0, width);
-            ui.fonts_mut(|fonts| fonts.layout_job(job))
+            look::laid_out(ui, text.as_str(), look::set(look::WORD, 13.0), look::TEXT, 17.0, width)
         };
         let response = egui::ScrollArea::vertical()
             .id_salt("console_notes")

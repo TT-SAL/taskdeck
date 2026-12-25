@@ -244,11 +244,11 @@ fn month_of(word: &str) -> Option<i32> {
     Some(at as i32 + 1)
 }
 
-/// The day of a month beside its name: `24`, `24th`, and `24,` after it.
+/// The day of a month beside its name: `24`, `24th`, `24.`, and `24,` after it.
 fn day_of_month(word: &str, comma: bool) -> Option<i32> {
     let mut w = Word(word);
     let day = w.digits(1, 2)?;
-    w.eat_any(&["st", "nd", "rd", "th"]);
+    w.eat_any(&["st", "nd", "rd", "th", "."]);
     if comma {
         w.eat(",");
     }
@@ -258,6 +258,31 @@ fn day_of_month(word: &str, comma: bool) -> Option<i32> {
 fn weekday_of(word: &str) -> Option<i32> {
     let (at, rest) = WEEKDAYS.iter().enumerate().find_map(|(at, short)| Some((at, word.strip_prefix(short)?)))?;
     matches!(rest, "" | "day" | "sday" | "nesday" | "rsday" | "urday").then_some(at as i32)
+}
+
+/// Hours however they are written: `9-13`, `14:00–15:00`, `7-9pm`; for the
+/// line's reader, as it writes them itself.
+fn hours_written(word: &str) -> Option<String> {
+    let word = word.replace(['–', '—'], "-");
+    twelve_hours(&word).or_else(|| hours_of(&word).map(|_| word))
+}
+
+/// `am` or `pm`, also as `p.m.`.
+fn half_of(word: &str) -> Option<&'static str> {
+    match word {
+        "am" | "a.m." | "a.m" => Some("am"),
+        "pm" | "p.m." | "p.m" => Some("pm"),
+        _ => None,
+    }
+}
+
+/// `2027-01-14` as `14.1.2027`.
+fn iso_date(word: &str) -> Option<String> {
+    let mut w = Word(word);
+    let year = w.digits(4, 4)?;
+    let month = Some(w.eat("-")).filter(|dash| *dash).and_then(|_| w.digits(2, 2))?;
+    let day = Some(w.eat("-")).filter(|dash| *dash).and_then(|_| w.digits(2, 2))?;
+    (w.ended() && NaiveDate::from_ymd_opt(year, month as u32, day as u32).is_some()).then(|| format!("{day}.{month}.{year}"))
 }
 
 /// How many letters have to change to make one word the other.
@@ -424,7 +449,18 @@ impl Plan {
                 }
                 Token::Word(word) => word,
             };
+            // A comma after a date or an hour is no part of it: "21.12, 14:00".
+            // "Tom, Ann and Bob" are people, "mon, 14-15" is a day.
+            let bare = word.strip_suffix(',').filter(|bare| {
+                let bare = bare.to_lowercase();
+                let number = bare.starts_with(|c: char| c.is_ascii_digit());
+                let read = self.day_named(&bare).is_some() || number && (time_of(&bare, true).is_some() || hours_written(&bare).is_some() || length_of(&bare).is_some());
+                read && (number || low(at + 1).starts_with(|c: char| c.is_ascii_digit()))
+            });
+            let word = bare.map_or_else(|| word.clone(), String::from);
             let (l, next, after) = (word.to_lowercase(), low(at + 1), low(at + 2));
+            // The year behind a month's name, if it is one that is planned for.
+            let year = |at: usize| Some(low(at)).filter(|word| digits(word, 4) && word.len() == 4).filter(|word| word.parse::<i32>().is_ok_and(|year| (self.today.year() - 1..=self.today.year() + 20).contains(&year)));
             let mut put = |text: String, words: usize| {
                 out.push(Token::Word(text));
                 skip = words;
@@ -433,8 +469,12 @@ impl Plan {
                 let mut w = Word(&l);
                 w.digits(1, 2).is_some() && (w.eat_any(&[":", "."]).is_none() || w.digits(2, 2).is_some()) && w.ended()
             };
-            if matches!(next.as_str(), "am" | "pm") && is_clock() {
-                put(format!("{l}{next}"), 1);
+            if let Some(half) = half_of(&next).filter(|_| is_clock()) {
+                put(format!("{l}{half}"), 1);
+            } else if let Some(hours) = half_of(&next).and_then(|half| twelve_hours(&format!("{l}{half}"))) {
+                put(hours, 1);
+            } else if let Some(hours) = Some(&after).filter(|_| matches!(next.as_str(), "-" | "–" | "—")).and_then(|after| hours_written(&format!("{l}-{after}"))) {
+                put(hours, 2);
             } else if let (true, Some(unit)) = (is_number(&l), unit_of(&next)) {
                 put(format!("{l}{unit}"), 1);
             } else if l == "in" && digits(&next, 3) && matches!(after.as_str(), "day" | "days" | "week" | "weeks") {
@@ -459,16 +499,18 @@ impl Plan {
                 put("12:00".into(), 0);
             } else if let (Some(month), Some(day)) = (month_of(&l), day_of_month(&next, true)) {
                 // The dot after it marks a date that was written out.
-                put(format!("{day}.{month}."), 1);
+                put(format!("{day}.{month}.{}", year(at + 2).unwrap_or_default()), if year(at + 2).is_some() { 2 } else { 1 });
             } else if let (Some(day), Some(month)) = (day_of_month(&l, false), month_of(&next)) {
-                put(format!("{day}.{month}."), 1);
-            } else if let Some(hours) = twelve_hours(&l) {
+                put(format!("{day}.{month}.{}", year(at + 2).unwrap_or_default()), if year(at + 2).is_some() { 2 } else { 1 });
+            } else if let Some(hours) = hours_written(&l).filter(|hours| *hours != l) {
                 put(hours, 0);
+            } else if let Some(date) = iso_date(&l) {
+                put(date, 0);
             } else if let Some(day) = self.day_meant(&l) {
                 notes.push(format!("read “{word}” as {day}"));
                 put(day.into(), 0);
             } else {
-                put(word.clone(), 0);
+                put(word, 0);
             }
         }
         out
@@ -508,11 +550,13 @@ impl Plan {
         let to = DAY;
         let mut notes = Vec::new();
         let tokens = self.short_forms(tokens(text), &mut notes);
+        let number = |word: &str| (matches!(word.len(), 1 | 2) && word.bytes().all(|b| b.is_ascii_digit())).then(|| word.parse::<i32>().ok()).flatten();
+        // "by 17" is an hour, "by 28" a day; "30 by 40" is neither.
         let is_when = |at: usize| {
             let word = tokens.get(at).map(Token::low).unwrap_or_default();
-            self.day_named(&word).is_some() || (matches!(word.len(), 1 | 2) && word.bytes().all(|b| b.is_ascii_digit())) || time_of(&word, true).is_some()
+            self.day_named(&word).is_some() || number(&word).is_some_and(|number| number <= 31) || time_of(&word, true).is_some()
         };
-        let is_hour = |word: &str| (matches!(word.len(), 1 | 2) && word.bytes().all(|b| b.is_ascii_digit())).then(|| word.parse::<i32>().ok()).flatten().filter(|hour| *hour < 24);
+        let is_hour = |word: &str| number(word).filter(|hour| *hour < 24);
 
         let mut title: Vec<String> = Vec::new();
         let (mut day, mut start, mut end, mut days, mut estimate) = (None, None, None, 1, 0i32);
@@ -527,6 +571,9 @@ impl Plan {
         // The line begins with "off", as a word of its own: "Off-site meeting"
         // is a name, and so is whatever stands in quotes.
         let mut begins_off = false;
+        // The day that counts was named as a weekday; and a time that could
+        // have been a date, but one on another weekday.
+        let (mut by_name, mut no_date) = (false, None::<String>);
 
         let mut skip = false;
         for (at, token) in tokens.iter().enumerate() {
@@ -545,9 +592,17 @@ impl Plan {
                 continue;
             }
             let l = word.to_lowercase();
-            let mut set_time = |minute: i32, due: &mut Option<(Option<i32>, i32)>| match due {
-                Some(due) => due.1 = minute,
-                None => start = Some(minute),
+            // Of two times the later one counts, and that is said.
+            let mut set_time = |minute: i32, due: &mut Option<(Option<i32>, i32)>| {
+                let former = match due {
+                    Some(due) => Some(std::mem::replace(&mut due.1, minute)).filter(|minute| *minute != to),
+                    None => start.replace(minute),
+                };
+                match (former, no_date.take()) {
+                    (Some(_), Some(date)) => notes.push(format!("“{date}” is another weekday and was left out")),
+                    (Some(former), None) if former != minute => notes.push(format!("only {} counts, not {}", time(minute), time(former))),
+                    _ => {}
+                }
             };
             if matches!(l.as_str(), "by" | "due") && is_when(at + 1) {
                 due.get_or_insert((None, to));
@@ -555,6 +610,9 @@ impl Plan {
             }
             if l == "at" {
                 let next = tokens.get(at + 1).map(Token::low).unwrap_or_default();
+                if due.is_none() && hours_of(&next).is_some() {
+                    continue;
+                }
                 let digits = next.len() <= 4 && next.bytes().all(|b| b.is_ascii_digit());
                 if let Some(minute) = time_of(&next, true).or_else(|| if digits { clock(&next).filter(|minute| *minute < DAY) } else { None }) {
                     set_time(minute, &mut due);
@@ -623,14 +681,28 @@ impl Plan {
                 wanted = Some(word.get(4..).unwrap_or_default().into());
                 continue;
             }
-            // 15.30 is a time where it is no date, or the day is known.
-            let named = self.day_named(&l);
-            let known = due.map_or(day, |due| due.0).is_some();
-            if let Some(minute) = time_of(&l, named.is_none() || known) {
+            // 15.30 is a time where it is no date, or the day is known. But of
+            // "mon 21.12" the date says which Monday, and so it does in
+            // "21.12 mon".
+            let mut named = self.day_named(&l);
+            let known = due.map_or(day, |due| due.0);
+            let same_weekday = known.zip(named).is_some_and(|(known, named)| (known - named).rem_euclid(7) == 0);
+            let dated = l.starts_with(|c: char| c.is_ascii_digit());
+            if !dated && !by_name && same_weekday && weekday_of(&l).is_some() {
+                named = known;
+            }
+            let which = dated && by_name && same_weekday;
+            if let Some(minute) = time_of(&l, named.is_none() || known.is_some() && !which) {
                 set_time(minute, &mut due);
+                no_date = Some(word.clone()).filter(|_| by_name && named.is_some());
                 continue;
             }
             if let Some(named) = named {
+                if let Some(known) = known.filter(|known| *known != named && !which && dotted.is_none()) {
+                    let said = |day: i32| self.date(day).format("%a %-d %b").to_string();
+                    notes.push(format!("only {} counts, not {}", said(named), said(known)));
+                }
+                by_name = weekday_of(&l).is_some() && known != Some(named);
                 match &mut due {
                     Some(due) => due.0 = Some(named),
                     None => {
@@ -655,6 +727,11 @@ impl Plan {
                 if odd || (until - from > 360 && day_at.is_none_or(|day| day + 1 != at) && !l.contains([':', '.'])) {
                     took.push(word.clone());
                 }
+                continue;
+            }
+            if let (Some((None, _)), Some(number @ 24..=31)) = (due, number(&l)) {
+                // "by 28": the next one there is.
+                due = Some((self.day_named(&format!("{number}.")), to));
                 continue;
             }
             if let Some(hour) = is_hour(&l) {
@@ -713,8 +790,15 @@ impl Plan {
         }
 
         let open = start.is_some() && end.is_none() && estimate == 0;
+        // What an event has not is not left out in silence.
+        let left_out: Vec<&str> = if start.is_none() { Vec::new() } else { [(due.is_some() && event.is_none(), "deadline"), (severity.is_some(), "severity"), (horizon.is_some(), "horizon"), (estimate > 0 && end.is_some(), "length beside its hours")].into_iter().filter_map(|(there, what)| there.then_some(what)).collect() };
+        if !left_out.is_empty() {
+            notes.push(format!("an event has no {}: left out", left_out.join(", no ")));
+        }
         let what = if let Some(start) = start {
-            let end = end.unwrap_or_else(|| (start + if estimate > 0 { estimate } else { 60 }).min(DAY));
+            // A length that was said goes on past midnight; an hour that is only
+            // supposed does not.
+            let end = end.unwrap_or_else(|| if estimate > 0 { start + estimate.min(DAY) } else { (start + 60).min(DAY) });
             // Whatever repeats at a time is time that is spoken for.
             What::Event { day: day.unwrap_or(front), start, end, off: off || repeats.is_some(), repeats: repeats.map(|word| word.how) }
         } else if all_day || (day.is_some() && estimate == 0 && due.is_none() && horizon.is_none() && severity.is_none()) {
@@ -723,6 +807,8 @@ impl Plan {
             }
             What::AllDay { day: day.unwrap_or(front), days }
         } else {
+            // A date without `by` may have been a number of the name's.
+            took.extend(bare_date.filter(|_| due.is_none()));
             let due = due.or(day.map(|day| (Some(day), to))).map(|(day, minute)| (day.unwrap_or(i32::from(minute <= self.now)), minute));
             What::Task { estimate: Some(estimate).filter(|minutes| *minutes > 0), due, horizon, severity, prepares: event.map(|event| event.id) }
         };
@@ -1090,6 +1176,70 @@ mod tests {
         assert_eq!(line, "\"Off\" 20.12 19:00-24:00 @rt");
         let read = plan.read(&line, 0, None).unwrap();
         assert_eq!((read.title.as_str(), read.calendar), ("Off", Some(ROUTINES)));
+    }
+
+    /// What people type besides, where the prototype reads something else
+    /// without a word: a date in the wrong week, seven in the morning, a year
+    /// too early. The line and what it makes, and what is said of it.
+    #[test]
+    fn what_people_type_is_what_they_get() {
+        let plan = plan();
+        let event = |day, start, end| What::Event { day, start, end, off: false, repeats: None };
+        let task = |due: Option<(i32, i32)>, estimate: Option<i32>| What::Task { estimate, due, horizon: None, severity: None, prepares: None };
+        let day = |year, month, date| (NaiveDate::from_ymd_opt(year, month, date).unwrap() - plan.today).num_days() as i32;
+        let all: Vec<(&str, &str, What, &[&str])> = vec![
+            // A weekday beside its date is that date, before it or after it.
+            ("Exam mon 11.01 9:00", "Exam", event(24, 540, 600), &[]),
+            ("Exam 11.1 mon 14-15", "Exam", event(24, 840, 900), &[]),
+            ("Dentist 11.1.2027 mon 14-15", "Dentist", event(24, 840, 900), &[]),
+            ("Exam fri 08.01 12-15", "Exam", event(21, 720, 900), &[]),
+            ("Essay 2h by tue 12.01", "Essay", task(Some((25, DAY)), Some(120)), &[]),
+            ("meeting tue 15.30", "meeting", event(4, 930, 990), &[]),
+            ("call fri 15.05", "call", event(7, 905, 965), &[]),
+            ("call 15.05 fri", "call", event(7, 905, 965), &[]),
+            // Beside another weekday it is none, and that is said.
+            ("Dentist mon 22.12 14:00", "Dentist", event(3, 840, 900), &["“22.12” is another weekday and was left out"]),
+            ("Gym sat sun 10-12", "Gym", event(2, 600, 720), &["only Sun 20 Dec counts, not Sat 19 Dec"]),
+            ("Gym mon 9:00 10:00", "Gym", event(3, 600, 660), &["only 10:00 counts, not 09:00"]),
+            // Hours with spaces, with a long dash, with the half of the day apart.
+            ("Dentist mon 14:00 - 15:00", "Dentist", event(3, 840, 900), &[]),
+            ("Dentist mon 14:00–15:00", "Dentist", event(3, 840, 900), &[]),
+            ("dinner mon 7-9 pm", "dinner", event(3, 1140, 1260), &[]),
+            ("dinner mon 7pm - 9pm", "dinner", event(3, 1140, 1260), &[]),
+            ("call mon 3 p.m.", "call", event(3, 900, 960), &[]),
+            ("kokous klo 9-10", "kokous", event(0, 540, 600), &[]),
+            ("Dentist at 14-15", "Dentist", event(0, 840, 900), &[]),
+            // A length goes on past midnight.
+            ("Film mon 23:15 2h", "Film", event(3, 1395, 1515), &[]),
+            ("New Year party 31.12 21:00 6h", "New Year party", event(13, 1260, 1620), &[]),
+            ("Film mon 23:15", "Film", event(3, 1395, 1440), &[]),
+            // Commas, and dates as computers write them.
+            ("Dentist 21.12, 14:00", "Dentist", event(3, 840, 900), &[]),
+            ("Lunch tomorrow, 12-13", "Lunch", event(1, 720, 780), &[]),
+            ("Milk, eggs, 30m", "Milk, eggs,", task(None, Some(30)), &[]),
+            ("Call Tom, Ann and Bob 30m", "Call Tom, Ann and Bob", task(None, Some(30)), &[]),
+            ("exam 2027-01-14 9-12", "exam", event(27, 540, 720), &[]),
+            // The year behind a month.
+            ("renew passport by 3 May 2029", "renew passport", task(Some((day(2029, 5, 3), DAY)), None), &[]),
+            ("exam 14 Jan 2028 9-12", "exam", event(day(2028, 1, 14), 540, 720), &[]),
+            ("report by 24. Jan", "report", task(Some((37, DAY)), None), &[]),
+            ("walk 24 dec 2000 steps 1h", "walk 2000 steps", task(Some((6, DAY)), Some(60)), &[]),
+            // Days of the month after "by"; more than that is a number.
+            ("report by 28", "report", task(Some((10, DAY)), None), &[]),
+            ("call by 17", "call", task(Some((0, 1020)), None), &[]),
+            ("Order 30 by 40 frames 15m", "Order 30 by 40 frames", task(None, Some(15)), &[]),
+            // An event has no deadline, and what may have been a number is said.
+            ("Read chapters 9-10 by fri !4", "Read chapters", event(0, 540, 600), &["an event has no deadline, no severity: left out"]),
+            ("Meeting 14-15 30m", "Meeting", event(0, 840, 900), &["an event has no length beside its hours: left out"]),
+        ];
+        for (line, title, what, notes) in all {
+            let read = plan.read(line, 0, None).unwrap();
+            assert_eq!((read.title.as_str(), &read.what), (title, &what), "{line}");
+            assert_eq!(read.notes, notes, "{line}");
+            assert!(read.unread.is_empty(), "{line}: {:?}", read.unread);
+        }
+        assert_eq!(plan.read("Section 2.3 notes 1h", 0, None).unwrap().took, ["2.3"]);
+        assert_eq!(plan.read("Section notes 1h by 2.3", 0, None).unwrap().took, [""; 0]);
     }
 
     #[test]

@@ -219,7 +219,9 @@ impl Offer {
         match self.next_fill(plan) {
             Some(Fill::Replan) => "replan the whole day".into(),
             Some(Fill::Share) => format!("only the steady share{}", amount(plan.load().days.get(day as usize).map_or(0, |of| of.pace))),
-            _ => format!("fill the day{}", amount(plan.day_limit(day) - plan.day_load(day, &|_| false))),
+            // As much as there is room for: late in the evening that is less
+            // than the day's limit.
+            _ => format!("fill the day{}", amount((plan.day_limit(day) - plan.day_load(day, &|_| false)).min(plan.free_minutes(day)))),
         }
     }
 

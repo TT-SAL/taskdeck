@@ -60,7 +60,7 @@ pub fn rough(minutes: i32) -> String {
 }
 
 /// "1 item", "3 items".
-fn count(n: usize, one: &str) -> String {
+pub fn count(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
 

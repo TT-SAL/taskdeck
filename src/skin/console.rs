@@ -224,10 +224,29 @@ fn from_the_right(c: char) -> bool {
     matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
 }
 
-/// `text` for a field to edit, in lines `line` points apart. egui 0.35 lays a
-/// run of letters from the right out as more letters than it has, and a cursor
-/// behind them, past the end of the text, would end the app at the next
-/// Ctrl+Del; one by one they are counted right.
+/// `text` laid out for a field to edit, in lines `line` points apart. A field
+/// counts the letters by what is laid out, and egui 0.35 does not always lay
+/// out as many as there are: a lone accent, for one, gets a ring to stand on.
+/// A cursor past the end of the text would end the app at the next Ctrl+Left.
+/// So the count is checked, and where it is wrong a plainer sign stands in for
+/// what was too much; the text itself stays as it is.
+pub fn laid_out(ui: &egui::Ui, text: &str, set: Type, colour: Color32, line: f32, width: f32) -> std::sync::Arc<Galley> {
+    ui.fonts_mut(|fonts| {
+        let want = text.chars().count();
+        let first = fonts.layout_job(lines(text, set, colour, line, width));
+        if first.end().index.0 == want {
+            return first;
+        }
+        // What has no width of its own goes first, then all but plain letters.
+        let bare = |c: char| if c.is_alphanumeric() || c.is_ascii() || from_the_right(c) { c } else { ' ' };
+        let plain = |c: char| if c.is_ascii_graphic() || c == '\n' { c } else if c.is_whitespace() { ' ' } else { '?' };
+        let mut tries = [text.chars().map(bare).collect::<String>(), text.chars().map(plain).collect()].into_iter().map(|text| fonts.layout_job(lines(&text, set, colour, line, width)));
+        tries.find(|galley| galley.end().index.0 == want).unwrap_or(first)
+    })
+}
+
+/// The job for that. egui lays a run of letters from the right out as more
+/// letters than it has; one by one they are counted right.
 pub fn lines(text: &str, set: Type, colour: Color32, line: f32, width: f32) -> LayoutJob {
     let format = TextFormat { font_id: FontId::new(set.size, FontFamily::Name(set.face.into())), color: colour, line_height: Some(line), ..Default::default() };
     let mut job = LayoutJob::default();
