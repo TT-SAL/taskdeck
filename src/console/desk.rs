@@ -105,8 +105,8 @@ impl Hand {
         self.end - self.start
     }
 
-    /// Everything but the block it was lifted from.
-    fn skip(&self) -> impl Fn(u64) -> bool + use<> {
+    /// Whether a block is the one it was lifted from, which is not in its way.
+    fn left_out(&self) -> impl Fn(u64) -> bool + use<> {
         let from = self.from.as_ref().map(|block| block.id);
         move |id| from == Some(id)
     }
@@ -606,7 +606,7 @@ impl Desk {
     fn to_day(&self, plan: &Plan, hand: &mut Hand, day: i32) -> bool {
         let free = stretches(plan, hand, day);
         let Some(first) = free.first() else { return false };
-        let same = plan.fit(day, hand.start, hand.want, &hand.skip(), plan.is_job(hand.task)).filter(|(start, end)| end - start >= hand.want.min(30) && end % 15 == 0);
+        let same = plan.fit(day, hand.start, hand.want, &hand.left_out(), plan.is_job(hand.task)).filter(|(start, end)| end - start >= hand.want.min(30) && end % 15 == 0);
         let place = same.unwrap_or_else(|| {
             let after = free.iter().find(|span| span.1 > hand.start && span.1 - span.0.max(hand.start) >= 15).unwrap_or(first);
             plan.seated(*after, hand.want, false)
@@ -622,7 +622,7 @@ impl Desk {
         let (day, start, end) = (hand.day, hand.start, hand.end);
         let within = hand.from.as_ref().is_some_and(|from| from.day == day && from.start <= start && from.end >= end);
         // The board may have changed while it was held.
-        if !within && plan.fit(day, start, end - start, &hand.skip(), plan.is_job(hand.task)).is_none_or(|(_, until)| until < end) {
+        if !within && plan.fit(day, start, end - start, &hand.left_out(), plan.is_job(hand.task)).is_none_or(|(_, until)| until < end) {
             self.hand = Some(hand);
             self.warn("Something is there now · move it on, or Esc");
             return Act::Shown;
@@ -1291,7 +1291,7 @@ impl Desk {
             let at = near(minute);
             if !(day == hand.day && at >= hand.start && at < hand.end) {
                 let length = hand.minutes();
-                match plan.fit(day, at, length, &hand.skip(), plan.is_job(hand.task)).filter(|(start, end)| end - start >= 15 && end % 15 == 0) {
+                match plan.fit(day, at, length, &hand.left_out(), plan.is_job(hand.task)).filter(|(start, end)| end - start >= 15 && end % 15 == 0) {
                     Some(place) => hand.put(day, place),
                     None => {
                         self.warn("No free time there for it");
@@ -1398,7 +1398,7 @@ fn near(minute: f32) -> i32 {
 /// The free stretches of `day` a block can be put in: the board keeps blocks
 /// on whole quarters, so a stretch without one is none.
 fn stretches(plan: &Plan, hand: &Hand, day: i32) -> Vec<Span> {
-    plan.gaps(day, &hand.skip(), plan.is_job(hand.task)).into_iter().filter(|(start, end)| quarter_down(*end) - quarter_up(*start) >= 15).collect()
+    plan.gaps(day, &hand.left_out(), plan.is_job(hand.task)).into_iter().filter(|(start, end)| quarter_down(*end) - quarter_up(*start) >= 15).collect()
 }
 
 /// The blocks of a day that can still be lifted, by when they start.
