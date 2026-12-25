@@ -46,6 +46,8 @@ pub(super) struct ConsoleState {
     pictures: lights::Pictures,
     /// The night, the screen's sleep, and whether something moves by itself.
     night: lights::Night,
+    /// How many frames it may still wait for the size that fits.
+    arrives: u8,
     /// What is being done on the board and what is in view, counted from this
     /// day; and the press of the mouse that is not over yet.
     desk: Desk,
@@ -131,6 +133,7 @@ impl ConsoleState {
             plates: None,
             pictures: lights::Pictures::default(),
             night: lights::Night::default(),
+            arrives: ARRIVES,
             desk: Desk::default(),
             from: None,
             grabbed: None,
@@ -164,6 +167,7 @@ impl ConsoleState {
     /// This screen is switched to, by somebody who is there.
     pub(super) fn wakes(&mut self) {
         self.night = lights::Night::default();
+        self.arrives = ARRIVES;
     }
 
     /// Lets go of what is worked out while another skin is on. What was in
@@ -261,6 +265,10 @@ impl Laid {
     }
 }
 
+/// For how many frames this screen waits for its size, at most, when it is
+/// switched to.
+const ARRIVES: u8 = 4;
+
 /// What the board shows: all of it.
 const PARTS: Parts = Parts { kinds: true, quiet: true, follow_up: true };
 
@@ -285,6 +293,18 @@ impl TaskApp {
         let window = ctx.content_rect();
         let ground = ctx.layer_painter(egui::LayerId::background());
         ground.rect_filled(window, CornerRadius::ZERO, Color32::BLACK);
+        if self.console.arrives > 0 {
+            // The size that fits holds from the next frame on. In the first one
+            // the board would stand there as large as the skin before it was, and
+            // every halo be worked out twice.
+            self.console.arrives -= 1;
+            let zoom = ctx.zoom_factor();
+            if (zoom - look::fit(ctx.viewport_rect().size() * zoom)).abs() > 0.001 {
+                ctx.request_repaint();
+                return;
+            }
+            self.console.arrives = 0;
+        }
         let stage = look::stage(window, ctx.pixels_per_point());
         self.console_behind(&ctx, &ground, stage);
         let plates = self.console.plates.get_or_insert_with(|| Rc::new(Plates::load(&ctx))).clone();
@@ -932,6 +952,8 @@ impl TaskApp {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.notes_input)
                         .id_salt("console_notes_text")
+                        // One beside an open menu or window does: were the letter
+                        // after it the board's, `x` would finish a task.
                         .interactive(!only_wakes)
                         // Tab would open the typed line.
                         .lock_focus(true)

@@ -8705,6 +8705,8 @@ impl TaskApp {
         } else {
             self.console.rest();
         }
+        // CONSOLE has a scale of its own.
+        self.apply_ui_scale(ctx);
         self.persist_config_value("trial_skin", crate::initialization::trial_skin_to_file(skin));
     }
 

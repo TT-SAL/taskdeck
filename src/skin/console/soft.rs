@@ -128,8 +128,10 @@ struct Layer {
 #[derive(Default)]
 pub struct Soft {
     pages: Vec<Page>,
-    /// Where each picture is; none for what has nothing to show, a blank.
-    spots: HashMap<u64, Option<Spot>>,
+    /// Where each picture is: nowhere if it has nothing to show, as a blank
+    /// has, and in several parts if it is wider than a page, as a long name on
+    /// a display with four pixels to a point.
+    spots: HashMap<u64, Vec<Spot>>,
     layers: Vec<Layer>,
     wanted: Vec<Wanted>,
     boxes: Vec<(u64, [usize; 2], f32)>,
@@ -237,13 +239,13 @@ impl Soft {
             // Were one frame alone too much, the rest would go without, and not
             // be worked out again in every frame.
             self.first = Some(self.pages.len());
-            self.spots.extend(left_out.into_iter().map(|key| (key, None)));
+            self.spots.extend(left_out.into_iter().map(|key| (key, Vec::new())));
         }
         let ppp = self.pixels_per_point.max(0.1);
         for layer in std::mem::take(&mut self.layers) {
             let mut meshes: Vec<Mesh> = self.pages.iter().map(|page| Mesh::with_texture(page.texture.id())).collect();
-            for (key, used, tint) in &layer.uses {
-                let Some(Some(spot)) = self.spots.get(key) else { continue };
+            let shown = layer.uses.iter().flat_map(|(key, used, tint)| self.spots.get(key).into_iter().flatten().map(move |spot| (spot, used, tint)));
+            for (spot, used, tint) in shown {
                 let mesh = &mut meshes[spot.page];
                 let uv = |x: f32, y: f32| pos2(x / PAGE as f32, y / PAGE as f32);
                 let [left, top] = spot.min.map(|v| v as f32);
@@ -283,40 +285,49 @@ impl Soft {
     /// Puts a picture into the store, from the text's place on so far away; or
     /// that there is none. Gives the key back where there is no room for it.
     fn keep(&mut self, ctx: &Context, key: u64, picture: Option<(ColorImage, [i32; 2])>, edge: usize) -> Option<u64> {
-        let Some((picture, offset)) = picture.filter(|(picture, _)| picture.size.iter().all(|side| *side <= PAGE)) else {
-            self.spots.insert(key, None);
-            return None;
-        };
-        let [w, h] = picture.size;
-        let page = loop {
+        let mut spots = Vec::new();
+        if let Some((picture, offset)) = picture.filter(|(picture, _)| picture.size[1] <= PAGE) {
+            let [wide, h] = picture.size;
+            for from in (0..wide).step_by(PAGE) {
+                let size = [(wide - from).min(PAGE), h];
+                let Some((page, min)) = self.place(ctx, size) else { return Some(key) };
+                let part = picture.region_by_pixels([from, 0], size);
+                self.pages[page].texture.set_partial(min, part, TextureOptions::NEAREST);
+                spots.push(Spot { page, min, size, offset: [offset[0] + from as i32, offset[1]], edge });
+            }
+        }
+        self.spots.insert(key, spots);
+        None
+    }
+
+    /// Room for a picture of this size: its page, and where on that. None where
+    /// every page is full.
+    fn place(&mut self, ctx: &Context, [w, h]: [usize; 2]) -> Option<(usize, [usize; 2])> {
+        loop {
             if let Some(page) = self.pages.last_mut() {
                 if page.x + w > PAGE {
                     (page.x, page.y, page.row) = (0, page.y + page.row, 0);
                 }
                 if page.y + h <= PAGE {
-                    break self.pages.len() - 1;
+                    let min = [page.x, page.y];
+                    page.x += w;
+                    page.row = page.row.max(h);
+                    return Some((self.pages.len() - 1, min));
                 }
             }
             if self.pages.len() == most_pages(self.pixels_per_point) {
-                return Some(key);
+                return None;
             }
             let blank = ColorImage::filled([PAGE, PAGE], Color32::TRANSPARENT);
             let texture = ctx.load_texture(format!("console soft {}", self.pages.len()), blank, TextureOptions::NEAREST);
             self.pages.push(Page { texture, x: 0, y: 0, row: 0 });
-        };
-        let of = &mut self.pages[page];
-        let min = [of.x, of.y];
-        of.x += w;
-        of.row = of.row.max(h);
-        of.texture.set_partial(min, picture, TextureOptions::NEAREST);
-        self.spots.insert(key, Some(Spot { page, min, size: [w, h], offset, edge }));
-        None
+        }
     }
 
     /// How many pictures are kept, for a test.
     #[cfg(test)]
     fn kept(&self) -> usize {
-        self.spots.values().flatten().count()
+        self.spots.values().filter(|spots| !spots.is_empty()).count()
     }
 }
 
@@ -618,6 +629,24 @@ mod tests {
         assert_eq!((asked, soft.kept()), (vec![1, 0, 0], 0));
     }
 
+    /// A name wider than a page has its whole halo, in parts that lie side by
+    /// side.
+    #[test]
+    fn a_wide_picture_is_kept_in_parts() {
+        let ctx = Context::default();
+        let mut soft = Soft::default();
+        let picture = |wide: usize| Some((ColorImage::filled([wide, 60], Color32::RED), [-20, -14]));
+        soft.begin(4.0);
+        assert_eq!(soft.keep(&ctx, 1, picture(2 * PAGE + 100), 0), None);
+        let parts: Vec<_> = soft.spots[&1].iter().map(|spot| (spot.offset, spot.size)).collect();
+        assert_eq!(parts, [([-20, -14], [PAGE, 60]), ([PAGE as i32 - 20, -14], [PAGE, 60]), ([2 * PAGE as i32 - 20, -14], [100, 60])]);
+        let mut places: Vec<_> = soft.spots[&1].iter().map(|spot| (spot.page, spot.min)).collect();
+        places.dedup();
+        assert_eq!(places.len(), 3);
+        assert_eq!(soft.keep(&ctx, 2, None, 0), None);
+        assert_eq!((soft.kept(), soft.spots.len()), (1, 2));
+    }
+
     /// The store starts over before it is full, so that nothing ever stands
     /// without its light or shade: a resting screen draws its next frame in a
     /// minute.
@@ -637,7 +666,7 @@ mod tests {
                 }
                 let uses: Vec<u64> = soft.layers.iter().flat_map(|layer| &layer.uses).map(|(key, ..)| *key).collect();
                 soft.finish(ui.ctx());
-                assert!(uses.iter().all(|key| soft.spots.get(key).is_some_and(Option::is_some)), "frame {n}: each has its picture");
+                assert!(uses.iter().all(|key| soft.spots.get(key).is_some_and(|spots| !spots.is_empty())), "frame {n}: each has its picture");
             });
             starts += usize::from(soft.spots.len() < before);
             pages = pages.max(soft.pages.len());

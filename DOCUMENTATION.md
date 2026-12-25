@@ -1816,7 +1816,9 @@ until it is finished the old screen stays as it is, one F4 away.
 
 The board is gathered again when it, the forecast, the filters or the minute changed, and laid out
 again when that or the view did; a frame in between only draws. Halos and glows are blurred once
-each and kept in textures of their own (`skin/console/soft.rs`).
+each and kept in textures of their own (`skin/console/soft.rs`), at most three pages of them at 100 %:
+when the last is opened, the next frame starts over, so that nothing waits for its halo. The night's
+pictures are worked out beside the frames, two minutes before they are needed.
 
 **The look** is the handover's, to within a step or two of 255 of its reference pictures, and nothing
 about it is a setting: Settings' picture brightness, blur and colour scheme do not reach it.
@@ -1841,7 +1843,8 @@ about it is a setting: Settings' picture brightness, blur and colour scheme do n
   A bar has its exact length and its whole name under it. What is over before the window opens is
   written on the day's label; what comes after it closes, in a dark cap at the row's end.
 - An event marked free, or of 12 hours and more, is a **backdrop**, a dashed outline that takes no
-  time (the rule of §23's background events). Everything else that has a length takes time.
+  time (the rule of §23's background events). Everything else that has a length takes time. One without
+  a length, as the older dialogs make them, takes none, but it is announced like any other.
 - Routines are **quiet zones**, not bars. A calendar does not say that an event repeats: one whose
   title comes on three or more of the days in view counts as a routine where lanes and weeks are
   short of room.

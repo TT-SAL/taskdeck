@@ -590,8 +590,11 @@ pub fn next_up(pen: &Pen, frame: &Frame, says: &Headline, cues: Cues, asleep: f3
     let far = (w * says.passed).round();
     pen.soften();
     let quiet = |colour: Color32| WHITE.lerp_to_gamma(colour, asleep);
-    pen.glass(frame.x + 15.0, frame.y + 55.0, &says.large, set(WORD_SEMI, says.large_size).spaced(0.005 * says.large_size), quiet(rgb(233, 238, 242)), Halo::Primary);
-    pen.glass(frame.x + 15.0, frame.y + 80.0, &says.small, set(MONO, says.small_size).spaced(-0.02 * says.small_size), quiet(rgb(192, 200, 206)), Halo::Primary);
+    // A name that is too long at the smallest size ends in "…". The letters'
+    // spacing is not counted where the size is chosen.
+    let room = next_up_room(frame) + 8.0;
+    pen.cut(frame.x + 15.0, frame.y + 55.0, room, &says.large, set(WORD_SEMI, says.large_size).spaced(0.005 * says.large_size), quiet(rgb(233, 238, 242)), Some(Halo::Primary));
+    pen.cut(frame.x + 15.0, frame.y + 80.0, room, &says.small, set(MONO, says.small_size).spaced(-0.02 * says.small_size), quiet(rgb(192, 200, 206)), Some(Halo::Primary));
     let mut from = 0.0;
     while from < far {
         calm.fill(x + from, bar, 4.0f32.min(far - from), 3.0, AMBER);

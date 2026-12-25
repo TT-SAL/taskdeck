@@ -2,13 +2,15 @@
 //! and the night, in which the screen goes quiet while nobody uses it. When
 //! that is, and how strong, is `console::watch`'s; here it meets the window.
 
+use std::sync::mpsc;
+
 use super::*;
 use crate::console::watch::{AWAKE, CALM, Done, FALLS_ASLEEP, URGENT, WAKES, Watch, afterglow, breath, pulse};
 use crate::skin::console::picture;
-use egui::Event;
+use egui::{ColorImage, Event};
 
 /// The chosen picture as it lies behind the glass: by day, at night, and
-/// while the screen sleeps. Each is worked out when it is first needed.
+/// while the screen sleeps. By day only the day's is kept.
 #[derive(Default)]
 pub(super) struct Pictures {
     /// The file they were made from.
@@ -16,6 +18,60 @@ pub(super) struct Pictures {
     day: Option<TextureHandle>,
     night: Option<TextureHandle>,
     asleep: Option<TextureHandle>,
+    /// One that is being worked out beside the frames.
+    making: Option<(picture::Look, mpsc::Receiver<ColorImage>)>,
+}
+
+/// How long before the night its pictures are made, in minutes.
+const AHEAD: i32 = 2;
+
+impl Pictures {
+    fn slot(&mut self, look: picture::Look) -> &mut Option<TextureHandle> {
+        match look {
+            picture::Look::Day => &mut self.day,
+            picture::Look::Night => &mut self.night,
+            picture::Look::Asleep => &mut self.asleep,
+        }
+    }
+
+    /// Which of the three are there.
+    #[cfg(test)]
+    pub(super) fn there(&self) -> [bool; 3] {
+        [&self.day, &self.night, &self.asleep].map(Option::is_some)
+    }
+
+    fn put(&mut self, ctx: &Context, look: picture::Look, picture: ColorImage) {
+        *self.slot(look) = Some(ctx.load_texture(format!("console picture {look:?}"), picture, egui::TextureOptions::LINEAR));
+    }
+
+    /// Takes what has been finished, and begins with the first of these that is
+    /// missing. One takes half a second, for which the screen would stand still
+    /// at ten in the evening, in the middle of a word.
+    fn make(&mut self, ctx: &Context, dirs: &AppDirs, wanted: &[picture::Look]) {
+        if let Some((look, made)) = &self.making {
+            let look = *look;
+            match made.try_recv() {
+                Ok(picture) => self.put(ctx, look, picture),
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => self.put(ctx, look, graded(dirs, &self.of, look)),
+            }
+            self.making = None;
+        }
+        let Some(look) = wanted.iter().copied().find(|look| self.slot(*look).is_none()) else { return };
+        let (send, made) = mpsc::channel();
+        let (dirs, name, ctx) = (dirs.clone(), self.of.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            // Nobody waits for it any more where another picture was chosen.
+            let _ = send.send(graded(&dirs, &name, look));
+            ctx.request_repaint();
+        });
+        self.making = Some((look, made));
+    }
+}
+
+fn graded(dirs: &AppDirs, name: &str, look: picture::Look) -> ColorImage {
+    let photo = read_background(dirs, name);
+    picture::look(photo.width() as usize, photo.height() as usize, photo.as_raw(), look)
 }
 
 /// The night, and what the screen does about it.
@@ -173,29 +229,27 @@ impl TaskApp {
         if self.console.pictures.of != name {
             self.console.pictures = Pictures { of: name.clone(), ..Pictures::default() };
         }
+        let near = layout::night_at(self.console.settings.night, (minute_of(self.date) + AHEAD) % plan::DAY);
         let of = &mut self.console.pictures;
-        // By day only the day's is kept, and at night the other two.
-        if dark == 0.0 {
-            (of.night, of.asleep) = (None, None);
-        } else if dark == 1.0 {
-            of.day = None;
+        if of.day.is_none() && of.night.is_none() {
+            // The first is needed at once.
+            let look = if dark < 1.0 { picture::Look::Day } else { picture::Look::Night };
+            of.put(ctx, look, graded(&self.dirs, &name, look));
         }
+        if dark == 0.0 && !near {
+            (of.night, of.asleep) = (None, None);
+            of.make(ctx, &self.dirs, &[picture::Look::Day]);
+        } else {
+            of.make(ctx, &self.dirs, &[picture::Look::Night, picture::Look::Asleep, picture::Look::Day]);
+        }
+        // Until the darker one is there, the one before it stays.
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let mut photo = None;
-        for (texture, look, strength) in [
-            (&mut of.day, picture::Look::Day, if dark < 1.0 { 1.0 } else { 0.0 }),
-            (&mut of.night, picture::Look::Night, if asleep < 1.0 { dark } else { 0.0 }),
-            (&mut of.asleep, picture::Look::Asleep, asleep),
-        ] {
-            if strength <= 0.0 {
-                continue;
+        let night = if of.night.is_some() { dark } else { 0.0 };
+        let sleeps = if of.asleep.is_some() { asleep } else { 0.0 };
+        for (texture, strength) in [(&of.day, if night < 1.0 { 1.0 } else { 0.0 }), (&of.night, if sleeps < 1.0 { night } else { 0.0 }), (&of.asleep, sleeps)] {
+            if let Some(texture) = texture.as_ref().filter(|_| strength > 0.0) {
+                ground.image(texture.id(), stage, whole, Color32::WHITE.gamma_multiply(strength));
             }
-            let texture = texture.get_or_insert_with(|| {
-                let photo = photo.get_or_insert_with(|| read_background(&self.dirs, &name));
-                let graded = picture::look(photo.width() as usize, photo.height() as usize, photo.as_raw(), look);
-                ctx.load_texture(format!("console picture {look:?}"), graded, egui::TextureOptions::LINEAR)
-            });
-            ground.image(texture.id(), stage, whole, Color32::WHITE.gamma_multiply(strength));
         }
     }
 

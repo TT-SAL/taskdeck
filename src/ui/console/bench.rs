@@ -16,8 +16,10 @@ struct Bench {
     clock: DateTime<Local>,
     focused: bool,
     modifiers: Modifiers,
-    /// Every text that the last frame has drawn, and its middle.
-    texts: Vec<(String, Place)>,
+    /// How large the window is, in points of the system.
+    size: egui::Vec2,
+    /// Every text that the last frame has drawn, and where.
+    texts: Vec<(String, Rect)>,
     _dir: tempfile::TempDir,
 }
 
@@ -98,7 +100,7 @@ impl Bench {
         // As the window has it (`initialization`).
         ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
         app.init_with_context(&ctx);
-        let mut bench = Bench { ctx, app, time: 1.0, clock, focused: true, modifiers: Modifiers::NONE, texts: Vec::new(), _dir: dir };
+        let mut bench = Bench { ctx, app, time: 1.0, clock, focused: true, modifiers: Modifiers::NONE, size: vec2(1920.0, 1080.0), texts: Vec::new(), _dir: dir };
         bench.quiet(3);
         bench
     }
@@ -114,15 +116,15 @@ impl Bench {
             focused: self.focused,
             modifiers: self.modifiers,
             max_texture_side: Some(8192),
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size / self.ctx.zoom_factor())),
             ..Default::default()
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.0);
         let app = &mut self.app;
         let output = self.ctx.run_ui(input, |ui| app.ui(ui));
-        fn texts(shape: &egui::Shape, into: &mut Vec<(String, Place)>) {
+        fn texts(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
             match shape {
-                egui::Shape::Text(text) => into.push((text.galley.text().into(), text.visual_bounding_rect().center().into())),
+                egui::Shape::Text(text) => into.push((text.galley.text().into(), text.visual_bounding_rect())),
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, into)),
                 _ => {}
             }
@@ -147,7 +149,8 @@ impl Bench {
 
     /// Where a text is drawn, so many points from the left or more.
     fn text(&self, text: &str, from: f32) -> Place {
-        self.texts.iter().find(|(shown, (x, _))| shown.contains(text) && *x >= from).unwrap_or_else(|| panic!("{text} is not shown: {:?}", self.texts)).1
+        let there = |(shown, at): &&(String, Rect)| shown.contains(text) && at.center().x >= from;
+        self.texts.iter().find(there).unwrap_or_else(|| panic!("{text} is not shown: {:?}", self.texts)).1.center().into()
     }
 
     /// Keys, each let go in the next frame.
@@ -684,4 +687,85 @@ fn a_week_goes_with_the_mouse_alone() {
     bench.click(bench.text("did it", list));
     assert!(!bench.shows("FOLLOW-UP"));
     assert!(bench.shows("30m to plan"), "of two hours one and a half are done");
+}
+
+/// However long a name is, Next up says it within its window, or ends it with
+/// "…": the landmarks stand beside it.
+#[test]
+fn next_up_keeps_to_its_window() {
+    let name = "Seminar: Mathematical Methods of Physics, group three with guests from Turku and Oslo, and the discussion after it";
+    let mut bench = Bench::new("2026-12-18T09:00:20", |deck| {
+        deck.apply(Command::Create { kind: crate::board::Kind::Event, name: name.into(), day: moment("2026-12-18T00:00:00").date_naive(), start: 840, minutes: 120 }).unwrap();
+        deck.apply(Command::Create { kind: crate::board::Kind::Event, name: format!("{name}, again"), day: moment("2026-12-19T00:00:00").date_naive(), start: 840, minutes: 120 }).unwrap();
+    });
+    // Hours before it, minutes before it, in the middle, and in the night.
+    for (hours, large) in [(0.0, "Free until 14:00"), (4.95, "In "), (0.1, "Now: "), (9.0, "Tomorrow starts")] {
+        bench.after(hours * 3600.0, Vec::new());
+        bench.quiet(2);
+        let window = side::next_up_frame(0.0);
+        let (right, bottom) = (window.x + window.w, window.y + window.h);
+        let there: Vec<_> = bench.texts.iter().filter(|(_, at)| at.center().y > 24.0 && at.center().y < bottom && at.left() < right - 5.0).collect();
+        assert!(there.iter().any(|(text, _)| text.starts_with(large)), "{large}: {there:?}");
+        for (text, at) in there {
+            assert!(at.right() <= right, "{text:?} goes on to {}, and its window ends at {right}", at.right());
+        }
+    }
+}
+
+/// A click into the notes beside an open menu closes that and writes: the letter
+/// after it does nothing on the board, where it would finish a task.
+#[test]
+fn a_letter_after_a_click_beside_a_menu_is_written() {
+    let mut bench = Bench::new("2026-12-18T13:13:20", some_tasks);
+    bench.keys(&[Key::J]);
+    let [x, w] = side::MENU_KEY;
+    bench.click((x + w / 2.0, 12.0));
+    assert!(bench.app.console.menu.is_some());
+    bench.click(notes());
+    assert!(bench.app.console.menu.is_none());
+    bench.frame(down(Key::X));
+    bench.frame(vec![pressed(Key::X, false)]);
+    bench.quiet(2);
+    assert_eq!((bench.app.board.items.len(), bench.app.notes_input.as_str()), (3, "x"));
+}
+
+/// Switched to, the screen is there at its own size or not at all: never as
+/// large as the skin before it.
+#[test]
+fn it_never_shows_at_another_skins_size() {
+    let mut bench = Bench::with("2026-12-18T13:13:20", "leadlight", some_tasks);
+    bench.size = vec2(2560.0, 1440.0);
+    bench.quiet(3);
+    let mut seen = Vec::new();
+    for events in [down(Key::F4), vec![pressed(Key::F4, false)], vec![], vec![], vec![]] {
+        bench.frame(events);
+        seen.push((bench.shows("TASKDECK"), bench.ctx.zoom_factor()));
+    }
+    assert!(bench.app.skin().own_screen);
+    assert!(seen.iter().all(|(shown, zoom)| !shown || (zoom - 4.0 / 3.0).abs() < 0.001), "{seen:?}");
+    assert!(seen[2].0, "and it is there at once: {seen:?}");
+}
+
+/// The night's pictures are there when it begins, made beside the frames, and
+/// the day's when that begins; by day only its own is kept.
+#[test]
+fn the_nights_pictures_are_ready_in_time() {
+    let mut bench = Bench::new("2026-12-18T21:55:30", some_tasks);
+    let there = |bench: &Bench| bench.app.console.pictures.there();
+    assert_eq!(there(&bench), [true, false, false]);
+    bench.after(180.0, Vec::new());
+    let begun = std::time::Instant::now();
+    while there(&bench) != [true; 3] && begun.elapsed().as_secs() < 120 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        bench.after(0.02, Vec::new());
+    }
+    assert_eq!(there(&bench), [true; 3], "before ten o'clock");
+    assert!(bench.clock.hour() == 21);
+    bench.after(600.0, Vec::new());
+    bench.quiet(1);
+    assert_eq!(there(&bench), [true; 3]);
+    bench.after(10.0 * 3600.0, Vec::new());
+    bench.after(10.0, Vec::new());
+    bench.quiet(1);
+    assert_eq!(there(&bench), [true, false, false]);
 }
