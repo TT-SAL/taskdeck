@@ -121,8 +121,8 @@ fn the_rows_fill_the_board() {
     let load = demo.plan.load();
     let mut views = vec![View::default(), View { back: 3, ..View::default() }, View { weeks_on: 5, ..View::default() }];
     views.extend((0..45).map(|front| View { front: Some(front), ..View::default() }));
-    views.push(View { tomorrow_rolled: true, days_rolled: true, weeks_rolled: true, ..View::default() });
-    views.push(View { front: Some(4), days_rolled: true, back: 2, ..View::default() });
+    views.push(View { rolled: Rolled { tomorrow: true, days_after: true, weeks: true }, ..View::default() });
+    views.push(View { front: Some(4), rolled: Rolled { days_after: true, ..Rolled::default() }, back: 2, ..View::default() });
     for mut view in views {
         view.weeks_on = page_for(&demo.plan, &view);
         let board = board(&input(&demo, &load, view, &roughly));
@@ -417,6 +417,21 @@ fn what_waits_for_an_answer_is_said() {
     let said = alert(&demo.plan, ALL, None).unwrap();
     assert_eq!((said.figure.as_str(), said.head.as_str()), ("1", "block overlapped"));
     assert_eq!(alert(&demo.plan, Parts { follow_up: false, ..ALL }, None), None);
+}
+
+/// What the sync needs stands before what can wait, and after what will be
+/// missed; whichever stands there names the other.
+#[test]
+fn the_sync_says_what_it_needs() {
+    let alert = |figure: &str, head: &str, grave| Alert { figure: figure.into(), head: head.into(), text: "words".into(), grave, tip: "".into() };
+    let said = |before: Option<Alert>, needs: Option<(String, String)>| with_sync(before, needs).map(|alert| (alert.figure, alert.head, alert.text));
+    let revoked = || Some(("This device was revoked".to_string(), "This device was revoked, since then. Pair it again.".to_string()));
+    let seen = |figure: &str, head: &str, text: &str| Some((figure.to_string(), head.to_string(), text.to_string()));
+    assert_eq!(said(None, None), None);
+    assert_eq!(said(Some(alert("1h45", "behind", false)), None), seen("1h45", "behind", "words"));
+    assert_eq!(said(None, revoked()), seen("sync", "needs you", "This device was revoked"));
+    assert_eq!(said(Some(alert("1h45", "behind", false)), revoked()), seen("sync", "needs you", "This device was revoked · 1h45 behind"));
+    assert_eq!(said(Some(alert("−1h", "will not fit", true)), revoked()), seen("−1h", "will not fit", "words · the sync needs you"));
 }
 
 /// The list never scrolls past its end, and the line under it counts what is

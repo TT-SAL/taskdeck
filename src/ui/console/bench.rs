@@ -37,12 +37,27 @@ impl Bench {
 
     fn with(at: &str, skin: &str, make: impl FnOnce(&mut Deck)) -> Bench {
         let dir = tempfile::tempdir().unwrap();
-        let dirs = AppDirs { root: dir.path().into(), data: dir.path().join("taskdeck_data"), images: dir.path().join("images") };
+        let dirs = Bench::folders(&dir);
         for folder in [&dirs.data, &dirs.images] {
             std::fs::create_dir_all(folder).unwrap();
         }
         std::fs::write(dirs.config_file(), format!("trial_skin = \"{skin}\"\n")).unwrap();
-        let clock = moment(at);
+        Bench::open(dir, moment(at), make)
+    }
+
+    fn folders(dir: &tempfile::TempDir) -> AppDirs {
+        AppDirs { root: dir.path().into(), data: dir.path().join("taskdeck_data"), images: dir.path().join("images") }
+    }
+
+    /// Ends the app and starts it again on what it has left in its folder.
+    fn restart(mut self) -> Bench {
+        self.app.shutdown();
+        drop(self.app);
+        Bench::open(self._dir, self.clock, |_| {})
+    }
+
+    fn open(dir: tempfile::TempDir, clock: DateTime<Local>, make: impl FnOnce(&mut Deck)) -> Bench {
+        let dirs = Bench::folders(&dir);
         crate::clock::SET.set(Some(clock));
         let config = get_check_and_set_config(&dirs.config_file());
         let (mut board, problems) = Deck::open(crate::deck::options(&dirs.data));
@@ -558,4 +573,21 @@ fn every_tab_counts_on_the_page_with_the_settings() {
         ends.push((at_once, page.at, page.writes.clone()));
     }
     assert!(ends.iter().all(|(_, at, writes)| (*at, writes) == (ends[0].1, &ends[0].2)), "{ends:?}");
+}
+
+/// What is rolled up to its strip is so again after a restart.
+#[test]
+fn rolled_up_windows_stay_so_over_a_restart() {
+    let mut bench = Bench::new("2026-12-18T13:13:20", some_tasks);
+    let (keys, top) = (crate::console::strip_keys(&bench.desk().view, BoardWindow::Weeks).len(), layout::BOARD_TOP as f32);
+    let window = bench.app.console.laid.as_ref().unwrap().board.windows.iter().find(|window| window.window == BoardWindow::Weeks).unwrap().y as f32;
+    let up = side::key_at(keys - 1, keys, top + window);
+    bench.click((up[0] + side::KEY[0] / 2.0, up[1] + side::KEY[1] / 2.0));
+    assert!(bench.desk().view.rolled.weeks);
+    let mut bench = bench.restart();
+    assert_eq!(bench.desk().view.rolled, crate::console::Rolled { weeks: true, ..Default::default() });
+    // Nothing else of the view is kept: it is at rest again.
+    bench.keys(&[Key::L]);
+    assert_eq!(bench.desk().view.front, Some(1));
+    assert_eq!(bench.restart().desk().view.front, None);
 }

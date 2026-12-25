@@ -107,7 +107,7 @@ fn odd(seed: u64) -> Odd {
 fn views(plan: &Plan) -> Vec<View> {
     let fronts = [None, Some(0), Some(1), Some(4), Some(plan.last_row() + 3), Some(plan.last_row() + 33)];
     let mut views: Vec<View> = fronts.iter().flat_map(|front| [0, 2].map(|back| View { front: *front, back, ..View::default() })).collect();
-    views.push(View { days_rolled: true, weeks_rolled: true, ..View::default() });
+    views.push(View { rolled: Rolled { days_after: true, weeks: true, ..Rolled::default() }, ..View::default() });
     for view in &mut views {
         view.weeks_on = page_for(plan, view);
     }

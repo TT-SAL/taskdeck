@@ -15,7 +15,7 @@ use std::path::Path;
 use chrono::{DateTime, Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use super::gather;
+use super::{Rolled, gather};
 pub use crate::plan::sorting::{FeedEvent, OfEvent};
 use crate::plan::sorting::{Changed, Series, Sorting, Which};
 use crate::plan::{Block, ByHand, Event, EventId, JOB, OldPlan, Why};
@@ -52,6 +52,9 @@ pub struct Marks {
     /// What the calendars have changed of that since, until it was seen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Changed>,
+    /// The windows of the board that are rolled up.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub rolled: Rolled,
 }
 
 /// A plan that a reset has replaced.
@@ -156,8 +159,8 @@ fn is_off(mark: &bool) -> bool {
     !mark
 }
 
-fn is_empty(sorting: &Sorting) -> bool {
-    *sorting == Sorting::default()
+fn is_empty<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl Marks {

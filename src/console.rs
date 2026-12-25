@@ -12,9 +12,11 @@
 //! It follows the prototype's `render.js`, `day.js` and `weeks.js` (branch
 //! `design/next-screen`) step by step; names in the comments are theirs.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use chrono::Datelike;
+use serde::{Deserialize, Serialize};
 
 use crate::plan::{self, Change, DayType, EventId, Horizon, Load, Plan, Span, Task};
 use desk::Acting;
@@ -154,20 +156,27 @@ pub struct View {
     pub back: i32,
     /// How many weeks the far weeks are paged on.
     pub weeks_on: i32,
-    /// Windows rolled up to their title strip.
-    pub tomorrow_rolled: bool,
-    pub days_rolled: bool,
-    pub weeks_rolled: bool,
+    pub rolled: Rolled,
+}
+
+/// Windows rolled up to their title strips. They stay so over a restart
+/// (`marks`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rolled {
+    pub tomorrow: bool,
+    pub days_after: bool,
+    pub weeks: bool,
 }
 
 impl View {
     fn rolled(&self, window: Window) -> bool {
         match window {
             Window::Earlier | Window::Today => false,
-            Window::Tomorrow => self.tomorrow_rolled,
-            Window::DaysAfter => self.days_rolled,
+            Window::Tomorrow => self.rolled.tomorrow,
+            Window::DaysAfter => self.rolled.days_after,
             // An earlier day needs the room.
-            Window::Weeks => self.weeks_rolled || self.back > 0,
+            Window::Weeks => self.rolled.weeks || self.back > 0,
         }
     }
 }
@@ -223,9 +232,9 @@ impl View {
             Step::Front(day) => self.front = Some(day).filter(|_| self.front != Some(day)),
             Step::Earlier(0) => self.back = 0,
             Step::Earlier(by) => self.back = (self.back + by).clamp(0, DAYS_BACK),
-            Step::Roll(Window::Tomorrow) => self.tomorrow_rolled = !self.tomorrow_rolled,
-            Step::Roll(Window::DaysAfter) => self.days_rolled = !self.days_rolled,
-            Step::Roll(Window::Weeks) => self.weeks_rolled = !self.weeks_rolled,
+            Step::Roll(Window::Tomorrow) => self.rolled.tomorrow = !self.rolled.tomorrow,
+            Step::Roll(Window::DaysAfter) => self.rolled.days_after = !self.rolled.days_after,
+            Step::Roll(Window::Weeks) => self.rolled.weeks = !self.rolled.weeks,
             Step::Roll(Window::Earlier | Window::Today) => {}
         }
         // A far day in front brings its week into view.
@@ -263,9 +272,9 @@ pub fn strip_keys(view: &View, window: Window) -> Vec<(StripKey, Step)> {
     match window {
         Window::Earlier => vec![(StripKey::Left, Step::Earlier(1)), (StripKey::Right, Step::Earlier(-1)), (StripKey::Close, Step::Earlier(0))],
         Window::Today => vec![front(0)],
-        Window::Tomorrow => vec![front(1), roll(view.tomorrow_rolled)],
-        Window::DaysAfter => vec![roll(view.days_rolled)],
-        Window::Weeks => vec![(StripKey::Left, Step::Weeks(-5)), (StripKey::Right, Step::Weeks(5)), roll(view.weeks_rolled)],
+        Window::Tomorrow => vec![front(1), roll(view.rolled.tomorrow)],
+        Window::DaysAfter => vec![roll(view.rolled.days_after)],
+        Window::Weeks => vec![(StripKey::Left, Step::Weeks(-5)), (StripKey::Right, Step::Weeks(5)), roll(view.rolled.weeks)],
     }
 }
 
@@ -2408,7 +2417,7 @@ pub struct Alert {
     /// Something will be missed: a red plate.
     pub grave: bool,
     /// What it means and what helps, for the pointer.
-    pub tip: &'static str,
+    pub tip: Cow<'static, str>,
 }
 
 /// A moment as the load says it: "Mon 21 Dec 12:00"; the end of a day belongs
@@ -2439,16 +2448,16 @@ fn load_alert(plan: &Plan, load: &Load) -> Option<Alert> {
     if let Some(miss) = load.miss.filter(|_| load.short > 0) {
         let jobs = largest(&|job| job.due == miss);
         let overdue = if load.overdue > 0 { format!(" · {} already overdue", near(load.overdue)) } else { String::new() };
-        return Some(Alert { figure: format!("−{}", near(load.short)), head: "will not fit".into(), text: format!("first miss {} · {}{overdue}", moment(plan, miss), names(&jobs)), grave: true, tip: "Even with every open hour used, up to your daily limit, this much work cannot be done before its deadline. Move a deadline, shorten an estimate, drop something, or raise the limit." });
+        return Some(Alert { figure: format!("−{}", near(load.short)), head: "will not fit".into(), text: format!("first miss {} · {}{overdue}", moment(plan, miss), names(&jobs)), grave: true, tip: "Even with every open hour used, up to your daily limit, this much work cannot be done before its deadline. Move a deadline, shorten an estimate, drop something, or raise the limit.".into() });
     }
     if let Some((first, _)) = load.late.first() {
         let more = if load.late.len() > 1 { format!(" +{}", load.late.len() - 1) } else { String::new() };
         let minutes = load.late.iter().map(|(_, minutes)| minutes).sum();
-        return Some(Alert { figure: near(minutes), head: "planned too late".into(), text: format!("after its deadline · {}{more}", name(*first)), grave: true, tip: "These blocks sit after the deadline of their task, so they do not help to meet it." });
+        return Some(Alert { figure: near(minutes), head: "planned too late".into(), text: format!("after its deadline · {}{more}", name(*first)), grave: true, tip: "These blocks sit after the deadline of their task, so they do not help to meet it.".into() });
     }
     // For the first hour after it.
     let missed = largest(&|job| job.overdue && plan.task(job.task).and_then(|task| task.due).is_some_and(|(day, minute)| plan.now - plan::abs(day, minute) <= 60));
-    (!missed.is_empty()).then(|| Alert { figure: near(missed.iter().map(|job| job.open).sum()), head: "overdue".into(), text: format!("{} · just passed its deadline", names(&missed)), grave: true, tip: "For the first hour after a deadline passes, the work still to plan shows here. After that it waits at the top of the tasks." })
+    (!missed.is_empty()).then(|| Alert { figure: near(missed.iter().map(|job| job.open).sum()), head: "overdue".into(), text: format!("{} · just passed its deadline", names(&missed)), grave: true, tip: "For the first hour after a deadline passes, the work still to plan shows here. After that it waits at the top of the tasks.".into() })
 }
 
 /// A week of the load, all of it: "Fri 18 Dec – Sun 20 Dec: 1h30 planned + 5h15
@@ -2457,6 +2466,22 @@ pub fn week_told(plan: &Plan, week: &plan::WeekLoad) -> String {
     let limit = if plan.settings.limit >= plan::DAY { "no daily limit".to_string() } else { format!("at most {} a day with the job", duration(plan.settings.limit)) };
     let (from, to) = (day_name(plan, week.from, true), day_name(plan, week.to, true));
     format!("{from} – {to}: {} planned + {} to plan, of {} capacity ({limit})", duration(week.placed), duration(week.pace), duration(week.capacity))
+}
+
+/// What the sync waits for the user to do goes before all that can wait, and
+/// after what will be missed. Whichever stands there says that the other is
+/// there, too.
+pub fn with_sync(alert: Option<Alert>, needs: Option<(String, String)>) -> Option<Alert> {
+    let Some((words, line)) = needs else { return alert };
+    let sync = Alert { figure: "sync".into(), head: "needs you".into(), text: words, grave: false, tip: format!("{line} A click opens the settings, where it stands under SYNC.").into() };
+    Some(match alert {
+        Some(mut alert) if alert.grave => {
+            alert.text += " · the sync needs you";
+            alert
+        }
+        Some(alert) => Alert { text: format!("{} · {} {}", sync.text, alert.figure, alert.head), ..sync },
+        None => sync,
+    })
 }
 
 /// What stands over the landmarks: what the load has to say, or the blocks that
@@ -2475,19 +2500,19 @@ pub fn alert(plan: &Plan, parts: Parts, load: Option<&Load>) -> Option<Alert> {
     let late: Vec<_> = waiting.iter().filter(|block| plan.ended(block)).collect();
     if waiting.is_empty() {
         let head = if changes == 1 { "calendar change" } else { "calendar changes" };
-        let tip = "A calendar changed an item after you sorted it. The change is already applied; look at it in the inbox.";
+        let tip = "A calendar changed an item after you sorted it. The change is already applied; look at it in the inbox.".into();
         return (changes > 0).then(|| Alert { figure: changes.to_string(), head: head.into(), text: "something you had sorted moved or was cancelled · press i".into(), grave: false, tip });
     }
     if late.is_empty() {
         let head = if waiting.len() == 1 { "block overlapped" } else { "blocks overlapped" };
-        return Some(Alert { figure: waiting.len().to_string(), head: head.into(), text: format!("an event now lies on planned time · press c{changed}"), grave: false, tip: "An event has landed on time you had planned." });
+        return Some(Alert { figure: waiting.len().to_string(), head: head.into(), text: format!("an event now lies on planned time · press c{changed}"), grave: false, tip: "An event has landed on time you had planned.".into() });
     }
     let mut text = format!("{} ended without an answer · c answers, r reflows", count(late.len(), "block"));
     if waiting.len() > late.len() {
         text += &format!(" · {} overlapped", waiting.len() - late.len());
     }
     text += &changed;
-    Some(Alert { figure: duration(late.iter().map(|block| block.minutes()).sum()), head: "behind".into(), text, grave: false, tip: "Planned blocks whose time has passed. Say whether you did them, or reflow them past now." })
+    Some(Alert { figure: duration(late.iter().map(|block| block.minutes()).sum()), head: "behind".into(), text, grave: false, tip: "Planned blocks whose time has passed. Say whether you did them, or reflow them past now.".into() })
 }
 
 // ---------------------------------------------------------------- the task list

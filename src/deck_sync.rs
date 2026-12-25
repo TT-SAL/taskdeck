@@ -1362,10 +1362,10 @@ pub fn stop_action_line(action: taskdeck_sync::StopAction) -> &'static str {
     }
 }
 
-/// A stop's line: what stopped and since when.
-pub fn stop_line(stop: &taskdeck_sync::StopView) -> String {
+/// What stopped, in a few words.
+fn stopped(kind: &taskdeck_sync::StopKind) -> String {
     use taskdeck_sync::StopKind;
-    let what = match &stop.kind {
+    match kind {
         StopKind::Evidence => "Sync stopped on evidence against the relay".to_string(),
         StopKind::Divergence => "This device's state differs from the other devices'".to_string(),
         StopKind::ForeignSigner => "The relay holds an entry signed by a key that is not on the board".to_string(),
@@ -1376,24 +1376,44 @@ pub fn stop_line(stop: &taskdeck_sync::StopView) -> String {
         StopKind::Rebootstrap { after } => format!("This device must rebuild after entry {after}"),
         StopKind::Closed => "The board was closed".to_string(),
         StopKind::Rejoin => "This device was away too long".to_string(),
-    };
-    format!("{what}, since {}. {}", local_time(stop.since_ms), stop_action_line(stop.action))
+    }
 }
 
-/// An alarm's line with its evidence (`engine.md` §21.1).
-pub fn alarm_line(alarm: &taskdeck_sync::AlarmRecord, devices: &[taskdeck_sync::DeviceRow]) -> String {
-    use taskdeck_sync::AlarmKind;
-    if alarm.kind == AlarmKind::RelayProtocol && alarm.code.as_deref() == Some(taskdeck_sync::STRAY_DEVICE) {
-        // Not the relay's doing: a device of the board gave it the key (`engine.md` §29.4).
-        return format!(
-            "A device that is not on this board could still reach the relay ({}). Its access was removed. \
-             Only a device on the board could have let it in: if one was lost or revoked lately, that was it; if not, \
-             check every device in the list. {}",
-            local_time(alarm.raised_ms),
-            evidence_line(&alarm.evidence, devices)
-        );
+/// A stop's line: what stopped and since when.
+pub fn stop_line(stop: &taskdeck_sync::StopView) -> String {
+    format!("{}, since {}. {}", stopped(&stop.kind), local_time(stop.since_ms), stop_action_line(stop.action))
+}
+
+/// What the sync waits for the user to do, if anything: in a few words, for a
+/// screen that has one line for it, and the whole of it. What clears by itself
+/// needs nobody. A frozen board has a line of its own over any screen.
+pub fn needs_you(status: &taskdeck_sync::Status) -> Option<(String, String)> {
+    use taskdeck_sync::StopAction;
+    let by_itself = |stop: &taskdeck_sync::StopView| matches!(stop.action, StopAction::Wait | StopAction::RestoreTail);
+    if let Some(stop) = status.stops.iter().find(|stop| !by_itself(stop)) {
+        return Some((stopped(&stop.kind), stop_line(stop)));
     }
-    let what = match alarm.kind {
+    if let Some(line) = clock_line(status) {
+        return Some(("This computer's clock does not agree with the relay's".into(), line));
+    }
+    let cleared = |id: u64| status.stops.iter().any(|stop| stop.alarm == Some(id));
+    let alarm = status.alarms.iter().find(|alarm| !alarm.resolved && !cleared(alarm.id))?;
+    Some((alarmed(alarm).into(), alarm_line(alarm, &status.devices)))
+}
+
+/// Whether an alarm is about a device that is not on the board. That is not the
+/// relay's doing: a device of the board gave it the key (`engine.md` §29.4).
+fn is_stray(alarm: &taskdeck_sync::AlarmRecord) -> bool {
+    alarm.kind == taskdeck_sync::AlarmKind::RelayProtocol && alarm.code.as_deref() == Some(taskdeck_sync::STRAY_DEVICE)
+}
+
+/// What an alarm is about, in a few words.
+fn alarmed(alarm: &taskdeck_sync::AlarmRecord) -> &'static str {
+    use taskdeck_sync::AlarmKind;
+    if is_stray(alarm) {
+        return "A device that is not on this board could still reach the relay";
+    }
+    match alarm.kind {
         AlarmKind::RelayBehind => "The relay is behind what this device saw",
         AlarmKind::Fork => "The relay showed two different histories",
         AlarmKind::Counter => "A device's counter went backwards",
@@ -1409,8 +1429,20 @@ pub fn alarm_line(alarm: &taskdeck_sync::AlarmRecord, devices: &[taskdeck_sync::
         AlarmKind::RelayProtocol => "The relay broke the protocol",
         AlarmKind::BlobFailure => "A snapshot or picture could not be read",
         AlarmKind::RestoredCopy => "This device runs from a restored copy",
-    };
-    let mut line = format!("{what} ({}).", local_time(alarm.raised_ms));
+    }
+}
+
+/// An alarm's line with its evidence (`engine.md` §21.1).
+pub fn alarm_line(alarm: &taskdeck_sync::AlarmRecord, devices: &[taskdeck_sync::DeviceRow]) -> String {
+    let mut line = format!("{} ({}).", alarmed(alarm), local_time(alarm.raised_ms));
+    if is_stray(alarm) {
+        return format!(
+            "{line} Its access was removed. \
+             Only a device on the board could have let it in: if one was lost or revoked lately, that was it; if not, \
+             check every device in the list. {}",
+            evidence_line(&alarm.evidence, devices)
+        );
+    }
     if let Some(seq) = alarm.seq {
         line.push_str(&format!(" Entry {seq}."));
     }
@@ -1691,6 +1723,63 @@ mod tests {
         let line = error_line("The address was not followed", &e("engine/move_behind"));
         assert!(line.contains("Pair it with the board again") && line.contains("(engine/move_behind)"), "{line}");
         assert_eq!(error_line("X", &e("engine/move_no_fence")), "X (engine/move_no_fence).");
+    }
+
+    /// A screen with one line for the sync says what waits for the user, the
+    /// gravest first, and keeps quiet about what clears by itself.
+    #[test]
+    fn what_the_sync_needs_is_said() {
+        use taskdeck_sync::{StopAction, StopKind};
+        let mut status = taskdeck_sync::Status {
+            session: taskdeck_sync::SessionState::Offline,
+            relay_host: "relay.example".into(),
+            push: true,
+            last_synced_ms: None,
+            unreachable_since_ms: None,
+            paused_until_ms: None,
+            queued: 0,
+            oldest_queued_ms: None,
+            doomed: 0,
+            queue_large: false,
+            head: taskdeck_sync::Head { seq: 1, chain: [0; 32] },
+            board_seq: 1,
+            fingerprint: String::new(),
+            clock: taskdeck_sync::ClockStatus { skew_ms: None, warning: false, blocked: false, confirmed_until_ms: None },
+            halt: None,
+            stops: Vec::new(),
+            alarms: Vec::new(),
+            banners: Vec::new(),
+            devices: Vec::new(),
+            rules: taskdeck_sync::RulesStatus { active: 1, versions: Vec::new() },
+            moving: None,
+            ops: Vec::new(),
+            notices_unread: 0,
+            refusals_unread: 0,
+            warnings: Vec::new(),
+        };
+        let words = |status: &taskdeck_sync::Status| needs_you(status).map(|(words, _)| words);
+        assert_eq!(needs_you(&status), None);
+        status.alarms.push(taskdeck_sync::AlarmRecord {
+            id: 7,
+            kind: taskdeck_sync::AlarmKind::RelayBehind,
+            raised_ms: 1_800_000_000_000,
+            seq: None,
+            author: None,
+            code: None,
+            evidence: taskdeck_sync::Evidence::Request { request: "x".into() },
+            resolved: false,
+        });
+        assert_eq!(words(&status).as_deref(), Some("The relay is behind what this device saw"));
+        // This device mends that by itself.
+        let stop = |kind, alarm, action| taskdeck_sync::StopView { kind, since_ms: 1_800_000_000_000, alarm, action };
+        status.stops.push(stop(StopKind::Evidence, Some(7), StopAction::RestoreTail));
+        assert_eq!(needs_you(&status), None);
+        status.clock = taskdeck_sync::ClockStatus { skew_ms: Some(600_000), warning: true, blocked: true, confirmed_until_ms: None };
+        assert_eq!(words(&status).as_deref(), Some("This computer's clock does not agree with the relay's"));
+        status.stops.push(stop(StopKind::Revoked { by_log: true }, None, StopAction::RePair));
+        let (words, line) = needs_you(&status).unwrap();
+        assert_eq!(words, "This device was revoked");
+        assert!(line.starts_with("This device was revoked, since ") && line.ends_with("Pair this machine again."), "{line}");
     }
 
     /// `engine.md` §29.4: the relay did what it was asked; the line says so, and what to do.

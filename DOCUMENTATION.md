@@ -1983,7 +1983,7 @@ typed, as in the New Task dialog.
 event, or were made by the planner; stars; backdrops and hidden events; which tasks and events are the
 job's (`@work`), which event a task prepares for, and which entry of a calendar one was made of; what was
 decided about the calendars, and what they have changed since; days whose kind or job was changed by hand;
-the last three plans a reset replaced; and when this screen was first used. A mark names a block by its item, its
+the last three plans a reset replaced; which windows are rolled up; and when this screen was first used. A mark names a block by its item, its
 start and its length. When no block is there any more, someone has moved it, and the mark is dropped at
 the next change; what was decided about a single entry goes ninety days after it. A file that cannot be read is kept
 aside once as `desktop-marks.json.unreadable`.
@@ -2094,7 +2094,10 @@ screen falls asleep.
   of an hour.
 - What another device has just changed glows on the board and in the list, and fades over ten seconds. Two
   whole plans that were made apart lie on top of each other when the devices meet again: that is said, with
-  the key that makes one of them, `g`. What the sync has refused or replaced is counted by its mark.
+  the key that makes one of them, `g`. What the sync has refused or replaced, and what has happened to the
+  board's devices and keys, is counted by its mark. When it has stopped and waits for the user, or the clock is
+  not the relay's, the alert over the landmarks says so, and a click on it opens the settings; the old screen
+  says only "offline" then.
 - Between `night_hours` (§11) the picture is darker and paler. Two minutes after the last key, click, turn
   of the wheel or real move of the pointer the screen **sleeps**: over three seconds everything but the
   clock, Next up and the alert sinks into a still darker picture. Anything wakes it, in half a second, and

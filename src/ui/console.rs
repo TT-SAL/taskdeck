@@ -312,15 +312,17 @@ impl TaskApp {
         let elsewhere = self.console.elsewhere.as_ref().map(|(changed, _)| changed.clone());
         let changed = elsewhere.as_deref().map(|changed| (changed, shines.changed));
         let mut spots = self.console_board(ui, &pen, &laid, board::Lights { begins: shines.begins, last: shines.last, changed }, under);
-        let next_up = self.console_top(&pen, laid.shown());
+        let needs = self.console_engine().and_then(|status| deck_sync::needs_you(&status));
+        let alert = layout::with_sync(laid.shown().alert.clone(), needs.clone());
+        let next_up = self.console_top(&pen, laid.shown(), alert.as_ref());
         let (deck, list, load) = self.console_side(ui, &pen, laid.shown(), changed, under);
         if !under {
-            spots.extend(self.console_leads(ui, &pen, &laid, &load));
+            spots.extend(self.console_leads(ui, &pen, &laid, &load, alert.as_ref(), needs.is_some()));
         }
         if shines.next_up > 0.0 {
             side::next_up_shines(&pen, &next_up, laid.shown().cues.begins, shines.next_up);
         }
-        if shines.alert > 0.0 && laid.shown().alert.as_ref().is_some_and(|alert| !alert.grave) {
+        if shines.alert > 0.0 && alert.is_some_and(|alert| !alert.grave) {
             side::alert_shines(&pen, shines.alert);
         }
         // The light on the glass lies over everything but what is dragged and
@@ -336,6 +338,11 @@ impl TaskApp {
         self.console_page(ui, &pen, deaf);
         self.console_line_keys(&ctx);
         pen.lay_soft();
+        // Windows that were rolled up stay so over a restart.
+        if self.console.marks.rolled != self.console.desk.view.rolled {
+            self.console.marks.rolled = self.console.desk.view.rolled;
+            self.console_save_marks();
+        }
     }
 
     /// Before anything else: this desktop's marks, the first time, and the days
@@ -359,6 +366,7 @@ impl TaskApp {
                     self.console.marks.since = Some(self.date);
                     self.console_save_marks();
                 }
+                self.console.desk.view.rolled = self.console.marks.rolled;
             }
         }
         self.console_follow_midnight();
@@ -599,7 +607,7 @@ impl TaskApp {
 
     /// The top band: the clock, Next up and the landmarks. Returns where Next up
     /// is.
-    fn console_top(&self, pen: &Pen, held: &Held) -> Frame {
+    fn console_top(&self, pen: &Pen, held: &Held, alert: Option<&layout::Alert>) -> Frame {
         let plan = &held.plan;
         let lines = side::ClockLines {
             day: self.date.format("%a %-d %b").to_string().to_uppercase(),
@@ -612,16 +620,17 @@ impl TaskApp {
         let measure = |text: &str, size: f32, semibold: bool| look::words_width(&pen.painter, text, size, semibold);
         let asleep = self.console.night.asleep();
         side::next_up(pen, &frame, &layout::headline(plan, side::next_up_room(&frame), &measure), held.cues, asleep);
-        side::landmarks(pen, plan, &held.marks, held.alert.as_ref(), asleep);
+        side::landmarks(pen, plan, &held.marks, alert, asleep);
         frame
     }
 
     /// What beside the board leads to a day: a landmark, and a week of the load.
     /// A click brings it to the front, or puts it back. What the alert means is
-    /// for the pointer. Returns where they are.
-    fn console_leads(&mut self, ui: &mut Ui, pen: &Pen, laid: &Laid, load: &Frame) -> Vec<[f32; 4]> {
+    /// for the pointer; where the sync `needs` the user, a click on it opens the
+    /// settings. Returns where they are.
+    fn console_leads(&mut self, ui: &mut Ui, pen: &Pen, laid: &Laid, load: &Frame, alert: Option<&layout::Alert>, needs: bool) -> Vec<[f32; 4]> {
         let held = laid.shown();
-        let mut rows: Vec<(i32, [f32; 4], String)> = side::landmark_rows(&held.marks, held.alert.is_some()).into_iter().filter(|(day, _)| *day >= 0).map(|(day, at)| (day, at, String::new())).collect();
+        let mut rows: Vec<(i32, [f32; 4], String)> = side::landmark_rows(&held.marks, alert.is_some()).into_iter().filter(|(day, _)| *day >= 0).map(|(day, at)| (day, at, String::new())).collect();
         if let Some(says) = &held.load {
             rows.extend(says.weeks.iter().zip(side::load_rows(load)).map(|(week, at)| (week.from, at, layout::week_told(&held.plan, week))));
         }
@@ -644,9 +653,12 @@ impl TaskApp {
             ui.ctx().request_repaint();
         }
         let mut places: Vec<[f32; 4]> = rows.into_iter().map(|(_, at, _)| at).collect();
-        if let Some(alert) = &held.alert {
+        if let Some(alert) = alert {
             let [x, y, w, h] = side::alert_plate();
-            ui.interact(pen.rect(x, y, w, h), egui::Id::new("console_alert"), egui::Sense::hover()).on_hover_text(alert.tip);
+            let sense = if needs { egui::Sense::CLICK } else { egui::Sense::hover() };
+            if ui.interact(pen.rect(x, y, w, h), egui::Id::new("console_alert"), sense).on_hover_text(&*alert.tip).clicked() && !self.console.desk.undecided() {
+                self.settings_flag = true;
+            }
             places.push([x, y, w, h]);
         }
         places
@@ -825,15 +837,13 @@ impl TaskApp {
         if demo() {
             return (Some(side::Lamp::InSync), "in sync · 3 devices".into(), String::new());
         }
-        let nothing = (None, String::new(), String::new());
-        let Some(device) = self.board.device() else { return nothing };
-        let status = device.status();
-        let Some(engine) = status.engine.as_ref().filter(|_| status.mode == taskdeck_device::Mode::Synced) else { return nothing };
+        let (Some(device), Some(engine)) = (self.board.device(), self.console_engine()) else { return (None, String::new(), String::new()) };
         let live = engine.session == taskdeck_sync::SessionState::Live;
         let devices = engine.devices.iter().filter(|device| device.status == taskdeck_sync::DeviceStatus::Current).count();
-        let notices = deck_sync::open_notices(device.view().notices()).count();
+        // What the sync has refused or replaced of one's own, and what has
+        // happened to the board's devices and keys.
+        let notices = deck_sync::open_notices(device.view().notices()).count() + engine.banners.iter().filter(|banner| !banner.acked).count();
         let (lamp, words) = match (live, engine.queued) {
-            // What the sync has refused or replaced of one's own.
             (true, 0) if notices > 0 => (side::Lamp::InSync, format!("in sync · {}", layout::count(notices, "notice"))),
             (true, 0) => (side::Lamp::InSync, format!("in sync · {devices} device{}", if devices == 1 { "" } else { "s" })),
             (true, waiting) => (side::Lamp::Waiting, format!("sending {waiting}")),
@@ -841,7 +851,13 @@ impl TaskApp {
             (false, waiting) => (side::Lamp::Waiting, format!("offline · {waiting} waiting")),
         };
         let more = if notices > 0 { format!("\n{} in Settings → SYNC", layout::count(notices, "notice")) } else { String::new() };
-        (Some(lamp), words, deck_sync::sync_line(engine, chrono::Utc::now().timestamp_millis()) + &more)
+        (Some(lamp), words, deck_sync::sync_line(&engine, chrono::Utc::now().timestamp_millis()) + &more)
+    }
+
+    /// The sync's own state, on a board that is synced.
+    fn console_engine(&self) -> Option<taskdeck_sync::Status> {
+        let status = self.board.device()?.status();
+        status.engine.filter(|_| status.mode == taskdeck_device::Mode::Synced)
     }
 
     /// The notes: the same text and the same saving as the old notepad's
