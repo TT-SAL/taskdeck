@@ -221,6 +221,29 @@ impl Sorting {
     pub fn rule(&self, kind: &Kind) -> Option<&Rule> {
         self.rules.iter().find(|rule| rule.kind == *kind)
     }
+
+    /// This with nothing skipped any more, neither by itself nor by a rule.
+    /// `None` where nothing is.
+    pub fn unskipped(&self) -> Option<Sorting> {
+        let mut to = self.clone();
+        to.decided.retain(|decided| decided.becomes != Becomes::Skip);
+        to.rules.retain(|rule| rule.how.becomes != Becomes::Skip);
+        (to != *self).then_some(to)
+    }
+}
+
+/// What was decided, by what it was decided about.
+struct Decisions<'a>(HashMap<&'a Which, Becomes>);
+
+impl<'a> Decisions<'a> {
+    fn of(sorting: &'a Sorting) -> Decisions<'a> {
+        Decisions(sorting.decided.iter().map(|decided| (&decided.which, decided.becomes)).collect())
+    }
+
+    /// Of one entry: for it alone, or for its series.
+    fn about(&self, entry: &Entry) -> Option<Becomes> {
+        self.0.get(&Which::One(entry.by.clone())).or_else(|| self.0.get(&Which::All(entry.series()))).copied()
+    }
 }
 
 /// Something in the inbox.
@@ -380,7 +403,7 @@ impl Plan {
         self.inbox.clear();
 
         let titles = Titles::of(&entries, &sorting);
-        let decided: HashMap<&Which, Becomes> = sorting.decided.iter().map(|decided| (&decided.which, decided.becomes)).collect();
+        let decided = Decisions::of(&sorting);
         let now = abs(0, self.now);
         let role = |entry: &Entry| sorting.role(entry.by.calendar);
         let what_opens = |entry: &Entry| opens(entry.named.what()).map(|what| (entry.named.code.clone(), what.to_string()));
@@ -401,7 +424,7 @@ impl Plan {
                 continue;
             }
             let title = titles.title(&entry.named, is == Is::Due);
-            let becomes = decided.get(&Which::One(entry.by.clone())).or_else(|| decided.get(&Which::All(entry.series()))).copied();
+            let becomes = decided.about(entry);
             let over = entry.is_over(now);
             if is == Is::Due {
                 let due = entry.due();
@@ -488,12 +511,17 @@ impl Plan {
         Titles::of(&self.entries, &self.sorting).title(&entry.named, due)
     }
 
+    /// How many entries that are not over were skipped.
+    pub fn skipped(&self) -> usize {
+        let (decided, now) = (Decisions::of(&self.sorting), abs(0, self.now));
+        self.entries.iter().filter(|entry| !entry.is_over(now) && decided.about(entry) == Some(Becomes::Skip)).count()
+    }
+
     /// The day an entry of the inbox is on, and its minutes.
     pub fn when(&self, waiting: &Waiting) -> Option<(i32, i32, i32)> {
         let entry = self.entry(waiting.first())?;
         Some(if waiting.is_due() { (entry.due().0, entry.due().1, entry.due().1) } else { (entry.day, entry.start, entry.end) })
     }
-
 
     /// Notes in `sorting` that `waiting` becomes this, and gives the items that
     /// have to be made for it. `None` where it cannot: a deadline without
@@ -769,6 +797,22 @@ mod tests {
         let mut sorting = (*next.sorting).clone();
         sorting.rules.clear();
         assert_eq!(shown(&plan((*next.entries).clone(), sorting)).1, ["due Essay"]);
+    }
+
+    /// What was skipped can wait again, with the rule that would only skip it
+    /// once more gone; the rest stays as it was decided.
+    #[test]
+    fn what_was_skipped_comes_back() {
+        let mut now = plan(vec![entry(SITE, 1, 600, 660, "Sprint 12 review"), entry(SITE, 2, 600, 660, "Demo"), entry(SITE, 8, 600, 660, "Sprint 13 review"), entry(SITE, -3, 600, 660, "Sprint 11 review")], Sorting::default());
+        assert_eq!((now.skipped(), now.sorting.unskipped()), (0, None));
+        for (at, becomes) in [(0, Becomes::Skip), (0, Becomes::Attend)] {
+            let (edits, _) = now.sort(&now.inbox[at], becomes.into(), true);
+            now.carry_out(&edits);
+        }
+        assert_eq!((shown(&now), now.skipped()), ((vec!["2 Demo".into(), "-3 Sprint 11 review".into()], vec![]), 2));
+        let sorting = now.sorting.unskipped().unwrap();
+        now.carry_out(&[now.sorted(sorting)]);
+        assert_eq!((shown(&now).1.len(), now.follow_rules(), now.sorting.rules.len(), now.skipped()), (2, None, 1, 0));
     }
 
     /// The same session from two calendars is one, with both of its rooms, and

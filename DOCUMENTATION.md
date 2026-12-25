@@ -1991,7 +1991,8 @@ rest of it written.
 - `plan/sorting.rs` has what was decided as plain data, and makes the events, the deadlines that wait and
   the inbox from the entries and that. So nothing that was sorted comes back with the next fetch, and `u`
   puts the former decisions in place. What is over, what lasts whole days, and the entries of a calendar
-  that is the user's own are not asked about.
+  that is the user's own are not asked about. What was skipped comes back from the TaskDeck menu ("Show the
+  2 hidden events again"), and the rules that skip go with it.
 - Its tests play 405 random keys on nine invented calendars as the prototype did
   (`console/desk/inbox.json`), and sort a term of 117 entries in eleven keys.
 
@@ -2007,6 +2008,14 @@ screen falls asleep.
   planned moves by it, and the page says that `g` plans around the new hours. The routines can be edited
   and removed there. What only the app's own window has, the skins, the picture, sync and the rest, is
   one button further ("Other settings…").
+- Its *Calendars* say what each subscribed calendar's entries are used for until they are sorted: they
+  block time (which is what holds at first), are the job's and count as work, are shown as a backdrop,
+  become tasks, or are the user's own entries, which nobody is asked about. Beside that are the calendar's
+  two letters, which can be written over but not with those another one has, and words that make landmarks
+  of the events that were accepted. What is written holds on `Enter`, on `Tab` and on a click elsewhere;
+  `Esc` leaves it as it was. A calendar's colour is with the subscription, in the app's own window. Under
+  *Import rules* is every letter that was given in the inbox, with how often it was used since; a rule can
+  be removed, and what it did stays.
 - *The archive* has the tasks that were finished or dropped, the latest first, with the time spent on
   each against its estimate (the bar's middle is the estimate), and says how the last fifty with both
   numbers ran: "the work took 1.36× your estimate". Time spent is what a task's blocks up to the moment

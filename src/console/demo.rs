@@ -206,7 +206,7 @@ impl Demo {
             }
         }
         entries.sort_by_key(|entry| (entry.day, entry.start));
-        let roles = [Role::Own, Role::Own, Role::Block, Role::Block, Role::Task, Role::Show, Role::Show];
+        let roles = [Role::Own, Role::Block, Role::Block, Role::Block, Role::Task, Role::Show, Role::Show];
         let of = |(at, role): (usize, Role)| (at as u64, OfCalendar { role, stars: if CALENDARS[at].0 == "lectures" { "exam, tentti".into() } else { String::new() }, ..OfCalendar::default() });
         let sorting = Sorting { calendars: roles.into_iter().enumerate().map(of).collect(), ..Sorting::default() };
         (plan.entries, plan.sorting) = (Rc::new(entries), Rc::new(sorting));

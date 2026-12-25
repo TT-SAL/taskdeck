@@ -70,6 +70,10 @@ impl Keyed for TaskApp {
         let held = self.console_followed();
         self.console.desk.typed(&held.plan, text);
     }
+
+    fn writes(&mut self) -> bool {
+        self.console.desk.line.open || self.console_page_writes()
+    }
 }
 
 impl TaskApp {

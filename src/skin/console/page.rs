@@ -9,8 +9,7 @@ use super::board::{PAPER, key_cap, severity};
 use super::side::{HEADINGS, Hint};
 use super::soft::Halo;
 use super::{AMBER, DIM, FAINT, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, SIZE, TEXT, Type, ink, set, strong, ticks, words};
-use crate::console::page::{ArchiveRow, CHOICES, Control, List, Piece, Row, Section, Setting};
-use crate::plan::Settings;
+use crate::console::page::{ArchiveRow, CHOICES, Control, Field, Holds, List, OnPage, Piece, Row, Section, Setting};
 
 /// The panel's title strip, and what is left free around its contents.
 const STRIP: f32 = 26.0;
@@ -79,14 +78,20 @@ fn panel(pen: &Pen, [x, y, w, h]: [f32; 4], title: &str, keys: &[Hint], said: Sa
     places
 }
 
-/// A box that shows a value and opens a list; `on` while the keys act on it.
-fn pick(pen: &Pen, [x, y, w, h]: [f32; 4], value: &str, on: bool) {
+/// A sunk box; `on` while the keys act on it.
+fn sunk(pen: &Pen, [x, y, w, h]: [f32; 4], on: bool) {
     pen.fill(x, y, w, h, Color32::from_rgb(9, 12, 16));
     pen.gradient(x + 1.0, y + 1.0, w - 2.0, 4.0, ink(0, 0, 0, 0.5), Color32::TRANSPARENT);
     pen.inner_line(x, y, w, h, 1.0, if on { AMBER } else { ink(205, 216, 228, 0.3) });
     if on {
         pen.ring(x, y, w, h, 1.0, AMBER);
     }
+}
+
+/// A box that shows a value and opens a list.
+fn pick(pen: &Pen, at: [f32; 4], value: &str, on: bool) {
+    sunk(pen, at, on);
+    let [x, y, w, _] = at;
     pen.text(x + 10.0, y + 16.0, value, VALUE, Color32::from_rgb(238, 244, 250));
     let (left, top) = (x + w - 18.0, y + 9.0);
     let points = [(1.0, 1.0), (4.5, 4.5), (8.0, 1.0)].map(|(dx, dy)| pen.rect(left + dx, top + dy, 0.0, 0.0).min);
@@ -94,9 +99,9 @@ fn pick(pen: &Pen, [x, y, w, h]: [f32; 4], value: &str, on: bool) {
 }
 
 /// How wide a box is for the longest of what it can show.
-fn pick_width(setting: Setting, of: &Settings) -> f32 {
+fn pick_width(setting: Setting, of: Holds) -> f32 {
     let longest = setting.choices(of).iter().map(|(_, words)| words.chars().count()).max().unwrap_or(0);
-    7.0 * longest as f32 + 36.0
+    (7.08 * longest as f32 + 36.0).floor()
 }
 
 fn button(pen: &Pen, [x, y, w, h]: [f32; 4], text: &str, over: bool, on: bool) {
@@ -109,12 +114,26 @@ fn button(pen: &Pen, [x, y, w, h]: [f32; 4], text: &str, over: bool, on: bool) {
     pen.text(x + 13.0, y + 16.5, text, strong(12.0), rgb(230, 236, 242));
 }
 
+/// How wide a field for words is, and the most a name may take of a table.
+const FIELD: f32 = 97.0;
+const NAME: f32 = 204.0;
+
+/// How the words in a field are written, and how far in from its left end.
+pub fn field_type(field: Field, colour: Color32) -> (Type, Color32, f32) {
+    match field {
+        Field::Letters(_) => (set(MONO_SEMI, 10.0), colour.lerp_to_gamma(Color32::WHITE, 0.34), 7.0),
+        Field::Stars(_) => (VALUE, Color32::from_rgb(238, 244, 250), 10.0),
+    }
+}
+
 /// How the settings' page is shown: what holds, the calendars' colours, which
-/// control the keys act on, where the pointer is, and how far it is scrolled.
+/// control the keys act on, whether words are being written there (the window
+/// has them then), where the pointer is, and how far it is scrolled.
 pub struct Shown<'a> {
-    pub settings: &'a Settings,
+    pub holds: Holds<'a>,
     pub colours: &'a [Color32],
     pub at: Option<usize>,
+    pub writes: bool,
     pub pointer: Option<(f32, f32)>,
     pub scroll: f32,
     pub said: Said<'a>,
@@ -146,13 +165,68 @@ impl Flow<'_> {
     }
 
     fn box_of(&mut self, setting: Setting, x: f32, y: f32) -> f32 {
-        let wide = pick_width(setting, self.shown.settings);
+        let wide = pick_width(setting, self.shown.holds);
         let at = [x, y, wide, BOX];
         let (on, _) = self.control(Control::Pick(setting), at);
         if self.paints {
-            pick(self.pen, at, &setting.words(setting.value(self.shown.settings)), on);
+            pick(self.pen, at, &setting.words(setting.value(self.shown.holds)), on);
         }
         x + wide
+    }
+
+    /// Words that can be written over. A calendar's letters look like all
+    /// letters until the pointer or the keys are on them.
+    fn field(&mut self, field: Field, at: [f32; 4], colour: Color32) {
+        let (on, over) = self.control(Control::Write(field), at);
+        if !self.paints {
+            return;
+        }
+        if on || over || matches!(field, Field::Stars(_)) {
+            sunk(self.pen, at, on);
+        }
+        if on && self.shown.writes {
+            return;
+        }
+        let [x, y, w, h] = at;
+        let (set, colour, left) = field_type(field, colour);
+        let inside = self.pen.within(self.pen.rect(x + left, y, w - 2.0 * left + 1.0, h));
+        inside.text(x + left, y + h / 2.0 + if set.size < 11.0 { 3.5 } else { 4.0 }, field.value(self.shown.holds), set, colour);
+    }
+
+    /// A calendar: its letters, its name, its colour, and what its entries are
+    /// used for, or what else is in it.
+    fn calendar(&mut self, calendar: &OnPage, name: f32) {
+        let colour = self.shown.colours.get(calendar.at).copied().unwrap_or(DIM);
+        let (left, y) = (self.x, self.y);
+        match calendar.of {
+            Ok(id) => self.field(Field::Letters(id), [left - 7.0, y + 7.0, 26.0, 20.0], colour),
+            Err(_) => {
+                let (set, ink, _) = field_type(Field::Letters(0), colour);
+                self.words(left, y + 20.5, &calendar.letters, set, ink);
+            }
+        }
+        if self.paints {
+            self.pen.cut(left + 30.0, y + 20.5, name - 16.0, &calendar.name, strong(13.0), TEXT, Some(Halo::Screen));
+        }
+        let x = left + 100.0f32.max(30.0 + name);
+        if self.paints {
+            let y = y + 5.0;
+            self.pen.fill(x, y, 36.0, 22.0, Color32::from_rgb(9, 12, 16));
+            self.pen.inner_line(x, y, 36.0, 22.0, 1.0, ink(205, 216, 228, 0.3));
+            // Its lower and right edges catch the light.
+            self.pen.fill(x + 2.0, y + 20.0, 33.0, 1.0, ink(254, 255, 255, 0.28));
+            self.pen.fill(x + 34.0, y + 2.0, 1.0, 18.0, ink(254, 255, 255, 0.28));
+            self.pen.fill(x + 3.0, y + 3.0, 30.0, 16.0, colour);
+        }
+        let x = x + 52.0;
+        match calendar.of {
+            Ok(id) => {
+                let end = self.box_of(Setting::Role(id), x, y + 4.0) + 16.0;
+                let end = self.words(end, y + 20.0, "star when the name contains ", BODY, TEXT);
+                self.field(Field::Stars(id), [end, y + 4.0, FIELD, BOX], colour);
+            }
+            Err(what) => drop(self.words(x, y + 20.0, what, BODY, DIM)),
+        }
     }
 
     /// Words and controls after one another, the controls between `y` and
@@ -163,6 +237,7 @@ impl Flow<'_> {
             x = match piece {
                 Piece::Words(text) => self.words(x, y + 16.0, text, BODY, TEXT),
                 Piece::Strong(text) => self.words(x, y + 16.0, text, strong(13.0), TEXT),
+                Piece::Dim(text) => self.words(x, y + 16.0, text, BODY, DIM),
                 Piece::Pick(setting) => self.box_of(*setting, x, y),
                 Piece::Push(does, text) => {
                     let from = if n > 0 && matches!(pieces[n - 1], Piece::Push(..)) { x + 3.0 } else { x };
@@ -196,7 +271,7 @@ impl Flow<'_> {
         let mut below = 0.0;
         let columns: Vec<f32> = columns(self.pen, &section.rows);
         for row in &section.rows {
-            let table = matches!(row, Row::Calendar { .. } | Row::Cells(_));
+            let table = matches!(row, Row::Calendar(_) | Row::Cells(_));
             self.y += below;
             below = if table { 0.0 } else { PART };
             match row {
@@ -214,27 +289,20 @@ impl Flow<'_> {
                     self.y += 59.0;
                     below = 4.0;
                 }
-                Row::Calendar { at, letters, name } => {
-                    let colour = self.shown.colours.get(*at).copied().unwrap_or(DIM);
-                    self.words(self.x, self.y + 20.5, letters, set(MONO_SEMI, 10.0), colour.lerp_to_gamma(Color32::WHITE, 0.34));
-                    self.words(self.x + 30.0, self.y + 20.5, name, strong(13.0), TEXT);
-                    if self.paints {
-                        let x = self.x + 100.0f32.max(30.0 + columns.first().copied().unwrap_or(0.0));
-                        let y = self.y + 5.0;
-                        self.pen.fill(x, y, 36.0, 22.0, Color32::from_rgb(9, 12, 16));
-                        self.pen.inner_line(x, y, 36.0, 22.0, 1.0, ink(205, 216, 228, 0.3));
-                        // Its lower and right edges catch the light.
-                        self.pen.fill(x + 2.0, y + 20.0, 33.0, 1.0, ink(254, 255, 255, 0.28));
-                        self.pen.fill(x + 34.0, y + 2.0, 1.0, 18.0, ink(254, 255, 255, 0.28));
-                        self.pen.fill(x + 3.0, y + 3.0, 30.0, 16.0, colour);
-                    }
+                Row::Calendar(calendar) => {
+                    self.calendar(calendar, columns[0].min(NAME));
                     self.y += 32.0;
                 }
                 Row::Cells(cells) => {
                     let mut x = self.x;
                     for (cell, wide) in cells.iter().zip(&columns) {
-                        // Words sit half a point lower beside a button.
-                        self.pieces(x, self.y + 4.0, cell);
+                        match &cell[..] {
+                            // A name is cut where the rest needs the room.
+                            [Piece::Strong(name)] if self.paints => drop(self.pen.cut(x, self.y + 20.0, wide - 16.0, name, strong(13.0), TEXT, Some(Halo::Screen))),
+                            [Piece::Strong(_)] => {}
+                            // Words sit half a point lower beside a button.
+                            _ => drop(self.pieces(x, self.y + 4.0, cell)),
+                        }
                         x += wide;
                     }
                     self.y += 32.0;
@@ -250,7 +318,7 @@ impl Flow<'_> {
 }
 
 /// How wide the columns of a section's table are: the widest cell of each, and
-/// 16 to the next.
+/// 16 to the next; the first is narrower where all would not fit.
 fn columns(pen: &Pen, rows: &[Row]) -> Vec<f32> {
     let mut wide: Vec<f32> = Vec::new();
     let mut take = |at: usize, w: f32| {
@@ -260,15 +328,20 @@ fn columns(pen: &Pen, rows: &[Row]) -> Vec<f32> {
     let piece = |piece: &Piece| match piece {
         Piece::Words(text) => pen.width(text, BODY),
         Piece::Strong(text) => pen.width(text, strong(13.0)),
+        Piece::Dim(text) => pen.width(text, BODY),
         Piece::Push(_, text) => pen.width(text, strong(12.0)) + 29.0,
         Piece::Pick(_) => 0.0,
     };
     for row in rows {
         match row {
             Row::Cells(cells) => cells.iter().enumerate().for_each(|(at, cell)| take(at, cell.iter().map(piece).sum())),
-            Row::Calendar { name, .. } => take(0, pen.width(name, strong(13.0))),
+            Row::Calendar(calendar) => take(0, pen.width(&calendar.name, strong(13.0))),
             _ => {}
         }
+    }
+    let over = wide.iter().sum::<f32>() - 16.0 - COLUMN;
+    if let Some(first) = wide.first_mut().filter(|_| over > 0.0) {
+        *first = (*first - over).max(60.0);
     }
     wide
 }
@@ -372,8 +445,8 @@ pub fn archive(pen: &Pen, shown: &ArchiveShown) -> Placed {
     let [x, y, w] = ARCHIVE;
     let left = x + SIDE;
     let wide = w - 2.0 * SIDE;
-    let settings = Settings::default();
-    let none = Shown { settings: &settings, colours: &[], at: None, pointer: None, scroll: 0.0, said: None };
+    let (settings, sorting) = Default::default();
+    let none = Shown { holds: Holds { settings: &settings, sorting: &sorting, calendars: &[] }, colours: &[], at: None, writes: false, pointer: None, scroll: 0.0, said: None };
     // The heading, the sentence, and the table's own heading.
     let head = |paints: bool| {
         let mut flow = Flow { pen, paints, shown: &none, x: left, y: y + STRIP + TOP, controls: Vec::new(), before: 0 };
@@ -451,7 +524,9 @@ mod tests {
     use crate::console::desk::Page;
     use crate::console::page::{self, Contents, Does, Open};
     use crate::initialization::{TrialFont, TrialText};
+    use crate::plan::Settings;
     use crate::plan::edit::Routine;
+    use crate::plan::sorting::{Becomes, How, Kind, Rule, Sorting};
     use crate::skin::console::plates::Plates;
     use std::rc::Rc;
 
@@ -484,18 +559,21 @@ mod tests {
     /// and routines that the page has to be scrolled.
     #[test]
     fn the_settings_stand_where_the_keys_expect_them() {
-        for (calendars, routines) in [(3, 0), (9, 2), (24, 24)] {
-            let names: Vec<(usize, String, String)> = (0..calendars).map(|at| (at, format!("C{at}"), format!("Calendar {at}"))).collect();
-            let sections = page::settings(1320, &names, &(0..routines).map(routine).collect::<Vec<_>>());
-            let settings = Settings::default();
-            let shown = Shown { settings: &settings, colours: &[], at: Some(2), pointer: None, scroll: 0.0, said: Some(("Mon is now usually an office day · g replans the board around it", true)) };
+        for (calendars, routines, rules) in [(3, 0, 0), (9, 2, 3), (24, 24, 40)] {
+            let on_page = |at: usize| OnPage { at, letters: format!("C{}", at % 10), name: format!("Calendar {at}").repeat(1 + at / 4), of: if at < 3 { Err("what you add yourself") } else { Ok(at as u64) } };
+            let calendars: Vec<OnPage> = (0..calendars).map(on_page).collect();
+            let rule = |n: usize| Rule { kind: Kind { calendar: 3, due: false, code: None, shape: n.to_string() }, label: format!("A name from a calendar, number {n} ").repeat(1 + n), how: How { becomes: Becomes::Task, estimate: 45, length: 0, own_hours: false }, used: n as u32 };
+            let sections = page::settings(1320, &calendars, &(0..routines).map(routine).collect::<Vec<_>>(), &(0..rules).map(rule).collect::<Vec<_>>());
+            let (settings, sorting) = (Settings::default(), Sorting::default());
+            let holds = Holds { settings: &settings, sorting: &sorting, calendars: &calendars };
+            let shown = Shown { holds, colours: &[], at: Some(2), writes: false, pointer: None, scroll: 0.0, said: Some(("Mon is now usually an office day · g replans the board around it", true)) };
             let placed = painted(|pen| super::settings(pen, &sections, &shown));
             assert_eq!(placed.controls.iter().map(|(control, _)| *control).collect::<Vec<_>>(), page::controls(&sections));
-            assert_eq!(placed.beyond > 0.0, calendars == 24);
+            assert_eq!(placed.beyond > 0.0, calendars.len() == 24);
             assert!(placed.body[1] + placed.body[3] <= LOWEST);
             for (n, (control, [x, y, w, h])) in placed.controls.iter().enumerate() {
-                let left = if *x < 960.0 { 198.0 } else { 988.0 };
-                assert!(*x >= left && x + w <= left + COLUMN && y + h <= placed.body[1] + placed.body[3] + placed.beyond, "{control:?} at {x}, {y}");
+                let left = if *x < 960.0 { 198.0 } else { 981.0 };
+                assert!(*x >= left && x + w <= left + COLUMN + 8.0 && y + h <= placed.body[1] + placed.body[3] + placed.beyond, "{control:?} at {x}, {y}");
                 for (other, [x1, y1, w1, h1]) in &placed.controls[n + 1..] {
                     assert!(x + w <= *x1 || x1 + w1 <= *x || y + h <= *y1 || y1 + h1 <= *y, "{control:?} and {other:?}");
                 }
@@ -524,8 +602,9 @@ mod tests {
             assert_eq!((placed.body[1], placed.body[3], placed.beyond), (204.0, tall, beyond), "{many} rows");
             assert_eq!(placed.hints.iter().map(|(key, _)| *key).collect::<Vec<_>>(), ["j k", "r", "f", "a"]);
         }
-        let (mut open, settings) = (Open::new(Page::Archive), Settings::default());
-        assert_eq!(open.press(crate::console::desk::Press::Key('r'), &Contents { controls: &[], settings: &settings, rows: 8 }), Does::PutBack(0));
+        let (mut open, settings, sorting) = (Open::new(Page::Archive), Settings::default(), Sorting::default());
+        let holds = Holds { settings: &settings, sorting: &sorting, calendars: &[] };
+        assert_eq!(open.press(crate::console::desk::Press::Key('r'), &Contents { controls: &[], holds, rows: 8 }), Does::PutBack(0));
     }
 
     /// A list hangs under its box, or over it at the lower edge.

@@ -20,6 +20,10 @@ pub(super) trait Keyed {
     fn pressed(&mut self, key: Press) -> bool;
     /// The words in the line have changed.
     fn written(&mut self, text: String);
+    /// Whether what is pressed is written: in the line, or on a page.
+    fn writes(&mut self) -> bool {
+        self.desk().line.open
+    }
 }
 
 /// The keyboard between the board and the line.
@@ -48,8 +52,9 @@ fn own_key(event: &Event) -> Option<Option<Press>> {
     match (key, modifiers.shift) {
         (Key::Enter, _) => Some(Some(Press::Enter).filter(|_| !repeat)),
         (Key::Escape, _) => Some(Some(Press::Escape).filter(|_| !repeat)),
-        // The keyboard stays in the line.
-        (Key::Tab, _) => Some(None),
+        // The keyboard stays in the line; on a page it goes on to what is next.
+        (Key::Tab, false) => Some(Some(Press::Tab)),
+        (Key::Tab, true) => Some(Some(Press::BackTab)),
         (Key::ArrowUp, false) => Some(Some(Press::Up)),
         (Key::ArrowDown, false) => Some(Some(Press::Down)),
         (Key::ArrowUp, true) => Some(Some(Press::Sooner)),
@@ -100,7 +105,7 @@ impl Keyboard {
         if !later.is_empty() {
             ctx.input_mut(|i| drop(i.events.splice(0..0, later)));
         }
-        if on.desk().line.open {
+        if on.writes() {
             self.part(ctx);
             return;
         }
@@ -114,7 +119,7 @@ impl Keyboard {
         for (at, event) in events.iter().enumerate() {
             let Some(key) = hands::press_of(event) else { continue };
             on.pressed(key);
-            if on.desk().line.open {
+            if on.writes() {
                 // From here on it is written.
                 ctx.input_mut(|i| i.events = after_opening(&events, at));
                 self.part(ctx);
@@ -202,7 +207,7 @@ impl Keyboard {
             let line = on.desk().line.clone();
             let done = on.pressed(key);
             // The field would keep the keyboard, and with it the next key.
-            let_go(ctx, &line);
+            ctx.memory_mut(|memory| memory.stop_text_input());
             if !done {
                 on.desk().line = line;
             }

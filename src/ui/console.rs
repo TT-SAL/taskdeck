@@ -269,7 +269,7 @@ impl TaskApp {
         let deaf = modal_owned_frame || self.any_modal_open() || self.console.night.is_deaf();
         self.console_begin();
         self.console_followed();
-        if self.console.page.is_some() {
+        if self.console.page.is_some() && !self.console_page_writes() {
             // What was being written lies under it.
             ctx.memory_mut(|memory| memory.stop_text_input());
         }
@@ -303,9 +303,9 @@ impl TaskApp {
         if !under {
             self.console_mouse(ui, &pen, &laid, &deck, &list, &spots);
         }
-        self.console_line_keys(&ctx);
         self.console_menu(ui, &pen, &laid.held, covered);
         self.console_page(ui, &pen, deaf);
+        self.console_line_keys(&ctx);
         pen.lay_soft();
     }
 
@@ -950,10 +950,10 @@ impl TaskApp {
             lines.push(choice(format!("Bring back the plan from before the reset · {day} {}", layout::clock(old.minute)), ""));
             tasks.push(Task::BringBack(old.id));
         }
-        let hidden = self.console.marks.hidden();
+        let hidden = self.console.marks.hidden() + plan.skipped();
         if hidden > 0 {
-            let events = if hidden == 1 { "event".to_string() } else { format!("{hidden} events") };
-            lines.push(choice(format!("Show the hidden {events} again"), ""));
+            let events = if hidden == 1 { "hidden event".to_string() } else { format!("{hidden} hidden events") };
+            lines.push(choice(format!("Show the {events} again"), ""));
             tasks.push(Task::ShowHidden);
         }
         let (from, to) = plan.window();
@@ -985,6 +985,13 @@ impl TaskApp {
                 self.console.marks.show_hidden();
                 self.console.changes += 1;
                 self.console_save_marks();
+                // What was skipped in the inbox waits there again.
+                if let Some(sorting) = held.plan.sorting.unskipped()
+                    && self.console_sort(sorting)
+                {
+                    let text = "What was skipped waits in the inbox again · i opens it".into();
+                    self.console.desk.said = Some(crate::console::desk::Said { text, undo: true, warns: false });
+                }
             }
         }
     }
@@ -1028,6 +1035,12 @@ fn held_demo(source: Source, settings: &plan::Settings, played: &[Edit]) -> Held
     let mut demo = layout::demo::Demo::read(Some(source.minute), settings.window);
     demo.plan.settings = *settings;
     demo.plan.carry_out(played);
+    let sorting = demo.plan.sorting.clone();
+    for (at, calendar) in demo.plan.calendars.iter_mut().enumerate() {
+        if let Some(of) = sorting.calendars.get(&(at as u64)).filter(|of| !of.letters.is_empty()) {
+            calendar.letters.clone_from(&of.letters);
+        }
+    }
     let load = demo.plan.load();
     let tasks = layout::task_list(&demo.plan, &demo.ranked, Some(&load));
     Held {

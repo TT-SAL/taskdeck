@@ -10,6 +10,7 @@ use super::offer::a_kind;
 use super::{WEEKDAYS, clock, duration};
 use crate::archive::{ArchiveKey, Archived, Outcome};
 use crate::plan::edit::Routine;
+use crate::plan::sorting::{Becomes, OfCalendar, Role, Rule, Sorting};
 use crate::plan::{DAY, DayType, EVERY_DAY, Office, Remote, Settings, WEEKDAYS as WORKDAYS};
 
 /// One thing that can be set, each a box with a list.
@@ -36,10 +37,32 @@ pub enum Setting {
     Night,
     NightFrom,
     NightTo,
+    /// What this calendar's entries are used for until they are sorted.
+    Role(u64),
+}
+
+/// What holds now, which the boxes of the page show.
+#[derive(Clone, Copy)]
+pub struct Holds<'a> {
+    pub settings: &'a Settings,
+    pub sorting: &'a Sorting,
+    pub calendars: &'a [OnPage],
+}
+
+/// How a role is called.
+fn role_said(role: Role) -> &'static str {
+    match role {
+        Role::Block => "blocks time",
+        Role::Work => "is the job’s",
+        Role::Show => "shown as a backdrop",
+        Role::Task => "becomes tasks",
+        Role::Own => "my own entries",
+    }
 }
 
 impl Setting {
-    pub fn value(self, of: &Settings) -> i32 {
+    pub fn value(self, holds: Holds) -> i32 {
+        let of = holds.settings;
         match self {
             Setting::WindowFrom => of.window.0,
             Setting::WindowTo => of.window.1,
@@ -56,12 +79,13 @@ impl Setting {
             Setting::Night => i32::from(of.night.on),
             Setting::NightFrom => of.night.from,
             Setting::NightTo => of.night.to,
+            Setting::Role(calendar) => Role::ALL.iter().position(|role| *role == holds.sorting.role(calendar)).unwrap_or(0) as i32,
         }
     }
 
     /// What it can be, in order: each value and how it is written. The one that
     /// holds is always among them, for the file can say more than the page.
-    pub fn choices(self, of: &Settings) -> Vec<(i32, String)> {
+    pub fn choices(self, of: Holds) -> Vec<(i32, String)> {
         let every = |from: i32, to: i32, step: usize| (from..=to).step_by(step).collect::<Vec<i32>>();
         let mut values = match self {
             Setting::WindowFrom => every(240, 720, 60),
@@ -76,6 +100,7 @@ impl Setting {
             Setting::Breath => vec![0, 5, 10, 15, 20, 30],
             Setting::Night => return vec![(1, "on".into()), (0, "off".into())],
             Setting::NightFrom | Setting::NightTo => every(0, 1380, 60),
+            Setting::Role(_) => every(0, Role::ALL.len() as i32 - 1, 1),
         };
         let now = self.value(of);
         if !values.contains(&now) {
@@ -95,6 +120,7 @@ impl Setting {
             Setting::Breath => if value == 0 { "none".into() } else { format!("{value} min") },
             Setting::Weekday(_) => DayType::ALL.get(value as usize).map_or("", |kind| kind.name()).into(),
             Setting::Night => if value == 1 { "on" } else { "off" }.into(),
+            Setting::Role(_) => Role::ALL.get(value as usize).map_or("", |role| role_said(*role)).into(),
             _ => clock(value),
         }
     }
@@ -124,9 +150,21 @@ impl Setting {
             Setting::Night => to.night.on = value == 1,
             Setting::NightFrom if value != of.night.to => to.night.from = value,
             Setting::NightTo if value != of.night.from => to.night.to = value,
-            Setting::NightFrom | Setting::NightTo => {}
+            Setting::NightFrom | Setting::NightTo | Setting::Role(_) => {}
         }
         to
+    }
+
+    /// What holds for the calendars with this one chosen, where it is theirs.
+    pub fn sort(self, of: &Sorting, value: i32) -> Option<Sorting> {
+        let Setting::Role(id) = self else { return None };
+        let mut to = of.clone();
+        let calendar = to.calendars.entry(id).or_default();
+        calendar.role = *Role::ALL.get(value as usize)?;
+        if *calendar == OfCalendar::default() {
+            to.calendars.remove(&id);
+        }
+        Some(to)
     }
 
     /// What is said after it was changed, where that means more than the box
@@ -154,6 +192,7 @@ pub enum Piece {
     Words(String),
     /// The same, set strong.
     Strong(String),
+    Dim(String),
     Pick(Setting),
     Push(Button, String),
 }
@@ -164,17 +203,64 @@ pub enum Button {
     /// Writes a routine out in the typed line, and takes one off the board.
     EditRoutine(u64),
     RemoveRoutine(u64),
+    /// Forgets the rule for the inbox at this place.
+    RemoveRule(usize),
     /// The app's own windows: everything else that can be set, and the archive
     /// with its search.
     Others,
     Search,
 }
 
-/// Something on a page that answers: a box with a list, or a button.
+/// Something that is written on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Field {
+    /// A calendar's two letters, and the words that make landmarks in it.
+    Letters(u64),
+    Stars(u64),
+}
+
+impl Field {
+    pub fn value<'a>(self, holds: Holds<'a>) -> &'a str {
+        match self {
+            Field::Letters(id) => holds.calendars.iter().find(|calendar| calendar.of == Ok(id)).map_or("", |calendar| calendar.letters.as_str()),
+            Field::Stars(id) => holds.sorting.calendars.get(&id).map_or("", |of| of.stars.as_str()),
+        }
+    }
+
+    /// What holds with `text` written there, or why it cannot be.
+    pub fn write(self, holds: Holds, text: &str) -> Result<Sorting, String> {
+        let mut to = holds.sorting.clone();
+        let (Field::Letters(id) | Field::Stars(id)) = self;
+        let calendar = to.calendars.entry(id).or_default();
+        match self {
+            // Without any it has the first of its name again.
+            Field::Letters(_) if text.trim().is_empty() => calendar.letters.clear(),
+            Field::Letters(_) => {
+                let letters: String = text.trim().to_uppercase();
+                if letters.chars().count() != 2 || !letters.chars().all(char::is_alphanumeric) {
+                    return Err("A calendar has two letters or digits on the board".into());
+                }
+                if let Some(other) = holds.calendars.iter().find(|other| other.of != Ok(id) && other.letters == letters) {
+                    return Err(format!("{letters} is what {} has already", other.name));
+                }
+                calendar.letters = letters;
+            }
+            Field::Stars(_) => calendar.stars = text.trim().to_lowercase().chars().take(200).collect(),
+        }
+        if *calendar == OfCalendar::default() {
+            to.calendars.remove(&id);
+        }
+        Ok(to)
+    }
+}
+
+/// Something on a page that answers: a box with a list, a button, or words
+/// that can be written over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Control {
     Pick(Setting),
     Push(Button),
+    Write(Field),
 }
 
 /// A part of a page's section, one under the other.
@@ -186,12 +272,23 @@ pub enum Row {
     Line(Vec<Piece>),
     /// A box for each weekday, under its name.
     Week,
-    /// A calendar: its two letters, its name, and its place among them.
-    Calendar { at: usize, letters: String, name: String },
+    Calendar(OnPage),
     /// Cells of a table, each column as wide as its widest.
     Cells(Vec<Vec<Piece>>),
     /// "none yet".
     Nothing(&'static str),
+}
+
+/// A calendar as the page has it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OnPage {
+    /// Its place among the plan's, for its colour.
+    pub at: usize,
+    pub letters: String,
+    pub name: String,
+    /// The subscription it is, whose entries can be used for this or that; or
+    /// what else is in it.
+    pub of: Result<u64, &'static str>,
 }
 
 /// A part of a page under a heading.
@@ -213,7 +310,7 @@ pub fn days_said(weekdays: u8) -> String {
 }
 
 /// The page with the settings, in its two columns.
-pub fn settings(bedtime: i32, calendars: &[(usize, String, String)], routines: &[Routine]) -> [Vec<Section>; 2] {
+pub fn settings(bedtime: i32, calendars: &[OnPage], routines: &[Routine], rules: &[Rule]) -> [Vec<Section>; 2] {
     let about = |text: &str| Row::About(vec![(false, text.to_string())]);
     let words = |text: &str| Piece::Words(text.to_string());
     let line = |pieces: Vec<Piece>| Row::Line(pieces);
@@ -264,8 +361,8 @@ pub fn settings(bedtime: i32, calendars: &[(usize, String, String)], routines: &
         },
     ];
 
-    let mut mine = vec![about("Where your events come from, and the two letters each has on the board. Which calendars you subscribe to, and their colours, are among the app’s other settings.")];
-    mine.extend(calendars.iter().map(|(at, letters, name)| Row::Calendar { at: *at, letters: letters.clone(), name: name.clone() }));
+    let mut mine = vec![about("The role decides what an imported item does before you have looked at it. The word stars matching items as landmarks when you accept them.")];
+    mine.extend(calendars.iter().cloned().map(Row::Calendar));
     let mut spoken = vec![Row::About(vec![
         (false, "Time that is spoken for, made by typing ".into()),
         (true, "off".into()),
@@ -286,6 +383,24 @@ pub fn settings(bedtime: i32, calendars: &[(usize, String, String)], routines: &
     if routines.is_empty() {
         spoken.push(Row::Nothing("none yet"));
     }
+    let mut imports = vec![about("Made by your decisions in the inbox. A rule handles every item of its kind, now and with every later fetch. Removing one does not undo what it already did.")];
+    let rule = |(at, rule): (usize, &Rule)| {
+        let (how, minutes) = (&rule.how, |minutes: i32| if minutes > 0 { format!(" · {}", duration(minutes)) } else { String::new() });
+        let does = match how.becomes {
+            Becomes::Attend => "attend, blocks time".into(),
+            Becomes::Backdrop => "backdrop".into(),
+            Becomes::Skip => "skip".into(),
+            Becomes::Task => format!("task{}", minutes(how.estimate)),
+            Becomes::Event if how.own_hours => "event, at the hours in its name".into(),
+            Becomes::Event => format!("event{}", minutes(how.length)),
+            Becomes::Both => format!("event + its task{}", minutes(how.estimate)),
+        };
+        vec![vec![Piece::Strong(rule.label.clone())], vec![Piece::Words(does)], vec![Piece::Dim(format!("used {}×", rule.used))], vec![Piece::Push(Button::RemoveRule(at), "remove".into())]]
+    };
+    imports.extend(rules.iter().enumerate().map(rule).map(Row::Cells));
+    if rules.is_empty() {
+        imports.push(Row::Nothing("none yet"));
+    }
     let right = vec![
         Section {
             title: "Night",
@@ -296,10 +411,11 @@ pub fn settings(bedtime: i32, calendars: &[(usize, String, String)], routines: &
         },
         Section { title: "Calendars", rows: mine },
         Section { title: "Routines", rows: spoken },
+        Section { title: "Import rules", rows: imports },
         Section {
             title: "Everything else",
             rows: vec![
-                about("The window, the picture behind the board, the skins, sync and its devices, the calendars to subscribe to, the place of the weather. And the archive as a list to search in."),
+                about("The window, the picture behind the board, the skins, sync and its devices, which calendars there are and their colours, the place of the weather. And the archive as a list to search in."),
                 line(vec![Piece::Push(Button::Others, "Other settings…".into()), Piece::Push(Button::Search, "Search the archive…".into())]),
             ],
         },
@@ -312,7 +428,7 @@ pub fn controls(sections: &[Vec<Section>; 2]) -> Vec<Control> {
     let of = |piece: &Piece| match piece {
         Piece::Pick(setting) => Some(Control::Pick(*setting)),
         Piece::Push(button, _) => Some(Control::Push(*button)),
-        Piece::Words(_) | Piece::Strong(_) => None,
+        Piece::Words(_) | Piece::Strong(_) | Piece::Dim(_) => None,
     };
     let mut all = Vec::new();
     for row in sections.iter().flatten().flat_map(|section| &section.rows) {
@@ -320,7 +436,8 @@ pub fn controls(sections: &[Vec<Section>; 2]) -> Vec<Control> {
             Row::Line(pieces) => all.extend(pieces.iter().filter_map(of)),
             Row::Cells(cells) => all.extend(cells.iter().flatten().filter_map(of)),
             Row::Week => all.extend((0..7).map(|day| Control::Pick(Setting::Weekday(day)))),
-            Row::About(_) | Row::Calendar { .. } | Row::Nothing(_) => {}
+            Row::Calendar(OnPage { of: Ok(id), .. }) => all.extend([Control::Write(Field::Letters(*id)), Control::Pick(Setting::Role(*id)), Control::Write(Field::Stars(*id))]),
+            Row::About(_) | Row::Calendar(_) | Row::Nothing(_) => {}
         }
     }
     all
@@ -338,6 +455,8 @@ pub struct Open {
     /// The settings: the control the keys act on, and the list it has opened.
     pub at: Option<usize>,
     pub list: Option<List>,
+    /// What is being written at that control, which has the keyboard then.
+    pub writes: Option<String>,
     /// The archive: the row the keys act on, and whether that one is asked
     /// about; the second `f` forgets it.
     pub row: usize,
@@ -356,13 +475,13 @@ pub struct List {
 /// What a page holds while a key is pressed.
 pub struct Contents<'a> {
     pub controls: &'a [Control],
-    pub settings: &'a Settings,
+    pub holds: Holds<'a>,
     /// How many rows the archive has.
     pub rows: usize,
 }
 
 /// What a key or the mouse asked a page for.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Does {
     /// Only what is shown has changed, if anything.
     Shown,
@@ -371,6 +490,8 @@ pub enum Does {
     Undo,
     /// This one is to be set to this.
     Set(Setting, i32),
+    /// This is to stand there.
+    Write(Field, String),
     Push(Button),
     /// The archive's row at this place goes back on the board, or away for good.
     PutBack(usize),
@@ -379,9 +500,9 @@ pub enum Does {
 
 impl List {
     /// The list of what `setting` can be, open at what holds.
-    pub fn of(setting: Setting, settings: &Settings) -> List {
-        let choices = setting.choices(settings);
-        let marked = choices.iter().position(|(value, _)| *value == setting.value(settings)).unwrap_or(0);
+    pub fn of(setting: Setting, holds: Holds) -> List {
+        let choices = setting.choices(holds);
+        let marked = choices.iter().position(|(value, _)| *value == setting.value(holds)).unwrap_or(0);
         let first = marked.saturating_sub(CHOICES / 2).min(choices.len().saturating_sub(CHOICES));
         List { setting, marked, first }
     }
@@ -393,23 +514,38 @@ impl List {
     }
 
     /// Shows the choices `by` further down.
-    pub fn scroll(&mut self, by: isize, settings: &Settings) {
-        let last = self.setting.choices(settings).len().saturating_sub(CHOICES);
+    pub fn scroll(&mut self, by: isize, holds: Holds) {
+        let last = self.setting.choices(holds).len().saturating_sub(CHOICES);
         self.first = self.first.saturating_add_signed(by).min(last);
     }
 }
 
 impl Open {
     pub fn new(page: Page) -> Open {
-        Open { page, at: None, list: None, row: 0, forgets: false }
+        Open { page, at: None, list: None, writes: None, row: 0, forgets: false }
     }
 
     /// What a key does on the page. It closes on the key that opened it, and on
-    /// Escape; an open list owns the keys.
+    /// Escape; an open list owns the keys, and so does what is being written.
     pub fn press(&mut self, key: Press, on: &Contents) -> Does {
         let asked = std::mem::take(&mut self.forgets);
+        if self.writes.is_some() {
+            return match key {
+                Press::Enter => self.written(on),
+                Press::Tab | Press::BackTab => {
+                    let does = self.written(on);
+                    self.step(key, on);
+                    does
+                }
+                Press::Escape => {
+                    self.writes = None;
+                    Does::Shown
+                }
+                _ => Does::Shown,
+            };
+        }
         if let Some(list) = &mut self.list {
-            let choices = list.setting.choices(on.settings);
+            let choices = list.setting.choices(on.holds);
             match key {
                 Press::Up => list.step(-1, choices.len()),
                 Press::Down => list.step(1, choices.len()),
@@ -423,21 +559,24 @@ impl Open {
                 Press::Escape | Press::Tab | Press::BackTab => self.list = None,
                 _ => {}
             }
-            if matches!(key, Press::Tab | Press::BackTab) { self.step(key, on.controls.len()) }
+            if matches!(key, Press::Tab | Press::BackTab) {
+                self.step(key, on);
+            }
             return Does::Shown;
         }
         match (self.page, key) {
             (_, Press::Escape) | (Page::Settings, Press::Key('s')) | (Page::Archive, Press::Key('a')) => return Does::Close,
             (_, Press::Key('u')) => return Does::Undo,
-            (Page::Settings, Press::Tab | Press::BackTab) => self.step(key, on.controls.len()),
+            (Page::Settings, Press::Tab | Press::BackTab) => self.step(key, on),
             (Page::Settings, Press::Up | Press::Down | Press::Enter) => {
                 match (self.at.and_then(|at| on.controls.get(at)), key) {
-                    (Some(Control::Pick(setting)), Press::Enter) => self.list = Some(List::of(*setting, on.settings)),
+                    (Some(Control::Pick(setting)), Press::Enter) => self.list = Some(List::of(*setting, on.holds)),
                     (Some(Control::Push(button)), Press::Enter) => return Does::Push(*button),
+                    (Some(Control::Write(field)), Press::Enter) => self.writes = Some(field.value(on.holds).into()),
                     // The next or the one before, without the list.
                     (Some(Control::Pick(setting)), _) => {
-                        let mut list = List::of(*setting, on.settings);
-                        let (choices, was) = (setting.choices(on.settings), list.marked);
+                        let mut list = List::of(*setting, on.holds);
+                        let (choices, was) = (setting.choices(on.holds), list.marked);
                         list.step(if key == Press::Down { 1 } else { -1 }, choices.len());
                         if list.marked != was {
                             return Does::Set(*setting, choices[list.marked].0);
@@ -466,7 +605,9 @@ impl Open {
     }
 
     /// The next control, or the one before; after the last comes the first.
-    fn step(&mut self, key: Press, of: usize) {
+    /// One for words is written in at once.
+    fn step(&mut self, key: Press, on: &Contents) {
+        let of = on.controls.len();
         self.at = match (self.at.filter(|at| *at < of), key) {
             _ if of == 0 => None,
             (None, Press::Tab) => Some(0),
@@ -474,6 +615,16 @@ impl Open {
             (Some(at), Press::Tab) => Some((at + 1) % of),
             (Some(at), _) => Some((at + of - 1) % of),
         };
+        self.writes = self.at.and_then(|at| if let Control::Write(field) = on.controls[at] { Some(field.value(on.holds).into()) } else { None });
+    }
+
+    /// Ends the writing, and what was written holds.
+    pub fn written(&mut self, on: &Contents) -> Does {
+        let field = self.at.and_then(|at| on.controls.get(at));
+        match (field, self.writes.take()) {
+            (Some(Control::Write(field)), Some(text)) if field.value(on.holds) != text => Does::Write(*field, text),
+            _ => Does::Shown,
+        }
     }
 }
 
@@ -567,8 +718,14 @@ pub fn archive_title(rows: &[ArchiveRow]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan::sorting::{How, Kind};
     use crate::tasks::Session;
     use chrono::TimeZone;
+
+    fn holds(settings: &Settings) -> Holds<'_> {
+        static NONE: std::sync::OnceLock<Sorting> = std::sync::OnceLock::new();
+        Holds { settings, sorting: NONE.get_or_init(Sorting::default), calendars: &[] }
+    }
 
     /// Whatever is chosen, in whatever order, the settings stay such that the
     /// file and the planner can keep them.
@@ -583,8 +740,8 @@ mod tests {
         for _ in 0..4000 {
             dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             let setting = all[(dice >> 33) as usize % all.len()];
-            let choices = setting.choices(&settings);
-            assert!(choices.iter().any(|(value, _)| *value == setting.value(&settings)), "{setting:?} has what holds");
+            let choices = setting.choices(holds(&settings));
+            assert!(choices.iter().any(|(value, _)| *value == setting.value(holds(&settings))), "{setting:?} has what holds");
             let (value, words) = &choices[(dice >> 45) as usize % choices.len()];
             assert_eq!((&setting.words(*value), words.is_empty()), (words, false));
             let to = setting.choose(&settings, *value);
@@ -620,9 +777,60 @@ mod tests {
     }
 
     fn boxes(open: &mut Open, settings: &Settings, keys: &[Press]) -> Does {
-        let sections = super::settings(1320, &[], &[Routine { id: 7, name: "Lunch".into(), weekdays: EVERY_DAY, day: 0, start: 720, end: 765 }]);
+        let sections = super::settings(1320, &[], &[Routine { id: 7, name: "Lunch".into(), weekdays: EVERY_DAY, day: 0, start: 720, end: 765 }], &[]);
         let controls = controls(&sections);
-        keys.iter().map(|key| open.press(*key, &Contents { controls: &controls, settings, rows: 0 })).last().unwrap_or(Does::Shown)
+        keys.iter().map(|key| open.press(*key, &Contents { controls: &controls, holds: holds(settings), rows: 0 })).last().unwrap_or(Does::Shown)
+    }
+
+    /// A calendar's role, letters and words, without the mouse. What is written
+    /// holds once the keys go on; Escape leaves it as it was.
+    #[test]
+    fn the_calendars_answer_the_keys() {
+        use Press::{Down, Enter, Escape, Key, Tab};
+        let settings = Settings::default();
+        let calendar = |at: usize, letters: &str, name: &str, of| OnPage { at, letters: letters.into(), name: name.into(), of };
+        let calendars = [calendar(0, "ME", "Mine", Err("what you add yourself")), calendar(3, "LE", "Lectures", Ok(41)), calendar(4, "CL", "Club", Ok(7))];
+        let mut sorting = Sorting::default();
+        let rule = |label: &str, becomes, estimate| Rule { kind: Kind { calendar: 41, due: false, code: None, shape: label.into() }, label: label.into(), how: How { becomes, estimate, length: 0, own_hours: false }, used: 3 };
+        sorting.rules = vec![rule("Lab #", Becomes::Both, 90), rule("Fair", Becomes::Skip, 0)];
+        let sections = super::settings(1320, &calendars, &[], &sorting.rules);
+        let said: Vec<String> = sections[1]
+            .iter()
+            .filter(|section| section.title == "Import rules")
+            .flat_map(|section| &section.rows)
+            .filter_map(|row| if let Row::Cells(cells) = row { Some(cells) } else { None })
+            .map(|cells| cells.concat().iter().map(|piece| if let Piece::Strong(text) | Piece::Words(text) | Piece::Dim(text) | Piece::Push(_, text) = piece { text.as_str() } else { "" }).collect::<Vec<_>>().join(" | "))
+            .collect();
+        assert_eq!(said, ["Lab # | event + its task · 1h30 | used 3× | remove", "Fair | skip | used 3× | remove"]);
+        let controls = controls(&sections);
+        let first = controls.iter().position(|control| *control == Control::Write(Field::Letters(41))).unwrap();
+        assert_eq!(controls[first..first + 6], [Control::Write(Field::Letters(41)), Control::Pick(Setting::Role(41)), Control::Write(Field::Stars(41)), Control::Write(Field::Letters(7)), Control::Pick(Setting::Role(7)), Control::Write(Field::Stars(7))]);
+        assert_eq!(controls.iter().filter(|control| matches!(control, Control::Push(Button::RemoveRule(_)))).count(), 2);
+
+        let mut open = Open { at: Some(first - 1), ..Open::new(Page::Settings) };
+        let press = |open: &mut Open, sorting: &Sorting, key| open.press(key, &Contents { controls: &controls, holds: Holds { settings: &settings, sorting, calendars: &calendars }, rows: 0 });
+        let holds = |sorting| Holds { settings: &settings, sorting, calendars: &calendars };
+        assert_eq!((press(&mut open, &sorting, Tab), open.writes.as_deref()), (Does::Shown, Some("LE")), "Tab writes at once");
+        assert_eq!((press(&mut open, &sorting, Key('s')), press(&mut open, &sorting, Key('u')), open.writes.is_some()), (Does::Shown, Does::Shown, true), "letters are not keys now");
+        open.writes = Some("xq".into());
+        assert_eq!((press(&mut open, &sorting, Escape), open.writes.take(), open.at), (Does::Shown, None, Some(first)));
+        press(&mut open, &sorting, Enter);
+        open.writes = Some(" xq".into());
+        assert_eq!(press(&mut open, &sorting, Tab), Does::Write(Field::Letters(41), " xq".into()));
+        let sorting = Field::Letters(41).write(holds(&sorting), " xq").unwrap();
+        assert_eq!(sorting.calendars[&41].letters, "XQ");
+        for (text, says) in [("cl", "CL is what Club has already"), ("ME", "ME is what Mine has already"), ("q", "A calendar has two letters or digits on the board"), ("q-", "A calendar has two letters or digits on the board")] {
+            assert_eq!(Field::Letters(41).write(holds(&sorting), text), Err(says.into()));
+        }
+        assert_eq!(Field::Letters(41).write(holds(&sorting), "").unwrap().calendars.len(), 0, "the first of its name again");
+        // Its role, from the list or without it.
+        assert_eq!((press(&mut open, &sorting, Down), open.writes.is_some()), (Does::Set(Setting::Role(41), 1), false));
+        assert_eq!(Setting::Role(41).sort(&sorting, 4).unwrap().role(41), Role::Own);
+        assert_eq!(Setting::Role(7).choices(holds(&sorting)).iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["blocks time", "is the job’s", "shown as a backdrop", "becomes tasks", "my own entries"]);
+        // The words that star, as they are compared.
+        assert_eq!((press(&mut open, &sorting, Tab), open.writes.replace("Exam, Tentti ".into()).as_deref()), (Does::Shown, Some("")));
+        assert_eq!((press(&mut open, &sorting, Enter), open.writes.take()), (Does::Write(Field::Stars(41), "Exam, Tentti ".into()), None));
+        assert_eq!(Field::Stars(41).write(holds(&sorting), "Exam, Tentti ").unwrap().calendars[&41].stars, "exam, tentti");
     }
 
     /// Everything on the page with the settings can be reached and changed
@@ -642,8 +850,8 @@ mod tests {
         assert_eq!((boxes(&mut open, &settings, &[Down, Down, Enter]), open.list), (Does::Set(Setting::Limit, 600), None));
         assert_eq!((boxes(&mut open, &settings, &[Enter, Down, Escape]), open.list, open.at), (Does::Shown, None, Some(2)), "Escape closes the list alone");
         // A long one goes along with the mark.
-        let mut list = List::of(Setting::Leave, &settings);
-        let of = Setting::Leave.choices(&settings).len();
+        let mut list = List::of(Setting::Leave, holds(&settings));
+        let of = Setting::Leave.choices(holds(&settings)).len();
         assert_eq!((list.marked, list.first), (18, 10));
         list.step(CHOICES as isize, of);
         assert_eq!((list.marked, list.first), (34, 19));
@@ -668,7 +876,7 @@ mod tests {
         let settings = Settings::default();
         let mut open = Open::new(Page::Archive);
         let mut press = |keys: &[Press], rows: usize| {
-            let does = keys.iter().map(|key| open.press(*key, &Contents { controls: &[], settings: &settings, rows })).last().unwrap_or(Does::Shown);
+            let does = keys.iter().map(|key| open.press(*key, &Contents { controls: &[], holds: holds(&settings), rows })).last().unwrap_or(Does::Shown);
             (does, open.row, open.forgets)
         };
         assert_eq!(press(&[Key('j'), Key('j')], 3), (Does::Shown, 2, false));
