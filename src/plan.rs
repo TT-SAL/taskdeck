@@ -1057,6 +1057,8 @@ impl Plan {
     }
 }
 
+pub mod planner;
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1116,6 +1118,12 @@ pub(crate) mod tests {
                 }
                 plan.events.push(event);
             }
+        }
+        // All-day events take no time, so `busy` does not have them.
+        for (n, e) in board["events"].as_array().unwrap().iter().enumerate().filter(|(_, e)| e.get("all").is_some()) {
+            let mut event = Event::new(EventId::Item(n as u64), int(&e["d"]), settings.window.0, settings.window.1, e["name"].as_str().unwrap(), 0);
+            (event.all_day, event.days) = (true, e.get("days").map_or(1, int));
+            plan.events.push(event);
         }
         for (n, t) in board["tasks"].as_array().unwrap().iter().enumerate() {
             let mut task = Task::new(n as u64 + 1, t["id"].as_str().unwrap());
