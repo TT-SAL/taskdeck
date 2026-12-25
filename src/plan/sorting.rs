@@ -12,8 +12,9 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use super::edit::Edit;
-use super::feeds::{Named, is_due, opens, shape};
-use super::{Arrival, DAY, Event, EventId, Plan, Task, abs};
+use super::feeds::{Named, is_due, named, opens, shape};
+use super::{Arrival, Change, DAY, Event, EventId, Plan, Task, abs};
+use crate::subscriptions::LONG_EVENT_MINUTES;
 
 /// An event of a calendar as its file names it. What was decided and marked is
 /// kept by this, for a calendar hands out nothing that would hold longer.
@@ -65,6 +66,26 @@ pub struct Entry {
     pub marked: OfEvent,
     /// What there is to say of it when it waits, besides that it is new.
     pub note: Option<String>,
+    /// Its calendar no longer has it: this is what was remembered of it.
+    pub gone: bool,
+}
+
+/// When an entry is: its day, and its start and end there. An all-day one has
+/// the whole day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct When(pub NaiveDate, pub i32, pub i32);
+
+/// What a calendar has changed of an entry that was sorted, until the user has
+/// seen it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changed {
+    /// The entry as it is now; a cancelled one as it was.
+    #[serde(flatten)]
+    pub entry: FeedEvent,
+    pub end: i32,
+    /// When it was before. Without that it was cancelled.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub was: Option<When>,
 }
 
 /// What a calendar's entries are used for until the user decides.
@@ -233,15 +254,15 @@ impl Sorting {
 }
 
 /// What was decided, by what it was decided about.
-struct Decisions<'a>(HashMap<&'a Which, Becomes>);
+pub struct Decisions<'a>(HashMap<&'a Which, Becomes>);
 
 impl<'a> Decisions<'a> {
-    fn of(sorting: &'a Sorting) -> Decisions<'a> {
+    pub fn of(sorting: &'a Sorting) -> Decisions<'a> {
         Decisions(sorting.decided.iter().map(|decided| (&decided.which, decided.becomes)).collect())
     }
 
     /// Of one entry: for it alone, or for its series.
-    fn about(&self, entry: &Entry) -> Option<Becomes> {
+    pub fn about(&self, entry: &Entry) -> Option<Becomes> {
         self.0.get(&Which::One(entry.by.clone())).or_else(|| self.0.get(&Which::All(entry.series()))).copied()
     }
 }
@@ -265,6 +286,9 @@ pub enum Waits {
     Events(Vec<EventId>),
     /// A deadline that nobody has made a task yet.
     Due(EventId),
+    /// Entries that were sorted, and that their calendar has changed since, all
+    /// in the same way.
+    Changed(Vec<EventId>),
 }
 
 impl Waiting {
@@ -273,29 +297,22 @@ impl Waiting {
         matches!(self.of, Waits::Due(_))
     }
 
-    /// The events it is about.
-    pub fn events(&self) -> &[EventId] {
-        if let Waits::Events(ids) = &self.of { ids } else { &[] }
+    /// A change of its calendar, and nothing that is new.
+    pub fn is_change(&self) -> bool {
+        matches!(self.of, Waits::Changed(_))
     }
 
-    /// How many entries it is about.
-    pub fn len(&self) -> usize {
-        self.events().len().max(1)
-    }
-
-    pub fn has(&self, id: EventId) -> bool {
+    /// The entries it is about.
+    pub fn entries(&self) -> &[EventId] {
         match &self.of {
-            Waits::Events(ids) => ids.contains(&id),
-            Waits::Due(of) => *of == id,
+            Waits::Events(ids) | Waits::Changed(ids) => ids,
+            Waits::Due(id) => std::slice::from_ref(id),
         }
     }
 
-    /// The entry it is about, or the first of them.
+    /// The first of them.
     pub fn first(&self) -> EventId {
-        match &self.of {
-            Waits::Events(ids) => ids[0],
-            Waits::Due(id) => *id,
-        }
+        self.entries()[0]
     }
 }
 
@@ -312,6 +329,41 @@ enum Is {
 const MOMENT: i32 = 15;
 
 impl Entry {
+    /// What an entry is known by on the screen.
+    pub fn id_of(by: &FeedEvent, all_day: bool) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        (by.calendar, &by.title, by.day, by.start, all_day).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// One that its calendar no longer has, from what was remembered: its name
+    /// and when it was, `day` days from today. `calendar` is its place in the
+    /// plan's.
+    pub fn remembered(by: FeedEvent, end: i32, calendar: usize, day: i32) -> Entry {
+        let all_day = (by.start, end) == (0, DAY);
+        Entry {
+            id: Entry::id_of(&by, all_day),
+            calendar,
+            day,
+            start: by.start,
+            end,
+            all_day,
+            days: 1,
+            frames: !all_day && end - by.start >= LONG_EVENT_MINUTES,
+            place: String::new(),
+            named: named(&by.title, ""),
+            marked: OfEvent::default(),
+            note: None,
+            gone: true,
+            by,
+        }
+    }
+
+    pub fn when(&self) -> When {
+        if self.all_day { When(self.by.day, 0, DAY) } else { When(self.by.day, self.start, self.end) }
+    }
+
     fn is(&self, role: Role) -> Is {
         let what = self.named.what();
         let moment = !self.all_day && self.end - self.start <= MOMENT;
@@ -326,6 +378,11 @@ impl Entry {
         }
     }
 
+    /// In a calendar that is used for this it is a deadline, and no event.
+    pub fn is_deadline(&self, role: Role) -> bool {
+        self.is(role) == Is::Due
+    }
+
     /// When it is due, as a day and a minute of that.
     pub fn due(&self) -> (i32, i32) {
         (self.day, if self.all_day || self.start == DAY - 1 { DAY } else { self.start })
@@ -337,7 +394,13 @@ impl Entry {
         self.marked.backdrop.unwrap_or(self.frames)
     }
 
-    fn is_over(&self, now: i32) -> bool {
+    /// When the work for it is due: when it starts, but a backdrop's when it is
+    /// over.
+    pub fn work_due(&self) -> (i32, i32) {
+        (self.day, if self.is_frame() { self.end.min(DAY - 1) } else { self.start })
+    }
+
+    pub fn is_over(&self, now: i32) -> bool {
         if self.all_day { self.day + self.days <= 0 } else { abs(self.day, self.end) <= now }
     }
 
@@ -390,9 +453,14 @@ fn has_word(words: &str, title: &str) -> bool {
     words.to_lowercase().split([',', ' ']).any(|word| !word.is_empty() && title.contains(word))
 }
 
+/// What changes have to have in common to be one thing to look at: the kind of
+/// the entry, and by how much it was moved, or its name where it is gone.
+type Alike = (Kind, Result<(i64, i32, i32), Series>);
+
 impl Plan {
     /// Makes of the calendars' entries what was decided of them: events up to
-    /// `reach` days on, deadlines that wait, and the inbox.
+    /// `reach` days on, deadlines that wait, and the inbox. First in that is
+    /// what a calendar has changed.
     pub fn sort_out(&mut self) {
         let (entries, sorting) = (self.entries.clone(), self.sorting.clone());
         let ids: Rc<HashMap<u64, usize>> = Rc::new(entries.iter().enumerate().map(|(at, entry)| (entry.id, at)).collect());
@@ -417,7 +485,28 @@ impl Plan {
         // alone, so that the rest is still at hand.
         let mut series: HashMap<Series, usize> = HashMap::new();
         let mut begins: HashMap<Series, (i32, i32)> = HashMap::new();
-        for entry in entries.iter().filter(|entry| !entry.marked.hidden) {
+        // What was moved in the same way is one thing to look at, and so are
+        // those of one name that are gone.
+        let changed: HashMap<FeedEvent, Option<When>> = self.changes.iter().map(|changed| (changed.entry.clone(), changed.was)).collect();
+        let mut news: Vec<(Alike, Waiting)> = Vec::new();
+        let mut note = |entry: &Entry, due: bool, was: Option<When>, title: String| {
+            let by = was.map(|When(day, start, end)| ((entry.by.day - day).num_days(), entry.by.start - start, entry.when().2 - end));
+            let key = (Self::kind(entry, due), by.ok_or_else(|| entry.series()));
+            let id = EventId::Feed(entry.id);
+            match news.iter_mut().find(|(other, _)| *other == key) {
+                Some((_, Waiting { of: Waits::Changed(ids), .. })) => ids.push(id),
+                _ => news.push((key.clone(), Waiting { of: Waits::Changed(vec![id]), title, kind: key.0, note: None, opens: None })),
+            }
+        };
+        // What is gone comes last: where another calendar still has it, nothing
+        // was cancelled.
+        let there = |gone: bool| entries.iter().filter(move |entry| entry.gone == gone && !entry.marked.hidden);
+        for entry in there(false).chain(there(true)) {
+            let change = changed.get(&entry.by).copied().filter(|was| was.is_some() || entry.gone);
+            if entry.gone && change.is_none() {
+                // That has been seen.
+                continue;
+            }
             let (id, role) = (EventId::Feed(entry.id), role(entry));
             let is = entry.is(role);
             if is == Is::Opens {
@@ -426,6 +515,13 @@ impl Plan {
             let title = titles.title(&entry.named, is == Is::Due);
             let becomes = decided.about(entry);
             let over = entry.is_over(now);
+            if let (Some(was), Some(Becomes::Task | Becomes::Event)) = (change, becomes) {
+                // What was made of it is the user's, and is there or not.
+                let task = self.tasks.iter().find(|task| task.made_of == Some(id)).map(|task| task.name.clone());
+                if let Some(name) = task.or_else(|| self.events.iter().find(|event| event.made_of == Some(id)).map(|event| event.title.clone())) {
+                    note(entry, true, was, name);
+                }
+            }
             if is == Is::Due {
                 let due = entry.due();
                 if becomes.is_none() && abs(due.0, due.1) > now {
@@ -456,6 +552,12 @@ impl Plan {
             if !shown {
                 continue;
             }
+            let change = change.filter(|_| becomes.is_some());
+            if let Some(was) = change {
+                note(entry, false, was, title.clone());
+            } else if entry.gone {
+                continue;
+            }
             // What lasts whole days takes no time in any case: there is nothing
             // to decide.
             let waits = becomes.is_none() && !over && role != Role::Own && !entry.all_day;
@@ -482,13 +584,27 @@ impl Plan {
             event.star = entry.marked.star.unwrap_or(!waits && has_word(words, &event.title));
             event.backdrop = !entry.all_day && entry.marked.backdrop.unwrap_or(by_itself);
             (event.place, event.all_day, event.days, event.unsorted) = (entry.place.clone(), entry.all_day, entry.days, waits);
+            event.change = change.map(|was| match was {
+                Some(When(day, start, end)) => Change::Moved { day: i32::try_from((day - self.today).num_days()).unwrap_or(i32::MIN), start, end },
+                None => Change::Cancelled,
+            });
             self.events.push(event);
         }
         self.inbox.sort_by_key(|waiting| {
             let entry = if let EventId::Feed(id) = waiting.first() { &entries[*ids.get(&id)?] } else { return None };
             Some(begins.get(&entry.series()).copied().filter(|_| !waiting.is_due()).unwrap_or((entry.day, entry.start)))
         });
+        let mut news: Vec<Waiting> = news.into_iter().map(|(_, waiting)| waiting).collect();
+        news.sort_by_key(|waiting| self.entry(waiting.first()).map(|entry| (entry.day, entry.start)));
+        self.inbox.splice(0..0, news);
         self.index();
+    }
+
+    /// What its calendar has changed of an entry that was sorted, and nobody
+    /// has seen yet.
+    pub fn changed(&self, id: EventId) -> Option<&Changed> {
+        let entry = self.entry(id)?;
+        self.changes.iter().find(|changed| changed.entry == entry.by)
     }
 
     pub fn entry(&self, id: EventId) -> Option<&Entry> {
@@ -504,7 +620,7 @@ impl Plan {
 
     /// How many more of its kind wait in the inbox.
     pub fn alike(&self, waiting: &Waiting) -> usize {
-        self.inbox.iter().filter(|other| other.kind == waiting.kind).count().saturating_sub(1)
+        self.inbox.iter().filter(|other| !other.is_change() && other.kind == waiting.kind).count().saturating_sub(1)
     }
 
     fn title(&self, entry: &Entry, due: bool) -> String {
@@ -532,13 +648,14 @@ impl Plan {
         let work = self.calendars.get(first.calendar).is_some_and(|calendar| calendar.work);
         let estimate = Some(how.estimate).filter(|minutes| *minutes > 0);
         let task = |name: String, due: (i32, i32)| Task { severity: Some(3), due: Some(due), estimate, job: work, ..Task::new(0, name) };
-        let due = |entry: &Entry| self.work_due(entry);
+        let from = |entry: &Entry| Some(EventId::Feed(entry.id));
+        let due = |entry: &Entry| entry.work_due();
         let made = |to: Task| Edit::Task { from: None, to: Some(to) };
         match (&waiting.of, how.becomes) {
             (Waits::Events(ids), Becomes::Task | Becomes::Event) => {
                 let entries: Vec<&Entry> = ids.iter().filter_map(|id| self.entry(*id)).collect();
                 entries.iter().for_each(|entry| sorting.decide(Which::One(entry.by.clone()), Becomes::Task));
-                Some(entries.into_iter().map(|entry| made(task(title.clone(), due(entry)))).collect())
+                Some(entries.into_iter().map(|entry| made(Task { made_of: from(entry), ..task(title.clone(), due(entry)) })).collect())
             }
             (Waits::Events(ids), becomes) => {
                 sorting.decide(self.which(waiting)?, becomes);
@@ -550,13 +667,14 @@ impl Plan {
                 }
                 Some(vec![made(Task { prepares: Some(ids[0]), ..task(work_of(first, &title), due(first)) }), Edit::Star(ids[0], true)])
             }
+            (Waits::Changed(_), _) => None,
             (Waits::Due(_), becomes) => {
                 let (day, minute) = first.due();
                 let edits = match becomes {
-                    Becomes::Task => vec![made(task(title, (day, minute)))],
+                    Becomes::Task => vec![made(Task { made_of: from(first), ..task(title, (day, minute)) })],
                     Becomes::Event => {
                         let (day, from, to) = if how.own_hours { self.hours_in(first)? } else { (day, (minute - if how.length > 0 { how.length } else { 60 }).max(0), minute) };
-                        vec![Edit::Event { from: None, to: Some(Event::new(EventId::Item(0), day, from, to, title, super::OWN)) }]
+                        vec![Edit::Event { from: None, to: Some(Event { made_of: Some(waiting.first()), ..Event::new(EventId::Item(0), day, from, to, title, super::OWN) }) }]
                     }
                     _ => Vec::new(),
                 };
@@ -569,13 +687,7 @@ impl Plan {
     /// What a decision about it is about: all of a series, or one alone.
     pub fn which(&self, waiting: &Waiting) -> Option<Which> {
         let entry = self.entry(waiting.first())?;
-        Some(if waiting.len() > 1 { Which::All(entry.series()) } else { Which::One(entry.by.clone()) })
-    }
-
-    /// When the work for an event is due: when it starts, but a backdrop's when
-    /// it is over.
-    pub fn work_due(&self, entry: &Entry) -> (i32, i32) {
-        (entry.day, if entry.is_frame() { entry.end.min(DAY - 1) } else { entry.start })
+        Some(if waiting.entries().len() > 1 { Which::All(entry.series()) } else { Which::One(entry.by.clone()) })
     }
 
     /// The hours an event gets that is made of a deadline: those its name says,
@@ -625,7 +737,7 @@ impl Plan {
         after.sorting = Rc::new(sorting.clone());
         after.sort_out();
         let mut handled = 0;
-        for waiting in after.inbox.iter().filter(|waiting| waiting.kind == kind) {
+        for waiting in after.inbox.iter().filter(|waiting| !waiting.is_change() && waiting.kind == kind) {
             if let Some(made) = after.settle_waiting(sorting, waiting, how) {
                 edits.extend(made);
                 handled += 1;
@@ -641,7 +753,7 @@ impl Plan {
     /// of the inbox they handle. Nothing where no rule is about any of it.
     pub fn follow_rules(&self) -> Option<(Vec<Edit>, usize)> {
         let (mut sorting, mut edits, mut handled) = ((*self.sorting).clone(), Vec::new(), 0);
-        for waiting in &self.inbox {
+        for waiting in self.inbox.iter().filter(|waiting| !waiting.is_change()) {
             let Some(how) = sorting.rule(&waiting.kind).map(|rule| rule.how) else { continue };
             if let Some(made) = self.settle_waiting(&mut sorting, waiting, how) {
                 edits.extend(made);
@@ -694,7 +806,7 @@ mod tests {
         let by = FeedEvent { calendar, title: title.into(), day: date(day), start };
         let named = named(title, "");
         let id = 1000 * (day + 100) as u64 + 10 * start as u64 + calendar + title.len() as u64 * 1_000_000;
-        Entry { id, by, calendar: (calendar - 4) as usize, day, start, end, all_day: false, days: 1, frames: end - start >= 720, place: named.room.clone(), named, marked: OfEvent::default(), note: None }
+        Entry { id, by, calendar: (calendar - 4) as usize, day, start, end, all_day: false, days: 1, frames: end - start >= 720, place: named.room.clone(), named, marked: OfEvent::default(), note: None, gone: false }
     }
 
     fn whole_day(calendar: u64, day: i32, title: &str) -> Entry {
@@ -718,6 +830,7 @@ mod tests {
         let inbox = plan.inbox.iter().map(|waiting| match &waiting.of {
             Waits::Events(ids) => format!("{}x {}", ids.len(), waiting.title),
             Waits::Due(_) => format!("due {}", waiting.title),
+            Waits::Changed(ids) => format!("changed {}x {}", ids.len(), waiting.title),
         });
         (events.collect(), inbox.collect())
     }

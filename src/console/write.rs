@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Days, Local, NaiveDate, Timelike};
 
 use super::gather::{event_of, horizon_level, routine_of, task_of};
-use super::marks::{FeedEvent, ItemMark, Marks, OfBlock, Prepares};
+use super::marks::{FeedEvent, Marks, OfBlock, Prepares};
 use crate::board::{BoardError, Command, Kind, Reply};
 use crate::deck::Deck;
 use crate::plan::edit::{Edit, Routine};
@@ -105,12 +105,13 @@ impl Desktop<'_> {
             // What was made and is to be unmade must not have been worked on.
             Edit::Task { from: Some(from), to } => {
                 let item = self.item(from.id).filter(|item| to.is_some() || item.sessions.is_empty());
-                item.is_some_and(|item| Task { prepares: from.prepares, done: from.done, ..task_of(item, self.today, self.marks) } == *from)
+                item.is_some_and(|item| Task { prepares: from.prepares, made_of: from.made_of, done: from.done, ..task_of(item, self.today, self.marks) } == *from)
             }
-            Edit::Event { from: Some(from), .. } => self.item(item_of(from)).and_then(|item| event_of(item, self.today, self.marks)).is_some_and(|event| event == *from),
+            Edit::Event { from: Some(from), .. } => self.item(item_of(from)).and_then(|item| event_of(item, self.today, self.marks)).is_some_and(|event| Event { made_of: from.made_of, ..event } == *from),
             Edit::Routine { from: Some(from), .. } => self.item(from.id).and_then(|item| routine_of(item, self.today)).is_some_and(|routine| same_rule(&routine, from)),
             Edit::Restore(id) => self.archived(*id).is_some(),
             Edit::Sorting { from, .. } => self.marks.sorting == **from,
+            Edit::Changes { from, .. } => self.marks.changes == *from,
             _ => true,
         })
     }
@@ -169,6 +170,7 @@ impl Desktop<'_> {
                 self.marks.mark_event(&event, |mark| mark.backdrop = Some(*on));
             }
             Edit::Sorting { to, .. } => self.marks.sorting = (**to).clone(),
+            Edit::Changes { to, .. } => self.marks.changes.clone_from(to),
             Edit::Hide(EventId::Feed(id), on) => {
                 let event = feed(*id)?;
                 self.marks.mark_event(&event, |mark| mark.hidden = *on);
@@ -229,7 +231,7 @@ impl Desktop<'_> {
                     is_event: false,
                     time_importance: undated.then(|| horizon_level(to.horizon)),
                 })?;
-                Task { id: made.id.ok_or_else(|| gone("That task"))?, estimate: None, star: false, job: false, prepares: None, ..to.clone() }
+                Task { id: made.id.ok_or_else(|| gone("That task"))?, estimate: None, star: false, job: false, prepares: None, made_of: None, ..to.clone() }
             }
         };
         let result = self.change_task(&mut now, to, written);
@@ -278,9 +280,21 @@ impl Desktop<'_> {
             Some(EventId::Feed(event)) => self.feeds.get(&event).cloned().map(Prepares::Event),
             _ => None,
         };
-        self.marks.mark_item(id, |mark| *mark = ItemMark { star: to.star, job: to.job, prepares, ..mark.clone() });
-        (now.star, now.job, now.prepares) = (to.star, to.job, to.prepares);
+        // What the screen does not know at the moment, because its calendar is
+        // switched off, is not forgotten here.
+        let (prepares, made_of) = ((now.prepares != to.prepares).then_some(prepares), (now.made_of != to.made_of).then(|| self.entry(to.made_of)));
+        self.marks.mark_item(id, |mark| {
+            (mark.star, mark.job) = (to.star, to.job);
+            mark.prepares = prepares.unwrap_or_else(|| mark.prepares.take());
+            mark.made_of = made_of.unwrap_or_else(|| mark.made_of.take());
+        });
+        (now.star, now.job, now.prepares, now.made_of) = (to.star, to.job, to.prepares, to.made_of);
         Ok(())
+    }
+
+    /// The entry of a calendar that the screen knows by this id.
+    fn entry(&self, id: Option<EventId>) -> Option<FeedEvent> {
+        if let Some(EventId::Feed(id)) = id { self.feeds.get(&id).cloned() } else { None }
     }
 
     /// Makes an event of the user's own, or makes the one there is into `to`.
@@ -300,10 +314,15 @@ impl Desktop<'_> {
             Ok(())
         });
         if result.is_ok() {
-            self.marks.mark_item(id, |mark| *mark = ItemMark { star: to.star, backdrop: to.backdrop, job: to.calendar == JOB, ..mark.clone() });
+            let made_of = (from.and_then(|from| from.made_of) != to.made_of).then(|| self.entry(to.made_of));
+            self.marks.mark_item(id, |mark| {
+                (mark.star, mark.backdrop, mark.job) = (to.star, to.backdrop, to.calendar == JOB);
+                mark.made_of = made_of.unwrap_or_else(|| mark.made_of.take());
+            });
         }
         // As far as it came, it can be taken back.
         let now = self.item(id).and_then(|item| event_of(item, self.today, self.marks)).ok_or_else(|| gone("That event"))?;
+        let now = Event { made_of: to.made_of, ..now };
         if from != Some(&now) {
             written.done.push(Edit::Event { from: from.cloned(), to: Some(now) });
         }

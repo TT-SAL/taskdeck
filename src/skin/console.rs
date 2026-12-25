@@ -478,11 +478,16 @@ impl Pen {
     /// across: three points on and about two off, fitted so that it ends on a
     /// dash. Where a dash ends within a pixel it covers that pixel in part.
     pub fn dashes(&self, x: f32, y: f32, length: f32, down: bool, colour: Color32) {
+        self.wide_dashes(x, y, length, down, 1.0, colour);
+    }
+
+    /// The same, `wide` points wide, and its dashes that much longer.
+    pub fn wide_dashes(&self, x: f32, y: f32, length: f32, down: bool, wide: f32, colour: Color32) {
         let scale = self.pixels_per_point;
-        let rect = if down { self.rect(x, y, 1.0, length) } else { self.rect(x, y, length, 1.0) };
+        let rect = if down { self.rect(x, y, wide, length) } else { self.rect(x, y, length, wide) };
         let colour = self.tint(colour);
         let mut mesh = egui::Mesh::default();
-        for (from, to) in dashes_of(length) {
+        for (from, to) in dashes_of(length, wide) {
             // Whole pixels, and what is covered of those at both ends.
             let (from, to) = (from * scale, to * scale);
             let mut at = from.floor();
@@ -639,17 +644,16 @@ impl Pen {
     }
 }
 
-/// Where the dashes of a line `length` points long begin and end. It is how a
-/// page draws a dashed border: of the two numbers of dashes that come near to
-/// gaps of two points, the one that comes nearer.
-fn dashes_of(length: f32) -> impl Iterator<Item = (f32, f32)> {
-    const DASH: f32 = 3.0;
-    const GAP: f32 = 2.0;
-    let few = ((length + GAP) / (DASH + GAP)).floor().max(1.0);
-    let gap_with = |dashes: f32| if dashes > 1.0 { (length - dashes * DASH) / (dashes - 1.0) } else { f32::INFINITY };
+/// Where the dashes of a line `length` points long and `thick` wide begin and
+/// end. It is how a page draws a dashed border: of the two numbers of dashes
+/// that come near to gaps of twice its width, the one that comes nearer.
+fn dashes_of(length: f32, thick: f32) -> impl Iterator<Item = (f32, f32)> {
+    let (on, off) = (3.0 * thick, 2.0 * thick);
+    let few = ((length + off) / (on + off)).floor().max(1.0);
+    let gap_with = move |dashes: f32| if dashes > 1.0 { (length - dashes * on) / (dashes - 1.0) } else { f32::INFINITY };
     let (wide, narrow) = (gap_with(few), gap_with(few + 1.0));
-    let (dashes, gap) = if narrow <= 0.0 || (wide - GAP).abs() < (narrow - GAP).abs() { (few, wide) } else { (few + 1.0, narrow) };
-    (0..dashes as i32).map(move |n| if n == 0 { 0.0 } else { n as f32 * (DASH + gap) }).map(move |from| (from, (from + DASH).min(length)))
+    let (dashes, gap) = if narrow <= 0.0 || (wide - off).abs() < (narrow - off).abs() { (few, wide) } else { (few + 1.0, narrow) };
+    (0..dashes as i32).map(move |n| if n == 0 { 0.0 } else { n as f32 * (on + gap) }).map(move |from| (from, (from + on).min(length)))
 }
 
 /// `text` laid out on one line, `lead` points in from its left, and cut with an
@@ -882,14 +886,15 @@ mod tests {
     #[test]
     fn a_dashed_line_ends_on_a_dash() {
         for length in [10.0, 15.0, 94.0, 163.0, 974.0] {
-            let dashes: Vec<_> = dashes_of(length).collect();
+            let dashes: Vec<_> = dashes_of(length, 1.0).collect();
             assert_eq!(dashes[0], (0.0, 3.0));
             assert!((dashes[dashes.len() - 1].1 - length).abs() < 0.01, "{length}: {dashes:?}");
             let near = if length > 20.0 { 1.5..=2.5 } else { 0.4..=4.0 };
             assert!(dashes.windows(2).all(|pair| near.contains(&(pair[1].0 - pair[0].1))), "{length}: {dashes:?}");
         }
-        assert_eq!(dashes_of(2.0).collect::<Vec<_>>(), [(0.0, 2.0)]);
-        assert_eq!(dashes_of(3.0).count(), 1);
+        assert_eq!(dashes_of(2.0, 1.0).collect::<Vec<_>>(), [(0.0, 2.0)]);
+        assert_eq!(dashes_of(3.0, 1.0).count(), 1);
+        assert_eq!(dashes_of(203.0, 2.0).count(), 21, "as on the picture");
     }
 
     /// Centred, on whole pixels; at the design's size it is the window.

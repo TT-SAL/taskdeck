@@ -1,14 +1,15 @@
 //! The inbox of the main screen (CONSOLE, DOCUMENTATION.md §14.19): what the
 //! keys do with an entry of a calendar that nobody has sorted yet, what is said
-//! of it meanwhile, and what the typed line makes of it. What was decided, and
-//! what follows from that, is `plan::sorting`'s.
+//! of it meanwhile, and what the typed line makes of it; and the same for what
+//! a calendar has changed after that. What was decided, and what follows from
+//! that, is `plan::sorting`'s.
 
-use super::desk::{Act, Desk, Press};
+use super::desk::{Act, Desk, Press, Scene, due_said, too_late};
 use super::line::{For, Ink, Words};
 use super::{clock, day_name, duration};
 use crate::plan::edit::Edit;
-use crate::plan::sorting::{Becomes, How, Role, Waiting, Waits, Which, work_of};
-use crate::plan::{DAY, Event, EventId, Plan, Task};
+use crate::plan::sorting::{Becomes, Changed, Entry, How, Role, Waiting, Waits, When, Which, work_of};
+use crate::plan::{DAY, Event, EventId, Horizon, Load, OWN, Plan, Task, abs};
 
 /// The card of the entry that is open.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,14 +33,164 @@ fn at(plan: &Plan, day: i32, minute: i32) -> String {
     if minute == DAY { day } else { format!("{day} {}", clock(minute)) }
 }
 
-/// What the card says of the entry at `n`.
-pub fn card(plan: &Plan, n: usize) -> Option<Card> {
+/// What a calendar has changed of an entry that was sorted, and what there is
+/// of it on the board.
+struct News<'a> {
+    entry: &'a Entry,
+    changed: &'a Changed,
+    /// The task or the event of the user's own that was made of it.
+    task: Option<&'a Task>,
+    own: Option<&'a Event>,
+}
+
+impl<'a> News<'a> {
+    fn of(plan: &'a Plan, id: EventId) -> Option<News<'a>> {
+        let task = plan.tasks.iter().find(|task| task.made_of == Some(id));
+        let own = plan.events.iter().find(|event| event.made_of == Some(id));
+        Some(News { entry: plan.entry(id)?, changed: plan.changed(id)?, task, own })
+    }
+
+    /// It is about a deadline, and not about an event on the board.
+    fn is_due(&self) -> bool {
+        self.task.is_some() || self.own.is_some()
+    }
+}
+
+/// "today", "Mon 21 Dec".
+fn day_said(plan: &Plan, day: i32) -> String {
+    match day {
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        _ => day_name(plan, day, true),
+    }
+}
+
+/// "today 13:00–14:00".
+fn when_said(plan: &Plan, day: i32, start: i32, end: i32) -> String {
+    format!("{} {}–{}", day_said(plan, day), clock(start), clock(if end > DAY { end - DAY } else { end }))
+}
+
+/// What the card says of a change, or of several that are the same.
+fn change_card(plan: &Plan, waiting: &Waiting, count: String, load: Option<&Load>) -> Option<Card> {
+    let id = waiting.first();
+    let news = News::of(plan, id)?;
+    let News { entry, changed, task, own } = news;
+    let more = waiting.entries().len() - 1;
+    let was = changed.was.and_then(|When(day, start, end)| Some((i32::try_from((day - plan.today).num_days()).ok()?, start, end)));
+    let dim = |text: String| (Ink::Dim, text);
+    let warn = |text: String| (Ink::Warn, text);
+    let mut title = task.map(|task| task.name.clone()).or_else(|| own.map(|event| event.title.clone())).unwrap_or_else(|| waiting.title.clone());
+    let mut why: Vec<Words> = Vec::new();
+    let answers;
+    if news.is_due() {
+        let now = entry.due();
+        let of = if task.is_some() { "task" } else { "event" };
+        let and_more = |same: &str| if more > 0 { format!(" {same} {more} more like it.") } else { String::new() };
+        if let Some((day, start, _)) = was {
+            let before = Entry { day, start, ..entry.clone() }.due();
+            let shift = abs(now.0, now.1) - abs(before.0, before.1);
+            let days = (f64::from(shift.abs()) / f64::from(DAY)).round() as i32;
+            let far = if days == 0 || shift.abs() < DAY { duration(shift.abs()) } else { super::count(days as usize, "day") };
+            title += &format!(" · now due {}", due_said(plan, now));
+            why.push(vec![dim(format!("The calendar moved the deadline: it was {}, so {far} {}.{}", when_due(plan, before), if shift < 0 { "earlier" } else { "later" }, and_more("The same goes for")))]);
+        } else {
+            title += " · deadline removed";
+            let blocks = task.map_or(0, |task| plan.blocks_of_task(task.id).filter(|block| !block.done).count());
+            let stay = match blocks {
+                0 => format!("The {of} stays"),
+                blocks => format!("The {of} and its {} stay", super::count(blocks, "block")),
+            };
+            why.push(vec![dim(format!("The calendar no longer lists this deadline. {stay} until you say.{}", and_more("The same goes for")))]);
+        }
+        let mut plans = false;
+        if let (Some(task), true) = (task, was.is_some()) {
+            if task.due != Some(now) {
+                let keeps = task.due.map_or("without a deadline, as you left it".to_string(), |due| format!("the deadline you gave it, {}", due_said(plan, due)));
+                let text = format!("The task keeps {keeps}.");
+                why.push(vec![if task.due.is_none_or(|due| abs(due.0, due.1) > abs(now.0, now.1)) { warn(text) } else { dim(text) }]);
+            }
+            if let Some(estimate) = task.estimate {
+                let left = plan.left(task);
+                why.push(vec![dim(if left > 0 { format!("{} of {} is still to plan.", duration(left), duration(estimate)) } else { "All of its time is planned.".into() })]);
+            }
+            let late = plan.blocks_of_task(task.id).filter(|block| !block.done && too_late(plan, task, block.day, block.end)).count();
+            if late > 0 {
+                why.push(vec![warn(format!("{late} of its blocks {} now after the deadline.", if late == 1 { "is" } else { "are" }))]);
+            } else if load.is_some_and(|load| load.at_risk.contains(&task.id)) {
+                why.push(vec![warn("As things stand it will not be done in time.".into())]);
+            }
+            plans = more == 0 && !plan.fully_planned(task);
+        }
+        if let (Some(event), true) = (own, was.is_some()) {
+            why.push(vec![dim(format!("Your event is {}.", when_said(plan, event.day, event.start, event.end)))]);
+        }
+        answers = match (was, task) {
+            (Some(_), _) if plans => vec![("Enter", "seen"), ("p", "seen, and plan it now")],
+            (Some(_), _) => vec![("Enter", "seen")],
+            (None, Some(_)) if more > 0 => vec![("Enter", "keep the tasks, without a deadline"), ("Del", "drop the tasks and their blocks")],
+            (None, Some(task)) => {
+                let blocks = plan.blocks_of_task(task.id).any(|block| !block.done);
+                vec![("Enter", "keep the task, without a deadline"), ("Del", if blocks { "drop the task and its blocks" } else { "drop the task" })]
+            }
+            (None, None) => vec![("Enter", "keep the event"), ("Del", "drop the event")],
+        };
+    } else {
+        let prepares = plan.tasks.iter().find(|task| task.prepares == Some(id));
+        let (day, start, end) = (entry.day, entry.start, entry.end);
+        let same = |what: &str| match more {
+            0 => String::new(),
+            1 => format!(" The one after it {what}."),
+            _ => format!(" The {more} after it {what}."),
+        };
+        if let Some((from, at, until)) = was {
+            title += &format!(" · now {}", when_said(plan, day, start, end));
+            // Where it still lies on part of its former time, that is not free.
+            let free = if from == day && at < end && until > start { "." } else { "; that time is free again." };
+            why.push(vec![dim(format!("Moved by the calendar. It was {}{free}{}", when_said(plan, from, at, until), same("moved the same way")))]);
+            let takes = plan.event(id).is_some_and(Event::takes_time);
+            let hit: Vec<_> = plan.blocks_on(day).filter(|block| takes && !block.done && block.start < end && block.end > start).collect();
+            if let Some(block) = hit.first() {
+                let name = plan.task(block.task).map_or("", |task| task.name.as_str());
+                let others = if hit.len() > 1 { format!(", and {} more", hit.len() - 1) } else { String::new() };
+                why.push(vec![warn(format!("It now lies on your block {name}, {}–{}{others}.", clock(block.start), clock(block.end))), dim(" Press c afterwards to sort that out.".into())]);
+            }
+            if let Some(due) = prepares.and_then(|task| task.due) {
+                why.push(vec![dim(format!("Its prep task is now due {}.", due_said(plan, due)))]);
+            }
+            answers = vec![("Enter", "seen")];
+        } else {
+            title += " · cancelled";
+            why.push(vec![dim(format!("Cancelled by the calendar. Its time, {}, is free again.{}", when_said(plan, day, start, end), same(if more == 1 { "is cancelled as well" } else { "are cancelled as well" })))]);
+            if let Some(task) = prepares {
+                why.push(vec![dim(format!("Its prep task “{}” is still in your list.", task.name))]);
+            }
+            answers = if more > 0 { vec![("Enter", "take them off the board"), ("m", "keep them as my own events")] } else { vec![("Enter", "take it off the board"), ("m", "keep it as my own event")] };
+        }
+    }
+    if more > 0 {
+        title += &format!(" · and {more} more");
+    }
+    Some(Card { count, calendar: entry.calendar, note: "changed by the calendar".into(), warns: true, title, why, answers })
+}
+
+/// When a deadline was: "Sun 20 Dec 18:00", or only the day at its end.
+fn when_due(plan: &Plan, (day, minute): (i32, i32)) -> String {
+    if minute == DAY { day_said(plan, day) } else { format!("{} {}", day_said(plan, day), clock(minute)) }
+}
+
+/// What the card says of the entry at `n`. `load` knows what will not be done
+/// in time.
+pub fn card(plan: &Plan, n: usize, load: Option<&Load>) -> Option<Card> {
     let waiting = plan.inbox.get(n)?;
+    let count = format!("{} of {}", n + 1, plan.inbox.len());
+    if waiting.is_change() {
+        return change_card(plan, waiting, count, load);
+    }
     let entry = plan.entry(waiting.first())?;
     let (day, start, end) = plan.when(waiting)?;
     let mut note = waiting.note.clone().unwrap_or_else(|| match &waiting.of {
         Waits::Events(ids) if ids.len() > 1 => format!("new series of {}", ids.len()),
-        Waits::Events(_) => "new".into(),
+        Waits::Events(_) | Waits::Changed(_) => "new".into(),
         Waits::Due(_) => "deadline, no estimate yet".into(),
     });
     if let Some((day, minute)) = waiting.opens {
@@ -102,7 +253,7 @@ pub fn card(plan: &Plan, n: usize) -> Option<Card> {
         more => format!(" and applies to the {more} more like it that are waiting"),
     };
     why.push(vec![(Ink::Dim, format!("A letter decides this kind{more}; Enter, or a letter with Shift, decides this one only."))]);
-    Some(Card { count: format!("{} of {}", n + 1, plan.inbox.len()), calendar: entry.calendar, note, warns: false, title, why, answers })
+    Some(Card { count, calendar: entry.calendar, note, warns: false, title, why, answers })
 }
 
 /// What is added when a decision was remembered.
@@ -117,13 +268,17 @@ fn quoted(name: &str) -> String {
 impl Desk {
     /// The keys while an entry of the inbox is open. A letter decides for its
     /// kind; with Shift, and with Enter, for this one alone.
-    pub(super) fn inbox_key(&mut self, plan: &Plan, key: Press) -> Act {
+    pub(super) fn inbox_key(&mut self, scene: &Scene, key: Press) -> Act {
+        let plan = scene.plan;
         let count = plan.inbox.len();
         let (Some(n), Some(waiting)) = (self.inbox, self.inbox.and_then(|n| plan.inbox.get(n))) else {
             self.inbox = None;
             return Act::Shown;
         };
         let Some(entry) = plan.entry(waiting.first()) else { return Act::Shown };
+        if waiting.is_change() && !matches!(key, Press::Key('i' | 'j' | 'k' | 'u') | Press::Alone(_) | Press::Escape | Press::Down | Press::Up) {
+            return self.change_key(scene, waiting, key);
+        }
         let (letter, kind) = match key {
             Press::Key(letter) => (letter, true),
             Press::Alone(letter) => (letter, false),
@@ -142,7 +297,7 @@ impl Desk {
             ('u', _) => return Act::Undo,
             ('s', _) => return self.sorted(plan, waiting, Becomes::Skip, kind, format!("Skipped: {title}")),
             ('a' | 'b', false) => {
-                let all = if waiting.len() > 1 { format!(", all {}", waiting.len()) } else { String::new() };
+                let all = if waiting.entries().len() > 1 { format!(", all {}", waiting.entries().len()) } else { String::new() };
                 let (becomes, what) = if letter == 'b' { (Becomes::Backdrop, "kept as a backdrop") } else { (Becomes::Attend, "blocks time") };
                 return self.sorted(plan, waiting, becomes, kind, format!("{title}: {what}{all}"));
             }
@@ -160,7 +315,7 @@ impl Desk {
             }
             // What needs a number goes through the typed line.
             ('t', due) => {
-                let (day, minute) = if due { (entry.due().0, entry.due().1) } else { plan.work_due(entry) };
+                let (day, minute) = if due { (entry.due().0, entry.due().1) } else { entry.work_due() };
                 let made = Task { due: Some((day, minute)), job: self.is_works(plan, entry.calendar), ..Task::new(0, title) };
                 self.open_line(plan, For::Sort { entry: waiting.first(), becomes: Becomes::Task, kind }, plan.task_line(&made) + " ");
             }
@@ -174,7 +329,7 @@ impl Desk {
                 let Some(which) = plan.which(waiting) else { return Act::Shown };
                 let mut sorting = (*plan.sorting).clone();
                 sorting.decide(which, Becomes::Both);
-                let (day, minute) = plan.work_due(entry);
+                let (day, minute) = entry.work_due();
                 let by = if entry.is_frame() { format!("by {} {} ", plan.day_written(day), clock(minute)) } else { String::new() };
                 let text = format!("{} {by}", quoted(&work_of(entry, &title)));
                 self.open_line(plan, For::Sort { entry: waiting.first(), becomes: Becomes::Both, kind }, text);
@@ -183,6 +338,53 @@ impl Desk {
             _ => return Act::Nothing,
         }
         Act::Shown
+    }
+
+    /// The keys that answer to a change. What it has done to the board is done;
+    /// they only say that it was seen, or what becomes of what is left over.
+    fn change_key(&mut self, scene: &Scene, waiting: &Waiting, key: Press) -> Act {
+        let plan = scene.plan;
+        let ids = waiting.entries();
+        let Some(news) = News::of(plan, waiting.first()) else { return Act::Shown };
+        let all: Vec<News> = ids.iter().filter_map(|id| News::of(plan, *id)).collect();
+        let (gone, due, title) = (news.changed.was.is_none(), news.is_due(), waiting.title.clone());
+        let more = if all.len() > 1 { format!(" and {} more", all.len() - 1) } else { String::new() };
+        let seen = Edit::Changes { from: plan.changes.clone(), to: plan.changes.iter().filter(|changed| !all.iter().any(|news| news.changed == *changed)).cloned().collect() };
+        // Should the calendar list a deadline again, it is asked about again.
+        let asks_again = || {
+            let mut sorting = (*plan.sorting).clone();
+            sorting.decided.retain(|decided| !matches!(&decided.which, Which::One(event) if all.iter().any(|news| news.entry.by == *event)));
+            plan.sorted(sorting)
+        };
+        let (says, mut edits) = match (key, gone, due) {
+            (Press::Enter | Press::Key('a'), false, _) => (format!("Seen: {title}{more}"), Vec::new()),
+            (Press::Enter | Press::Key('a'), true, false) => (format!("Taken off the board: {title}{more}"), Vec::new()),
+            (Press::Key('m'), true, false) => {
+                let own = |news: &News| Edit::Event { from: None, to: Some(Event::new(EventId::Item(0), news.entry.day, news.entry.start, news.entry.end, title.as_str(), OWN)) };
+                (format!("Kept as your own {}: {title}{more}", if all.len() > 1 { "events" } else { "event" }), all.iter().map(own).collect())
+            }
+            (Press::Enter | Press::Key('a'), true, true) => {
+                let undated = |task: &Task| Edit::Task { from: Some(task.clone()), to: Some(Task { due: None, horizon: Horizon::Week, ..task.clone() }) };
+                let mut edits: Vec<Edit> = all.iter().filter_map(|news| news.task).map(undated).collect();
+                let says = if edits.is_empty() { format!("Kept: {title}{more}") } else { format!("Kept without a deadline: {title}{more}") };
+                edits.push(asks_again());
+                (says, edits)
+            }
+            (Press::Remove, true, true) => {
+                let id = |news: &News| news.task.map(|task| task.id).or_else(|| if let EventId::Item(id) = news.own?.id { Some(id) } else { None });
+                let mut edits: Vec<Edit> = all.iter().filter_map(id).map(Edit::Drop).collect();
+                edits.push(asks_again());
+                (format!("Dropped: {title}{more}"), edits)
+            }
+            (Press::Key('p'), false, true) if all.len() == 1 && news.task.is_some_and(|task| !plan.fully_planned(task)) => {
+                (self.inbox, self.selected) = (None, news.task.map(|task| task.id));
+                self.rest_key(scene, key);
+                return Act::Edit(vec![seen]);
+            }
+            _ => return Act::Nothing,
+        };
+        edits.push(seen);
+        self.told(says, edits)
     }
 
     fn is_works(&self, plan: &Plan, calendar: usize) -> bool {
@@ -199,6 +401,15 @@ impl Desk {
     /// is to be said after `says`.
     pub(super) fn sort_by_line(plan: &Plan, id: EventId, becomes: Becomes, kind: bool, edits: &mut Vec<Edit>, says: String) -> String {
         let Some(entry) = plan.entry(id) else { return says };
+        if becomes != Becomes::Both {
+            for edit in edits.iter_mut() {
+                match edit {
+                    Edit::Task { from: None, to: Some(task) } => task.made_of = Some(id),
+                    Edit::Event { from: None, to: Some(event) } => event.made_of = Some(id),
+                    _ => {}
+                }
+            }
+        }
         let task = edits.iter().find_map(|edit| if let Edit::Task { from: None, to: Some(task) } = edit { Some(task.clone()) } else { None });
         let event = edits.iter().find_map(|edit| if let Edit::Event { from: None, to: Some(event) } = edit { Some(event.clone()) } else { None });
         let mut sorting = (*plan.sorting).clone();
@@ -216,7 +427,7 @@ impl Desk {
             (Becomes::Task | Becomes::Both, Some(task), _) => Some(Some(How { estimate: task.estimate.unwrap_or(0), ..becomes.into() })),
             _ => None,
         };
-        let due = plan.inbox.iter().find(|waiting| waiting.has(id)).is_some_and(Waiting::is_due);
+        let due = plan.inbox.iter().find(|waiting| waiting.entries().contains(&id)).is_some_and(Waiting::is_due);
         let says = match how.filter(|_| kind) {
             Some(Some(how)) => says + &remembered(plan.remember(&mut sorting, entry, due, how, edits)),
             Some(None) => says + " · not remembered for others like it, because you set the time by hand",
@@ -265,6 +476,7 @@ mod tests {
             named: named(title, ""),
             marked: OfEvent::default(),
             note: None,
+            gone: false,
         };
         let entries = entries.iter().enumerate().map(entry).collect();
         plan.entries = Rc::new(entries);
@@ -308,7 +520,7 @@ mod tests {
         go(&mut plan, &mut desk, Press::Key('i'));
         // Every lecture is attended, the exercises are only shown.
         while desk.mode() == Mode::Sorting {
-            let card = card(&plan, desk.inbox.unwrap()).unwrap();
+            let card = card(&plan, desk.inbox.unwrap(), None).unwrap();
             match card.title {
                 title if title.contains("Lecture") => go(&mut plan, &mut desk, Press::Key('a')),
                 title if title.contains("Exercise") => go(&mut plan, &mut desk, Press::Key('b')),
@@ -346,7 +558,7 @@ mod tests {
             (90, 600, 105, "ABC-D1234, Navigation, spring 11.1.-9.4.2027 - Lecture - All - Dome"),
         ]);
         let said = |n: usize| {
-            let card = card(&plan, n).unwrap();
+            let card = card(&plan, n, None).unwrap();
             let why: Vec<String> = card.why.iter().map(|words| words.iter().map(|(_, text)| text.as_str()).collect()).collect();
             (format!("{} · {} · {}", card.count, card.note, card.title), why)
         };
@@ -360,6 +572,6 @@ mod tests {
         assert_eq!(head, "4 of 5 · deadline, no estimate yet · Seminar 20.1.2027 klo 9:30-12:30 · due Thu 7 Jan 12:00");
         assert_eq!(why[0], "Proposed as a task: it is a moment with no length, so it reads as a deadline. Its name holds a time, Wed 20 Jan 09:30–12:30: e makes it an event then.");
         assert_eq!(said(4).0, "5 of 5 · new series of 3 · Navigation · Lecture · Fri 8 Jan 10:00–11:45 · whole series, 2 in view");
-        assert_eq!(card(&plan, 5), None);
+        assert_eq!(card(&plan, 5, None), None);
     }
 }

@@ -256,6 +256,8 @@ pub struct Event {
     pub change: Option<Change>,
     pub routine: Option<Cadence>,
     pub job: Option<JobPiece>,
+    /// The entry of a calendar that an event of the user's own was made of.
+    pub made_of: Option<EventId>,
 }
 
 impl Event {
@@ -278,6 +280,7 @@ impl Event {
             change: None,
             routine: None,
             job: None,
+            made_of: None,
         }
     }
 
@@ -338,11 +341,13 @@ pub struct Task {
     pub done: i32,
     /// The event it prepares for.
     pub prepares: Option<EventId>,
+    /// The entry of a calendar it was made of.
+    pub made_of: Option<EventId>,
 }
 
 impl Task {
     pub fn new(id: u64, name: impl Into<String>) -> Task {
-        Task { id, name: name.into(), severity: None, estimate: None, due: None, horizon: Horizon::Month, star: false, job: false, done: 0, prepares: None }
+        Task { id, name: name.into(), severity: None, estimate: None, due: None, horizon: Horizon::Month, star: false, job: false, done: 0, prepares: None, made_of: None }
     }
 
     /// Its severity where it counts: 3 when none is said.
@@ -450,6 +455,8 @@ pub struct Plan {
     pub entries: Rc<Vec<sorting::Entry>>,
     pub sorting: Rc<sorting::Sorting>,
     pub inbox: Vec<sorting::Waiting>,
+    /// What the calendars have changed of what was sorted, until that was seen.
+    pub changes: Vec<sorting::Changed>,
     pub reach: i32,
     /// Where each entry stands among `entries`.
     entry_at: Rc<HashMap<u64, usize>>,
@@ -476,6 +483,7 @@ impl Plan {
             entries: Rc::default(),
             sorting: Rc::default(),
             inbox: Vec::new(),
+            changes: Vec::new(),
             reach: i32::MAX,
             entry_at: Rc::default(),
             events_of: HashMap::new(),
@@ -653,9 +661,14 @@ impl Plan {
 
     // ---- tasks
 
+    /// The blocks a task has on the board.
+    pub fn blocks_of_task(&self, id: u64) -> impl Iterator<Item = &Block> {
+        self.blocks.iter().filter(move |block| block.task == id && block.gone.is_none())
+    }
+
     /// Minutes done on earlier days, and every block's.
     pub fn planned(&self, task: &Task) -> i32 {
-        task.done + self.blocks.iter().filter(|block| block.task == task.id && block.gone.is_none()).map(Block::minutes).sum::<i32>()
+        task.done + self.blocks_of_task(task.id).map(Block::minutes).sum::<i32>()
     }
 
     /// What is left to plan of its estimate.

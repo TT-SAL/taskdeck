@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use super::*;
 use chrono::NaiveDateTime;
+use crate::console::changes::{Look, Said};
 use crate::console::desk::{Act, Acting, Choice, Desk, Mode, Page, Press, Scene, USUAL};
 use crate::console::line::For;
 use crate::console::marks::{FeedEvent, Marks};
@@ -59,6 +60,10 @@ pub(super) struct ConsoleState {
     played: Vec<Edit>,
     /// The board has refused what a rule for the inbox wanted.
     rules_rest: bool,
+    /// What the calendars said when they were last looked at, and which state
+    /// of them that was.
+    said: Option<Said>,
+    looked: Option<(u64, Vec<u64>, NaiveDate)>,
     /// How far the task list is scrolled, and the selection it was last
     /// scrolled for.
     scroll: f32,
@@ -124,6 +129,8 @@ impl ConsoleState {
             changes: 0,
             played: Vec::new(),
             rules_rest: false,
+            said: None,
+            looked: None,
             scroll: 0.0,
             shown: None,
             found_scroll: 0.0,
@@ -666,6 +673,9 @@ impl TaskApp {
                 plain(vec![("← →", "move"), ("Tab", "next gap"), ("1–9", "that gap"), ("↑ ↓", "day"), ("{ }", "shorter / longer"), ("Enter", "drop"), ("Del", "remove"), ("Esc", "cancel")]),
             ),
             (Mode::Asking, _) => (Line::Mode("FOLLOW-UP", "what happened to this block?".into()), plain(vec![("j k", "next / previous"), ("u", "take back"), ("Esc", "leave")])),
+            (Mode::Sorting, _) if desk.inbox.and_then(|at| plan.inbox.get(at)).is_some_and(|waiting| waiting.is_change()) => {
+                (Line::Mode("INBOX", "what should this become?".into()), plain(vec![("Enter", "seen"), ("j k", "next / previous"), ("u", "undo"), ("Esc", "leave")]))
+            }
             (Mode::Sorting, _) => (
                 Line::Mode("INBOX", "what should this become?".into()),
                 plain(vec![("j k", "next / previous"), ("r", "short name"), ("Shift", "this one only"), ("u", "take back"), ("Esc", "leave")]),
@@ -707,8 +717,8 @@ impl TaskApp {
         };
         let note = desk.review.as_ref().filter(|_| mode == Mode::Hand).and_then(|review| review.says(plan));
         let sheet = desk.sheet && mode == Mode::Rest;
-        let card = desk.inbox.filter(|_| mode == Mode::Sorting).and_then(|at| layout::inbox::card(plan, at));
-        side::Says { line, hints, syntax, note, sheet, waiting: waiting.len(), question, inbox: plan.inbox.len(), card, aside: matches!(mode, Mode::Typing | Mode::Hand | Mode::Picked | Mode::Offered) }
+        let card = desk.inbox.filter(|_| mode == Mode::Sorting).and_then(|at| layout::inbox::card(plan, at, held.load.as_ref()));
+        side::Says { line, hints, syntax, note, sheet, waiting: waiting.len(), question, inbox: plan.inbox.len(), changes: plan.inbox.iter().filter(|waiting| waiting.is_change()).count(), card, aside: matches!(mode, Mode::Typing | Mode::Hand | Mode::Picked | Mode::Offered) }
     }
 
     /// The side column: the typed line, load, the tasks and the notes. Returns
@@ -1033,6 +1043,9 @@ const STEP_BACK: f32 = 0.18;
 #[cfg(debug_assertions)]
 fn held_demo(source: Source, settings: &plan::Settings, played: &[Edit]) -> Held {
     let mut demo = layout::demo::Demo::read(Some(source.minute), settings.window);
+    if std::env::var_os("TASKDECK_DEMO").is_some_and(|which| which == "change") {
+        demo = demo.after_a_fetch();
+    }
     demo.plan.settings = *settings;
     demo.plan.carry_out(played);
     let sorting = demo.plan.sorting.clone();

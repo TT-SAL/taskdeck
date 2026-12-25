@@ -87,7 +87,7 @@ impl TaskApp {
         let before = self.console.held.clone();
         let mut held = self.console_held();
         if !before.is_some_and(|before| Rc::ptr_eq(&before, &held)) {
-            if self.console_by_rules(&held) {
+            if self.console_by_calendars() | self.console_by_rules() {
                 held = self.console_held();
             }
             let scene = self.console_scene(&held);
@@ -96,16 +96,65 @@ impl TaskApp {
         held
     }
 
+    /// What the calendars have changed of what was sorted holds, what was made
+    /// of it goes along, and the inbox has it. `false` where nothing has
+    /// changed. This is not the user's doing, so `u` does not take it back.
+    fn console_by_calendars(&mut self) -> bool {
+        // Not under a preview, as below.
+        if self.console.desk.offer.is_some() || demo() {
+            return false;
+        }
+        let today = self.date.date_naive();
+        let state = (self.board.overlay().digest(), self.board.subscriptions().iter().filter(|subscription| subscription.enabled).map(|subscription| subscription.id).collect(), today);
+        // What days it holds is said by every fetch; before the first there is
+        // nothing to compare.
+        let Some(covers) = self.board.overlay().covers.filter(|_| self.console.looked.as_ref() != Some(&state)) else { return false };
+        self.console.looked = Some(state);
+        let held = self.console_held();
+        let (overlay, subscriptions) = (self.board.overlay(), self.board.subscriptions());
+        let before = self.console.said.take().unwrap_or_else(|| Said::read(&self.dirs.data));
+        let now = Said::of(overlay, subscriptions, today);
+        let read = |calendar| before.was_read(overlay, calendar);
+        let noticed = Look { plan: &held.plan, marks: &self.console.marks, filters: &self.feed_filters, subscriptions, until: covers.until }.notice(&before, &now, read);
+        let after = now.after(&before, subscriptions, read);
+        let changed = !noticed.moved.is_empty() || noticed.changes != self.console.marks.changes;
+        if changed {
+            // The marks first: they are what knows the items by the entries.
+            self.console.marks.follow(&noticed.moved);
+            self.console.marks.changes = noticed.changes;
+            self.console.changes += 1;
+            self.console_save_marks();
+            let held = self.console_held();
+            let along = Look { plan: &held.plan, marks: &self.console.marks, filters: &self.feed_filters, subscriptions: self.board.subscriptions(), until: covers.until }.along(&noticed.went);
+            if !along.is_empty()
+                && let Some(error) = self.console_write(&along).refused
+            {
+                self.console.desk.warn(format!("A calendar has moved a deadline, but its task could not go along: {}", error.message));
+            } else if noticed.count > 0 && self.console.desk.mode() == Mode::Rest {
+                let count = self.console_held().plan.inbox.iter().filter(|waiting| waiting.is_change()).count();
+                let things = if count == 1 { "1 thing".to_string() } else { format!("{count} things") };
+                self.console.desk.say(format!("A calendar update arrived: {things} you had sorted changed · i to look"));
+            }
+        }
+        if after != before
+            && let Err(error) = after.save(&self.dirs.data)
+        {
+            self.console.desk.warn(format!("What the calendars said could not be saved: {error}"));
+        }
+        self.console.said = Some(after);
+        changed
+    }
+
     /// What a calendar has brought is handled by the rules that were made for
     /// its kind, and that is said. `u` still takes back what the user did last.
     /// `false` where there is nothing to do.
-    fn console_by_rules(&mut self, held: &super::Held) -> bool {
+    fn console_by_rules(&mut self) -> bool {
         // Not while a preview is open, which is of the board as it is, nor on
         // the demo board, which no calendar changes.
         if self.console.rules_rest || self.console.desk.offer.is_some() || demo() {
             return false;
         }
-        let Some((edits, handled)) = held.plan.follow_rules() else { return false };
+        let Some((edits, handled)) = self.console_held().plan.follow_rules() else { return false };
         let Written { done, refused, .. } = self.console_write(&edits);
         let says = match refused {
             Some(error) => {

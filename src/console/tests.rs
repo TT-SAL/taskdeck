@@ -41,6 +41,58 @@ fn times_and_lengths_are_said_shortly() {
     assert_eq!((ago(1140), ago(2880)), ("19h".into(), "2 d".into()));
 }
 
+/// What a calendar has changed stands where the picture `change` has it: the
+/// line where an event was, the event at its new time, one that is cancelled
+/// and takes no time, the deadline that came sooner, and the alert. With the
+/// day in front, or after it, there is room to say so in words; but not where
+/// something else stands there.
+#[test]
+fn what_a_calendar_changed_is_the_picture() {
+    let mut demo = Demo::read(None, WINDOW).after_a_fetch();
+    let load = demo.plan.load();
+    let at_rest = board(&input(&demo, &load, View::default(), &roughly));
+    let row = |board: &Board, day: i32| board.days.iter().find(|row| row.day == day).unwrap().clone();
+    let bar = |row: &DayRow, name: &str| row.bars.iter().find(|bar| bar.name.contains(name)).map(|bar| (bar.x, bar.w, bar.state, bar.name.clone())).unwrap();
+    assert_eq!((row(&at_rest, 2).was, bar(&row(&at_rest, 2), "Brunch")), (vec![(244, 203, false)], (447, 203, State::Event, "13:30 ⇄ Brunch at parents".into())));
+    assert_eq!(bar(&row(&at_rest, 1), "market"), (325, 163, State::Cancelled, "12:00 Christmas market".into()));
+    assert!(row(&at_rest, 1).free.iter().any(|free| free.text.as_deref().is_some_and(|text| text.contains("4h30"))), "{:?}", row(&at_rest, 1).free);
+    assert!(at_rest.days.iter().filter(|row| row.day != 2).all(|row| row.was.is_empty()));
+    for front in [1, 2] {
+        let board = board(&input(&demo, &load, View { front: Some(front), ..View::default() }, &roughly));
+        assert_eq!(row(&board, 2).was, [(244, 203, true)], "{front} in front");
+    }
+    let list = task_list(&demo.plan, &demo.ranked, Some(&load));
+    let due = |name: &str| list.iter().find_map(|row| if let ListRow::Task(row) = row { Some(row).filter(|row| row.name == name) } else { None }).map(|row| row.due.clone());
+    assert_eq!((due("Weekly review").as_deref(), due("Renew home insurance").as_deref()), (Some("⇄ tmrw 12:00"), Some("tmrw 21:00")));
+    let said = |plan: &Plan, parts: Parts| alert(plan, parts, Some(&plan.load())).map(|alert| (alert.figure, alert.head, alert.text));
+    assert_eq!(said(&demo.plan, ALL), Some(("1h45".into(), "behind".into(), "2 blocks ended without an answer · c answers, r reflows · 3 calendar changes (i)".into())));
+    assert_eq!(said(&demo.plan, Parts { follow_up: false, ..ALL }), Some(("3".into(), "calendar changes".into(), "something you had sorted moved or was cancelled · press i".into())));
+
+    // Something else begins where the words would be.
+    demo.plan.events.push(plan::Event::new(EventId::Item(9000), 2, 660, 780, "Something else", 0));
+    demo.plan.index();
+    let board = board(&input(&demo, &load, View { front: Some(1), ..View::default() }, &roughly));
+    assert_eq!(row(&board, 2).was, [(244, 203, false)]);
+}
+
+/// In the far weeks what was changed is named, also where it is one of many.
+#[test]
+fn a_change_in_the_far_weeks_has_a_name() {
+    let mut demo = Demo::read(None, WINDOW);
+    let lecture = |n: u64, day: i32| plan::Event::new(EventId::Item(9000 + n), day, 600, 705, "Seminar", 0);
+    demo.plan.events.extend((0..4).map(|n| lecture(n, 12 + 7 * n as i32)));
+    let changes = [Some(Change::Moved { day: 11, start: 480, end: 540 }), Some(Change::Cancelled), None, None];
+    let from = demo.plan.events.len() - 4;
+    for (event, change) in demo.plan.events[from..].iter_mut().zip(changes) {
+        event.change = change;
+    }
+    demo.plan.index();
+    let load = demo.plan.load();
+    let board = board(&input(&demo, &load, View::default(), &roughly));
+    let named: Vec<&str> = board.weeks.iter().flat_map(|week| &week.cells).flat_map(|cell| &cell.lines).map(|line| line.text.as_str()).filter(|text| text.contains("Seminar")).collect();
+    assert_eq!(named, ["⇄ 10:00 Seminar", "10:00 Seminar ✕ cancelled"]);
+}
+
 /// The rows fill the board to the point whatever is on it and whatever is in
 /// front: at rest, with each day in front, looking back, paged, rolled up.
 #[test]

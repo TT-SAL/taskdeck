@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use chrono::NaiveDate;
 
-use super::sorting::{OfEvent, Sorting};
+use super::sorting::{Changed, OfEvent, Sorting};
 use super::{Block, ByHand, Cadence, DAY, Event, EventId, JOB, OldPlan, Plan, ROUTINES, Task};
 
 /// A routine as its rule: one record for every day it comes round on.
@@ -60,6 +60,8 @@ pub enum Edit {
     Hide(EventId, bool),
     /// What was decided of the calendars' entries.
     Sorting { from: Rc<Sorting>, to: Rc<Sorting> },
+    /// What the calendars have changed that nobody has seen yet.
+    Changes { from: Vec<Changed>, to: Vec<Changed> },
 }
 
 impl Edit {
@@ -79,6 +81,7 @@ impl Edit {
             Edit::Backdrop(id, on) => Edit::Backdrop(*id, !on),
             Edit::Hide(id, on) => Edit::Hide(*id, !on),
             Edit::Sorting { from, to } => Edit::Sorting { from: to.clone(), to: from.clone() },
+            Edit::Changes { from, to } => Edit::Changes { from: to.clone(), to: from.clone() },
         }
     }
 
@@ -94,7 +97,7 @@ impl Edit {
                 old.day -= days;
                 old.blocks.iter_mut().for_each(|block| block.day -= days);
             }),
-            Edit::Finish(_) | Edit::Drop(_) | Edit::Restore(_) | Edit::Star(..) | Edit::Backdrop(..) | Edit::Hide(..) | Edit::Sorting { .. } => {}
+            Edit::Finish(_) | Edit::Drop(_) | Edit::Restore(_) | Edit::Star(..) | Edit::Backdrop(..) | Edit::Hide(..) | Edit::Sorting { .. } | Edit::Changes { .. } => {}
         }
     }
 }
@@ -294,6 +297,10 @@ impl Plan {
                 }
                 Edit::Sorting { to, .. } => {
                     self.sorting = to.clone();
+                    self.sort_out();
+                }
+                Edit::Changes { to, .. } => {
+                    self.changes = to.clone();
                     self.sort_out();
                 }
             }

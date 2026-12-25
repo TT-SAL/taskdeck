@@ -257,9 +257,15 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     for bar in row.bars.iter().filter(above) {
         self::bar(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, row.day);
     }
+    for (x, w, _) in &row.was {
+        pen.wide_dashes(LEFT + *x as f32, top, *w as f32, false, 2.0, of(HAND, 1.0));
+    }
 
     // Over every line, the words.
     pen.soften();
+    for (x, ..) in row.was.iter().filter(|(.., says)| *says) {
+        pen.glass(LEFT + *x as f32 + 4.0, top + 12.0, "WAS HERE", strong(10.0).spaced(0.6), of(HAND, 1.0), halo);
+    }
     for free in &row.free {
         self::free(pen, free, top + h, row.at_rest, halo);
     }
@@ -575,9 +581,7 @@ fn bar(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
             faint.hatch(x, y, w, h, 4.0, of(c, 1.0), of(c, 0.22));
             faint.round_line(x, y, w, h, 1.0, ink(2, 3, 6, 0.7));
         }
-        State::Cancelled => {
-            pen.inner_line(x, y, w, h, 1.0, of(c, 0.6));
-        }
+        State::Cancelled => pen.round_line(x, y, w, h, 1.0, ink(2, 3, 6, 0.7)),
         State::Planned | State::Running | State::Overlapped => {
             let (width, ring) = match bar.state {
                 State::Running => (2.0, AMBER),
@@ -616,6 +620,9 @@ fn bar(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
     }
 }
 
+/// The line through what is cancelled.
+const STRUCK: Color32 = Color32::from_rgb(255, 107, 127);
+
 /// What a bar's name is set in, and the line under it.
 pub fn name_types(bar: &Bar) -> (Type, Type) {
     (if bar.semibold() || bar.lit == Lit::Asked { strong(bar.size) } else { super::words(bar.size) }, set(WORD, 11.0))
@@ -627,9 +634,10 @@ fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
     let two = bar.second.is_some();
     let large = bar.size == 15.0;
     let colour = match bar.state {
+        State::Cancelled => DIM,
         _ if bar.lit == Lit::Asked => AMBER,
         State::Event | State::Unsorted => TEXT,
-        State::Cancelled | State::Done => DIM,
+        State::Done => DIM,
         State::Planned | State::Running | State::Marked => WHITE,
         State::Proposed => PROPOSED,
         State::Waiting => AMBER,
@@ -647,11 +655,14 @@ fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
     let words = x + 2.0 + bar.tag.width(bar.size) as f32 + 5.0;
     let down = if large { 15.0 } else if two { 12.0 } else if bar.size == 13.0 { 13.0 } else { 11.0 };
     let end = pen.glass(words, y + down, &bar.name, first, colour, halo);
+    let detail_end = bar.second.as_ref().map(|detail| pen.glass(x + 2.0, y + 26.0, detail, second, DIM, halo));
     if bar.state == State::Cancelled {
-        pen.fill(words, y + down - 4.0, end - words, 1.0, DIM);
-    }
-    if let Some(detail) = &bar.second {
-        pen.glass(x + 2.0, y + 26.0, detail, second, DIM, halo);
+        let strike = |from: f32, to: f32, base: f32, size: f32| pen.fill(from, base - (0.36 * size + 0.5).round(), to - from, 1.0, STRUCK);
+        strike(x + 2.0, x + bar.tag.width(bar.size) as f32, y + down, bar.size);
+        strike(words, end, y + down, bar.size);
+        if let Some(end) = detail_end {
+            strike(x + 2.0, end, y + 26.0, 11.0);
+        }
     }
 }
 
@@ -786,7 +797,7 @@ fn beside_number(pen: &Pen, number: u32) -> f32 {
 /// its cell: a press there changes it.
 pub fn kind_at(pen: &Pen, board: &crate::console::Board, x: f32, y: f32) -> Option<i32> {
     let within = |left: f32, top: f32, wide: f32, tall: f32| (left..left + wide).contains(&x) && (top..top + tall).contains(&y);
-    for row in board.days.iter().filter(|row| y >= (BOARD_TOP + row.y) as f32 && y < (BOARD_TOP + row.y + row.h) as f32) {
+    if let Some(row) = board.days.iter().find(|row| y >= (BOARD_TOP + row.y) as f32 && y < (BOARD_TOP + row.y + row.h) as f32) {
         let ((kind, _), top) = (row.label.kind?, (BOARD_TOP + row.y) as f32);
         let on = if row.mode == crate::console::Mode::Compact {
             within(56.0, top + 3.5, kind_wide(pen, kind, false), 13.0)

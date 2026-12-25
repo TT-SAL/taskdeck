@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::gather;
 pub use crate::plan::sorting::{FeedEvent, OfEvent};
-use crate::plan::sorting::Sorting;
+use crate::plan::sorting::{Changed, Sorting, Which};
 use crate::plan::{Block, ByHand, Event, EventId, JOB, OldPlan, Why};
 use crate::planner;
 use crate::tasks::{Active, Session};
@@ -49,6 +49,9 @@ pub struct Marks {
     /// What was decided about the calendars and what is in them.
     #[serde(skip_serializing_if = "is_empty")]
     pub sorting: Sorting,
+    /// What the calendars have changed of that since, until it was seen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Changed>,
 }
 
 /// A plan that a reset has replaced.
@@ -113,6 +116,9 @@ pub struct ItemMark {
     /// The event a task prepares for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prepares: Option<Prepares>,
+    /// The entry of a calendar that it was made of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made_of: Option<FeedEvent>,
 }
 
 /// An event a task prepares for: an item of the board, or one of a calendar.
@@ -195,6 +201,34 @@ impl Marks {
         change(mark);
         if *mark == ItemMark::default() {
             self.items.remove(&item);
+        }
+    }
+
+    /// The items of the board that something is known of.
+    pub fn items(&self) -> impl Iterator<Item = (u64, &ItemMark)> {
+        self.items.iter().map(|(id, mark)| (*id, mark))
+    }
+
+    /// Entries of the calendars are at another time now, or have another name:
+    /// everything that is known of them goes along.
+    pub fn follow(&mut self, moved: &[(FeedEvent, FeedEvent)]) {
+        let to: std::collections::HashMap<&FeedEvent, &FeedEvent> = moved.iter().map(|(from, to)| (from, to)).collect();
+        let follow = |event: &mut FeedEvent| {
+            if let Some(to) = to.get(event) {
+                event.clone_from(to);
+            }
+        };
+        self.events.iter_mut().for_each(|mark| follow(&mut mark.event));
+        for mark in self.items.values_mut() {
+            mark.made_of.iter_mut().for_each(follow);
+            if let Some(Prepares::Event(event)) = &mut mark.prepares {
+                follow(event);
+            }
+        }
+        for decided in &mut self.sorting.decided {
+            if let Which::One(event) = &mut decided.which {
+                follow(event);
+            }
         }
     }
 

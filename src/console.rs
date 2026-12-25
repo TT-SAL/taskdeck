@@ -713,6 +713,9 @@ pub struct DayRow {
     pub weather: Option<(i32, Vec<(i32, Reading)>)>,
     pub bands: Vec<Band>,
     pub backdrops: Vec<Backdrop>,
+    /// Where an event was before its calendar moved it: from, how wide, and
+    /// whether there is room to say so.
+    pub was: Vec<(i32, i32, bool)>,
     pub pins: Vec<Pin>,
     pub plates: Vec<Plate>,
     pub bars: Vec<Bar>,
@@ -1391,6 +1394,15 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         }
     }
 
+    // Where something was before its calendar moved it.
+    let was = plan.events.iter().filter_map(|event| if let Some(Change::Moved { day: from, start, end }) = event.change { Some((from, start, end)) } else { None });
+    let was = was.filter(|(from, start, end)| *from == day && *end > scale.from && *start < scale.to).map(|(_, start, end)| {
+        let (x, w) = (scale.within(start), scale.within(end) - scale.within(start));
+        let lies_on = |left: i32, top: i32, wide: i32| left < x + 56 && left + wide > x && top < 14;
+        let free = weather.is_none() && bands.is_empty() && backdrops.is_empty() && !bars.iter().any(|bar| lies_on(bar.x, bar.y, bar.w) || lies_on(bar.name_x, bar.name_y, bar.name_w)) && !plates.iter().any(|plate| lies_on(plate.x, plate.y, plate.w));
+        (x, w, big && w > 70 && free)
+    });
+    let was: Vec<(i32, i32, bool)> = was.collect();
     DayRow {
         day,
         y,
@@ -1412,6 +1424,7 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         weather,
         bands,
         backdrops,
+        was,
         pins,
         plates,
         bars,
@@ -1663,13 +1676,20 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
         let dues: Vec<&Task> = plan.due_on(day).collect();
         let count_here = plan.items_on(day) + input.proposed(day).count() - plan.blocks_on(day).filter(|block| input.makes_way(block.id)).count();
         items += count_here;
-        let often = |event: &plan::Event| event.repeats || titles.often(&event.title);
+        // What a calendar has changed is named, however often it comes.
+        let often = |event: &plan::Event| event.change.is_none() && (event.repeats || titles.often(&event.title));
+        let signs = |event: &plan::Event| match event.change {
+            Some(Change::Moved { .. }) => ("⇄ ", ""),
+            Some(Change::Cancelled) => ("", " ✕ cancelled"),
+            None => ("", ""),
+        };
         // Names, the most important first.
         let mut names: Vec<(LineKind, String, bool)> = Vec::new();
         let mut own = |kind, text, task: u64| names.push((kind, text, input.selected(Some(task))));
         let mut name = |kind, text| own(kind, text, 0);
         for event in events.iter().filter(|event| event.star) {
-            name(LineKind::Star, format!("★ {}{}", if event.all_day { String::new() } else { format!("{} ", clock(event.start)) }, event.title));
+            let (moved, gone) = signs(event);
+            name(LineKind::Star, format!("★ {moved}{}{}{gone}", if event.all_day { String::new() } else { format!("{} ", clock(event.start)) }, event.title));
         }
         for task in dues.iter().filter(|task| task.star) {
             own(LineKind::Star, format!("★ ▲ {}", task.name), task.id);
@@ -1688,9 +1708,8 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
         let mut once: Vec<&&plan::Event> = events.iter().filter(|e| !e.star && !e.all_day && !e.backdrop && !e.is_zone() && !often(e)).collect();
         once.sort_by_key(|event| event.start);
         for event in once {
-            let moved = if matches!(event.change, Some(Change::Moved { .. })) { "⇄ " } else { "" };
-            let end = if event.change == Some(Change::Cancelled) { " ✕ cancelled" } else { "" };
-            name(LineKind::Plain, format!("{moved}{} {}{}{end}", clock(event.start), event.title, if event.unsorted { " ?" } else { "" }));
+            let (moved, gone) = signs(event);
+            name(LineKind::Plain, format!("{moved}{} {}{}{gone}", clock(event.start), event.title, if event.unsorted { " ?" } else { "" }));
         }
         for block in plan.blocks_on(day).filter(|block| !input.makes_way(block.id)) {
             own(LineKind::Plain, format!("■ {} {}", block_task(plan, block).0, duration(block.minutes())), block.task);
@@ -2300,24 +2319,30 @@ pub fn week_told(plan: &Plan, week: &plan::WeekLoad) -> String {
 /// ended without an answer or that an event has landed on.
 pub fn alert(plan: &Plan, parts: Parts, load: Option<&Load>) -> Option<Alert> {
     let waiting = if parts.follow_up { plan.waiting() } else { Vec::new() };
+    let changes = plan.inbox.iter().filter(|waiting| waiting.is_change()).count();
+    let changed = if changes > 0 { format!(" · {} (i)", count(changes, "calendar change")) } else { String::new() };
     if let Some(mut alert) = load.and_then(|load| load_alert(plan, load)) {
         if !waiting.is_empty() {
             alert.text += &format!(" · {} to confirm (c)", count(waiting.len(), "block"));
         }
+        alert.text += &changed;
         return Some(alert);
     }
     let late: Vec<_> = waiting.iter().filter(|block| plan.ended(block)).collect();
     if waiting.is_empty() {
-        return None;
+        let head = if changes == 1 { "calendar change" } else { "calendar changes" };
+        let tip = "A calendar changed an item after you sorted it. The change is already applied; look at it in the inbox.";
+        return (changes > 0).then(|| Alert { figure: changes.to_string(), head: head.into(), text: "something you had sorted moved or was cancelled · press i".into(), grave: false, tip });
     }
     if late.is_empty() {
         let head = if waiting.len() == 1 { "block overlapped" } else { "blocks overlapped" };
-        return Some(Alert { figure: waiting.len().to_string(), head: head.into(), text: "an event now lies on planned time · press c".into(), grave: false, tip: "An event has landed on time you had planned." });
+        return Some(Alert { figure: waiting.len().to_string(), head: head.into(), text: format!("an event now lies on planned time · press c{changed}"), grave: false, tip: "An event has landed on time you had planned." });
     }
     let mut text = format!("{} ended without an answer · c answers, r reflows", count(late.len(), "block"));
     if waiting.len() > late.len() {
         text += &format!(" · {} overlapped", waiting.len() - late.len());
     }
+    text += &changed;
     Some(Alert { figure: duration(late.iter().map(|block| block.minutes()).sum()), head: "behind".into(), text, grave: false, tip: "Planned blocks whose time has passed. Say whether you did them, or reflow them past now." })
 }
 
@@ -2544,10 +2569,14 @@ fn task_row(plan: &Plan, task: &Task, tall: bool, load: Option<&Load>) -> TaskRo
         left: words,
         counts,
         bar: task.estimate.map(|estimate| ((estimate as f32 * 0.16).clamp(6.0, 190.0), (planned as f32 / estimate.max(1) as f32).min(1.0))),
-        due: match task.due {
-            Some((day, minute)) if overdue => format!("overdue {}", ago(plan.now - plan::abs(day, minute))),
-            _ if at_risk => format!("✕ {}", due_words(plan, task)),
-            _ => due_words(plan, task),
+        due: {
+            // Its calendar has moved the deadline, or taken it away.
+            let changed = if task.made_of.is_some_and(|entry| plan.changed(entry).is_some()) { "⇄ " } else { "" };
+            match task.due {
+                Some((day, minute)) if overdue => format!("overdue {}", ago(plan.now - plan::abs(day, minute))),
+                _ if at_risk => format!("✕ {changed}{}", due_words(plan, task)),
+                _ => format!("{changed}{}", due_words(plan, task)),
+            }
         },
         at_risk,
         urgency: task.due.map_or(Urgency::Far, |due| urgency(plan, due)),
@@ -2558,6 +2587,7 @@ fn task_row(plan: &Plan, task: &Task, tall: bool, load: Option<&Load>) -> TaskRo
     }
 }
 
+pub mod changes;
 pub mod days;
 pub mod desk;
 pub mod gather;

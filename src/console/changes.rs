@@ -1,0 +1,782 @@
+//! What the subscribed calendars change after it was sorted (CONSOLE,
+//! DOCUMENTATION.md §14.19). A calendar says what it holds now, and nothing of
+//! what it held before. So what each of them said is kept in a file beside the
+//! marks, and compared with what it says after the next fetch: an entry that is
+//! at another time was moved, one that is nowhere was cancelled. What is found
+//! holds at once, and what is known of the entry goes along with it. The user
+//! is told in the inbox.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
+use serde::{Deserialize, Serialize};
+
+use super::gather::{places, wholes};
+use super::marks::{FeedEvent, Marks, Prepares};
+use crate::plan::edit::Edit;
+use crate::plan::feeds::{Named, named};
+use crate::plan::sorting::{Becomes, Changed, Decisions, Entry, Series, When};
+use crate::plan::{DAY, Event, EventId, Plan, Task, abs};
+use crate::subscriptions::{FeedFilters, FetchOutcome, Overlay, OverlayEvent, Subscription};
+
+/// The file, in the data folder. It can be lost: then the next fetch is the
+/// first.
+pub const SAID_FILE: &str = "desktop-calendars.json";
+
+/// What the calendars said: for each of them its entries' names, and when each
+/// is. What is over is left out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Said {
+    /// The time zone these times are in, as its minutes from UTC in winter and
+    /// in summer. In another one all of them are others, and nothing has moved.
+    zone: (i32, i32),
+    calendars: BTreeMap<u64, BTreeMap<String, Vec<When>>>,
+}
+
+/// The computer's time zone in the year of a day.
+fn zone(today: NaiveDate) -> (i32, i32) {
+    let on = |month| Local.with_ymd_and_hms(today.year(), month, 1, 12, 0, 0).earliest().map_or(0, |time| time.offset().local_minus_utc() / 60);
+    (on(1), on(7))
+}
+
+impl Said {
+    /// What those that are switched on say now.
+    pub fn of(overlay: &Overlay, subscriptions: &[Subscription], today: NaiveDate) -> Said {
+        let mut said = Said { zone: zone(today), ..Said::default() };
+        for whole in wholes(overlay, &places(subscriptions), today, |_| false) {
+            let over = if whole.event.all_day { whole.day + whole.days <= 0 } else { abs(whole.day, whole.end) <= 0 };
+            if !over {
+                let when = if whole.event.all_day { When(whole.event.day, 0, DAY) } else { When(whole.event.day, whole.event.start, whole.end) };
+                said.calendars.entry(whole.event.subscription).or_default().entry(whole.event.summary.clone()).or_default().push(when);
+            }
+        }
+        said
+    }
+
+    pub fn read(data_dir: &Path) -> Said {
+        std::fs::read_to_string(data_dir.join(SAID_FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
+    /// Writes it, in one piece or not at all.
+    pub fn save(&self, data_dir: &Path) -> Result<(), String> {
+        let text = serde_json::to_string(self).map_err(|error| error.to_string())?;
+        crate::subscriptions::write_atomically(data_dir, SAID_FILE, &text).map_err(|error| error.to_string())
+    }
+
+    fn entries(&self, calendar: u64) -> impl Iterator<Item = (&str, When)> {
+        self.calendars.get(&calendar).into_iter().flatten().flat_map(|(title, at)| at.iter().map(|when| (title.as_str(), *when)))
+    }
+
+    fn has(&self, calendar: u64, title: &str, when: When) -> bool {
+        self.calendars.get(&calendar).and_then(|names| names.get(title)).is_some_and(|at| at.contains(&when))
+    }
+
+    /// What is kept until the next comparison: what those say that were `read`
+    /// whole, and what the others had said.
+    pub fn after(&self, former: &Said, subscriptions: &[Subscription], read: impl Fn(u64) -> bool) -> Said {
+        // One that was never looked at begins with what it said last.
+        let kept = |id: u64| if read(id) || !former.calendars.contains_key(&id) { self.calendars.get(&id) } else { former.calendars.get(&id) };
+        Said { zone: self.zone, calendars: subscriptions.iter().filter_map(|subscription| Some((subscription.id, kept(subscription.id)?.clone()))).collect() }
+    }
+
+    /// Whether the last fetch of a calendar brought all that it holds. A server
+    /// that is down is nobody who cancels a meeting, and neither is one that
+    /// has nothing to say any more where there was more than a little.
+    pub fn was_read(&self, overlay: &Overlay, calendar: u64) -> bool {
+        let whole = |outcome: &FetchOutcome| matches!(outcome, FetchOutcome::Ok { problems, .. } if !problems.iter().any(|line| line.starts_with(taskdeck_core::overlay::CUT_NOTE)));
+        overlay.status_for(calendar).is_some_and(|status| whole(&status.outcome)) && (overlay.events.iter().any(|event| event.subscription == calendar) || self.entries(calendar).count() <= LITTLE)
+    }
+}
+
+const LITTLE: usize = 3;
+
+/// What the calendars have changed.
+#[derive(Default)]
+pub struct Noticed {
+    /// Entries that have another time or name now.
+    pub moved: Vec<(FeedEvent, FeedEvent)>,
+    /// All that nobody has seen yet, with what was not seen before.
+    pub changes: Vec<Changed>,
+    /// How many entries that were sorted have changed now.
+    pub count: usize,
+    /// Those of them that were moved: what was made of them goes along.
+    pub went: Vec<(One, One)>,
+}
+
+/// One that is missing where it was, or that was not there before.
+pub struct One {
+    by: FeedEvent,
+    when: When,
+    named: Named,
+}
+
+impl One {
+    fn new(calendar: u64, title: &str, when: When) -> One {
+        One { by: FeedEvent { calendar, title: title.into(), day: when.0, start: when.1 }, when, named: named(title, "") }
+    }
+
+    fn series(&self) -> Series {
+        Series { calendar: self.by.calendar, code: self.named.code.clone(), name: self.named.what().into() }
+    }
+
+    /// The same session, whichever calendar it is in.
+    fn is_session(&self, other: &One) -> bool {
+        let same = |a: &One, b: &One| if a.named.code.is_some() { a.named.code == b.named.code } else { a.named.course == b.named.course && a.when.2 == b.when.2 };
+        (self.when.0, self.when.1) == (other.when.0, other.when.1) && same(self, other)
+    }
+}
+
+/// So far, in days, an entry is looked for when it is no longer where it was.
+const NEAR: i64 = 14;
+
+/// Whether two names have a word in common that says something.
+fn alike(a: &str, b: &str) -> bool {
+    let words = |name: &str| name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| word.chars().count() > 2 && !word.chars().all(|c| c.is_ascii_digit())).map(String::from).collect::<HashSet<_>>();
+    !words(a).is_disjoint(&words(b))
+}
+
+/// How well a `new` one of the same series may be what `old` has become, the
+/// least the best: the same but for its length, or at the same time; or at
+/// another time, the nearest first. At the same time, but between these and
+/// those, is one of another series with a like name (2).
+fn fits(old: &One, new: &One) -> Option<i64> {
+    let apart = (new.when.0 - old.when.0).num_days() * i64::from(DAY) + i64::from(new.when.1 - old.when.1);
+    let whole_day = |one: &One| (one.when.1, one.when.2) == (0, DAY);
+    match apart.abs() {
+        0 if old.by.title == new.by.title => Some(0),
+        0 if old.when == new.when => Some(1),
+        apart if apart <= NEAR * i64::from(DAY) && whole_day(old) == whole_day(new) => Some(3 + apart),
+        _ => None,
+    }
+}
+
+/// Each that is missing with the new one it has become, and those that are
+/// nowhere.
+fn paired(missing: Vec<One>, mut new: Vec<One>) -> (Vec<(One, One)>, Vec<One>) {
+    let (mut by_series, mut by_time): (HashMap<Series, Vec<usize>>, HashMap<When, Vec<usize>>) = Default::default();
+    for (at, one) in new.iter().enumerate() {
+        by_series.entry(one.series()).or_default().push(at);
+        by_time.entry(one.when).or_default().push(at);
+    }
+    let mut pairs: Vec<(i64, usize, usize)> = Vec::new();
+    for (from, old) in missing.iter().enumerate() {
+        pairs.extend(by_series.get(&old.series()).into_iter().flatten().filter_map(|to| Some((fits(old, &new[*to])?, from, *to))));
+        pairs.extend(by_time.get(&old.when).into_iter().flatten().filter(|to| alike(&old.by.title, &new[**to].by.title)).map(|to| (2, from, *to)));
+    }
+    pairs.sort_unstable();
+    let (mut taken, mut to_of): (HashSet<usize>, HashMap<usize, usize>) = Default::default();
+    for (_, from, to) in pairs {
+        if !to_of.contains_key(&from) && taken.insert(to) {
+            to_of.insert(from, to);
+        }
+    }
+    let mut new: Vec<Option<One>> = new.drain(..).map(Some).collect();
+    let (mut moved, mut nowhere) = (Vec::new(), Vec::new());
+    for (from, old) in missing.into_iter().enumerate() {
+        match to_of.get(&from).and_then(|to| new[*to].take()) {
+            Some(to) => moved.push((old, to)),
+            None => nowhere.push(old),
+        }
+    }
+    (moved, nowhere)
+}
+
+/// What the comparison needs to know besides what was said.
+pub struct Look<'a> {
+    pub plan: &'a Plan,
+    pub marks: &'a Marks,
+    pub filters: &'a FeedFilters,
+    pub subscriptions: &'a [Subscription],
+    /// The last day the calendars were read for.
+    pub until: NaiveDate,
+}
+
+impl Look<'_> {
+    fn is_over(&self, When(day, _, end): When) -> bool {
+        abs(self.day(day), end) <= abs(0, self.plan.now)
+    }
+
+    fn day(&self, date: NaiveDate) -> i32 {
+        i32::try_from((date - self.plan.today).num_days()).unwrap_or(i32::MAX)
+    }
+
+    /// The entry as the plan would have it.
+    fn entry(&self, one: &One) -> Entry {
+        let entry = Entry::remembered(one.by.clone(), one.when.2, 0, self.day(one.when.0));
+        Entry { marked: self.marks.of_event(&one.by), ..entry }
+    }
+
+    /// Compares what the calendars that were `read` whole say `now` with what
+    /// they said `before`.
+    pub fn notice(&self, before: &Said, now: &Said, read: impl Fn(u64) -> bool) -> Noticed {
+        let (plan, marks) = (self.plan, self.marks);
+        let mut noticed = Noticed { changes: marks.changes.clone(), ..Noticed::default() };
+        // What it was cancelled from, it has again.
+        noticed.changes.retain(|changed| changed.was.is_some() || !now.has(changed.entry.calendar, &changed.entry.title, When(changed.entry.day, changed.entry.start, changed.end)));
+
+        let decided = Decisions::of(&marks.sorting);
+        let made: HashMap<&FeedEvent, u64> = marks.items().filter_map(|(id, mark)| Some((mark.made_of.as_ref()?, id))).collect();
+        let there = |id: u64| plan.task(id).is_some() || plan.event(EventId::Item(id)).is_some();
+        // Whether the user has sorted it, and it is on the board or something
+        // that was made of it is.
+        let matters = |one: &One| {
+            let entry = self.entry(one);
+            let hides = self.filters.hides(&OverlayEvent { subscription: one.by.calendar, day: one.by.day, start: one.by.start, end: one.by.start, all_day: false, free: false, summary: one.by.title.clone(), location: String::new(), description: String::new() });
+            !hides && !entry.marked.hidden && match decided.about(&entry) {
+                Some(Becomes::Attend | Becomes::Backdrop | Becomes::Both) => true,
+                Some(Becomes::Task | Becomes::Event) => made.get(&one.by).is_some_and(|id| there(*id)),
+                Some(Becomes::Skip) | None => false,
+            }
+        };
+
+        let is_on = |calendar: &u64| self.subscriptions.iter().any(|subscription| subscription.id == *calendar && subscription.enabled);
+        // In another time zone everything is at another time, and what is known
+        // goes along; but nothing has changed.
+        let elsewhere = before.zone != now.zone;
+        for calendar in before.calendars.keys().copied().filter(|calendar| is_on(calendar) && read(*calendar)) {
+            let unseen = noticed.changes.iter().filter(|changed| changed.entry.calendar == calendar && changed.was.is_none()).map(|changed| One::new(calendar, &changed.entry.title, When(changed.entry.day, changed.entry.start, changed.end)));
+            let gone = before.entries(calendar).filter(|(title, when)| !now.has(calendar, title, *when)).map(|(title, when)| One::new(calendar, title, when));
+            let mut once: HashSet<FeedEvent> = HashSet::new();
+            let missing: Vec<One> = unseen.chain(gone).filter(|one| !self.is_over(one.when) && one.when.0 <= self.until && once.insert(one.by.clone())).collect();
+            if missing.is_empty() {
+                continue;
+            }
+            let new = now.entries(calendar).filter(|(title, when)| !before.has(calendar, title, *when)).map(|(title, when)| One::new(calendar, title, when)).collect();
+            let (moved, nowhere) = paired(missing, new);
+            for (old, new) in moved {
+                let matters = !elsewhere && matters(&old);
+                let former = noticed.changes.iter().position(|changed| changed.entry == old.by).map(|at| noticed.changes.remove(at));
+                if matters && old.when != new.when {
+                    // A second change does not make the first place forgotten.
+                    let was = former.and_then(|changed| changed.was).unwrap_or(old.when);
+                    if was != new.when {
+                        noticed.changes.push(Changed { entry: new.by.clone(), end: new.when.2, was: Some(was) });
+                        noticed.count += 1;
+                    }
+                } else if let Some(changed) = former {
+                    noticed.changes.push(Changed { entry: new.by.clone(), ..changed });
+                }
+                if old.by != new.by {
+                    noticed.moved.push((old.by.clone(), new.by.clone()));
+                }
+                if matters && old.when != new.when {
+                    noticed.went.push((old, new));
+                }
+            }
+            for old in nowhere {
+                let known = noticed.changes.iter().position(|changed| changed.entry == old.by);
+                if elsewhere || known.is_some_and(|at| noticed.changes[at].was.is_none()) || !matters(&old) {
+                    continue;
+                }
+                // Another calendar may still have it: then that one stands for
+                // it from now on.
+                let there = |calendar: &u64| {
+                    let mut then = now.entries(*calendar).filter(|(_, when)| (when.0, when.1) == (old.when.0, old.when.1)).map(|(title, when)| One::new(*calendar, title, when));
+                    then.find(|one| old.is_session(one))
+                };
+                if let Some(twin) = now.calendars.keys().find_map(there) {
+                    if decided.about(&self.entry(&twin)).is_none() {
+                        noticed.moved.push((old.by, twin.by));
+                    }
+                    continue;
+                }
+                known.map(|at| noticed.changes.remove(at));
+                noticed.changes.push(Changed { entry: old.by, end: old.when.2, was: None });
+                noticed.count += 1;
+            }
+        }
+        // Nobody has to look at what is over, or at a calendar that is gone.
+        noticed.changes.retain(|changed| {
+            let now = When(changed.entry.day, changed.entry.start, changed.end);
+            let over = self.is_over(now) && changed.was.is_none_or(|was| self.is_over(was));
+            !over && self.subscriptions.iter().any(|subscription| subscription.id == changed.entry.calendar)
+        });
+        noticed
+    }
+
+    /// What was made of those that `went` elsewhere, or for them, goes along
+    /// where it still has the time it got from them. What the user has set
+    /// otherwise stays. The marks know the entries by their new times already.
+    pub fn along(&self, went: &[(One, One)]) -> Vec<Edit> {
+        let mut edits = Vec::new();
+        for (old, new) in went {
+            let role = self.marks.sorting.role(new.by.calendar);
+            // The marks of the old one are the new one's now.
+            let new = self.entry(new);
+            let old = Entry { marked: new.marked, ..self.entry(old) };
+            for (id, mark) in self.marks.items() {
+                let prepares = matches!(&mark.prepares, Some(Prepares::Event(event)) if *event == new.by);
+                if !prepares && mark.made_of.as_ref() != Some(&new.by) {
+                    continue;
+                }
+                let due = |entry: &Entry| if !prepares && entry.is_deadline(role) { entry.due() } else { entry.work_due() };
+                let ((day, minute), then) = (due(&new), due(&old));
+                // An event is kept on quarters of an hour, which a deadline
+                // need not be on.
+                let ends_there = |event: &&Event| (abs(event.day, event.end) - abs(then.0, then.1)).abs() < 15;
+                if let Some(task) = self.plan.task(id).filter(|task| task.due == Some(then)) {
+                    edits.push(Edit::Task { from: Some(task.clone()), to: Some(Task { due: Some((day, minute)), ..task.clone() }) });
+                } else if let Some(event) = self.plan.event(EventId::Item(id)).filter(ends_there) {
+                    let start = (minute - (event.end - event.start)).max(0);
+                    edits.push(Edit::Event { from: Some(event.clone()), to: Some(Event { day, start, end: minute, ..event.clone() }) });
+                }
+            }
+        }
+        edits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::console::desk::{Act, Desk, Press, Scene};
+    use crate::console::gather::{self, Gathered, Sources};
+    use crate::console::{Parts, inbox};
+    use crate::plan::sorting::{How, OfCalendar, Role, Waits, Which};
+    use crate::plan::{Change, Settings};
+    use crate::subscriptions::{Covered, FeedFilter, FetchStatus};
+    use crate::tasks::Active;
+    use chrono::DateTime;
+
+    const UNI: u64 = 7;
+    const CLUB: u64 = 9;
+
+    /// Friday, 18 December 2026, 13:13; `day` 0 is that day.
+    fn now() -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, 18, 13, 13, 0).single().unwrap()
+    }
+
+    fn date(day: i32) -> NaiveDate {
+        now().date_naive() + chrono::Duration::days(i64::from(day))
+    }
+
+    fn at(day: i32, minute: i32) -> DateTime<Local> {
+        crate::planner::resolve_on_day(date(day), minute).unwrap()
+    }
+
+    fn event(calendar: u64, day: i32, start: i32, end: i32, title: &str) -> OverlayEvent {
+        OverlayEvent { subscription: calendar, day: date(day), start, end, all_day: false, free: false, summary: title.into(), location: String::new(), description: String::new() }
+    }
+
+    fn name(calendar: u64, day: i32, start: i32, title: &str) -> FeedEvent {
+        FeedEvent { calendar, title: title.into(), day: date(day), start }
+    }
+
+    /// The board, this desktop's marks and what the calendars said last. It
+    /// goes through a fetch as the app does.
+    struct Table {
+        items: Vec<Active>,
+        marks: Marks,
+        filters: FeedFilters,
+        subscriptions: Vec<Subscription>,
+        overlay: Overlay,
+        said: Said,
+        desk: Desk,
+    }
+
+    impl Table {
+        fn new(events: Vec<OverlayEvent>) -> Table {
+            let feed = |id: u64, name: &str| Subscription { id, name: name.into(), url: String::new(), color: [1, 2, 3, 255], enabled: true };
+            let subscriptions = vec![feed(UNI, "Uni"), feed(CLUB, "Club")];
+            let mut table = Table { items: Vec::new(), marks: Marks::default(), filters: FeedFilters::default(), subscriptions, overlay: Overlay::default(), said: Said::default(), desk: Desk::default() };
+            assert_eq!(table.fetch(events), 0, "the first fetch has nothing to compare with");
+            table
+        }
+
+        fn gathered(&self) -> Gathered {
+            let sources = Sources { items: &self.items, archive: &[], overlay: &self.overlay, subscriptions: &self.subscriptions, filters: &self.filters, marks: &self.marks, now: now() };
+            gather::plan(&sources, Settings::default(), 0)
+        }
+
+        fn plan(&self) -> Plan {
+            self.gathered().plan
+        }
+
+        fn status(&mut self, calendar: u64, outcome: FetchOutcome) {
+            self.overlay.status.retain(|status| status.subscription != calendar);
+            self.overlay.status.push(FetchStatus { subscription: calendar, at: now(), outcome });
+        }
+
+        /// Another fetch, in which every calendar was read. Returns how many
+        /// things have changed.
+        fn fetch(&mut self, events: Vec<OverlayEvent>) -> usize {
+            self.overlay = Overlay { events, ..Overlay::default() }.covering(Some(Covered { from: date(-60), until: date(400) }));
+            for calendar in [UNI, CLUB] {
+                self.status(calendar, FetchOutcome::Ok { events: 0, problems: Vec::new(), title: None });
+            }
+            self.look()
+        }
+
+        fn look(&mut self) -> usize {
+            let plan = self.plan();
+            let now = Said::of(&self.overlay, &self.subscriptions, plan.today);
+            let read = |calendar| self.said.was_read(&self.overlay, calendar);
+            let noticed = Look { plan: &plan, marks: &self.marks, filters: &self.filters, subscriptions: &self.subscriptions, until: date(400) }.notice(&self.said, &now, read);
+            let after = now.after(&self.said, &self.subscriptions, read);
+            self.said = after;
+            self.marks.follow(&noticed.moved);
+            self.marks.changes = noticed.changes;
+            let plan = self.plan();
+            let along = Look { plan: &plan, marks: &self.marks, filters: &self.filters, subscriptions: &self.subscriptions, until: date(400) }.along(&noticed.went);
+            self.write(&along);
+            noticed.count
+        }
+
+        /// Carries out what is about tasks and marks, as the board would.
+        fn write(&mut self, edits: &[Edit]) {
+            let feeds = self.gathered().feeds;
+            for edit in edits {
+                match edit {
+                    Edit::Task { from: Some(from), to: Some(to) } => {
+                        let item = self.items.iter_mut().find(|item| item.id == from.id).unwrap();
+                        item.deadline = to.due.map(|(day, minute)| at(day, minute.min(DAY - 1)));
+                    }
+                    Edit::Task { from: None, to: Some(to) } => {
+                        let id = self.item(&to.name, to.due);
+                        let made_of = to.made_of.and_then(|of| if let EventId::Feed(of) = of { feeds.get(&of).cloned() } else { None });
+                        let prepares = to.prepares.and_then(|of| if let EventId::Feed(of) = of { feeds.get(&of).cloned() } else { None });
+                        self.marks.mark_item(id, |mark| (mark.made_of, mark.prepares) = (made_of, prepares.map(Prepares::Event)));
+                    }
+                    Edit::Event { from: None, to: Some(to) } => {
+                        let id = self.item(&to.title, Some((to.day, to.start)));
+                        let item = self.items.last_mut().unwrap();
+                        (item.is_event, item.duration_minutes) = (true, Some((to.end - to.start) as u32));
+                        let made_of = to.made_of.and_then(|of| if let EventId::Feed(of) = of { feeds.get(&of).cloned() } else { None });
+                        self.marks.mark_item(id, |mark| mark.made_of = made_of);
+                    }
+                    Edit::Event { from: Some(Event { id: EventId::Item(id), .. }), to: Some(to) } => {
+                        let item = self.items.iter_mut().find(|item| item.id == *id).unwrap();
+                        (item.deadline, item.duration_minutes) = (Some(at(to.day, to.start)), Some((to.end - to.start) as u32));
+                    }
+                    Edit::Drop(id) => self.items.retain(|item| item.id != *id),
+                    Edit::Sorting { to, .. } => self.marks.sorting = (**to).clone(),
+                    Edit::Changes { to, .. } => self.marks.changes.clone_from(to),
+                    Edit::Star(EventId::Feed(id), on) => self.marks.mark_event(&feeds[id], |mark| mark.star = Some(*on)),
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
+
+        fn item(&mut self, name: &str, due: Option<(i32, i32)>) -> u64 {
+            let id = self.items.iter().map(|item| item.id).max().unwrap_or(100) + 1;
+            let deadline = due.map(|(day, minute)| at(day, minute.min(DAY - 1)));
+            self.items.push(Active { id, importance: Some(2), time_importance: None, name: name.into(), created: now(), deadline, is_event: false, sessions: Vec::new(), planned_start: None, duration_minutes: None, recurrence: None });
+            id
+        }
+
+        /// Sorts everything that waits like this, a series as a whole.
+        fn sort(&mut self, becomes: Becomes) {
+            while let Some(waiting) = self.plan().inbox.into_iter().find(|waiting| !waiting.is_change()) {
+                let (edits, _) = self.plan().sort(&waiting, How::from(becomes), false);
+                self.write(&edits);
+            }
+        }
+
+        fn press(&mut self, key: Press) -> String {
+            let plan = self.plan();
+            let order: Vec<u64> = plan.tasks.iter().map(|task| task.id).collect();
+            let scene = Scene { plan: &plan, order: &order, parts: Parts { kinds: true, quiet: true, follow_up: true } };
+            if let Act::Edit(edits) = self.desk.press(&scene, key) {
+                self.write(&edits);
+            }
+            let plan = self.plan();
+            self.desk.follow(&Scene { plan: &plan, order: &order, parts: Parts { kinds: true, quiet: true, follow_up: true } });
+            self.desk.said.as_ref().map_or(String::new(), |said| said.text.clone())
+        }
+
+        /// The events of the calendars, with what became of them, and what the
+        /// inbox holds.
+        fn shows(&self) -> (Vec<String>, Vec<String>) {
+            let plan = self.plan();
+            let events = plan.events.iter().filter(|event| matches!(event.id, EventId::Feed(_))).map(|event| {
+                let change = match event.change {
+                    Some(Change::Moved { day, start, end }) => format!(" from {day} {start}-{end}"),
+                    Some(Change::Cancelled) => " cancelled".into(),
+                    None => String::new(),
+                };
+                format!("{} {} {}{}{change}", event.day, event.start, event.title, if event.unsorted { " ?" } else { "" })
+            });
+            let inbox = plan.inbox.iter().map(|waiting| format!("{}{} ×{}", if matches!(waiting.of, Waits::Changed(_)) { "⇄ " } else { "" }, waiting.title, waiting.entries().len()));
+            let mut events: Vec<String> = events.collect();
+            events.sort();
+            (events, inbox.collect())
+        }
+
+        fn card(&self, n: usize) -> (String, Vec<String>, Vec<&'static str>) {
+            let card = inbox::card(&self.plan(), n, None).unwrap();
+            assert_eq!((card.note.as_str(), card.warns), ("changed by the calendar", true));
+            (card.title, card.why.iter().map(|words| words.iter().map(|(_, text)| text.as_str()).collect()).collect(), card.answers.iter().map(|(key, _)| *key).collect())
+        }
+    }
+
+    fn strings(all: &[&str]) -> Vec<String> {
+        all.iter().map(|text| (*text).to_string()).collect()
+    }
+
+    /// A lecture that was accepted is moved: it stands where it is now, it says
+    /// where it was, and the inbox has it first. Its prep task goes along.
+    #[test]
+    fn a_moved_lecture_is_noticed() {
+        let lecture = |day, start| event(UNI, day, start, start + 105, "ABC-D1234, Navigation, spring 1.1.-1.5.2027 - Lecture - All - Dome");
+        let mut table = Table::new(vec![lecture(3, 600), lecture(10, 600), event(CLUB, 4, 900, 960, "Something new")]);
+        table.write(&[Edit::Sorting { from: Default::default(), to: std::rc::Rc::new(table.plan().sorting.as_ref().clone()) }]);
+        let waiting = table.plan().inbox[0].clone();
+        let (edits, _) = table.plan().sort(&waiting, How { estimate: 60, ..Becomes::Both.into() }, false);
+        table.write(&edits);
+        assert_eq!(table.plan().tasks[0].due, Some((3, 600)));
+
+        assert_eq!(table.fetch(vec![lecture(4, 720), lecture(10, 600), event(CLUB, 4, 900, 960, "Something new")]), 1);
+        assert_eq!(table.shows(), (strings(&["10 600 Navigation · Lecture", "4 720 Navigation · Lecture from 3 600-705", "4 900 Something new ?"]), strings(&["⇄ Navigation · Lecture ×1", "Something new ×1"])));
+        let task = &table.plan().tasks[0];
+        assert_eq!((task.due, task.prepares), (Some((4, 720)), Some(table.plan().inbox[0].first())), "its prep task goes along");
+        let (title, why, keys) = table.card(0);
+        assert_eq!(title, "Navigation · Lecture · now Tue 22 Dec 12:00–13:45");
+        assert_eq!(why, ["Moved by the calendar. It was Mon 21 Dec 10:00–11:45; that time is free again.", "Its prep task is now due Tue 22 12:00."]);
+        assert_eq!(keys, ["Enter"]);
+        // The same fetch again says nothing more, and it was seen with Enter.
+        assert_eq!(table.look(), 0);
+        table.press(Press::Key('i'));
+        assert_eq!(table.press(Press::Enter), "Seen: Navigation · Lecture");
+        assert_eq!(table.shows(), (strings(&["10 600 Navigation · Lecture", "4 720 Navigation · Lecture", "4 900 Something new ?"]), strings(&["Something new ×1"])));
+    }
+
+    /// A cancelled one stays, struck through and without its time, until that
+    /// was seen; and if its calendar has it again before that, nothing was.
+    #[test]
+    fn a_cancelled_event_takes_no_time() {
+        let all = vec![event(CLUB, 2, 1080, 1200, "Training"), event(CLUB, 9, 1080, 1200, "Training"), event(CLUB, 5, 600, 660, "Yard work")];
+        let mut table = Table::new(all.clone());
+        table.sort(Becomes::Attend);
+        assert_eq!(table.fetch(vec![all[1].clone(), all[2].clone()]), 1);
+        assert_eq!(table.shows(), (strings(&["2 1080 Training cancelled", "5 600 Yard work", "9 1080 Training"]), strings(&["⇄ Training ×1"])));
+        assert!(table.plan().timed(2).next().is_none(), "its time is free");
+        assert_eq!(table.fetch(all.clone()), 0, "it is back");
+        assert_eq!(table.shows(), (strings(&["2 1080 Training", "5 600 Yard work", "9 1080 Training"]), vec![]));
+
+        table.fetch(vec![all[1].clone(), all[2].clone()]);
+        let (title, why, keys) = table.card(0);
+        assert_eq!((title.as_str(), why[0].as_str(), keys), ("Training · cancelled", "Cancelled by the calendar. Its time, Sun 20 Dec 18:00–20:00, is free again.", vec!["Enter", "m"]));
+        table.press(Press::Key('i'));
+        assert_eq!(table.press(Press::Key('x')), "", "no other key does anything");
+        assert_eq!(table.press(Press::Enter), "Taken off the board: Training");
+        assert_eq!(table.shows(), (strings(&["5 600 Yard work", "9 1080 Training"]), vec![]));
+        assert_eq!(table.look(), 0, "it is not asked about again");
+
+        // Or it is kept as the user's own.
+        table.fetch(vec![all[1].clone()]);
+        table.press(Press::Key('i'));
+        assert_eq!(table.press(Press::Key('m')), "Kept as your own event: Yard work");
+        assert_eq!(table.shows(), (strings(&["9 1080 Training"]), vec![]));
+        assert_eq!(table.plan().events.iter().filter(|event| event.id == EventId::Item(101)).map(|event| (event.day, event.start, event.end, event.title.as_str())).collect::<Vec<_>>(), [(5, 600, 660, "Yard work")]);
+    }
+
+    /// Everything that is known of an entry goes along when it is moved: that
+    /// it was skipped or hidden, a star, and the decision for it alone. Nothing
+    /// that was skipped comes back.
+    #[test]
+    fn what_is_known_goes_along() {
+        let all = [event(CLUB, 2, 600, 660, "Skipped"), event(CLUB, 3, 600, 660, "Hidden"), event(CLUB, 4, 600, 660, "Starred"), event(CLUB, 6, 600, 660, "Waiting")];
+        let mut table = Table::new(all.to_vec());
+        for becomes in [Becomes::Skip, Becomes::Attend, Becomes::Attend] {
+            let (edits, _) = table.plan().sort(&table.plan().inbox[0], How::from(becomes), true);
+            table.write(&edits);
+        }
+        table.marks.mark_event(&name(CLUB, 3, 600, "Hidden"), |mark| mark.hidden = true);
+        table.marks.mark_event(&name(CLUB, 4, 600, "Starred"), |mark| mark.star = Some(true));
+        let later = |event: &OverlayEvent| OverlayEvent { day: event.day + chrono::Duration::days(1), ..event.clone() };
+        assert_eq!(table.fetch(all.iter().map(later).collect()), 1, "only what was accepted and is shown is told");
+        assert_eq!(table.shows(), (strings(&["5 600 Starred from 4 600-660", "7 600 Waiting ?"]), strings(&["⇄ Starred ×1", "Waiting ×1"])));
+        assert!(table.marks.of_event(&name(CLUB, 4, 600, "Hidden")).hidden && table.plan().events.iter().any(|event| event.star));
+        assert!(table.marks.sorting.decided.iter().any(|decided| decided.which == Which::One(name(CLUB, 3, 600, "Skipped"))));
+    }
+
+    /// Another room, or some more words, make no other event of it; another
+    /// name at the same time does.
+    #[test]
+    fn a_new_name_at_the_same_time() {
+        let lecture = |room: &str| event(UNI, 3, 600, 705, &format!("ABC-D1234, Navigation, spring 1.1.-1.5.2027 - Lecture - All - {room}"));
+        let mut table = Table::new(vec![lecture("Dome"), event(CLUB, 4, 600, 660, "Meeting with Bob"), event(CLUB, 5, 600, 660, "Dentist")]);
+        for _ in 0..3 {
+            let (edits, _) = table.plan().sort(&table.plan().inbox[0], Becomes::Attend.into(), false);
+            table.write(&edits);
+        }
+        assert_eq!(table.fetch(vec![lecture("Annex"), event(CLUB, 4, 600, 660, "Meeting with Bob and Ann"), event(CLUB, 5, 600, 660, "Lunch 7")]), 1);
+        assert_eq!(table.shows(), (strings(&["3 600 Navigation · Lecture", "4 600 Meeting with Bob and Ann", "5 600 Dentist cancelled", "5 600 Lunch 7 ?"]), strings(&["⇄ Dentist ×1", "Lunch 7 ×1"])));
+    }
+
+    /// A whole term that is moved is one thing to look at. When it only begins
+    /// a week later, one is cancelled, and the new last one was decided long
+    /// ago.
+    #[test]
+    fn a_term_is_moved_as_a_whole() {
+        let term = |weeks: std::ops::Range<i32>, day: i32, start: i32| weeks.map(|week| event(UNI, 7 * week + day, start, start + 90, "Seminar")).collect::<Vec<_>>();
+        let mut table = Table::new(term(0..12, 3, 600));
+        table.sort(Becomes::Attend);
+        assert_eq!(table.fetch(term(0..12, 4, 720)), 12);
+        assert_eq!(table.shows().1, ["⇄ Seminar ×12"]);
+        let (title, why, _) = table.card(0);
+        assert_eq!(title, "Seminar · now Tue 22 Dec 12:00–13:30 · and 11 more");
+        assert_eq!(why[0], "Moved by the calendar. It was Mon 21 Dec 10:00–11:30; that time is free again. The 11 after it moved the same way.");
+        // Moved once more before that was seen: it says where it was at first.
+        table.fetch(term(0..12, 5, 720));
+        assert_eq!(table.card(0).1[0], why[0]);
+        // And back again: nothing has changed.
+        table.fetch(term(0..12, 3, 600));
+        assert_eq!((table.shows().1, table.marks.changes.len()), (vec![], 0));
+        assert_eq!(table.fetch(term(1..13, 3, 600)), 1);
+        assert_eq!(table.shows().1, ["⇄ Seminar ×1"]);
+        assert_eq!(table.card(0).0, "Seminar · cancelled");
+        // Three that are cancelled are one thing as well.
+        assert_eq!(table.fetch(term(4..13, 3, 600)), 3);
+        assert_eq!(table.card(0).1[0], "Cancelled by the calendar. Its time, Mon 21 Dec 10:00–11:30, is free again. The 3 after it are cancelled as well.");
+        table.press(Press::Key('i'));
+        assert_eq!(table.press(Press::Enter), "Taken off the board: Seminar and 3 more");
+        assert_eq!(table.shows().1, Vec::<String>::new());
+    }
+
+    /// A deadline takes the task along that was made of it, unless the user has
+    /// given that another one, which is said. When the deadline is gone the
+    /// task stays until the user has decided.
+    #[test]
+    fn a_deadline_takes_its_task_along() {
+        let quiz = |n: i32, day, start| event(UNI, day, start, start + 15, &format!("Quiz {n} closes"));
+        let mut table = Table::new(vec![quiz(1, 5, 1080), quiz(2, 12, 1439)]);
+        table.sort(Becomes::Task);
+        table.items[1].name = "Second quiz".into();
+        assert_eq!(table.plan().tasks.iter().map(|task| task.due).collect::<Vec<_>>(), [Some((5, 1080)), Some((12, DAY))]);
+        assert_eq!(table.fetch(vec![quiz(1, 4, 720), quiz(2, 14, 1439)]), 2);
+        assert_eq!(table.plan().tasks.iter().map(|task| task.due).collect::<Vec<_>>(), [Some((4, 720)), Some((14, DAY))]);
+        assert_eq!(table.shows(), (vec![], strings(&["⇄ Quiz 1 ×1", "⇄ Second quiz ×1"])));
+        let (title, why, keys) = table.card(0);
+        assert_eq!((title.as_str(), why[0].as_str(), keys), ("Quiz 1 · now due Tue 22 12:00", "The calendar moved the deadline: it was Wed 23 Dec 18:00, so 1 day earlier.", vec!["Enter", "p"]));
+        assert_eq!(table.card(1).1[0], "The calendar moved the deadline: it was Wed 30 Dec, so 2 days later.");
+
+        // The user has set another deadline: it stays.
+        table.items[0].deadline = Some(at(3, 600));
+        table.fetch(vec![quiz(1, 2, 720), quiz(2, 14, 1439)]);
+        assert_eq!(table.plan().tasks[0].due, Some((3, 600)));
+        let (title, why, _) = table.card(0);
+        assert_eq!(title, "Quiz 1 · now due Sun 20 12:00");
+        assert_eq!(why[..2], ["The calendar moved the deadline: it was Wed 23 Dec 18:00, so 3 days earlier.", "The task keeps the deadline you gave it, Mon 21 10:00."]);
+
+        // Both are gone.
+        assert_eq!(table.fetch(vec![event(UNI, 1, 600, 660, "Else")]), 2);
+        let (title, why, keys) = table.card(0);
+        assert_eq!((title.as_str(), why[0].as_str(), keys), ("Quiz 1 · deadline removed", "The calendar no longer lists this deadline. The task stays until you say.", vec!["Enter", "Del"]));
+        table.press(Press::Key('i'));
+        assert_eq!(table.press(Press::Enter), "Kept without a deadline: Quiz 1");
+        assert_eq!(table.press(Press::Remove), "Dropped: Second quiz");
+        assert_eq!(table.plan().tasks.iter().map(|task| (task.name.as_str(), task.due)).collect::<Vec<_>>(), [("Quiz 1", None)]);
+        // Should the calendar list it again, it is asked about.
+        assert_eq!(table.fetch(vec![quiz(1, 2, 720), event(UNI, 1, 600, 660, "Else")]), 0);
+        assert_eq!(table.shows().1, ["Else ×1", "Quiz 1 ×1"]);
+    }
+
+    /// An event that was made of a deadline moves with it as long as it ends
+    /// there.
+    #[test]
+    fn an_event_made_of_a_deadline_goes_along() {
+        let due = |day| event(UNI, day, 960, 975, "Group talk is due");
+        let mut table = Table::new(vec![due(5)]);
+        let (edits, _) = table.plan().sort(&table.plan().inbox[0], How { length: 90, ..Becomes::Event.into() }, false);
+        table.write(&edits);
+        let own = |table: &Table| table.plan().events.iter().filter(|event| event.made_of.is_some()).map(|event| (event.day, event.start, event.end)).collect::<Vec<_>>();
+        assert_eq!(own(&table), [(5, 870, 960)]);
+        assert_eq!((table.fetch(vec![due(6)]), own(&table)), (1, vec![(6, 870, 960)]));
+        assert_eq!(table.card(0).1[1], "Your event is Thu 24 Dec 14:30–16:00.");
+        // Kept on a quarter of an hour, it still goes along.
+        table.items[0].duration_minutes = Some(80);
+        assert_eq!((table.fetch(vec![due(8)]), own(&table)), (1, vec![(8, 880, 960)]));
+        // The user has moved it: now it stays.
+        table.items[0].duration_minutes = Some(90);
+        table.items[0].deadline = Some(at(6, 600));
+        assert_eq!((table.fetch(vec![due(7)]), own(&table)), (1, vec![(6, 600, 690)]));
+    }
+
+    /// A server that is down cancels nothing, nor does one that has suddenly
+    /// nothing to say, or a calendar that could not be read whole. What has
+    /// changed meanwhile is noticed when it is back.
+    #[test]
+    fn an_outage_cancels_nothing() {
+        let all: Vec<OverlayEvent> = (1..6).map(|day| event(CLUB, day, 1080, 1200, &format!("Training {}", ["one", "two", "three", "four", "five"][day as usize - 1]))).collect();
+        let mut table = Table::new(all.clone());
+        table.sort(Becomes::Attend);
+        assert_eq!((table.fetch(vec![]), table.shows()), (0, (vec![], vec![])), "it has nothing to say");
+        table.overlay.events = all[1..].to_vec();
+        table.status(CLUB, FetchOutcome::Failed { why: "no answer".into() });
+        assert_eq!(table.look(), 0);
+        table.status(CLUB, FetchOutcome::Ok { events: 4, problems: vec![format!("{}1 event", taskdeck_core::overlay::CUT_NOTE)], title: None });
+        assert_eq!(table.look(), 0);
+        table.subscriptions[1].enabled = false;
+        assert_eq!((table.look(), table.shows().0.len()), (0, 0));
+        table.subscriptions[1].enabled = true;
+        assert_eq!((table.fetch(all[1..].to_vec()), table.shows().1), (1, strings(&["⇄ Training one ×1"])));
+        // A calendar that is taken off the list takes its changes with it.
+        table.subscriptions.pop();
+        assert_eq!((table.look(), table.marks.changes.len()), (0, 0));
+    }
+
+    /// Two that are looked for find each their own, and as quickly as may be:
+    /// a daily event of a whole year is another hour.
+    #[test]
+    fn a_daily_event_is_moved_at_once() {
+        let every_day = |start: i32| (0..380).map(|day| event(CLUB, day + 1, start, start + 30, "Stand-up")).collect::<Vec<_>>();
+        let mut table = Table::new(every_day(540));
+        table.sort(Becomes::Attend);
+        assert_eq!(table.fetch(every_day(600)), 380);
+        assert!(table.marks.changes.iter().all(|changed| changed.was == Some(When(changed.entry.day, 540, 570)) && changed.entry.start == 600));
+        assert_eq!(table.shows().1, ["⇄ Stand-up ×380"]);
+    }
+
+    /// In another time zone everything stands at another time. That is no
+    /// change, but what is known goes along.
+    #[test]
+    fn a_journey_moves_nothing() {
+        let all = |hours: i32| vec![event(CLUB, 2, 600 + 60 * hours, 660 + 60 * hours, "Skipped"), event(CLUB, 3, 600 + 60 * hours, 660 + 60 * hours, "Lunch"), event(CLUB, 9, 600 + 60 * hours, 660 + 60 * hours, "Lunch")];
+        let mut table = Table::new(all(0));
+        for becomes in [Becomes::Skip, Becomes::Attend] {
+            let (edits, _) = table.plan().sort(&table.plan().inbox[0], How::from(becomes), false);
+            table.write(&edits);
+        }
+        table.said.zone.0 += 60;
+        assert_eq!(table.fetch(all(-1)), 0);
+        assert_eq!(table.shows(), (strings(&["3 540 Lunch", "9 540 Lunch"]), vec![]));
+        assert_eq!(table.fetch(all(0)), 2, "from then on in the same zone");
+    }
+
+    /// What another calendar still has was not cancelled; what the app's
+    /// filters hide is not told; what is over, or was only read for the days
+    /// before, is not asked about.
+    #[test]
+    fn what_nobody_has_to_look_at() {
+        let title = "ABC-D1234, Navigation, spring 1.1.-1.5.2027 - Lecture - All - Dome";
+        let mut table = Table::new(vec![event(UNI, 3, 600, 705, title), event(CLUB, 3, 600, 705, title), event(CLUB, 0, 480, 540, "Over"), event(CLUB, 4, 600, 660, "Loud thing"), event(CLUB, 500, 600, 660, "Far off")]);
+        table.sort(Becomes::Attend);
+        table.filters.feeds.insert(CLUB, FeedFilter { titles: vec!["Loud thing".into()], ..FeedFilter::default() });
+        assert_eq!(table.fetch(vec![event(CLUB, 3, 600, 705, title)]), 0);
+        assert_eq!(table.shows(), (strings(&["3 600 Navigation · Lecture"]), vec![]));
+        // One that is over meanwhile does not have to be looked at any more.
+        table.marks.changes = vec![Changed { entry: name(CLUB, -1, 600, "Yesterday"), end: 660, was: None }];
+        assert_eq!((table.look(), table.marks.changes.len()), (0, 0));
+    }
+
+    /// What is written is read back as it was, and what cannot be read is
+    /// nothing.
+    #[test]
+    fn what_was_said_is_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Said::read(dir.path()), Said::default());
+        let table = Table::new(vec![event(UNI, 3, 600, 705, "Lecture"), event(UNI, 10, 600, 705, "Lecture"), event(CLUB, 4, 1320, 1440, "Late"), event(CLUB, 5, 0, 60, "Late"), OverlayEvent { all_day: true, end: DAY, ..event(CLUB, 6, 0, DAY, "Trip") }]);
+        table.said.save(dir.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join(SAID_FILE)).unwrap(), format!(r#"{{"zone":{:?},"calendars":{{"7":{{"Lecture":[["2026-12-21",600,705],["2026-12-28",600,705]]}},"9":{{"Late":[["2026-12-22",1320,1500]],"Trip":[["2026-12-24",0,1440]]}}}}}}"#, <[i32; 2]>::from(table.said.zone)).replace(", ", ","));
+        assert_eq!(Said::read(dir.path()), table.said);
+        std::fs::write(dir.path().join(SAID_FILE), "{").unwrap();
+        assert_eq!(Said::read(dir.path()), Said::default());
+        // A calendar with a role other than usual says the same.
+        let mut table = table;
+        table.marks.sorting.calendars.insert(CLUB, OfCalendar { role: Role::Show, ..OfCalendar::default() });
+        assert_eq!(table.look(), 0);
+    }
+}

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::Reading;
 use crate::archive::{Archived, Outcome};
 use crate::plan::feeds::named;
-use crate::plan::sorting::{Entry, FeedEvent, OfCalendar, OfEvent, Role, Sorting};
+use crate::plan::sorting::{Becomes, Changed, Entry, FeedEvent, OfCalendar, OfEvent, Role, Sorting, When, Which};
 use crate::plan::{Block, Cadence, Calendar, DayType, Event, EventId, Horizon, JOB, Office, Plan, ROUTINES, Remote, Settings, Span, Task, abs};
 use crate::tasks::Session;
 
@@ -93,6 +93,7 @@ fn entry(plan: &Plan, id: u64, calendar: usize, (day, start, end): (i32, i32, i3
         named: named(name, ""),
         marked: OfEvent { backdrop: Some(false), ..OfEvent::default() },
         note: note.map(String::from),
+        gone: false,
     }
 }
 
@@ -105,7 +106,49 @@ fn kind(value: &Value) -> DayType {
     }
 }
 
+/// The pictures' own order of the tasks: nearer deadlines and higher severity
+/// first.
+fn ranked(plan: &Plan) -> Vec<u64> {
+    let score = |task: &Task| {
+        let days = task.due.map_or_else(|| f64::from(task.horizon.days()), |(day, minute)| f64::from(day) + f64::from(minute) / 1440.0);
+        days - f64::from(task.weight()) * 1.5
+    };
+    let mut ranked: Vec<&Task> = plan.tasks.iter().collect();
+    ranked.sort_by(|a, b| score(a).total_cmp(&score(b)));
+    ranked.iter().map(|task| task.id).collect()
+}
+
 impl Demo {
+    /// The same after a fetch has changed three things that had been sorted, as
+    /// on the picture `change`: an event is moved, one is cancelled, and a
+    /// deadline comes sooner.
+    pub fn after_a_fetch(mut self) -> Demo {
+        let plan = &mut self.plan;
+        let (mut entries, mut sorting) = ((*plan.entries).clone(), (*plan.sorting).clone());
+        for (id, name) in [(7001, "Brunch at parents"), (7002, "Christmas market"), (7003, "Weekly review")] {
+            let (now, was, becomes) = match plan.events.iter().position(|event| event.title == name).map(|at| plan.events.remove(at)) {
+                Some(event) if id == 7001 => ((event.day, event.start + 150, event.end + 150), Some((event.day, event.start, event.end)), Becomes::Attend),
+                Some(event) => ((event.day, event.start, event.end), None, Becomes::Attend),
+                None => {
+                    let Some(task) = plan.tasks.iter_mut().find(|task| task.name == name) else { continue };
+                    let Some((day, minute)) = task.due else { continue };
+                    let now = (day - 1, minute.min(720));
+                    (task.due, task.made_of) = (Some(now), Some(EventId::Feed(id)));
+                    ((now.0, now.1, now.1 + 15), Some((day, minute, minute + 15)), Becomes::Task)
+                }
+            };
+            let entry = Entry { gone: was.is_none(), ..entry(plan, id, 0, now, name, None) };
+            sorting.decide(Which::One(entry.by.clone()), becomes);
+            plan.changes.push(Changed { entry: entry.by.clone(), end: entry.end, was: was.map(|(day, start, end)| When(plan.date(day), start, end)) });
+            entries.push(entry);
+        }
+        (plan.entries, plan.sorting) = (Rc::new(entries), Rc::new(sorting));
+        plan.sort_out();
+        plan.key_blocks();
+        self.ranked = ranked(&self.plan);
+        self
+    }
+
     /// The demo board as it stands `at` a moment, in a day window; the
     /// pictures' are 13:13 on its first day, and 08 to 24.
     pub fn read(at: Option<NaiveDateTime>, window: Span) -> Demo {
@@ -221,15 +264,8 @@ impl Demo {
                 })
                 .collect::<Vec<_>>()
         };
-        // The pictures' own order: nearer deadlines and higher severity first.
-        let score = |task: &Task| {
-            let days = task.due.map_or_else(|| f64::from(task.horizon.days()), |(day, minute)| f64::from(day) + f64::from(minute) / 1440.0);
-            days - f64::from(task.weight()) * 1.5
-        };
-        let mut ranked: Vec<&Task> = plan.tasks.iter().collect();
-        ranked.sort_by(|a, b| score(a).total_cmp(&score(b)));
         Demo {
-            ranked: ranked.iter().map(|task| task.id).collect(),
+            ranked: ranked(&plan),
             weather: [readings(&demo["weather"]["today"]), readings(&demo["weather"]["tomorrow"])],
             notes: text(&demo["notes"]).into(),
             archive: list(&demo["finished"]).enumerate().filter_map(|(n, row)| finished(n as u64 + 1, row)).collect(),

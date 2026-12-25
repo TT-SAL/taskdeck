@@ -133,6 +133,8 @@ pub struct Says {
     pub question: Option<Question>,
     /// How many imported things wait to be sorted.
     pub inbox: usize,
+    /// How many of these are changes of a calendar.
+    pub changes: usize,
     /// The entry of the inbox that is open.
     pub card: Option<Card>,
     /// While something is in hand or picked the cards step aside, and the
@@ -396,9 +398,17 @@ pub fn deck(pen: &Pen, says: &Says, at: &Placed, calendars: &[Calendar]) {
     } else if let Some((y, tall)) = at.inbox {
         card(pen, y, tall, ink(178, 191, 200, 0.1));
         let end = pen.text(LINE_LEFT + 10.0, y + 20.0, &format!("INBOX {}", says.inbox), CARD_TITLE, INBOX_TITLE) + 2.2;
-        let text = if says.inbox == 1 { "imported item to sort, hatched on the board" } else { "imported items to sort, hatched on the board" };
         pen.soften();
-        let end = pen.glass(end, y + 20.0, text, words(11.0), DIM, Halo::Screen);
+        let (new, plain) = (says.inbox - says.changes.min(says.inbox), words(11.0));
+        let mut end = end;
+        if says.changes > 0 {
+            end = pen.glass(end, y + 20.0, &format!("{} changed by a calendar", says.changes), strong(11.0), WARNS, Halo::Screen);
+            end = pen.glass(end, y + 20.0, if new > 0 { " · " } else { "" }, plain, DIM, Halo::Screen);
+        }
+        if new > 0 {
+            let text = if says.inbox == 1 { "imported item to sort, hatched on the board" } else { "imported items to sort, hatched on the board" };
+            end = pen.glass(end, y + 20.0, text, plain, DIM, Halo::Screen);
+        }
         key_cap(pen, end + 2.2, y + 10.0, 14.0, 5.0, "i");
     }
 }

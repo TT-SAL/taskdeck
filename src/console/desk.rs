@@ -16,6 +16,7 @@ use super::offer::{Of, Offer};
 use super::{Item, Parts, Scale, Step, View, clock, day_name, duration, plan};
 use crate::plan::edit::Edit;
 use crate::plan::planner::{Fill, Proposed, Redo};
+use crate::plan::sorting::Waiting;
 use crate::plan::typed::{amount, hours, window};
 use crate::plan::{Block, ByHand, DayType, EventId, JOB, JobHours, Plan, Span, Task, Why, quarter_down, quarter_up};
 
@@ -253,8 +254,10 @@ pub struct Desk {
     pub picked: Option<Item>,
     /// The question that is open, by its place among those that wait.
     pub asking: Option<usize>,
-    /// The entry of the inbox that is open, by its place.
+    /// The entry of the inbox that is open, by its place; and what it is
+    /// about, as long as nothing was decided there.
     pub inbox: Option<usize>,
+    reads: Option<EventId>,
     pub line: Line,
     pub offer: Option<Offer>,
     pub review: Option<Review>,
@@ -370,7 +373,7 @@ impl Desk {
             hand,
             preview: if drag.is_some() { None } else { self.preview(scene) },
             picked: self.picked,
-            sorted: self.inbox.and_then(|at| scene.plan.inbox.get(at)).map_or(Vec::new(), |waiting| waiting.events().to_vec()),
+            sorted: self.inbox.and_then(|at| scene.plan.inbox.get(at)).map_or(Vec::new(), |waiting| waiting.entries().to_vec()),
             lifted: drag.and_then(Drag::lifted),
             would: self.made(scene.plan).and_then(|made| made.shown),
             finds: self.finds(),
@@ -447,7 +450,11 @@ impl Desk {
         });
         let waiting = self.waiting(scene).len();
         self.asking = self.asking.filter(|_| waiting > 0).map(|at| at.min(waiting.saturating_sub(1)));
-        self.inbox = self.inbox.filter(|_| !plan.inbox.is_empty()).map(|at| at.min(plan.inbox.len().saturating_sub(1)));
+        // The entry that is being read stays open, also where a calendar has
+        // brought something before it.
+        let still = self.reads.and_then(|id| plan.inbox.iter().position(|waiting| waiting.first() == id));
+        self.inbox = self.inbox.filter(|_| !plan.inbox.is_empty()).map(|at| still.unwrap_or(at).min(plan.inbox.len().saturating_sub(1)));
+        self.reads = self.inbox.and_then(|at| plan.inbox.get(at)).map(Waiting::first);
         self.number(plan);
     }
 
@@ -492,7 +499,7 @@ impl Desk {
             Mode::Hand => self.hand_key(scene, key),
             Mode::Offered => self.offer_key(scene.plan, key),
             Mode::Asking => self.asking_key(scene, key),
-            Mode::Sorting => self.inbox_key(scene.plan, key),
+            Mode::Sorting => self.inbox_key(scene, key),
             Mode::Picked => self.picked_key(scene, key),
             Mode::Rest => self.rest_key(scene, key),
         };
@@ -505,11 +512,13 @@ impl Desk {
         if !matches!(act, Act::Edit(_)) {
             self.number(plan);
         }
+        // Where something was decided, the next one takes its place.
+        self.reads = self.inbox.filter(|_| !matches!(act, Act::Edit(_) | Act::Undo)).and_then(|at| plan.inbox.get(at)).map(Waiting::first);
         act
     }
 
     /// The keys that act on the board and on the list.
-    fn rest_key(&mut self, scene: &Scene, key: Press) -> Act {
+    pub(super) fn rest_key(&mut self, scene: &Scene, key: Press) -> Act {
         let plan = scene.plan;
         let day = self.view.front.unwrap_or(0);
         let place = self.selected.and_then(|id| scene.order.iter().position(|other| *other == id));

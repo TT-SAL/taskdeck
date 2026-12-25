@@ -1438,6 +1438,7 @@ fn entry_of(e: &Value, plan: &Plan) -> crate::plan::sorting::Entry {
         named,
         marked: OfEvent::default(),
         note: None,
+        gone: false,
     }
 }
 
@@ -1483,6 +1484,7 @@ fn the_inbox_sorts_as_in_the_prototype() {
                 let text = format!("{}{text}", table.desk.line.text);
                 table.write(&text);
             } else if key == "FETCH" {
+                let read = table.desk.inbox.map(|at| table.plan.inbox[at].first());
                 table.plan.entries = entries(&table.plan, &["first", "then"]);
                 table.plan.sort_out();
                 if let Some((edits, _)) = table.plan.follow_rules() {
@@ -1490,6 +1492,15 @@ fn the_inbox_sorts_as_in_the_prototype() {
                 }
                 (table.undo, table.desk.said) = (None, None);
                 table.desk.follow(&Scene { plan: &table.plan, order: &table.order, parts: ALL });
+                // The entry that is being read stays open. The prototype stays
+                // at its place in the list, and goes on from there.
+                let there = |at: usize| table.plan.inbox.get(at).map(Waiting::first);
+                if let Some(id) = read.filter(|id| table.plan.inbox.iter().any(|waiting| waiting.first() == *id)) {
+                    assert_eq!(table.desk.inbox.and_then(there), Some(id), "{keys:?}");
+                }
+                if let (Some(_), Some(at)) = (table.desk.inbox, state["at"].as_u64()) {
+                    (table.desk.inbox, table.desk.reads) = (Some(at as usize), there(at as usize));
+                }
             } else {
                 let one = key.chars().next().unwrap();
                 table.press(if key.len() == 1 && one.is_ascii_uppercase() { Press::Alone(one.to_ascii_lowercase()) } else { press_named(key) });
@@ -1516,6 +1527,7 @@ fn the_inbox_sorts_as_in_the_prototype() {
                 .map(|waiting| match (&waiting.of, plan.when(waiting).unwrap()) {
                     (Waits::Events(ids), (day, start, _)) => json!([waiting.title, ids.len(), day, start]),
                     (Waits::Due(_), (day, minute, _)) => json!([waiting.title.rsplit(": ").next(), "due", day, minute]),
+                    (Waits::Changed(_), _) => panic!("nothing is changed here"),
                 })
                 .collect();
             if key == "FETCH" && text.is_some() && json!(inbox) != st["inbox"] {

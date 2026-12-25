@@ -177,7 +177,8 @@ Files inside `taskdeck_data/`:
 | `subscriptions.json` | JSON array of `subscriptions::Subscription` | `subscriptions::save` (atomic) — the calendars this board subscribes to (§23). Board data: it changes only through `Board::apply` |
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
 | `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
-| `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events, days of another kind, the last three plans a reset replaced, and what was decided about the calendars' entries; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable` |
+| `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events, days of another kind, the last three plans a reset replaced, what was decided about the calendars' entries, and what the calendars have changed of that until it was seen; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable` |
+| `desktop-calendars.json` | JSON `console::changes::Said` | `Said::save` (atomic) — **derived**, this desktop's own: the names and times the subscribed calendars gave when CONSOLE last looked at them, to notice what they change (§14.19); missing or unreadable, the next fetch is the first |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -1777,6 +1778,8 @@ until it is finished the old screen stays as it is, one F4 away.
 - `src/console/line.rs`: the typed line on this screen: what it is open for, which changes its words
   make, what of them the board would keep otherwise or not at all, and what is said of it meanwhile.
 - `src/console/inbox.rs`: the inbox's keys, and what its card says.
+- `src/console/changes.rs`: what a calendar has moved, renamed or cancelled since it was last looked at, and
+  what goes along with that.
 - `src/console/offer.rs`: a preview: what is proposed, what makes way for it, how its days would be
   settled, what is said of it, and the changes that Enter makes of it.
 - `src/console/desk.rs`: what the keys and the mouse do: which task is selected, the block in hand, the
@@ -1939,7 +1942,7 @@ a time but was not read as one first, in orange. The words are described at the 
   What is written over as something else, a task that got hours, goes to the archive and the new item
   takes its place.
 - `t` on a picked event makes the task that prepares for it: due when the event starts, also after that
-  is moved here, and the event becomes a landmark. `for:exam` in a line does the same.
+  is moved, here or by its calendar, and the event becomes a landmark. `for:exam` in a line does the same.
 - `o` begins a line for time off on the day in front. A drag across open time with no task selected
   opens the line with that day and those hours, and only the name is left to type.
 - `/` searches: the list narrows to the tasks and events with all the words in their names, they stand
@@ -1958,8 +1961,9 @@ typed, as in the New Task dialog.
 
 **What only this desktop knows** is in `desktop-marks.json`: which blocks were done, may lie under an
 event, or were made by the planner; stars; backdrops and hidden events; which tasks and events are the
-job's (`@work`), and which event a task prepares for; days whose kind or job was changed by hand; the last
-three plans a reset replaced; and when this screen was first used. A mark names a block by its item, its
+job's (`@work`), which event a task prepares for, and which entry of a calendar one was made of; what was
+decided about the calendars, and what they have changed since; days whose kind or job was changed by hand;
+the last three plans a reset replaced; and when this screen was first used. A mark names a block by its item, its
 start and its length. When no block is there any more, someone has moved it, and the mark is dropped at
 the next change. A file that cannot be read is kept
 aside once as `desktop-marks.json.unreadable`.
@@ -1995,6 +1999,28 @@ rest of it written.
   2 hidden events again"), and the rules that skip go with it.
 - Its tests play 405 random keys on nine invented calendars as the prototype did
   (`console/desk/inbox.json`), and sort a term of 117 entries in eleven keys.
+
+**When a calendar changes what was sorted**, that holds at once and waits first in the inbox until it was
+seen: a moved event stands at its new time with a `⇄`, and an amber dashed line shows where it was; a
+cancelled one stays, struck through and without its time; a moved deadline takes the task along that was made
+of it. The alert says so from the chair. `Enter` has seen it; a cancelled event can be kept as one's own
+(`m`), and what was made of a deadline that is gone stays until the user keeps it without one or drops it
+(`Del`). `u` takes these answers back, but not what the calendar did.
+
+- A calendar hands out what it holds now and nothing about before, and the reader does not pass on the id an
+  event has in its file. So `console/changes.rs` keeps what each calendar said last, name by name
+  (`desktop-calendars.json`), and compares after a fetch: at the same time under a like name it is the same
+  entry (another room); the same series at another time, the nearest within 14 days, has moved; and what is
+  nowhere was cancelled. That also holds for calendars that make new ids with every export. An event that gets
+  another time *and* another name at once is seen as one that is cancelled and one that is new.
+- Everything known of an entry goes along with it: what was decided, that it was skipped or hidden, a star,
+  the task that prepares for it, the task that was made of it. A task or an event the user has given another
+  time than the calendar's keeps that, and the card says so.
+- **A silence is no cancellation.** A calendar that could not be read, was not read whole, or has suddenly
+  nothing to say is not compared, and neither is one that is switched off. What another calendar still has was
+  not cancelled. In another time zone everything stands at another time, and nothing has moved.
+- What is over, what nobody has sorted yet, whole days, and calendars that are the user's own are not told.
+  What was moved in the same way is one thing to look at, a term of lectures, too.
 
 **The two pages** lie over the darkened board: the settings (`s`) and the archive (`a`). Each closes on its
 own key and on `Esc`, and `u` takes the last change back there, too. At night they are put away when the
@@ -2045,12 +2071,11 @@ screen falls asleep.
   (`TaskApp::in_motion`).
 
 **To compare it with the pictures**, a debug build shows the handover's demo board when it is started
-with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release build has neither the
-demo board nor the switch.
+with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4), and with `TASKDECK_DEMO=change` after a
+fetch that has changed three things on it. A release build has neither the demo board nor the switch.
 
-What waits for its step: noticing what a calendar changes after it was sorted. Left out of what the
-handover has: the two-note sound with a start and a block's end, for the app has nothing that
-plays sound, and a new dependency is the owner's to allow (`deny.toml`, `supply-chain/`); exporting,
+Left out of what the handover has: the two-note sound with a start and a block's end, for the app has
+nothing that plays sound, and a new dependency is the owner's to allow (`deny.toml`, `supply-chain/`); exporting,
 importing and emptying the data, which the prototype needs because it keeps them in a browser, while the
 board has its backups and its sync; and printing the day, which the prototype only names. What the other
 screen can do and this one cannot yet is one F4 away.
