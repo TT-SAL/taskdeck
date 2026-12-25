@@ -4,6 +4,7 @@
 //! the archive knows of the last sixty days. Read only, and no window in here.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use chrono::{DateTime, Local, NaiveDate, Timelike};
 
@@ -11,6 +12,8 @@ use super::marks::{FeedEvent, Marks, Prepares};
 use crate::archive::Archived;
 use crate::console::{DAYS_BACK, Reading};
 use crate::plan::edit::Routine;
+use crate::plan::feeds::{Named, is_called_off, named};
+use crate::plan::sorting::{Entry, OfEvent, Role, Sorting};
 use crate::plan::{Block, Calendar, DAY, Event, EventId, Horizon, JOB, OWN, Plan, Settings, Task};
 use crate::planner;
 use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
@@ -40,7 +43,7 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
     let now = sources.now.naive_local();
     let today = now.date();
     let mut plan = Plan::new(today, (now.hour() * 60 + now.minute()) as i32, settings);
-    plan.calendars = calendars(sources.subscriptions);
+    plan.calendars = calendars(sources.subscriptions, &sources.marks.sorting);
     let at = |time: DateTime<Local>| moment(today, time);
     let ahead = ahead.max(plan.days());
     let marks = sources.marks;
@@ -88,7 +91,11 @@ pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> Gathered {
     plan.add_job_hours(0..ahead, JOB);
     plan.old_plans = marks.kept_plans(today);
 
-    let feeds = feeds(&mut plan, sources, ahead);
+    // What the calendars say, and what of it was decided.
+    let entries = entries(&plan, sources);
+    let feeds: HashMap<u64, FeedEvent> = entries.iter().map(|entry| (entry.id, entry.by.clone())).collect();
+    (plan.entries, plan.sorting, plan.reach) = (Rc::new(entries), Rc::new(marks.sorting.clone()), ahead);
+    plan.sort_out();
     // Now that the events are there: what a task prepares for.
     for at in 0..plan.tasks.len() {
         let event = match marks.of_item(plan.tasks[at].id).prepares {
@@ -140,7 +147,7 @@ pub(super) fn event_of(item: &Active, today: NaiveDate, marks: &Marks) -> Option
         (on - day) * DAY + minute
     });
     let mut event = Event::new(EventId::Item(item.id), day, start, end, item.name.as_str(), OWN);
-    marks.put_on(&mut event, None);
+    marks.put_on(&mut event);
     Some(event)
 }
 
@@ -153,19 +160,20 @@ pub(super) fn routine_of(item: &Active, today: NaiveDate) -> Option<Routine> {
 }
 
 /// The board's calendars with their colours and letters.
-fn calendars(subscriptions: &[Subscription]) -> Vec<Calendar> {
+fn calendars(subscriptions: &[Subscription], sorting: &Sorting) -> Vec<Calendar> {
     let calendar = |name: &str, letters: &str, colour, work| Calendar { name: name.into(), letters: letters.into(), colour, work };
     let mut all = vec![
         calendar("Mine", "ME", [116, 180, 217], false),
         calendar("Routines", "RT", [139, 139, 166], false),
         calendar("Work", "WK", [207, 188, 245], true),
     ];
-    let mut taken: HashSet<String> = all.iter().map(|calendar| calendar.letters.clone()).collect();
+    let chosen = |subscription: &Subscription| sorting.calendars.get(&subscription.id).map(|of| of.letters.clone()).filter(|letters| !letters.is_empty());
+    let mut taken: HashSet<String> = all.iter().map(|calendar| calendar.letters.clone()).chain(subscriptions.iter().filter_map(chosen)).collect();
     for subscription in subscriptions {
-        let letters = letters_for(&subscription.name, &taken);
+        let letters = chosen(subscription).unwrap_or_else(|| letters_for(&subscription.name, &taken));
         taken.insert(letters.clone());
         let [r, g, b, _] = subscription.color;
-        all.push(Calendar { name: subscription.name.clone(), letters, colour: [r, g, b], work: false });
+        all.push(Calendar { name: subscription.name.clone(), letters, colour: [r, g, b], work: sorting.role(subscription.id) == Role::Work });
     }
     all
 }
@@ -182,30 +190,33 @@ fn letters_for(name: &str, taken: &HashSet<String>) -> String {
     next.map(|second| format!("{first}{second}")).find(|pair| !taken.contains(pair)).unwrap_or_else(|| format!("{first}{first}"))
 }
 
-/// The subscribed calendars' events. A reader hands them over cut at midnight
-/// and one day at a time: a piece that goes on where another ends is one event
-/// again, and so is an all-day event over several days. Returns all of them as
-/// their calendars name them.
-fn feeds(plan: &mut Plan, sources: &Sources, ahead: i32) -> HashMap<u64, FeedEvent> {
+/// What the subscribed calendars say, without what the app's filters hide. A
+/// reader hands it over cut at midnight and one day at a time: a piece that
+/// goes on where another ends is one entry again, and so is an all-day one over
+/// several days.
+fn entries(plan: &Plan, sources: &Sources) -> Vec<Entry> {
     let today = plan.today;
     let place: HashMap<u64, usize> = sources.subscriptions.iter().enumerate().filter(|(_, s)| s.enabled).map(|(at, s)| (s.id, JOB + 1 + at)).collect();
     let mut shown: Vec<(i32, &OverlayEvent)> = sources
         .overlay
         .events
         .iter()
-        .filter(|event| place.contains_key(&event.subscription) && !sources.filters.hides(event))
+        .filter(|event| place.contains_key(&event.subscription) && !sources.filters.hides(event) && !is_called_off(&event.summary))
         .filter_map(|event| Some((i32::try_from((event.day - today).num_days()).ok()?, event)))
-        .filter(|(day, _)| (-DAYS_BACK..ahead).contains(day))
+        .filter(|(day, _)| *day >= -DAYS_BACK)
         .collect();
-    shown.sort_by(|(a, x), (b, y)| (a, x.start, x.end, &x.summary).cmp(&(b, y.start, y.end, &y.summary)));
+    shown.sort_by(|(a, x), (b, y)| (a, x.start, x.end, place[&x.subscription], &x.summary).cmp(&(b, y.start, y.end, place[&y.subscription], &y.summary)));
 
-    let mut names: HashMap<u64, FeedEvent> = HashMap::new();
-    // The last event each run of days could still go on from.
+    let marked: HashMap<&FeedEvent, OfEvent> = sources.marks.events().collect();
+    // A name is read once, however often it comes.
+    let mut names: HashMap<(&str, &str), Named> = HashMap::new();
+    let mut entries: Vec<Entry> = Vec::with_capacity(shown.len());
+    // The last entry each run of days could still go on from.
     let mut running: HashMap<(u64, bool, &str), usize> = HashMap::new();
     for (day, event) in shown {
         let run = (event.subscription, event.all_day, event.summary.as_str());
         if let Some(&at) = running.get(&run) {
-            let last = &mut plan.events[at];
+            let last: &mut Entry = &mut entries[at];
             if event.all_day && last.day + last.days == day {
                 last.days += 1;
                 continue;
@@ -217,21 +228,27 @@ fn feeds(plan: &mut Plan, sources: &Sources, ahead: i32) -> HashMap<u64, FeedEve
             }
         }
         let (start, end) = if event.all_day { plan.settings.window } else { (event.start, event.end) };
-        let id = fingerprint(event);
-        let mut entry = Event::new(EventId::Feed(id), day, start, end, event.summary.as_str(), place[&event.subscription]);
-        entry.place = event.location.trim().to_string();
-        entry.all_day = event.all_day;
-        entry.backdrop = !event.all_day && (event.free || event.is_background());
-        let name = FeedEvent { calendar: event.subscription, title: event.summary.clone(), day: event.day, start: event.start };
-        sources.marks.put_on(&mut entry, Some(&name));
-        names.insert(id, name);
-        running.insert(run, plan.events.len());
-        plan.events.push(entry);
+        let (summary, location) = (event.summary.as_str(), event.location.trim());
+        let named = names.entry((summary, location)).or_insert_with(|| named(summary, location)).clone();
+        let by = FeedEvent { calendar: event.subscription, title: event.summary.clone(), day: event.day, start: event.start };
+        running.insert(run, entries.len());
+        entries.push(Entry {
+            id: fingerprint(event),
+            calendar: place[&event.subscription],
+            day,
+            start,
+            end,
+            all_day: event.all_day,
+            days: 1,
+            frames: !event.all_day && (event.free || event.is_background()),
+            place: if named.room.is_empty() { location.to_string() } else { named.room.clone() },
+            named,
+            marked: marked.get(&by).copied().unwrap_or_default(),
+            note: None,
+            by,
+        });
     }
-    // Only now, so that what runs on past midnight goes as a whole.
-    let hidden = |id: EventId| matches!(id, EventId::Feed(id) if names.get(&id).is_some_and(|name| sources.marks.of_event(name).hidden));
-    plan.events.retain(|event| !hidden(event.id));
-    names
+    entries
 }
 
 /// What an event of a calendar is known by: its calendar, title, day and

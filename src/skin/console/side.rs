@@ -11,6 +11,7 @@ use super::soft::Halo;
 use super::{
     AMBER, AMBER_LINE, AMBER_TEXT, DIM, ETCHED, ETCHED_LIT, FAINT, Frame, GLASS_NOTES, GLASS_SIDE, GLASS_TOP, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, TEXT, WHITE, WORD, WORD_SEMI, ink, plate, set, strip, strong, ticks, words,
 };
+use crate::console::inbox::Card;
 use crate::console::line::Ink;
 use crate::console::{Alert, BOARD_TOP, Changed, Cues, EventRow, HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, moment, rough};
 use crate::plan::{Calendar, Load, Plan};
@@ -132,6 +133,8 @@ pub struct Says {
     pub question: Option<Question>,
     /// How many imported things wait to be sorted.
     pub inbox: usize,
+    /// The entry of the inbox that is open.
+    pub card: Option<Card>,
     /// While something is in hand or picked the cards step aside, and the
     /// window keeps the height it has with them.
     pub aside: bool,
@@ -151,6 +154,10 @@ pub struct Placed {
     /// The cards: their tops and heights.
     pub follow_up: Option<(f32, f32)>,
     pub inbox: Option<(f32, f32)>,
+    /// The words of the open entry, each piece with its place, and where the
+    /// answers to it are.
+    card: Vec<(f32, f32, String, super::Type, Color32)>,
+    pub sorts: Vec<[f32; 4]>,
     /// The answers, to be clicked.
     pub answers: Vec<[f32; 4]>,
 }
@@ -242,14 +249,43 @@ pub fn placed(pen: &Pen, says: &Says) -> Placed {
         }
         y += 5.0 + tall;
     }
-    if says.inbox > 0 && !says.aside {
+    let (mut written, mut sorts) = (Vec::new(), Vec::new());
+    if let Some(card) = &says.card {
+        let (left, top) = (LINE_LEFT + 10.0, y + 5.0);
+        let mut base = top + 40.0;
+        let mut write = |parts: Vec<(&str, super::Type, Color32)>, base: &mut f32, line: f32| {
+            let first = *base;
+            for (at, x, part, text) in pen.broken(&parts.iter().map(|(text, set, _)| (*text, *set)).collect::<Vec<_>>(), LINE_WIDE - 20.0) {
+                *base = first + line * at as f32;
+                written.push((left + x, *base, text, parts[part].1, parts[part].2));
+            }
+        };
+        write(vec![(&card.title, strong(13.0), TEXT)], &mut base, 16.0);
+        base += 18.0;
+        for (n, why) in card.why.iter().enumerate() {
+            base += if n > 0 { 19.0 } else { 0.0 };
+            write(why.iter().map(|(ink, text)| if *ink == Ink::Warn { (text.as_str(), strong(11.0), WARNS) } else { (text.as_str(), plain, DIM) }).collect(), &mut base, 15.0);
+        }
+        base += 21.0;
+        let mut x = left;
+        for (key, does) in &card.answers {
+            let wide = cap(key) + 3.0 + pen.width(does, plain);
+            if x > left && x + wide + 10.0 > left + LINE_WIDE - 20.0 {
+                (x, base) = (left, base + 19.0);
+            }
+            sorts.push([x, base - 12.0, wide, 18.0]);
+            x += wide + 10.0;
+        }
+        inbox = Some((top, base + 12.0 - top));
+        y = base + 12.0;
+    } else if says.inbox > 0 && !says.aside {
         inbox = Some((y + 5.0, CARD));
         y += 5.0 + CARD;
     }
     if says.aside {
         y = y.max(rest);
     }
-    Placed { height: y + 6.0 + 3.0 - 2.0, hints, syntax, sheet, follow_up, inbox, answers }
+    Placed { height: y + 6.0 + 3.0 - 2.0, hints, syntax, sheet, follow_up, inbox, card: written, sorts, answers }
 }
 
 /// The typed line's box. Its words are a field's, laid into it.
@@ -283,7 +319,7 @@ pub fn field_hint(pen: &Pen, text: &str) {
 pub const FIELD_BASE: f32 = 52.0;
 
 /// The line, the keys and the cards of the TaskDeck window.
-pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
+pub fn deck(pen: &Pen, says: &Says, at: &Placed, calendars: &[Calendar]) {
     pen.soften();
     line(pen, &says.line);
     if let Some(note) = &says.note {
@@ -339,9 +375,27 @@ pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
             }
         }
     }
-    if let Some((y, tall)) = at.inbox {
+    if let (Some((y, tall)), Some(open)) = (at.inbox, &says.card) {
+        card(pen, y, tall, AMBER);
+        pen.soften();
+        let (base, plain) = (y + 20.0, words(11.0));
+        let end = pen.glass(LINE_LEFT + 10.0, base, &format!("INBOX {}", open.count.to_uppercase()), CARD_TITLE, INBOX_TITLE, Halo::Screen) + 2.2;
+        let end = pen.glass(end, base, "· ", plain, TEXT, Halo::Screen);
+        let of = calendars.get(open.calendar);
+        let end = pen.text(end, base, of.map_or("", |of| of.letters.as_str()), set(MONO_SEMI, 10.0), letters_ink(calendars, open.calendar)) + 2.0;
+        let end = pen.glass(end, base, &format!(" {} · ", of.map_or("", |of| of.name.as_str())), plain, TEXT, Halo::Screen);
+        let (set, colour) = if open.warns { (strong(11.0), WARNS) } else { (plain, DIM) };
+        pen.cut(end, base, LINE_LEFT + LINE_WIDE - 10.0 - end, &open.note, set, colour, Some(Halo::Screen));
+        for (x, base, text, set, colour) in &at.card {
+            pen.glass(*x, *base, text, *set, *colour, Halo::Screen);
+        }
+        for ((key, does), [x, top, ..]) in open.answers.iter().zip(&at.sorts) {
+            let end = key_cap(pen, *x, top + 2.0, 14.0, 5.0, key);
+            pen.glass(end + 3.0, top + 12.0, does, plain, TEXT, Halo::Screen);
+        }
+    } else if let Some((y, tall)) = at.inbox {
         card(pen, y, tall, ink(178, 191, 200, 0.1));
-        let end = pen.text(LINE_LEFT + 10.0, y + 20.0, &format!("INBOX {}", says.inbox), CARD_TITLE, Color32::from_rgb(223, 234, 245)) + 2.2;
+        let end = pen.text(LINE_LEFT + 10.0, y + 20.0, &format!("INBOX {}", says.inbox), CARD_TITLE, INBOX_TITLE) + 2.2;
         let text = if says.inbox == 1 { "imported item to sort, hatched on the board" } else { "imported items to sort, hatched on the board" };
         pen.soften();
         let end = pen.glass(end, y + 20.0, text, words(11.0), DIM, Halo::Screen);
@@ -356,6 +410,7 @@ pub const HEADINGS: Color32 = Color32::from_rgb(184, 203, 224);
 const WARNS: Color32 = Color32::from_rgb(255, 179, 143);
 
 const CARD_TITLE: super::Type = set(LEGEND, 13.0).spaced(2.08);
+const INBOX_TITLE: Color32 = Color32::from_rgb(223, 234, 245);
 
 /// A card's ground.
 fn card(pen: &Pen, y: f32, tall: f32, line: Color32) {

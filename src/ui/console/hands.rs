@@ -81,12 +81,43 @@ impl TaskApp {
     /// followed by what is in hand.
     pub(super) fn console_followed(&mut self) -> Rc<super::Held> {
         let before = self.console.held.clone();
-        let held = self.console_held();
+        let mut held = self.console_held();
         if !before.is_some_and(|before| Rc::ptr_eq(&before, &held)) {
+            if self.console_by_rules(&held) {
+                held = self.console_held();
+            }
             let scene = self.console_scene(&held);
             self.console.desk.follow(&scene);
         }
         held
+    }
+
+    /// What a calendar has brought is handled by the rules that were made for
+    /// its kind, and that is said. `u` still takes back what the user did last.
+    /// `false` where there is nothing to do.
+    fn console_by_rules(&mut self, held: &super::Held) -> bool {
+        // Not while a preview is open, which is of the board as it is, nor on
+        // the demo board, which no calendar changes.
+        if self.console.rules_rest || self.console.desk.offer.is_some() || demo() {
+            return false;
+        }
+        let Some((edits, handled)) = held.plan.follow_rules() else { return false };
+        let Written { done, refused, .. } = self.console_write(&edits);
+        let says = match refused {
+            Some(error) => {
+                // Half of it would be made again at the next try. So nothing of
+                // it stays, and there is none.
+                self.console.rules_rest = true;
+                self.console_write(&done.iter().rev().map(Edit::inverse).collect::<Vec<Edit>>());
+                format!("Your rules for the inbox rest: {}", error.message)
+            }
+            None if handled == 1 => "1 new entry of a calendar was handled by your rules".into(),
+            None => format!("{handled} new entries of your calendars were handled by your rules"),
+        };
+        if self.console.desk.mode() == Mode::Rest {
+            self.console.desk.say(says);
+        }
+        true
     }
 
     // ------------------------------------------------------------ the keys
@@ -186,6 +217,7 @@ impl TaskApp {
             self.console.desk.say("Nothing to take back");
             return;
         };
+        let waited = self.console_held().plan.inbox.len();
         let done = match back {
             Back::Settings(settings) => {
                 self.console_settle(settings);
@@ -209,7 +241,10 @@ impl TaskApp {
             Ok(stays) => {
                 self.console.desk.selected = selected;
                 match stays {
-                    None => self.console.desk.say("Taken back"),
+                    None => {
+                        let held = self.console_held();
+                        self.console.desk.taken_back(&held.plan, waited);
+                    }
                     Some(what) => self.console.desk.warn(format!("Taken back, but {what}")),
                 }
             }
@@ -454,19 +489,34 @@ impl TaskApp {
         if let ListRow::Task(task) = &held.tasks[row] { Some(task.id) } else { None }
     }
 
-    /// A press on the follow-up card opens it, or closes it; one on an answer
-    /// gives it. `false` where the press was on neither.
+    /// A press on one of the cards opens it, or closes it; one on an answer
+    /// gives it. `false` where the press was on none.
     fn console_card(&mut self, deck: &side::Placed, inside: &dyn Fn([f32; 4]) -> bool) -> bool {
-        let Some((top, tall)) = deck.follow_up else { return false };
-        if !inside([side::SAID[0], top, side::SAID[2], tall]) {
-            return false;
-        }
+        let on = |card: Option<(f32, f32)>| card.is_some_and(|(top, tall)| inside([side::SAID[0], top, side::SAID[2], tall]));
         let held = self.console_followed();
-        let answer = deck.answers.iter().position(|place| inside(*place));
-        let answers = self.console_says(&held).question.map(|question| question.answers).unwrap_or_default();
-        let key = answer.and_then(|at| answers.get(at)).and_then(|(key, _)| key.chars().next()).unwrap_or('c');
+        let says = self.console_says(&held);
+        let (places, answers, otherwise) = if on(deck.follow_up) {
+            (&deck.answers, says.question.map(|question| question.answers), 'c')
+        } else if on(deck.inbox) {
+            (&deck.sorts, says.card.map(|card| card.answers), 'i')
+        } else {
+            return false;
+        };
+        let answer = places.iter().position(|place| inside(*place)).and_then(|at| answers?.get(at).copied());
+        let key = match answer {
+            Some(("Enter", _)) => Press::Enter,
+            Some(("Del", _)) => Press::Remove,
+            Some((key, _)) => Press::Key(key.chars().next().unwrap_or(otherwise)),
+            None => Press::Key(otherwise),
+        };
         let selected = self.console.desk.returns_to();
-        let act = self.console.desk.press(&self.console_scene(&held), Press::Key(key));
+        // One card is put away before the other opens.
+        if key == Press::Key('i') && self.console.desk.inbox.is_none() {
+            self.console.desk.asking = None;
+        } else if key == Press::Key('c') && self.console.desk.asking.is_none() {
+            self.console.desk.inbox = None;
+        }
+        let act = self.console.desk.press(&self.console_scene(&held), key);
         self.console_act(act, selected);
         true
     }
@@ -566,11 +616,11 @@ pub(super) fn press_of(event: &egui::Event) -> Option<Press> {
         Key::Escape => Some(Press::Escape),
         Key::Enter | Key::Space => Some(Press::Enter),
         Key::Delete | Key::Backspace => Some(Press::Remove),
-        _ if shift => None,
         _ => {
             // Letters and digits are called by themselves.
             let mut name = key.name().chars();
             match (name.next(), name.next()) {
+                (Some(one), None) if shift => one.is_ascii_alphabetic().then(|| Press::Alone(one.to_ascii_lowercase())),
                 (Some(one), None) if one.is_ascii_alphanumeric() => Some(Press::Key(one.to_ascii_lowercase())),
                 _ => None,
             }
@@ -598,7 +648,8 @@ mod tests {
         assert_eq!((key(Key::Tab, none, false), key(Key::Tab, shift, false)), (Some(Press::Tab), Some(Press::BackTab)));
         assert_eq!(["{", "[", "}", "]", "*", "x", " "].map(|t| press_of(&Event::Text(t.into()))), [Some(Press::Shorter), Some(Press::Shorter), Some(Press::Longer), Some(Press::Longer), Some(Press::Key('*')), None, None]);
         assert_eq!(press_of(&Event::Text("?".into())), Some(Press::Key('?')), "wherever it is on a keyboard");
-        assert_eq!((key(Key::Z, command, false), key(Key::X, command, false), key(Key::J, Modifiers::ALT, false), key(Key::J, shift, false)), (Some(Press::Key('u')), None, None, None));
+        assert_eq!((key(Key::Z, command, false), key(Key::X, command, false), key(Key::J, Modifiers::ALT, false), key(Key::J, shift, false)), (Some(Press::Key('u')), None, None, Some(Press::Alone('j'))));
+        assert_eq!((key(Key::A, shift, false), key(Key::Num8, shift, false), key(Key::A, shift, true)), (Some(Press::Alone('a')), None, None), "Shift is for one alone");
         assert_eq!([Key::X, Key::Enter, Key::Delete, Key::Escape, Key::U, Key::P].map(|k| key(k, none, true)), [None; 6], "held down");
         assert_eq!([Key::J, Key::ArrowDown, Key::PageDown].map(|k| key(k, none, true)), [Some(Press::Key('j')), Some(Press::Down), Some(Press::Further)]);
         assert_eq!(key(Key::F4, none, false), None);

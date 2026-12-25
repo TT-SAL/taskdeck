@@ -177,7 +177,7 @@ Files inside `taskdeck_data/`:
 | `subscriptions.json` | JSON array of `subscriptions::Subscription` | `subscriptions::save` (atomic) — the calendars this board subscribes to (§23). Board data: it changes only through `Board::apply` |
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
 | `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
-| `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events, days of another kind, and the last three plans a reset replaced; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable` |
+| `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events, days of another kind, the last three plans a reset replaced, and what was decided about the calendars' entries; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable` |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -1766,6 +1766,8 @@ until it is finished the old screen stays as it is, one F4 away.
   block, and the rules are tested on their own as well.
 - `src/plan/edit.rs`: a change of the board as the screen asks for it, what it makes of the plain data,
   and what takes it back. Of two plans it gives the fewest changes between them.
+- `src/plan/feeds.rs` and `src/plan/sorting.rs`: what the calendars' entries are, and what was decided of
+  them (the inbox, below).
 - `src/plan/typed.rs`: the typed line, words in any order that make a task, an event or a routine,
   held to the handover's 93 lines (`src/plan/typed-lines.json`). A date or an hour that does not exist
   stays in the name instead of becoming another one.
@@ -1774,6 +1776,7 @@ until it is finished the old screen stays as it is, one F4 away.
   this desktop's marks; and from the archive what the last 60 days were spent on. Read only.
 - `src/console/line.rs`: the typed line on this screen: what it is open for, which changes its words
   make, what of them the board would keep otherwise or not at all, and what is said of it meanwhile.
+- `src/console/inbox.rs`: the inbox's keys, and what its card says.
 - `src/console/offer.rs`: a preview: what is proposed, what makes way for it, how its days would be
   settled, what is said of it, and the changes that Enter makes of it.
 - `src/console/desk.rs`: what the keys and the mouse do: which task is selected, the block in hand, the
@@ -1969,6 +1972,29 @@ it back. The small keys on the title strips do the same, and roll a window up. T
 menu has both pages, all keys, `f` and `g`, the replaced plans and Quit, and its strip says how sync
 stands. `?` opens and closes a sheet with all keys under the typed line.
 
+**The inbox.** A calendar's entry that is new is on the board at once, hatched and with a `?`, and is used
+as its calendar's role says until it is sorted. `i` goes through what waits, the soonest first, a series
+once: `a` attend, `b` a backdrop, `p` attend and add the work it needs as a task, `t` a task instead, `s`
+skip, `*` a landmark, `r` a short name for its course; a deadline becomes a task with `t`, or an event with
+`e`, at the hours its name says if it says any. What needs a number goes through the typed line, with the
+rest of it written.
+
+- **A letter decides for the kind**: the same calendar and course, and the same name with its numbers
+  ignored, so that "Quiz 1" and "Quiz 7" are one kind. It holds for all that waits and all that is yet to
+  come. With `Shift`, and with `Enter`, which takes what is proposed, it is this one alone; of a series,
+  the series, for the calendar has more of it every week.
+- `plan/feeds.rs` reads what an entry is, from the names that real timetables and course sites write: the
+  endless "CODE, Course, Course, period - Kind - Group - Room" becomes "Course · Kind", with the room kept
+  apart, and a moment without a length that "is due" or "closes" is a deadline, in English, Finnish and
+  Swedish. The reader gives such a moment a quarter of an hour (§23.6); one of that length that ends the
+  day is a deadline as well. The same session from two calendars, or once for each of its rooms, is one.
+- `plan/sorting.rs` has what was decided as plain data, and makes the events, the deadlines that wait and
+  the inbox from the entries and that. So nothing that was sorted comes back with the next fetch, and `u`
+  puts the former decisions in place. What is over, what lasts whole days, and the entries of a calendar
+  that is the user's own are not asked about.
+- Its tests play 405 random keys on nine invented calendars as the prototype did
+  (`console/desk/inbox.json`), and sort a term of 117 entries in eleven keys.
+
 **The two pages** lie over the darkened board: the settings (`s`) and the archive (`a`). Each closes on its
 own key and on `Esc`, and `u` takes the last change back there, too. At night they are put away when the
 screen falls asleep.
@@ -2013,8 +2039,8 @@ screen falls asleep.
 with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release build has neither the
 demo board nor the switch.
 
-What waits for its step: the inbox, and what a calendar's events do before they were looked at. Left out of
-what the handover has: the two-note sound with a start and a block's end, for the app has nothing that
+What waits for its step: noticing what a calendar changes after it was sorted. Left out of what the
+handover has: the two-note sound with a start and a block's end, for the app has nothing that
 plays sound, and a new dependency is the owner's to allow (`deny.toml`, `supply-chain/`); exporting,
 importing and emptying the data, which the prototype needs because it keeps them in a browser, while the
 board has its backups and its sync; and printing the day, which the prototype only names. What the other
@@ -4193,6 +4219,16 @@ things nobody did. Keeping the two apart costs one extra shape and buys the inva
 What an overlay event *is* for: **"there is a meeting at two, so do not plan work at two."** That is
 answered by drawing it, and by `planner::reflow` stepping around it — which needed no new concept,
 because reflow already takes anchors and a subscribed hour is exactly one.
+
+**On CONSOLE (§14.19)** one sentence of this is otherwise, by the owner's decision of December 2026: a
+deadline in a calendar can become a task, or an event, *when the owner says so*. That is said in the
+inbox, by a key for the entry at hand, or by a letter that holds for its kind; then those like it that
+come with a later fetch become tasks as well. Nothing else fetched ever becomes an item. What is made is
+an ordinary item through the ordinary commands, and from then on the owner's; the entry stays the
+calendar's and is only not shown beside it. What the paragraph above fears is kept off the board: which
+entry an item came from, what was decided and what was skipped is this desktop's alone
+(`desktop-marks.json`), so the board's format, the sync and the other devices know nothing of it. Two
+computers with the same rule would each make the task: such a rule belongs on one of them.
 
 ### 23.2 Two halves, and why the split matters
 

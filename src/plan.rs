@@ -10,6 +10,7 @@
 //! where a text about it says something else.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use chrono::{Datelike, Days, NaiveDate};
 
@@ -443,6 +444,15 @@ pub struct Plan {
     pub own_job: HashMap<i32, Vec<JobHours>>,
     /// The plans the last resets replaced, the newest first.
     pub old_plans: Vec<OldPlan>,
+    /// What the subscribed calendars say, all of it, and what was decided of
+    /// that. The events of theirs, `arrivals` and `inbox` are made
+    /// from these (`sort_out`), the events of the days before `reach`.
+    pub entries: Rc<Vec<sorting::Entry>>,
+    pub sorting: Rc<sorting::Sorting>,
+    pub inbox: Vec<sorting::Waiting>,
+    pub reach: i32,
+    /// Where each entry stands among `entries`.
+    entry_at: Rc<HashMap<u64, usize>>,
     /// The events of each day, by their place in `events`, and the blocks.
     events_of: HashMap<i32, Vec<usize>>,
     blocks_of: HashMap<i32, Vec<usize>>,
@@ -463,6 +473,11 @@ impl Plan {
             switched: HashMap::new(),
             own_job: HashMap::new(),
             old_plans: Vec::new(),
+            entries: Rc::default(),
+            sorting: Rc::default(),
+            inbox: Vec::new(),
+            reach: i32::MAX,
+            entry_at: Rc::default(),
             events_of: HashMap::new(),
             blocks_of: HashMap::new(),
         }
@@ -1153,7 +1168,9 @@ impl Plan {
 }
 
 pub mod edit;
+pub mod feeds;
 pub mod planner;
+pub mod sorting;
 pub mod typed;
 
 #[cfg(test)]

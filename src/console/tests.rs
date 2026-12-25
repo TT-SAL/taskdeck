@@ -8,7 +8,7 @@ const ALL: Parts = Parts { kinds: true, quiet: true, follow_up: true };
 const WINDOW: Span = (480, 1440);
 
 /// Nothing is being done.
-static IDLE: Acting = Acting { selected: None, hand: None, preview: None, picked: None, lifted: None, would: None, finds: Vec::new(), offer: None };
+static IDLE: Acting = Acting { selected: None, hand: None, preview: None, picked: None, sorted: Vec::new(), lifted: None, would: None, finds: Vec::new(), offer: None };
 
 /// Words as wide as Barlow Semi Condensed sets them on average, for tests
 /// that need no exact widths and no window's fonts.

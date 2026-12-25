@@ -110,6 +110,7 @@ impl Desktop<'_> {
             Edit::Event { from: Some(from), .. } => self.item(item_of(from)).and_then(|item| event_of(item, self.today, self.marks)).is_some_and(|event| event == *from),
             Edit::Routine { from: Some(from), .. } => self.item(from.id).and_then(|item| routine_of(item, self.today)).is_some_and(|routine| same_rule(&routine, from)),
             Edit::Restore(id) => self.archived(*id).is_some(),
+            Edit::Sorting { from, .. } => self.marks.sorting == **from,
             _ => true,
         })
     }
@@ -161,12 +162,13 @@ impl Desktop<'_> {
             Edit::Backdrop(EventId::Item(id), on) => self.marks.mark_item(*id, |mark| mark.backdrop = *on),
             Edit::Star(EventId::Feed(id), on) => {
                 let event = feed(*id)?;
-                self.marks.mark_event(&event, |mark| mark.star = *on);
+                self.marks.mark_event(&event, |mark| mark.star = Some(*on));
             }
             Edit::Backdrop(EventId::Feed(id), on) => {
                 let event = feed(*id)?;
                 self.marks.mark_event(&event, |mark| mark.backdrop = Some(*on));
             }
+            Edit::Sorting { to, .. } => self.marks.sorting = (**to).clone(),
             Edit::Hide(EventId::Feed(id), on) => {
                 let event = feed(*id)?;
                 self.marks.mark_event(&event, |mark| mark.hidden = *on);

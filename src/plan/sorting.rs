@@ -1,0 +1,818 @@
+//! What the subscribed calendars' entries become (DOCUMENTATION.md §14.19,
+//! §23.1). What was decided of them on this desktop is plain data
+//! ([`Sorting`]); from that and the entries [`Plan::sort_out`] makes the events
+//! on the board, the deadlines nobody has made a task yet, and the inbox. So a
+//! decision is taken back by putting the former data in its place, and the
+//! next fetch changes nothing that was decided.
+
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+
+use super::edit::Edit;
+use super::feeds::{Named, is_due, opens, shape};
+use super::{Arrival, DAY, Event, EventId, Plan, Task, abs};
+
+/// An event of a calendar as its file names it. What was decided and marked is
+/// kept by this, for a calendar hands out nothing that would hold longer.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FeedEvent {
+    pub calendar: u64,
+    pub title: String,
+    pub day: NaiveDate,
+    pub start: i32,
+}
+
+/// What this desktop has marked on an event of a calendar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OfEvent {
+    /// A landmark or not, where the user has said so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub star: Option<bool>,
+    /// Whether it is a backdrop, likewise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<bool>,
+    #[serde(skip_serializing_if = "is_off")]
+    pub hidden: bool,
+}
+
+fn is_off(mark: &bool) -> bool {
+    !mark
+}
+
+/// An entry of a subscribed calendar, whole again where a reader had cut it at
+/// midnight.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub id: u64,
+    pub by: FeedEvent,
+    /// Its calendar, as an index into `Plan::calendars`.
+    pub calendar: usize,
+    pub day: i32,
+    pub start: i32,
+    pub end: i32,
+    pub all_day: bool,
+    /// How many days an all-day entry goes on.
+    pub days: i32,
+    /// It frames the day and does not fill it: its calendar says that it takes
+    /// no time, or it is very long.
+    pub frames: bool,
+    pub place: String,
+    pub named: Named,
+    pub marked: OfEvent,
+    /// What there is to say of it when it waits, besides that it is new.
+    pub note: Option<String>,
+}
+
+/// What a calendar's entries are used for until the user decides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// They block time.
+    #[default]
+    Block,
+    /// They do, and count as the job's.
+    Work,
+    /// Shown as a backdrop.
+    Show,
+    /// They become tasks: what has no hours of its own is a deadline.
+    Task,
+    /// The user's own entries, which nobody has to sort.
+    Own,
+}
+
+impl Role {
+    pub const ALL: [Role; 5] = [Role::Block, Role::Work, Role::Show, Role::Task, Role::Own];
+}
+
+/// What this desktop has settled about a calendar.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OfCalendar {
+    pub role: Role,
+    /// Its two letters, where they are not the first of its name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub letters: String,
+    /// Words in the names of events that are landmarks once they are accepted.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stars: String,
+}
+
+/// What an entry becomes when it is sorted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Becomes {
+    /// An event that takes its time, or one that does not.
+    Attend,
+    Backdrop,
+    /// An event, and the work it needs a task.
+    Both,
+    /// An item of the user's own: a task, or an event at the hours a deadline
+    /// is about. Then it is on the board, and the entry is done with.
+    Task,
+    Event,
+    Skip,
+}
+
+/// What is the same of a thing each time it comes: its calendar, its course,
+/// and its name in that.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Series {
+    pub calendar: u64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub code: Option<String>,
+    pub name: String,
+}
+
+/// What a decision is about: one entry, or all of a series, also those yet to
+/// come.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Which {
+    One(FeedEvent),
+    All(Series),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decided {
+    #[serde(flatten)]
+    pub which: Which,
+    pub becomes: Becomes,
+}
+
+/// The kind of an entry: the same calendar, the same course, and the same name
+/// with its numbers ignored.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Kind {
+    pub calendar: u64,
+    /// Of a deadline, not of an event.
+    pub due: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub code: Option<String>,
+    pub shape: String,
+}
+
+/// How an entry is decided, as far as it can be said for others like it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct How {
+    pub becomes: Becomes,
+    /// How long the work of a task takes, 0 for nobody knows; and how long
+    /// before its deadline an event begins.
+    #[serde(default)]
+    pub estimate: i32,
+    #[serde(default)]
+    pub length: i32,
+    /// The event is at the hours that the deadline's name says.
+    #[serde(default)]
+    pub own_hours: bool,
+}
+
+impl From<Becomes> for How {
+    fn from(becomes: Becomes) -> How {
+        How { becomes, estimate: 0, length: 0, own_hours: false }
+    }
+}
+
+/// A decision that holds for a kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    #[serde(flatten)]
+    pub kind: Kind,
+    /// Its name with "#" for the numbers.
+    pub label: String,
+    #[serde(flatten)]
+    pub how: How,
+    /// How many entries of the inbox it has handled.
+    #[serde(default)]
+    pub used: u32,
+}
+
+/// What this desktop has decided about the calendars and what is in them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sorting {
+    pub calendars: BTreeMap<u64, OfCalendar>,
+    /// The user's own short names of courses, by their codes.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, String>,
+    pub rules: Vec<Rule>,
+    pub decided: Vec<Decided>,
+}
+
+/// More decisions than this are not kept; the oldest go.
+const DECIDED_MAX: usize = 3000;
+
+impl Sorting {
+    pub fn role(&self, calendar: u64) -> Role {
+        self.calendars.get(&calendar).map(|of| of.role).unwrap_or_default()
+    }
+
+    /// Notes what was decided, in place of what was decided before.
+    pub fn decide(&mut self, which: Which, becomes: Becomes) {
+        self.decided.retain(|decided| decided.which != which);
+        self.decided.push(Decided { which, becomes });
+        let more = self.decided.len().saturating_sub(DECIDED_MAX);
+        self.decided.drain(..more);
+    }
+
+    pub fn rule(&self, kind: &Kind) -> Option<&Rule> {
+        self.rules.iter().find(|rule| rule.kind == *kind)
+    }
+}
+
+/// Something in the inbox.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waiting {
+    pub of: Waits,
+    /// What it is called, and its kind.
+    pub title: String,
+    pub kind: Kind,
+    /// What there is to say of it, besides that it is new.
+    pub note: Option<String>,
+    /// From when on a deadline's work can be done, where that is to come.
+    pub opens: Option<(i32, i32)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Waits {
+    /// Events of one name in one calendar that are new, from the first on.
+    Events(Vec<EventId>),
+    /// A deadline that nobody has made a task yet.
+    Due(EventId),
+}
+
+impl Waiting {
+    /// A deadline, not an event.
+    pub fn is_due(&self) -> bool {
+        matches!(self.of, Waits::Due(_))
+    }
+
+    /// The events it is about.
+    pub fn events(&self) -> &[EventId] {
+        if let Waits::Events(ids) = &self.of { ids } else { &[] }
+    }
+
+    /// How many entries it is about.
+    pub fn len(&self) -> usize {
+        self.events().len().max(1)
+    }
+
+    pub fn has(&self, id: EventId) -> bool {
+        match &self.of {
+            Waits::Events(ids) => ids.contains(&id),
+            Waits::Due(of) => *of == id,
+        }
+    }
+
+    /// The entry it is about, or the first of them.
+    pub fn first(&self) -> EventId {
+        match &self.of {
+            Waits::Events(ids) => ids[0],
+            Waits::Due(id) => *id,
+        }
+    }
+}
+
+/// What an entry is by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Is {
+    Event,
+    Due,
+    /// The moment from which something can be done.
+    Opens,
+}
+
+/// A reader gives an entry without a length this many minutes.
+const MOMENT: i32 = 15;
+
+impl Entry {
+    fn is(&self, role: Role) -> Is {
+        let what = self.named.what();
+        let moment = !self.all_day && self.end - self.start <= MOMENT;
+        // One at the very end of a day is no event that lasts into the next.
+        let at_midnight = moment && self.start >= DAY - MOMENT;
+        match role {
+            Role::Own => Is::Event,
+            _ if moment && opens(what).is_some() => Is::Opens,
+            _ if at_midnight || moment && is_due(what).is_some() => Is::Due,
+            Role::Task if moment || self.all_day && self.days == 1 => Is::Due,
+            _ => Is::Event,
+        }
+    }
+
+    /// When it is due, as a day and a minute of that.
+    pub fn due(&self) -> (i32, i32) {
+        (self.day, if self.all_day || self.start == DAY - 1 { DAY } else { self.start })
+    }
+
+    /// Whether it frames the day and does not fill it, where the user has not
+    /// said otherwise.
+    pub fn is_frame(&self) -> bool {
+        self.marked.backdrop.unwrap_or(self.frames)
+    }
+
+    fn is_over(&self, now: i32) -> bool {
+        if self.all_day { self.day + self.days <= 0 } else { abs(self.day, self.end) <= now }
+    }
+
+    pub fn series(&self) -> Series {
+        Series { calendar: self.by.calendar, code: self.named.code.clone(), name: self.named.what().into() }
+    }
+}
+
+/// What courses are called.
+struct Titles<'a> {
+    sorting: &'a Sorting,
+    /// The first name that stands beside a code; first those of a timetable,
+    /// for a course site writes them shorter.
+    found: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> Titles<'a> {
+    fn of(entries: &'a [Entry], sorting: &'a Sorting) -> Titles<'a> {
+        let mut found = HashMap::new();
+        let lasts = |entry: &&Entry| entry.end - entry.start > MOMENT;
+        for named in entries.iter().filter(lasts).chain(entries.iter().filter(|entry| !lasts(entry))).map(|entry| &entry.named) {
+            if let Some(code) = named.code.as_deref().filter(|code| *code != named.course) {
+                found.entry(code).or_insert(named.course.as_str());
+            }
+        }
+        Titles { sorting, found }
+    }
+
+    fn course(&self, named: &'a Named) -> &'a str {
+        let Some(code) = named.code.as_deref() else { return &named.course };
+        self.sorting.names.get(code).map(String::as_str).or_else(|| self.found.get(code).copied()).unwrap_or(&named.course)
+    }
+
+    /// "Course · Kind"; a deadline is "Course: what is due".
+    fn title(&self, named: &'a Named, due: bool) -> String {
+        let (course, what) = (self.course(named), named.what());
+        let what = if due { is_due(what).unwrap_or(what) } else { what };
+        match (named.kind.is_empty(), due) {
+            (true, true) => what.into(),
+            (true, false) => course.into(),
+            (false, true) => format!("{course}: {what}"),
+            (false, false) => format!("{course} · {what}"),
+        }
+    }
+}
+
+/// Whether a name has one of the words that make a landmark.
+fn has_word(words: &str, title: &str) -> bool {
+    let title = title.to_lowercase();
+    words.to_lowercase().split([',', ' ']).any(|word| !word.is_empty() && title.contains(word))
+}
+
+impl Plan {
+    /// Makes of the calendars' entries what was decided of them: events up to
+    /// `reach` days on, deadlines that wait, and the inbox.
+    pub fn sort_out(&mut self) {
+        let (entries, sorting) = (self.entries.clone(), self.sorting.clone());
+        let ids: Rc<HashMap<u64, usize>> = Rc::new(entries.iter().enumerate().map(|(at, entry)| (entry.id, at)).collect());
+        self.entry_at = ids.clone();
+        let theirs = |id: EventId| matches!(id, EventId::Feed(id) if ids.contains_key(&id));
+        self.events.retain(|event| !theirs(event.id));
+        self.arrivals.retain(|arrival| !theirs(arrival.id));
+        self.inbox.clear();
+
+        let titles = Titles::of(&entries, &sorting);
+        let decided: HashMap<&Which, Becomes> = sorting.decided.iter().map(|decided| (&decided.which, decided.becomes)).collect();
+        let now = abs(0, self.now);
+        let role = |entry: &Entry| sorting.role(entry.by.calendar);
+        let what_opens = |entry: &Entry| opens(entry.named.what()).map(|what| (entry.named.code.clone(), what.to_string()));
+        let opening: HashMap<(Option<String>, String), (i32, i32)> =
+            entries.iter().filter(|entry| entry.is(role(entry)) == Is::Opens).filter_map(|entry| Some((what_opens(entry)?, (entry.day, entry.start)))).collect();
+
+        // The same session from two calendars, or once for each of its rooms,
+        // is one: by its course, day and start.
+        let mut sessions: HashMap<(String, i32, i32, i32), Option<usize>> = HashMap::new();
+        // A series keeps its place in the inbox when the first of it is sorted
+        // alone, so that the rest is still at hand.
+        let mut series: HashMap<Series, usize> = HashMap::new();
+        let mut begins: HashMap<Series, (i32, i32)> = HashMap::new();
+        for entry in entries.iter().filter(|entry| !entry.marked.hidden) {
+            let (id, role) = (EventId::Feed(entry.id), role(entry));
+            let is = entry.is(role);
+            if is == Is::Opens {
+                continue;
+            }
+            let title = titles.title(&entry.named, is == Is::Due);
+            let becomes = decided.get(&Which::One(entry.by.clone())).or_else(|| decided.get(&Which::All(entry.series()))).copied();
+            let over = entry.is_over(now);
+            if is == Is::Due {
+                let due = entry.due();
+                if becomes.is_none() && abs(due.0, due.1) > now {
+                    let what = entry.named.what();
+                    let opens = opening.get(&(entry.named.code.clone(), is_due(what).unwrap_or(what).to_string())).copied();
+                    self.arrivals.push(Arrival { id, title: title.clone(), calendar: entry.calendar, due });
+                    let opens = opens.filter(|(day, minute)| abs(*day, *minute) > now);
+                    self.inbox.push(Waiting { of: Waits::Due(id), title, kind: Self::kind(entry, true), note: entry.note.clone(), opens });
+                }
+                continue;
+            }
+            let session = match &entry.named.code {
+                Some(code) => (code.clone(), entry.day, entry.start, 0),
+                None => (entry.named.course.clone(), entry.day, entry.start, entry.end),
+            };
+            if let Some(there) = sessions.get(&session) {
+                // Its room may be another one.
+                if let Some(event) = there.map(|at| &mut self.events[at]).filter(|event| !event.place.contains(&entry.place)) {
+                    event.place = if event.place.is_empty() { entry.place.clone() } else { format!("{} / {}", event.place, entry.place) };
+                }
+                continue;
+            }
+            if !over {
+                begins.entry(entry.series()).or_insert((entry.day, entry.start));
+            }
+            let shown = !matches!(becomes, Some(Becomes::Skip | Becomes::Task | Becomes::Event));
+            sessions.insert(session, (shown && entry.day < self.reach).then_some(self.events.len()));
+            if !shown {
+                continue;
+            }
+            // What lasts whole days takes no time in any case: there is nothing
+            // to decide.
+            let waits = becomes.is_none() && !over && role != Role::Own && !entry.all_day;
+            if waits {
+                let at = *series.entry(entry.series()).or_insert_with(|| {
+                    self.inbox.push(Waiting { of: Waits::Events(Vec::new()), title: title.clone(), kind: Self::kind(entry, false), note: entry.note.clone(), opens: None });
+                    self.inbox.len() - 1
+                });
+                if let Waits::Events(ids) = &mut self.inbox[at].of {
+                    ids.push(id);
+                }
+            }
+            if entry.day >= self.reach {
+                continue;
+            }
+            let by_itself = match becomes {
+                Some(Becomes::Attend) => false,
+                Some(Becomes::Backdrop) => true,
+                None if waits && role == Role::Show => true,
+                _ => entry.frames,
+            };
+            let words = sorting.calendars.get(&entry.by.calendar).map_or("", |of| of.stars.as_str());
+            let mut event = Event::new(id, entry.day, entry.start, entry.end, title, entry.calendar);
+            event.star = entry.marked.star.unwrap_or(!waits && has_word(words, &event.title));
+            event.backdrop = !entry.all_day && entry.marked.backdrop.unwrap_or(by_itself);
+            (event.place, event.all_day, event.days, event.unsorted) = (entry.place.clone(), entry.all_day, entry.days, waits);
+            self.events.push(event);
+        }
+        self.inbox.sort_by_key(|waiting| {
+            let entry = if let EventId::Feed(id) = waiting.first() { &entries[*ids.get(&id)?] } else { return None };
+            Some(begins.get(&entry.series()).copied().filter(|_| !waiting.is_due()).unwrap_or((entry.day, entry.start)))
+        });
+        self.index();
+    }
+
+    pub fn entry(&self, id: EventId) -> Option<&Entry> {
+        let EventId::Feed(id) = id else { return None };
+        self.entry_at.get(&id).and_then(|at| self.entries.get(*at))
+    }
+
+    /// The kind of an entry, of a deadline or of an event.
+    fn kind(entry: &Entry, due: bool) -> Kind {
+        let what = entry.named.what();
+        Kind { calendar: entry.by.calendar, due, code: entry.named.code.clone(), shape: shape(if due { is_due(what).unwrap_or(what) } else { what }) }
+    }
+
+    /// How many more of its kind wait in the inbox.
+    pub fn alike(&self, waiting: &Waiting) -> usize {
+        self.inbox.iter().filter(|other| other.kind == waiting.kind).count().saturating_sub(1)
+    }
+
+    fn title(&self, entry: &Entry, due: bool) -> String {
+        Titles::of(&self.entries, &self.sorting).title(&entry.named, due)
+    }
+
+    /// The day an entry of the inbox is on, and its minutes.
+    pub fn when(&self, waiting: &Waiting) -> Option<(i32, i32, i32)> {
+        let entry = self.entry(waiting.first())?;
+        Some(if waiting.is_due() { (entry.due().0, entry.due().1, entry.due().1) } else { (entry.day, entry.start, entry.end) })
+    }
+
+
+    /// Notes in `sorting` that `waiting` becomes this, and gives the items that
+    /// have to be made for it. `None` where it cannot: a deadline without
+    /// hours in its name stays where it is.
+    fn settle_waiting(&self, sorting: &mut Sorting, waiting: &Waiting, how: How) -> Option<Vec<Edit>> {
+        let title = waiting.title.clone();
+        let first = self.entry(waiting.first())?;
+        let work = self.calendars.get(first.calendar).is_some_and(|calendar| calendar.work);
+        let estimate = Some(how.estimate).filter(|minutes| *minutes > 0);
+        let task = |name: String, due: (i32, i32)| Task { severity: Some(3), due: Some(due), estimate, job: work, ..Task::new(0, name) };
+        let due = |entry: &Entry| self.work_due(entry);
+        let made = |to: Task| Edit::Task { from: None, to: Some(to) };
+        match (&waiting.of, how.becomes) {
+            (Waits::Events(ids), Becomes::Task | Becomes::Event) => {
+                let entries: Vec<&Entry> = ids.iter().filter_map(|id| self.entry(*id)).collect();
+                entries.iter().for_each(|entry| sorting.decide(Which::One(entry.by.clone()), Becomes::Task));
+                Some(entries.into_iter().map(|entry| made(task(title.clone(), due(entry)))).collect())
+            }
+            (Waits::Events(ids), becomes) => {
+                sorting.decide(self.which(waiting)?, becomes);
+                if becomes != Becomes::Both {
+                    // What was marked on one before gives way to what is said
+                    // now.
+                    let otherwise = |id: &&EventId| self.entry(**id).and_then(|entry| entry.marked.backdrop).is_some_and(|marked| marked != (becomes == Becomes::Backdrop));
+                    return Some(ids.iter().filter(otherwise).filter(|_| becomes != Becomes::Skip).map(|id| Edit::Backdrop(*id, becomes == Becomes::Backdrop)).collect());
+                }
+                Some(vec![made(Task { prepares: Some(ids[0]), ..task(work_of(first, &title), due(first)) }), Edit::Star(ids[0], true)])
+            }
+            (Waits::Due(_), becomes) => {
+                let (day, minute) = first.due();
+                let edits = match becomes {
+                    Becomes::Task => vec![made(task(title, (day, minute)))],
+                    Becomes::Event => {
+                        let (day, from, to) = if how.own_hours { self.hours_in(first)? } else { (day, (minute - if how.length > 0 { how.length } else { 60 }).max(0), minute) };
+                        vec![Edit::Event { from: None, to: Some(Event::new(EventId::Item(0), day, from, to, title, super::OWN)) }]
+                    }
+                    _ => Vec::new(),
+                };
+                sorting.decide(Which::One(first.by.clone()), becomes);
+                Some(edits)
+            }
+        }
+    }
+
+    /// What a decision about it is about: all of a series, or one alone.
+    pub fn which(&self, waiting: &Waiting) -> Option<Which> {
+        let entry = self.entry(waiting.first())?;
+        Some(if waiting.len() > 1 { Which::All(entry.series()) } else { Which::One(entry.by.clone()) })
+    }
+
+    /// When the work for an event is due: when it starts, but a backdrop's when
+    /// it is over.
+    pub fn work_due(&self, entry: &Entry) -> (i32, i32) {
+        (entry.day, if entry.is_frame() { entry.end.min(DAY - 1) } else { entry.start })
+    }
+
+    /// The hours an event gets that is made of a deadline: those its name says,
+    /// or the hour before it; and whether it was its name.
+    pub fn hours_for(&self, entry: &Entry) -> ((i32, i32, i32), bool) {
+        let (day, minute) = entry.due();
+        self.hours_in(entry).map_or(((day, (minute - 60).max(0), minute), false), |hours| (hours, true))
+    }
+
+    /// The hours that a deadline's name says, if they are still to come.
+    pub fn hours_in(&self, entry: &Entry) -> Option<(i32, i32, i32)> {
+        let (date, from, to) = super::feeds::meets(entry.named.what(), self.date(entry.day))?;
+        let day = i32::try_from((date - self.today).num_days()).ok()?;
+        (day >= 0).then_some((day, from, to))
+    }
+
+    /// Decides one entry of the inbox. With `for_kind` this is remembered for
+    /// all like it, and applied to those that wait now; how many those were
+    /// comes back with the edits.
+    pub fn sort(&self, waiting: &Waiting, how: How, for_kind: bool) -> (Vec<Edit>, usize) {
+        let mut sorting = (*self.sorting).clone();
+        let mut edits = self.settle_waiting(&mut sorting, waiting, how).unwrap_or_default();
+        let more = match self.entry(waiting.first()).filter(|_| for_kind) {
+            Some(entry) => self.remember(&mut sorting, entry, waiting.is_due(), how, &mut edits),
+            None => 0,
+        };
+        // Last, so that nothing counts as sorted whose item the board refused.
+        edits.push(self.sorted(sorting));
+        (edits, more)
+    }
+
+    /// The edit that makes `sorting` what holds.
+    pub fn sorted(&self, sorting: Sorting) -> Edit {
+        Edit::Sorting { from: self.sorting.clone(), to: Rc::new(sorting) }
+    }
+
+    /// Remembers `how` for the kind of an entry and applies it to what of it
+    /// waits, but for what `sorting` has decided already. Returns how many
+    /// those were.
+    pub fn remember(&self, sorting: &mut Sorting, entry: &Entry, due: bool, how: How, edits: &mut Vec<Edit>) -> usize {
+        let kind = Self::kind(entry, due);
+        match sorting.rules.iter_mut().find(|rule| rule.kind == kind) {
+            Some(rule) => rule.how = how,
+            None => sorting.rules.push(Rule { label: numbers_out(&self.title(entry, due)), kind: kind.clone(), how, used: 0 }),
+        }
+        let mut after = self.clone();
+        after.sorting = Rc::new(sorting.clone());
+        after.sort_out();
+        let mut handled = 0;
+        for waiting in after.inbox.iter().filter(|waiting| waiting.kind == kind) {
+            if let Some(made) = after.settle_waiting(sorting, waiting, how) {
+                edits.extend(made);
+                handled += 1;
+            }
+        }
+        if let Some(rule) = sorting.rules.iter_mut().find(|rule| rule.kind == kind) {
+            rule.used += handled as u32;
+        }
+        handled
+    }
+
+    /// What the rules make of all that waits: the edits, and how many entries
+    /// of the inbox they handle. Nothing where no rule is about any of it.
+    pub fn follow_rules(&self) -> Option<(Vec<Edit>, usize)> {
+        let (mut sorting, mut edits, mut handled) = ((*self.sorting).clone(), Vec::new(), 0);
+        for waiting in &self.inbox {
+            let Some(how) = sorting.rule(&waiting.kind).map(|rule| rule.how) else { continue };
+            if let Some(made) = self.settle_waiting(&mut sorting, waiting, how) {
+                edits.extend(made);
+                handled += 1;
+                if let Some(rule) = sorting.rules.iter_mut().find(|rule| rule.kind == waiting.kind) {
+                    rule.used += 1;
+                }
+            }
+        }
+        if handled == 0 {
+            return None;
+        }
+        edits.push(self.sorted(sorting));
+        Some((edits, handled))
+    }
+}
+
+/// What the work for an event called `title` is called.
+pub fn work_of(entry: &Entry, title: &str) -> String {
+    if entry.is_frame() { title.to_string() } else { format!("Prepare for {title}") }
+}
+
+/// A name with "#" for each number.
+fn numbers_out(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if !c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.ends_with('#') {
+            out.push('#');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::feeds::named;
+    use crate::plan::{Calendar, Settings};
+
+    const LECTURES: u64 = 7;
+    const SITE: u64 = 8;
+
+    fn date(day: i32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, 18).unwrap() + chrono::Duration::days(i64::from(day))
+    }
+
+    fn entry(calendar: u64, day: i32, start: i32, end: i32, title: &str) -> Entry {
+        let by = FeedEvent { calendar, title: title.into(), day: date(day), start };
+        let named = named(title, "");
+        let id = 1000 * (day + 100) as u64 + 10 * start as u64 + calendar + title.len() as u64 * 1_000_000;
+        Entry { id, by, calendar: (calendar - 4) as usize, day, start, end, all_day: false, days: 1, frames: end - start >= 720, place: named.room.clone(), named, marked: OfEvent::default(), note: None }
+    }
+
+    fn whole_day(calendar: u64, day: i32, title: &str) -> Entry {
+        Entry { all_day: true, ..entry(calendar, day, 480, DAY, title) }
+    }
+
+    /// Friday at 13:13, with what two calendars say.
+    fn plan(entries: Vec<Entry>, sorting: Sorting) -> Plan {
+        let mut plan = Plan::new(date(0), 793, Settings::default());
+        let calendar = |name: &str| Calendar { name: name.into(), letters: name[..2].to_uppercase(), colour: [9; 3], work: false };
+        plan.calendars = ["Mine", "Routines", "Work", "Lectures", "Site"].map(calendar).to_vec();
+        (plan.entries, plan.sorting) = (Rc::new(entries), Rc::new(sorting));
+        plan.sort_out();
+        plan
+    }
+
+    /// The events as "day title", with what is said of them, and the inbox.
+    fn shown(plan: &Plan) -> (Vec<String>, Vec<String>) {
+        let sign = |on: bool, sign: &'static str| if on { sign } else { "" };
+        let events = plan.events.iter().map(|event| format!("{} {}{}{}{}", event.day, event.title, sign(event.unsorted, " ?"), sign(event.backdrop, " ~"), sign(event.star, " *")));
+        let inbox = plan.inbox.iter().map(|waiting| match &waiting.of {
+            Waits::Events(ids) => format!("{}x {}", ids.len(), waiting.title),
+            Waits::Due(_) => format!("due {}", waiting.title),
+        });
+        (events.collect(), inbox.collect())
+    }
+
+    fn lecture(day: i32, start: i32) -> Entry {
+        entry(LECTURES, day, start, start + 105, "ABC-D1234, Navigation, Navigation, spring 12.1.-28.4.2027 - Lecture - Group 1 - Dome A1")
+    }
+
+    fn exercise(day: i32, group: u32) -> Entry {
+        entry(LECTURES, day, 960, 1050, &format!("ABC-D1234, Navigation, spring 12.1.-28.4.2027 - Exercise - H0{group} - Dome B{group}"))
+    }
+
+    /// What is new waits, a series once, soonest first; until then the
+    /// calendar's role holds.
+    #[test]
+    fn what_is_new_waits_and_the_role_holds_until_then() {
+        let of = |role| Sorting { calendars: [(LECTURES, OfCalendar { role, ..OfCalendar::default() })].into(), ..Sorting::default() };
+        let all = vec![lecture(3, 600), entry(SITE, 1, 900, 1000, "Trip / Ausflug"), lecture(10, 600), whole_day(LECTURES, 2, "Holiday"), entry(LECTURES, 0, 600, 700, "Over"), entry(LECTURES, 5, 420, 1200, "Fair")];
+        assert_eq!(
+            shown(&plan(all.clone(), Sorting::default())),
+            (
+                ["3 Navigation · Lecture ?", "1 Trip ?", "10 Navigation · Lecture ?", "2 Holiday", "0 Over", "5 Fair ? ~"].map(String::from).to_vec(),
+                ["1x Trip", "2x Navigation · Lecture", "1x Fair"].map(String::from).to_vec()
+            )
+        );
+        let (events, inbox) = shown(&plan(all.clone(), of(Role::Show)));
+        assert_eq!((events[0].as_str(), inbox.len()), ("3 Navigation · Lecture ? ~", 3));
+        let (events, inbox) = shown(&plan(all.clone(), of(Role::Own)));
+        assert_eq!((events[0].as_str(), inbox), ("3 Navigation · Lecture", vec!["1x Trip".to_string()]), "the user's own entries are not asked about");
+        let (events, inbox) = shown(&plan(all, of(Role::Task)));
+        assert_eq!((events.len(), inbox[1].as_str()), (5, "due Holiday"), "a whole day in a calendar of tasks is a deadline");
+    }
+
+    /// Nothing that was skipped comes back with the next fetch, nor is
+    /// anything asked twice, also when more of it comes; what was decided for
+    /// one alone holds for that one.
+    #[test]
+    fn what_was_decided_holds_for_the_next_fetch() {
+        let now = plan(vec![lecture(3, 600), lecture(10, 600), exercise(4, 1), entry(SITE, 4, 600, 660, "Party 1"), entry(SITE, 6, 600, 660, "Party 2")], Sorting::default());
+        let mut after = now.clone();
+        for (title, becomes, kind) in [("Navigation · Lecture", Becomes::Attend, false), ("Navigation · Exercise", Becomes::Skip, true), ("Party 1", Becomes::Skip, false)] {
+            let waiting = after.inbox.iter().find(|waiting| waiting.title == title).cloned().unwrap();
+            let (edits, more) = after.sort(&waiting, becomes.into(), kind);
+            assert_eq!((edits.len(), more), (1, 0));
+            after.carry_out(&edits);
+        }
+        assert_eq!(shown(&after), (["3 Navigation · Lecture", "10 Navigation · Lecture", "6 Party 2 ?"].map(String::from).to_vec(), vec!["1x Party 2".to_string()]));
+        // The next term's plan has more lectures and exercises, and a third party.
+        let mut next = plan([(*now.entries).clone(), vec![lecture(17, 600), exercise(11, 2), entry(SITE, 9, 600, 660, "Party 1")]].concat(), (*after.sorting).clone());
+        let (edits, handled) = next.follow_rules().unwrap_or_default();
+        next.carry_out(&edits);
+        assert_eq!(shown(&next).0, ["3 Navigation · Lecture", "10 Navigation · Lecture", "6 Party 2 ?", "17 Navigation · Lecture", "9 Party 1 ?"]);
+        assert_eq!((handled, next.follow_rules()), (1, None), "the new exercise is skipped by the letter that decided for its kind");
+    }
+
+    /// One letter decides for all that is alike but for its numbers, now and
+    /// later, and says how often it did.
+    #[test]
+    fn a_rule_handles_what_is_alike() {
+        let quiz = |n: i32, day| entry(SITE, day, 1200, 1215, &format!("Quiz {n} closes"));
+        let mut now = plan(vec![quiz(1, 2), quiz(2, 9), quiz(3, 16), entry(SITE, 3, 1439, 1454, "Essay"), entry(SITE, 1, 600, 615, "Quiz 1 opens")], Sorting::default());
+        assert_eq!(shown(&now), (vec![], ["due Quiz 1", "due Essay", "due Quiz 2", "due Quiz 3"].map(String::from).to_vec()));
+        assert_eq!((now.inbox[0].opens, now.arrivals[3].due), (Some((1, 600)), (3, DAY)), "at the end of the day");
+        let (edits, more) = now.sort(&now.inbox[0], How { estimate: 45, ..Becomes::Task.into() }, true);
+        now.carry_out(&edits);
+        assert_eq!((more, shown(&now).1), (2, vec!["due Essay".to_string()]));
+        let tasks: Vec<_> = now.tasks.iter().map(|task| (task.name.as_str(), task.due, task.estimate, task.severity)).collect();
+        assert_eq!(tasks, [("Quiz 1", Some((2, 1200)), Some(45), Some(3)), ("Quiz 2", Some((9, 1200)), Some(45), Some(3)), ("Quiz 3", Some((16, 1200)), Some(45), Some(3))]);
+        assert_eq!(now.sorting.rules.iter().map(|rule| (rule.label.as_str(), rule.used)).collect::<Vec<_>>(), [("Quiz #", 2)]);
+        // The next fetch brings a fourth.
+        let mut next = plan([(*now.entries).clone(), vec![quiz(4, 23)]].concat(), (*now.sorting).clone());
+        assert_eq!(shown(&next).1, ["due Essay", "due Quiz 4"]);
+        let (edits, handled) = next.follow_rules().unwrap();
+        next.carry_out(&edits);
+        assert_eq!((handled, next.tasks.len(), next.follow_rules(), next.sorting.rules[0].used), (1, 1, None, 3));
+        // Without its rule, what it did stays.
+        let mut sorting = (*next.sorting).clone();
+        sorting.rules.clear();
+        assert_eq!(shown(&plan((*next.entries).clone(), sorting)).1, ["due Essay"]);
+    }
+
+    /// The same session from two calendars is one, with both of its rooms, and
+    /// what was decided of the first holds for it.
+    #[test]
+    fn the_same_session_from_two_calendars_is_one() {
+        let other = |day, start| entry(SITE, day, start, start + 105, "ABC-D1234, Navigation, spring 12.1.-28.4.2027 - Luento - All - Annex 3");
+        let mut now = plan(vec![lecture(3, 600), other(3, 600), other(4, 600)], Sorting::default());
+        assert_eq!(now.events.iter().map(|event| (event.title.as_str(), event.place.as_str())).collect::<Vec<_>>(), [("Navigation · Lecture", "Dome A1 / Annex 3"), ("Navigation · Luento", "Annex 3")]);
+        let (edits, _) = now.sort(&now.inbox[0], Becomes::Skip.into(), false);
+        now.carry_out(&edits);
+        assert_eq!(shown(&now).0, ["4 Navigation · Luento ?"], "nor does the other calendar bring it back");
+    }
+
+    /// Short names hold everywhere, and the words of a calendar make landmarks
+    /// of what was accepted, where the user has not said otherwise.
+    #[test]
+    fn short_names_and_words_that_star() {
+        let exam = |day| entry(LECTURES, day, 540, 720, "ABC-D1234, Navigation, Tentti 15.1.2027 - Dome");
+        let mut sorting = Sorting { names: [("ABC-D1234".into(), "Nav".into())].into(), calendars: [(LECTURES, OfCalendar { stars: "exam, tentti".into(), ..OfCalendar::default() })].into(), ..Sorting::default() };
+        let now = plan(vec![exam(3), lecture(4, 600)], sorting.clone());
+        assert_eq!(shown(&now).0, ["3 Nav · Tentti ?", "4 Nav · Lecture ?"]);
+        sorting.decide(Which::One(exam(3).by), Becomes::Attend);
+        let mut now = plan(vec![exam(3), lecture(4, 600)], sorting);
+        assert_eq!(shown(&now).0, ["3 Nav · Tentti *", "4 Nav · Lecture ?"]);
+        now.carry_out(&[Edit::Star(EventId::Feed(exam(3).id), false)]);
+        now.sort_out();
+        assert_eq!(shown(&now).0[0], "3 Nav · Tentti");
+    }
+
+    /// The file keeps all of it.
+    #[test]
+    fn decisions_are_read_back_as_they_were() {
+        let mut now = plan(vec![lecture(3, 600), lecture(10, 600), entry(SITE, 2, 1200, 1215, "Quiz 1 closes"), entry(SITE, 4, 600, 700, "Party")], Sorting::default());
+        for (how, kind) in [(How { estimate: 30, ..Becomes::Task.into() }, true), (Becomes::Attend.into(), true), (Becomes::Both.into(), false)] {
+            let (edits, _) = now.sort(&now.inbox[0], how, kind);
+            now.carry_out(&edits);
+        }
+        assert!(now.inbox.is_empty());
+        assert_eq!(now.tasks.iter().map(|task| (task.name.as_str(), task.prepares)).collect::<Vec<_>>(), [("Quiz 1", None), ("Prepare for Party", Some(now.entries[3].id).map(EventId::Feed))]);
+        let mut sorting = (*now.sorting).clone();
+        sorting.calendars.insert(SITE, OfCalendar { role: Role::Task, letters: "SI".into(), stars: "exam".into() });
+        sorting.names.insert("ABC-D1234".into(), "Nav".into());
+        let text = serde_json::to_string_pretty(&sorting).unwrap();
+        assert_eq!(serde_json::from_str::<Sorting>(&text).unwrap(), sorting, "{text}");
+    }
+}

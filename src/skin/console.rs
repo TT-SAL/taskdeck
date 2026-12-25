@@ -522,6 +522,34 @@ impl Pen {
         self.write(x, baseline, text, set, colour, None, f32::INFINITY)
     }
 
+    /// Text of several parts, each with its type, broken into lines that are
+    /// `wide`: the line of each piece, where in it that begins, its part, and
+    /// its words.
+    pub fn broken(&self, parts: &[(&str, Type)], wide: f32) -> Vec<(usize, f32, usize, String)> {
+        let (mut pieces, mut line, mut x) = (Vec::new(), 0, 0.0);
+        for (part, (text, set)) in parts.iter().enumerate() {
+            // What stands on this line, word by word, each with the space before
+            // it.
+            let (mut from, mut run, mut rest) = (x, String::new(), *text);
+            while !rest.is_empty() {
+                let gap = rest.len() - rest.trim_start().len();
+                let end = rest[gap..].find(' ').map_or(rest.len(), |at| gap + at);
+                let mut word = &rest[..end];
+                rest = &rest[end..];
+                if x > 0.0 && x + self.width(word.trim_end(), *set) > wide {
+                    pieces.push((line, from, part, std::mem::take(&mut run)));
+                    (x, from, line) = (0.0, 0.0, line + 1);
+                    word = word.trim_start();
+                }
+                run += word;
+                x += self.width(word, *set);
+            }
+            pieces.push((line, from, part, run));
+        }
+        pieces.retain(|(.., words)| !words.is_empty());
+        pieces
+    }
+
     /// The same behind glass, on its dark halo.
     pub fn glass(&self, x: f32, baseline: f32, text: &str, set: Type, colour: Color32, halo: Halo) -> f32 {
         self.write(x, baseline, text, set, colour, Some(halo), f32::INFINITY)

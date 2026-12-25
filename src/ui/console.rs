@@ -57,6 +57,8 @@ pub(super) struct ConsoleState {
     changes: u64,
     /// What was done to the demo board.
     played: Vec<Edit>,
+    /// The board has refused what a rule for the inbox wanted.
+    rules_rest: bool,
     /// How far the task list is scrolled, and the selection it was last
     /// scrolled for.
     scroll: f32,
@@ -121,6 +123,7 @@ impl ConsoleState {
             marks_read: false,
             changes: 0,
             played: Vec::new(),
+            rules_rest: false,
             scroll: 0.0,
             shown: None,
             found_scroll: 0.0,
@@ -181,7 +184,6 @@ struct Held {
     /// The calendars' events as their files name them, by the ids they have on
     /// the board; and how many imported things wait to be sorted.
     feeds: HashMap<u64, FeedEvent>,
-    inbox: usize,
 }
 
 /// The tasks of a list, from the top.
@@ -205,7 +207,6 @@ impl Held {
             order: self.order.clone(),
             finished: self.finished,
             feeds: HashMap::new(),
-            inbox: self.inbox,
             load: Some(load),
             plan,
         }
@@ -348,7 +349,8 @@ impl TaskApp {
             version: self.board.version(),
             weather: self.board.weather_version(),
             minute: now.naive_local().with_second(0).and_then(|t| t.with_nanosecond(0)).unwrap_or(now.naive_local()),
-            weeks_on: self.console.desk.view.weeks_on,
+            // The entry of the inbox that is open may be weeks on.
+            weeks_on: self.console.held.as_ref().map_or(self.console.desk.view.weeks_on, |held| self.console.desk.shown(&held.plan).weeks_on),
             filters: self.feed_filters.clone(),
             changes: self.console.changes,
         };
@@ -396,7 +398,6 @@ impl TaskApp {
             cues: layout::cues(&plan),
             alert: layout::alert(&plan, PARTS, Some(&load)),
             feeds,
-            inbox: 0,
             parts: PARTS,
             load: Some(load),
             weather,
@@ -462,7 +463,7 @@ impl TaskApp {
         // One lit title: the window the keys act on.
         let mut spots: Vec<Spot> = Vec::new();
         let day = match (view.front, self.console.desk.mode()) {
-            (_, Mode::Typing | Mode::Asking) => None,
+            (_, Mode::Typing | Mode::Asking | Mode::Sorting) => None,
             (_, Mode::Rest) if view.back > 0 => Some(-view.back),
             (None, Mode::Picked | Mode::Offered) => Some(0),
             (None, Mode::Rest) if laid.acting.selected.is_none() => Some(0),
@@ -665,6 +666,10 @@ impl TaskApp {
                 plain(vec![("← →", "move"), ("Tab", "next gap"), ("1–9", "that gap"), ("↑ ↓", "day"), ("{ }", "shorter / longer"), ("Enter", "drop"), ("Del", "remove"), ("Esc", "cancel")]),
             ),
             (Mode::Asking, _) => (Line::Mode("FOLLOW-UP", "what happened to this block?".into()), plain(vec![("j k", "next / previous"), ("u", "take back"), ("Esc", "leave")])),
+            (Mode::Sorting, _) => (
+                Line::Mode("INBOX", "what should this become?".into()),
+                plain(vec![("j k", "next / previous"), ("r", "short name"), ("Shift", "this one only"), ("u", "take back"), ("Esc", "leave")]),
+            ),
             (Mode::Picked, _) => {
                 let event = if let Some(Item::Event(id)) = desk.picked { plan.event(id) } else { None };
                 let block = if let Some(Item::Block(id)) = desk.picked { plan.block(id) } else { None };
@@ -702,7 +707,8 @@ impl TaskApp {
         };
         let note = desk.review.as_ref().filter(|_| mode == Mode::Hand).and_then(|review| review.says(plan));
         let sheet = desk.sheet && mode == Mode::Rest;
-        side::Says { line, hints, syntax, note, sheet, waiting: waiting.len(), question, inbox: held.inbox, aside: matches!(mode, Mode::Typing | Mode::Hand | Mode::Picked | Mode::Offered) }
+        let card = desk.inbox.filter(|_| mode == Mode::Sorting).and_then(|at| layout::inbox::card(plan, at));
+        side::Says { line, hints, syntax, note, sheet, waiting: waiting.len(), question, inbox: plan.inbox.len(), card, aside: matches!(mode, Mode::Typing | Mode::Hand | Mode::Picked | Mode::Offered) }
     }
 
     /// The side column: the typed line, load, the tasks and the notes. Returns
@@ -719,7 +725,7 @@ impl TaskApp {
             words = format!("{words}{}{}", if words.is_empty() { "" } else { " · " }, self.fps_counter.text());
         }
         let room = if lamp.is_some() { side::LAMP_ROOM } else { 0.0 };
-        let (from, end) = side::window(pen, &taskdeck, "TaskDeck", "M-04", look::GLASS_SIDE, matches!(mode, Mode::Typing | Mode::Asking), side::Beside { note: &words, room, keys: Some(side::MENU_KEY[0]), ..Default::default() });
+        let (from, end) = side::window(pen, &taskdeck, "TaskDeck", "M-04", look::GLASS_SIDE, matches!(mode, Mode::Typing | Mode::Asking | Mode::Sorting), side::Beside { note: &words, room, keys: Some(side::MENU_KEY[0]), ..Default::default() });
         if let Some(lamp) = lamp {
             side::sync_lamp(pen, &taskdeck, from, lamp);
             if !covered {
@@ -727,7 +733,7 @@ impl TaskApp {
             }
         }
 
-        side::deck(pen, &says, &placed);
+        side::deck(pen, &says, &placed, &held.plan.calendars);
         self.console_field(ui, pen, covered);
         match &held.load {
             Some(says) => side::load(pen, &load, says, &held.plan),
@@ -1033,7 +1039,6 @@ fn held_demo(source: Source, settings: &plan::Settings, played: &[Edit]) -> Held
         load: Some(load),
         parts: PARTS,
         feeds: HashMap::new(),
-        inbox: demo.inbox,
         finished: demo.archive.len(),
         weather: demo.weather,
         plan: demo.plan,

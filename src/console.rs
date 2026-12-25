@@ -480,6 +480,8 @@ pub enum Lit {
     Picked,
     /// It is being dragged elsewhere: this is where it came from.
     Lifted,
+    /// The inbox asks what it should become.
+    Asked,
     /// A search has found it, or goes past it.
     Found,
     Faint,
@@ -1177,7 +1179,10 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
             Lead::Backdrop(at, y) => {
                 let event = &plan.events[at];
                 let x = if running(event) { scale.x(now) } else { scale.within(event.start) } as f32;
-                words.push([x, x + 90.0 + width(measure, &event.title, 11.0, false), y as f32, (y + 15) as f32]);
+                let wide = 90.0 + width(measure, &event.title, 11.0, false);
+                // Late in the day its words stand further left.
+                let x = if running(event) { x } else { x.min(scale.width as f32 - wide).max(0.0) };
+                words.push([x, x + wide, y as f32, (y + 15) as f32]);
             }
         }
     }
@@ -1347,6 +1352,8 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
             Lit::Picked
         } else if block.is_some_and(|block| acting.lifted == Some(block.id)) {
             Lit::Lifted
+        } else if matches!(item_of, Item::Event(id) if acting.sorted.contains(&id)) {
+            Lit::Asked
         } else {
             input.lit(&item.title, input.selected(block.filter(|block| block.gone.is_none()).map(|block| block.task)))
         };
@@ -2555,6 +2562,7 @@ pub mod days;
 pub mod desk;
 pub mod gather;
 pub mod hit;
+pub mod inbox;
 pub mod line;
 pub mod marks;
 pub mod offer;

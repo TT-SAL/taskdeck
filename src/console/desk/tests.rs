@@ -53,9 +53,10 @@ impl Table {
             }
             Act::Undo => match self.undo.take() {
                 Some((_, before, selected)) => {
+                    let waited = self.plan.inbox.len();
                     self.plan = before;
                     self.desk.selected = selected;
-                    self.desk.say("Taken back");
+                    self.desk.taken_back(&self.plan, waited);
                 }
                 None => self.desk.say("Nothing to take back"),
             },
@@ -1412,4 +1413,148 @@ fn a_line_outlives_its_item() {
     assert_eq!((t.desk.line.purpose, t.said()), (For::New, "It has left the board meanwhile · Enter adds it anew"));
     t.press(Press::Enter);
     assert_eq!((t.said(), t.plan.tasks.len()), ("Added: report", 3));
+}
+
+/// What a recorded calendar entry is here.
+fn entry_of(e: &Value, plan: &Plan) -> crate::plan::sorting::Entry {
+    use crate::plan::feeds::named;
+    use crate::plan::sorting::{Entry, FeedEvent, OfEvent};
+    let int = |value: &Value| value.as_i64().unwrap() as i32;
+    let (summary, place) = (e["sum"].as_str().unwrap(), e["loc"].as_str().unwrap());
+    let calendar = ["wk", "le", "un", "gc"].iter().position(|key| *key == e["c"]).unwrap() + JOB;
+    let (day, start, length) = (int(&e["d"]), int(&e["s"]), int(&e["len"]));
+    let named = named(summary, place);
+    Entry {
+        id: e["uid"].as_str().unwrap()[1..].parse().unwrap(),
+        by: FeedEvent { calendar: calendar as u64, title: summary.into(), day: plan.date(day), start },
+        calendar,
+        day,
+        start,
+        end: start + length.max(15),
+        all_day: false,
+        days: 1,
+        frames: length >= 720,
+        place: if named.room.is_empty() { place.into() } else { named.room.clone() },
+        named,
+        marked: OfEvent::default(),
+        note: None,
+    }
+}
+
+/// Invented calendar files that were put through the prototype's own import,
+/// and random keys in its inbox: the events with what is known of them, the
+/// tasks that were made, the inbox, the rules and every message are the same
+/// after each key, also after another fetch that brings more.
+#[test]
+fn the_inbox_sorts_as_in_the_prototype() {
+    use crate::plan::sorting::{Becomes, OfCalendar, Role, Sorting, Waits};
+    use std::rc::Rc;
+    let text = std::env::var("INBOX_PLAYED").ok().map(|path| std::fs::read_to_string(path).unwrap());
+    let played: Vec<Value> = serde_json::from_str(text.as_deref().unwrap_or(include_str!("inbox.json"))).unwrap();
+    for board in &played {
+        let mut plan = crate::plan::tests::plan_of(board);
+        plan.events.retain(Event::is_zone);
+        let calendar = |name: &str, letters: &str, work| Calendar { name: name.into(), letters: letters.into(), colour: [0; 3], work };
+        plan.calendars = [("Mine", "ME"), ("Routines", "RT"), ("Work", "WK"), ("Lectures", "LE"), ("Uni tasks", "UN"), ("Game club", "GC")].map(|(name, letters)| calendar(name, letters, name == "Work")).to_vec();
+        let of = |role, stars: &str| OfCalendar { role, letters: String::new(), stars: stars.into() };
+        let calendars = [(2, of(Role::Block, "")), (3, of(Role::Block, "exam, tentti")), (4, of(Role::Task, "")), (5, of(Role::Show, ""))].into();
+        let entries = |plan: &Plan, names: &[&str]| {
+            let mut all: Vec<_> = names.iter().flat_map(|name| board[*name].as_array().unwrap()).map(|e| entry_of(e, plan)).collect();
+            // What was marked is kept by this desktop.
+            for entry in &mut all {
+                entry.marked = plan.entries.iter().find(|before| before.by == entry.by).map(|before| before.marked).unwrap_or_default();
+            }
+            all.sort_by_key(|entry| (entry.day, entry.start, entry.calendar));
+            Rc::new(all)
+        };
+        (plan.entries, plan.sorting) = (entries(&plan, &["first"]), Rc::new(Sorting { calendars, ..Sorting::default() }));
+        plan.sort_out();
+        let mut table = Table::new(plan);
+        // Each step has what is another than after the last.
+        let (mut state, mut keys) = (serde_json::Map::new(), Vec::new());
+        for step in board["play"].as_array().unwrap() {
+            let key = step[0].as_str().unwrap();
+            state.extend(step.get(1).and_then(Value::as_object).cloned().unwrap_or_default());
+            keys.push(key);
+            if let Some(text) = key.strip_prefix("type=") {
+                table.write(text);
+                continue;
+            } else if let Some(text) = key.strip_prefix("type ") {
+                let text = format!("{}{text}", table.desk.line.text);
+                table.write(&text);
+            } else if key == "FETCH" {
+                table.plan.entries = entries(&table.plan, &["first", "then"]);
+                table.plan.sort_out();
+                if let Some((edits, _)) = table.plan.follow_rules() {
+                    table.plan.carry_out(&edits);
+                }
+                (table.undo, table.desk.said) = (None, None);
+                table.desk.follow(&Scene { plan: &table.plan, order: &table.order, parts: ALL });
+            } else {
+                let one = key.chars().next().unwrap();
+                table.press(if key.len() == 1 && one.is_ascii_uppercase() { Press::Alone(one.to_ascii_lowercase()) } else { press_named(key) });
+            }
+            let (st, at) = (&state, format!("{} after {keys:?}", board["id"]));
+            let (plan, desk) = (&table.plan, &table.desk);
+            let mode = match desk.mode() {
+                Mode::Typing => "type",
+                Mode::Sorting => "inbox",
+                Mode::Rest => "rest",
+                other => panic!("{other:?} {at}"),
+            };
+            // What only one of two lists has.
+            let same = |ours: Vec<Value>, theirs: Vec<Value>| {
+                let mut only = theirs.clone();
+                let more: Vec<Value> = ours.into_iter().filter(|one| only.iter().position(|other| other == one).map(|at| only.remove(at)).is_none()).collect();
+                assert_eq!(json!(more), json!(only), "{at}");
+            };
+            assert_eq!((mode, json!(desk.inbox)), (st["mode"].as_str().unwrap(), st["at"].clone()), "{at}");
+            assert_eq!(json!(desk.selected.and_then(|id| plan.task(id)).map(|task| task.name.as_str())), st["sel"], "{at}");
+            let inbox: Vec<Value> = plan
+                .inbox
+                .iter()
+                .map(|waiting| match (&waiting.of, plan.when(waiting).unwrap()) {
+                    (Waits::Events(ids), (day, start, _)) => json!([waiting.title, ids.len(), day, start]),
+                    (Waits::Due(_), (day, minute, _)) => json!([waiting.title.rsplit(": ").next(), "due", day, minute]),
+                })
+                .collect();
+            if key == "FETCH" && text.is_some() && json!(inbox) != st["inbox"] {
+                // There a fetch puts a series whose first was sorted alone where
+                // the next of it is; here it keeps its place. (No board of the
+                // file has that.)
+                same(inbox, st["inbox"].as_array().unwrap().clone());
+                break;
+            }
+            assert_eq!(json!(inbox), st["inbox"], "{at}");
+            let real = plan.events.iter().filter(|event| !event.is_zone());
+            // Until it is sorted, one of a calendar that is usually a backdrop is
+            // one here.
+            let backdrop = |event: &Event| event.backdrop && !(event.unsorted && event.calendar == 5 && event.end - event.start < 720);
+            let ours = real.map(|e| json!([if matches!(e.id, EventId::Feed(_)) { ["wk", "le", "un", "gc"][e.calendar - 2] } else { "own" }, e.title, e.day, e.start, e.end, e.unsorted, backdrop(e), e.star]));
+            // An event made of a deadline is the user's own; that calendar has
+            // nothing but deadlines.
+            let theirs = st["events"].as_array().unwrap().iter().map(|e| json!([if e[0] == "un" { "own" } else { e[0].as_str().unwrap() }, e[1], e[2], e[3], e[4], e[5], e[6], e[7]]));
+            same(ours.collect(), theirs.collect());
+            let ours = plan.tasks.iter().map(|t| json!([t.name, t.due.map(|(day, minute)| [day, minute]), t.estimate.unwrap_or(0), t.severity, t.star, t.prepares.and_then(|id| plan.event(id)).map(|event| format!("{}@{}", event.title, event.day))]));
+            same(ours.collect(), st["tasks"].as_array().unwrap().clone());
+            let rules = plan.sorting.rules.iter().map(|rule| {
+                let becomes = match rule.how.becomes {
+                    Becomes::Attend => "attend",
+                    Becomes::Backdrop => "backdrop",
+                    Becomes::Both => "both",
+                    Becomes::Task => "task",
+                    Becomes::Event => "event",
+                    Becomes::Skip => "skip",
+                };
+                json!([becomes, rule.how.estimate, if rule.how.own_hours { 0 } else { rule.how.length }, rule.how.own_hours, rule.used])
+            });
+            // An event has no estimate, though one may have been typed.
+            let theirs = st["rules"].as_array().unwrap().iter().map(|rule| if rule[0] == "event" { json!([rule[0], 0, rule[2], rule[3], rule[4]]) } else { rule.clone() });
+            assert_eq!(rules.collect::<Vec<Value>>(), theirs.collect::<Vec<Value>>(), "{at}");
+            // Two keys that do nothing say why here.
+            let why = ["Nothing waits in the inbox", "Only a course with a code gets a short name"];
+            let says = Some(table.said()).filter(|says| !why.contains(says)).unwrap_or("");
+            assert_eq!(says, st["says"].as_str().unwrap_or("").replace('\'', "’"), "{at}");
+        }
+    }
 }

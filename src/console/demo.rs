@@ -6,10 +6,13 @@
 
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde_json::Value;
+use std::rc::Rc;
 
 use super::Reading;
 use crate::archive::{Archived, Outcome};
-use crate::plan::{Arrival, Block, Cadence, Calendar, DayType, Event, EventId, Horizon, JOB, Office, Plan, ROUTINES, Remote, Settings, Span, Task, abs};
+use crate::plan::feeds::named;
+use crate::plan::sorting::{Entry, FeedEvent, OfCalendar, OfEvent, Role, Sorting};
+use crate::plan::{Block, Cadence, Calendar, DayType, Event, EventId, Horizon, JOB, Office, Plan, ROUTINES, Remote, Settings, Span, Task, abs};
 use crate::tasks::Session;
 
 /// The demo board, and what is on it beside the plan.
@@ -21,8 +24,6 @@ pub struct Demo {
     pub ranked: Vec<u64>,
     /// What was finished.
     pub archive: Vec<Archived>,
-    /// How many imported things wait to be sorted.
-    pub inbox: usize,
 }
 
 /// The calendars on the pictures: the user's own first, then the routines'
@@ -75,6 +76,26 @@ fn finished(id: u64, row: &Value) -> Option<Archived> {
     })
 }
 
+/// An entry of a calendar that waits in the inbox: an event, or a deadline
+/// where it has no length. The pictures show each as a bar.
+fn entry(plan: &Plan, id: u64, calendar: usize, (day, start, end): (i32, i32, i32), name: &str, note: Option<&str>) -> Entry {
+    Entry {
+        id,
+        by: FeedEvent { calendar: calendar as u64, title: name.into(), day: plan.date(day), start },
+        calendar,
+        day,
+        start,
+        end: end.max(start + 15),
+        all_day: false,
+        days: 1,
+        frames: false,
+        place: String::new(),
+        named: named(name, ""),
+        marked: OfEvent { backdrop: Some(false), ..OfEvent::default() },
+        note: note.map(String::from),
+    }
+}
+
 fn kind(value: &Value) -> DayType {
     match text(value) {
         "office" => DayType::Office,
@@ -113,16 +134,28 @@ impl Demo {
             plan.switched.insert(day(date), kind(of));
         }
 
+        // What is not sorted yet is a calendar's entry; the rest stands there as
+        // if it were the user's own, so that all of it can be played with.
+        let known = |id: &Value| {
+            let waits = list(&demo["events"]).any(|e| e["id"] == *id && yes(e, "notSortedYet"));
+            if waits { EventId::Feed(5000 + number(id)) } else { EventId::Item(number(id)) }
+        };
+        let note = |id: &Value| list(&demo["inbox"]).find(|i| i.get("event") == Some(id)).and_then(|i| i["note"].as_str());
+        let mut entries: Vec<Entry> = Vec::new();
         for e in list(&demo["events"]) {
             let all_day = yes(e, "allDay");
             let (start, end) = if all_day { (settings.window.0, settings.window.1) } else { (minute(&e["start"]), minute(&e["end"])) };
             let end = if yes(e, "endsNextDay") { end + abs(1, 0) } else { end };
+            if let EventId::Feed(id) = known(&e["id"]) {
+                let (day, calendar) = (day(text(&e["day"])), calendar(&e["calendar"]));
+                entries.push(entry(&plan, id, calendar, (day, start, end), text(&e["name"]), note(&e["id"])));
+                continue;
+            }
             let mut event = Event::new(EventId::Item(number(&e["id"])), day(text(&e["day"])), start, end, text(&e["name"]), calendar(&e["calendar"]));
             event.all_day = all_day;
             event.days = e.get("days").and_then(Value::as_i64).unwrap_or(1) as i32;
             event.backdrop = yes(e, "backdrop");
             event.star = yes(e, "star");
-            event.unsorted = yes(e, "notSortedYet");
             plan.events.push(event);
         }
         for (n, e) in list(&demo["pastEvents"]).enumerate() {
@@ -153,7 +186,7 @@ impl Demo {
             };
             task.star = yes(t, "star");
             task.job = t.get("calendar").is_some_and(|of| text(of) == "work");
-            task.prepares = t.get("prepFor").map(|of| EventId::Item(number(of)));
+            task.prepares = t.get("prepFor").map(known);
             plan.tasks.push(task);
         }
         for (n, b) in list(&demo["blocks"]).enumerate() {
@@ -168,10 +201,16 @@ impl Demo {
             plan.blocks.push(block);
         }
         for (n, i) in list(&demo["inbox"]).enumerate() {
-            if let Some(due) = i.get("due").and_then(due) {
-                plan.arrivals.push(Arrival { id: EventId::Feed(900 + n as u64), title: text(&i["deadline"]).into(), calendar: calendar(&i["calendar"]), due });
+            if let Some((day, minute)) = i.get("due").and_then(due) {
+                entries.push(entry(&plan, 900 + n as u64, calendar(&i["calendar"]), (day, minute, minute), text(&i["deadline"]), i["note"].as_str()));
             }
         }
+        entries.sort_by_key(|entry| (entry.day, entry.start));
+        let roles = [Role::Own, Role::Own, Role::Block, Role::Block, Role::Task, Role::Show, Role::Show];
+        let of = |(at, role): (usize, Role)| (at as u64, OfCalendar { role, stars: if CALENDARS[at].0 == "lectures" { "exam, tentti".into() } else { String::new() }, ..OfCalendar::default() });
+        let sorting = Sorting { calendars: roles.into_iter().enumerate().map(of).collect(), ..Sorting::default() };
+        (plan.entries, plan.sorting) = (Rc::new(entries), Rc::new(sorting));
+        plan.sort_out();
         plan.key_blocks();
 
         let readings = |of: &Value| {
@@ -194,7 +233,6 @@ impl Demo {
             weather: [readings(&demo["weather"]["today"]), readings(&demo["weather"]["tomorrow"])],
             notes: text(&demo["notes"]).into(),
             archive: list(&demo["finished"]).enumerate().filter_map(|(n, row)| finished(n as u64 + 1, row)).collect(),
-            inbox: list(&demo["inbox"]).count(),
             plan,
         }
     }

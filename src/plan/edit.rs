@@ -7,9 +7,11 @@
 //! that says it, so that a change of one block writes one block.
 
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use chrono::NaiveDate;
 
+use super::sorting::{OfEvent, Sorting};
 use super::{Block, ByHand, Cadence, DAY, Event, EventId, JOB, OldPlan, Plan, ROUTINES, Task};
 
 /// A routine as its rule: one record for every day it comes round on.
@@ -56,6 +58,8 @@ pub enum Edit {
     Backdrop(EventId, bool),
     /// An event of a calendar that this desktop does not show.
     Hide(EventId, bool),
+    /// What was decided of the calendars' entries.
+    Sorting { from: Rc<Sorting>, to: Rc<Sorting> },
 }
 
 impl Edit {
@@ -74,6 +78,7 @@ impl Edit {
             Edit::Star(id, on) => Edit::Star(*id, !on),
             Edit::Backdrop(id, on) => Edit::Backdrop(*id, !on),
             Edit::Hide(id, on) => Edit::Hide(*id, !on),
+            Edit::Sorting { from, to } => Edit::Sorting { from: to.clone(), to: from.clone() },
         }
     }
 
@@ -89,7 +94,7 @@ impl Edit {
                 old.day -= days;
                 old.blocks.iter_mut().for_each(|block| block.day -= days);
             }),
-            Edit::Finish(_) | Edit::Drop(_) | Edit::Restore(_) | Edit::Star(..) | Edit::Backdrop(..) | Edit::Hide(..) => {}
+            Edit::Finish(_) | Edit::Drop(_) | Edit::Restore(_) | Edit::Star(..) | Edit::Backdrop(..) | Edit::Hide(..) | Edit::Sorting { .. } => {}
         }
     }
 }
@@ -172,6 +177,12 @@ impl Plan {
             (event.routine, event.repeats) = (Some(Cadence::of(routine.weekdays)), routine.weekdays != 0);
             self.events.push(event);
         }
+    }
+
+    /// Marks an entry of a calendar. `false` where there is none.
+    fn mark_entry(&mut self, id: EventId, mark: impl FnOnce(&mut OfEvent)) -> bool {
+        let at = self.entries.iter().position(|entry| EventId::Feed(entry.id) == id);
+        at.map(|at| mark(&mut Rc::make_mut(&mut self.entries)[at].marked)).is_some()
     }
 
     /// An id no item has yet.
@@ -266,12 +277,24 @@ impl Plan {
                     });
                 }
                 Edit::Restore(_) => {}
-                Edit::Star(id, on) => self.events.iter_mut().filter(|event| event.id == *id).for_each(|event| event.star = *on),
-                Edit::Backdrop(id, on) => self.events.iter_mut().filter(|event| event.id == *id).for_each(|event| event.backdrop = *on),
+                Edit::Star(id, on) => {
+                    self.events.iter_mut().filter(|event| event.id == *id).for_each(|event| event.star = *on);
+                    self.mark_entry(*id, |mark| mark.star = Some(*on));
+                }
+                Edit::Backdrop(id, on) => {
+                    self.events.iter_mut().filter(|event| event.id == *id).for_each(|event| event.backdrop = *on);
+                    self.mark_entry(*id, |mark| mark.backdrop = Some(*on));
+                }
                 Edit::Hide(id, on) => {
-                    if *on {
+                    if self.mark_entry(*id, |mark| mark.hidden = *on) {
+                        self.sort_out();
+                    } else if *on {
                         self.events.retain(|event| event.id != *id);
                     }
+                }
+                Edit::Sorting { to, .. } => {
+                    self.sorting = to.clone();
+                    self.sort_out();
                 }
             }
         }

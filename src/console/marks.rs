@@ -16,6 +16,8 @@ use chrono::{DateTime, Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use super::gather;
+pub use crate::plan::sorting::{FeedEvent, OfEvent};
+use crate::plan::sorting::Sorting;
 use crate::plan::{Block, ByHand, Event, EventId, JOB, OldPlan, Why};
 use crate::planner;
 use crate::tasks::{Active, Session};
@@ -44,6 +46,9 @@ pub struct Marks {
     /// What the last resets of the whole plan replaced, the newest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     replaced: Vec<Replaced>,
+    /// What was decided about the calendars and what is in them.
+    #[serde(skip_serializing_if = "is_empty")]
+    pub sorting: Sorting,
 }
 
 /// A plan that a reset has replaced.
@@ -118,16 +123,6 @@ pub enum Prepares {
     Event(FeedEvent),
 }
 
-/// An event of a calendar as its file names it. A calendar says nothing that
-/// would hold when it moves the event; then the marks are gone, too.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct FeedEvent {
-    pub calendar: u64,
-    pub title: String,
-    pub day: NaiveDate,
-    pub start: i32,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct EventMark {
     #[serde(flatten)]
@@ -136,21 +131,12 @@ struct EventMark {
     of: OfEvent,
 }
 
-/// What is known of an event of a calendar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OfEvent {
-    #[serde(skip_serializing_if = "is_off")]
-    pub star: bool,
-    /// Whether it is a backdrop, where the user has said so.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub backdrop: Option<bool>,
-    #[serde(skip_serializing_if = "is_off")]
-    pub hidden: bool,
-}
-
 fn is_off(mark: &bool) -> bool {
     !mark
+}
+
+fn is_empty(sorting: &Sorting) -> bool {
+    *sorting == Sorting::default()
 }
 
 impl Marks {
@@ -210,6 +196,11 @@ impl Marks {
         if *mark == ItemMark::default() {
             self.items.remove(&item);
         }
+    }
+
+    /// The events of the calendars that something is known of.
+    pub fn events(&self) -> impl Iterator<Item = (&FeedEvent, OfEvent)> {
+        self.events.iter().map(|mark| (&mark.event, mark.of))
     }
 
     pub fn of_event(&self, event: &FeedEvent) -> OfEvent {
@@ -275,23 +266,14 @@ impl Marks {
         self.events.retain(|mark| mark.of != OfEvent::default());
     }
 
-    /// Puts what is known of it on an event of the plan.
-    pub fn put_on(&self, event: &mut Event, feed: Option<&FeedEvent>) {
-        match (event.id, feed) {
-            (EventId::Item(id), _) => {
-                let of = self.of_item(id);
-                event.star = of.star;
-                event.backdrop |= of.backdrop;
-                if of.job {
-                    event.calendar = JOB;
-                }
-            }
-            (EventId::Feed(_), Some(feed)) => {
-                let of = self.of_event(feed);
-                event.star = of.star;
-                event.backdrop = !event.all_day && of.backdrop.unwrap_or(event.backdrop);
-            }
-            _ => {}
+    /// Puts what is known of it on an event of the user's own.
+    pub fn put_on(&self, event: &mut Event) {
+        let EventId::Item(id) = event.id else { return };
+        let of = self.of_item(id);
+        event.star = of.star;
+        event.backdrop |= of.backdrop;
+        if of.job {
+            event.calendar = JOB;
         }
     }
 

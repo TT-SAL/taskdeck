@@ -11,6 +11,7 @@ use taskdeck_core::time::{event_span, fit_length};
 
 use super::{clock, count, day_name, duration, plan};
 use crate::plan::edit::{Edit, Routine};
+use crate::plan::sorting::Becomes;
 use crate::plan::typed::{Repeat, Typed, What};
 use crate::plan::{ByHand, Cadence, DAY, EVERY_DAY, Event, EventId, Horizon, JOB, JobHours, OWN, Plan, ROUTINES, Span, Task, WEEKDAYS};
 
@@ -34,12 +35,22 @@ pub enum For {
     Push,
     /// Part of a name.
     Find,
+    /// This entry of the inbox becomes an item of the user's own; and whether
+    /// that is remembered for its kind.
+    Sort { entry: EventId, becomes: Becomes, kind: bool },
+    /// The short name of the course that this entry is of.
+    ShortName(EventId),
 }
 
 impl For {
     /// A question: what was typed for it means nothing once the line is left.
     pub fn asks(self) -> bool {
-        matches!(self, For::Worked(_) | For::Push | For::Find)
+        matches!(self, For::Worked(_) | For::Push | For::Find | For::ShortName(_))
+    }
+
+    /// It is gone when the line is left: a question, or an answer to one.
+    pub fn is_once(self) -> bool {
+        self.asks() || matches!(self, For::Sort { .. })
     }
 
     /// The item of the board it changes.
@@ -126,7 +137,7 @@ pub enum Be {
 /// The words read, with what the arrow keys have added.
 pub fn typed(plan: &Plan, line: &Line, front: i32) -> Option<Typed> {
     let prepares = match line.purpose {
-        For::Prepare(event) => Some(event),
+        For::Prepare(event) | For::Sort { entry: event, becomes: Becomes::Both, .. } => Some(event),
         For::Task(id) => plan.task(id).and_then(|task| task.prepares),
         _ => None,
     };
@@ -203,6 +214,7 @@ pub fn made(plan: &Plan, line: &Line, front: i32) -> Option<Made> {
     }
     match line.purpose {
         For::Prepare(_) => says.push((Ink::Dim, " · new".into())),
+        For::Sort { .. } => says.push((Ink::Dim, " · from the inbox".into())),
         _ if saves => says.push((Ink::Dim, " · replaces the original".into())),
         _ => {}
     }
@@ -530,6 +542,7 @@ pub fn asks(plan: &Plan, order: &[u64], line: &Line) -> Words {
             }
         }
         For::Push => push_said(plan, &line.text),
+        For::ShortName(id) => mode("SHORT NAME", format!("for {}, used everywhere it appears · Enter", plan.entry(id).and_then(|entry| entry.named.code.as_deref()).unwrap_or("it"))),
         For::Worked(id) => match (plan.block(id), plan::typed::amount(&line.text)) {
             (Some(block), Some(minutes)) => {
                 let (done, whole) = (worked(minutes, block.minutes()), block.minutes());

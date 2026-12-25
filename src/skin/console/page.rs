@@ -180,28 +180,11 @@ impl Flow<'_> {
 
     /// Text that goes on in the next line where the column ends.
     fn about(&mut self, parts: &[(bool, String)], colour: Color32, wide: f32) {
-        let (mut x, mut baseline) = (0.0, self.y + 14.0);
-        for (bold, text) in parts {
-            let set = if *bold { strong(13.0) } else { BODY };
-            // What stands on this line, word by word, each with the space
-            // before it.
-            let (mut from, mut run) = (x, String::new());
-            let mut rest = text.as_str();
-            while !rest.is_empty() {
-                let gap = rest.len() - rest.trim_start().len();
-                let end = rest[gap..].find(' ').map_or(rest.len(), |at| gap + at);
-                let mut word = &rest[..end];
-                rest = &rest[end..];
-                if x > 0.0 && x + self.pen.width(word.trim_end(), set) > wide {
-                    self.words(self.x + from, baseline, &run, set, colour);
-                    run.clear();
-                    (x, from, baseline) = (0.0, 0.0, baseline + LINE);
-                    word = word.trim_start();
-                }
-                run += word;
-                x += self.pen.width(word, set);
-            }
-            self.words(self.x + from, baseline, &run, set, colour);
+        let parts: Vec<(&str, Type)> = parts.iter().map(|(bold, text)| (text.as_str(), if *bold { strong(13.0) } else { BODY })).collect();
+        let mut baseline = self.y + 14.0;
+        for (line, x, part, text) in self.pen.broken(&parts, wide) {
+            baseline = self.y + 14.0 + LINE * line as f32;
+            self.words(self.x + x, baseline, &text, parts[part].1, colour);
         }
         self.y = baseline + 5.0;
     }

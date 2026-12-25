@@ -60,6 +60,8 @@ pub enum Press {
     Later,
     /// A letter, small, a digit or a sign.
     Key(char),
+    /// A letter with Shift, small as well: this one alone.
+    Alone(char),
 }
 
 /// What the keys act on.
@@ -73,6 +75,8 @@ pub enum Mode {
     /// A preview.
     Offered,
     Asking,
+    /// An entry of the inbox.
+    Sorting,
     Picked,
 }
 
@@ -138,6 +142,8 @@ pub struct Acting {
     /// Where `p` would put the selected task.
     pub preview: Option<(i32, Span)>,
     pub picked: Option<Item>,
+    /// The events that the open entry of the inbox is about.
+    pub sorted: Vec<EventId>,
     /// The block that is being dragged elsewhere.
     pub lifted: Option<u64>,
     /// What the typed line would make.
@@ -247,6 +253,8 @@ pub struct Desk {
     pub picked: Option<Item>,
     /// The question that is open, by its place among those that wait.
     pub asking: Option<usize>,
+    /// The entry of the inbox that is open, by its place.
+    pub inbox: Option<usize>,
     pub line: Line,
     pub offer: Option<Offer>,
     pub review: Option<Review>,
@@ -268,6 +276,8 @@ impl Desk {
             Mode::Offered
         } else if self.asking.is_some() {
             Mode::Asking
+        } else if self.inbox.is_some() {
+            Mode::Sorting
         } else if self.picked.is_some() {
             Mode::Picked
         } else {
@@ -285,13 +295,29 @@ impl Desk {
             view.front = Some(day);
         } else if let Some(day) = self.typed_day(plan).filter(|day| (0..plan.days()).contains(day)) {
             view.front = Some(day);
+        } else if let Some(day) = self.sorted_day(plan) {
+            // Its week comes into view, or it to the front.
+            let there = super::page_for(plan, &View { front: Some(day), ..view });
+            (view.front, view.weeks_on) = (Some(day).filter(|day| *day < plan.days()).or(view.front), there);
         }
         view.weeks_on = super::page_for(plan, &view);
         view
     }
 
+    /// The day of the entry of the inbox that is open.
+    fn sorted_day(&self, plan: &Plan) -> Option<i32> {
+        Some(plan.when(plan.inbox.get(self.inbox?)?)?.0)
+    }
+
     pub fn say(&mut self, text: impl Into<String>) {
         self.said = Some(Said { text: text.into(), undo: false, warns: false });
+    }
+
+    /// Says that a change was taken back. `waited` entries of the inbox had been
+    /// there before: one that has come back is not in sight on the board.
+    pub fn taken_back(&mut self, plan: &Plan, waited: usize) {
+        let again = plan.inbox.len() > waited && self.mode() == Mode::Rest;
+        self.say(if again { "Taken back: it waits in the inbox again · i opens it" } else { "Taken back" });
     }
 
     /// The selection that taking the next change back returns to: a preview has
@@ -318,7 +344,7 @@ impl Desk {
     }
 
     /// Says what a change did; it can be taken back.
-    fn told(&mut self, text: impl Into<String>, edits: Vec<Edit>) -> Act {
+    pub(super) fn told(&mut self, text: impl Into<String>, edits: Vec<Edit>) -> Act {
         self.said = Some(Said { text: text.into(), undo: true, warns: false });
         Act::Edit(edits)
     }
@@ -344,6 +370,7 @@ impl Desk {
             hand,
             preview: if drag.is_some() { None } else { self.preview(scene) },
             picked: self.picked,
+            sorted: self.inbox.and_then(|at| scene.plan.inbox.get(at)).map_or(Vec::new(), |waiting| waiting.events().to_vec()),
             lifted: drag.and_then(Drag::lifted),
             would: self.made(scene.plan).and_then(|made| made.shown),
             finds: self.finds(),
@@ -398,10 +425,11 @@ impl Desk {
             For::Job(day, at) => plan.event(EventId::Job(day, at)).is_some(),
             For::Prepare(id) => plan.event(id).is_some(),
             For::Worked(id) => plan.block(id).is_some(),
+            For::Sort { entry, .. } | For::ShortName(entry) => plan.entry(entry).is_some(),
             For::New | For::Push | For::Find => true,
         };
         if !there {
-            if self.line.purpose.asks() {
+            if self.line.purpose.is_once() {
                 self.close_line();
             } else {
                 self.line.purpose = For::New;
@@ -419,6 +447,7 @@ impl Desk {
         });
         let waiting = self.waiting(scene).len();
         self.asking = self.asking.filter(|_| waiting > 0).map(|at| at.min(waiting.saturating_sub(1)));
+        self.inbox = self.inbox.filter(|_| !plan.inbox.is_empty()).map(|at| at.min(plan.inbox.len().saturating_sub(1)));
         self.number(plan);
     }
 
@@ -463,6 +492,7 @@ impl Desk {
             Mode::Hand => self.hand_key(scene, key),
             Mode::Offered => self.offer_key(scene.plan, key),
             Mode::Asking => self.asking_key(scene, key),
+            Mode::Sorting => self.inbox_key(scene.plan, key),
             Mode::Picked => self.picked_key(scene, key),
             Mode::Rest => self.rest_key(scene, key),
         };
@@ -527,6 +557,14 @@ impl Desk {
                     self.say("No block is waiting for an answer");
                 } else {
                     self.asking = Some(0);
+                }
+                Act::Shown
+            }
+            Press::Key('i') => {
+                if plan.inbox.is_empty() {
+                    self.say("Nothing waits in the inbox");
+                } else {
+                    self.inbox = Some(0);
                 }
                 Act::Shown
             }
@@ -1110,7 +1148,7 @@ impl Desk {
     /// A key as it is meant on the board at rest, from the menu: what is in
     /// hand, picked or asked is let go first.
     pub fn from_rest(&mut self, scene: &Scene, key: Press) -> Act {
-        (self.hand, self.review, self.picked, self.asking) = (None, None, None, None);
+        (self.hand, self.review, self.picked, self.asking, self.inbox) = (None, None, None, None, None);
         self.leave_line();
         self.press(scene, key)
     }
@@ -1283,7 +1321,7 @@ impl Desk {
     // ------------------------------------------------------------ the typed line
 
     /// Opens the line for something, with these words in it.
-    fn open_line(&mut self, plan: &Plan, purpose: For, text: String) {
+    pub(super) fn open_line(&mut self, plan: &Plan, purpose: For, text: String) {
         self.close_line();
         self.line = Line { purpose, text, open: true, opened: self.line.opened + 1, ..Line::default() };
         self.turn_page(plan);
@@ -1291,7 +1329,7 @@ impl Desk {
 
     /// Puts the line away with all that is in it. The weeks go back to where
     /// they were.
-    fn close_line(&mut self) {
+    pub(super) fn close_line(&mut self) {
         if let Some(weeks) = self.line.weeks_before {
             self.view.weeks_on = weeks;
         }
@@ -1315,7 +1353,7 @@ impl Desk {
     /// question does not.
     pub fn leave_line(&mut self) {
         self.line.open = false;
-        if self.line.purpose.asks() || self.line.text.trim().is_empty() {
+        if self.line.purpose.is_once() || self.line.text.trim().is_empty() {
             self.close_line();
         }
     }
@@ -1405,6 +1443,7 @@ impl Desk {
                     For::Find => self.go_to(scene),
                     For::Push => self.run_late(plan),
                     For::Worked(id) => self.partly(scene, id),
+                    For::ShortName(id) => self.name_course(plan, id),
                     _ => self.add_or_save(plan),
                 };
             }
@@ -1465,7 +1504,10 @@ impl Desk {
                 self.close_line();
                 self.switch(plan, &days, DayType::Off)
             }
-            Does::Edit(edits, after) => {
+            Does::Edit(mut edits, mut after) => {
+                if let For::Sort { entry, becomes, kind } = self.line.purpose {
+                    after = Self::sort_by_line(plan, entry, becomes, kind, &mut edits, after);
+                }
                 // The weeks stay where the new thing has landed.
                 self.line.weeks_before = None;
                 self.close_line();

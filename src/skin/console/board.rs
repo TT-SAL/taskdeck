@@ -211,7 +211,7 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
     let on = |backdrop: &&Backdrop| backdrop.words.is_some();
     for backdrop in row.backdrops.iter().filter(|backdrop| !on(backdrop)) {
         outline(&if row.day < 0 { pen.faded(0.82) } else { pen.clone() }, backdrop, calendars, top);
-        words(pen, backdrop, calendars, top, halo);
+        words(pen, backdrop, calendars, top, hours, halo);
     }
 
     // Bars that are not over yet; those that are, and blocks that wait for an
@@ -274,7 +274,7 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
         pen.glass(LEFT + x as f32 + 4.0, top + h - 5.0, "QUIET", zone_type, Color32::from_rgb(192, 202, 212), halo);
     }
     for backdrop in row.backdrops.iter().filter(on) {
-        words(pen, backdrop, calendars, top, halo);
+        words(pen, backdrop, calendars, top, hours, halo);
     }
     for bar in row.bars.iter().filter(|bar| bar.lit != Lit::Picked) {
         self::name(&strong_for(bar.lit).faded(kept(bar)), bar, calendars, top, halo);
@@ -522,7 +522,7 @@ fn outline(pen: &Pen, backdrop: &Backdrop, calendars: &[Calendar], top: f32) {
 
 /// What a backdrop is called: beside the now line while it is on, so not under
 /// the hours that are over.
-fn words(pen: &Pen, backdrop: &Backdrop, calendars: &[Calendar], top: f32, halo: Halo) {
+fn words(pen: &Pen, backdrop: &Backdrop, calendars: &[Calendar], top: f32, hours: f32, halo: Halo) {
     let (x, y) = (LEFT + (backdrop.x + 4) as f32, top + backdrop.y as f32 + 1.0);
     let set = super::words(11.0);
     match backdrop.words {
@@ -533,8 +533,11 @@ fn words(pen: &Pen, backdrop: &Backdrop, calendars: &[Calendar], top: f32, halo:
             pen.glass(x + 21.0, y + 11.0, &backdrop.text, set, TEXT, halo);
         }
         None => {
+            // A short one has its whole name, past its end; the row keeps room
+            // for that. (The prototype cuts it.)
+            let x = x.min(LEFT + hours - 28.0 - pen.width(&backdrop.text, set)).max(LEFT);
             tag(pen, calendars, x + 5.0, y, Tag::Calendar(backdrop.calendar), false, false);
-            pen.cut(x + 24.0, y + 11.0, (backdrop.w as f32 - 34.0).max(0.0), &backdrop.text, set, DIM, Some(halo));
+            pen.glass(x + 24.0, y + 11.0, &backdrop.text, set, DIM, halo);
         }
     }
 }
@@ -615,7 +618,7 @@ fn bar(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
 
 /// What a bar's name is set in, and the line under it.
 pub fn name_types(bar: &Bar) -> (Type, Type) {
-    (if bar.semibold() { strong(bar.size) } else { super::words(bar.size) }, set(WORD, 11.0))
+    (if bar.semibold() || bar.lit == Lit::Asked { strong(bar.size) } else { super::words(bar.size) }, set(WORD, 11.0))
 }
 
 /// A bar's whole name, on a plate just dark enough to read it on.
@@ -624,6 +627,7 @@ fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
     let two = bar.second.is_some();
     let large = bar.size == 15.0;
     let colour = match bar.state {
+        _ if bar.lit == Lit::Asked => AMBER,
         State::Event | State::Unsorted => TEXT,
         State::Cancelled | State::Done => DIM,
         State::Planned | State::Running | State::Marked => WHITE,
