@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use super::*;
 use chrono::NaiveDateTime;
-use crate::console::desk::{Acting, Choice, Desk, Mode, Press, Scene};
+use crate::console::desk::{Act, Acting, Choice, Desk, Mode, Page, Press, Scene};
 use crate::console::line::For;
 use crate::console::marks::{FeedEvent, Marks};
 use crate::console::write::Undo;
@@ -94,6 +94,7 @@ enum Menu {
 enum Task {
     Settings,
     Archive,
+    Keys,
     /// `f` and `g`.
     Fill,
     Reset,
@@ -675,7 +676,7 @@ impl TaskApp {
                         after.extend([Piece::Words(" · ".into()), Piece::Key("e"), Piece::Words(" edits".into())]);
                         Line::Item(plan.task_line(task), after)
                     }
-                    None => Line::Keys(vec![("n", "new"), ("j k", "pick a task"), ("f", "fill the day"), ("g", "reset the plan"), ("/", "find")]),
+                    None => Line::Keys(vec![("n", "new"), ("j k", "pick a task"), ("f", "fill the day"), ("g", "reset the plan"), ("?", "all keys")]),
                 };
                 (line, Vec::new())
             }
@@ -685,7 +686,8 @@ impl TaskApp {
             None => line,
         };
         let note = desk.review.as_ref().filter(|_| mode == Mode::Hand).and_then(|review| review.says(plan));
-        side::Says { line, hints, syntax, note, waiting: waiting.len(), question, inbox: held.inbox, aside: matches!(mode, Mode::Typing | Mode::Hand | Mode::Picked | Mode::Offered) }
+        let sheet = desk.sheet && mode == Mode::Rest;
+        side::Says { line, hints, syntax, note, sheet, waiting: waiting.len(), question, inbox: held.inbox, aside: matches!(mode, Mode::Typing | Mode::Hand | Mode::Picked | Mode::Offered) }
     }
 
     /// The side column: the typed line, load, the tasks and the notes. Returns
@@ -914,12 +916,13 @@ impl TaskApp {
         use side::MenuLine;
         let choice = |text: String, key| MenuLine::Choice(text, key);
         let mut lines = vec![
-            choice("Settings".into(), ""),
-            choice(format!("Archive · {} in it", self.board.archive.entries().len()), ""),
+            choice("Settings".into(), "s"),
+            choice(format!("Archive · {} in it", self.board.archive.entries().len()), "a"),
+            choice("All keys".into(), "?"),
             choice("Fill the day in front".into(), "f"),
             choice("Reset the plan".into(), "g"),
         ];
-        let mut tasks = vec![Task::Settings, Task::Archive, Task::Fill, Task::Reset];
+        let mut tasks = vec![Task::Settings, Task::Archive, Task::Keys, Task::Fill, Task::Reset];
         for old in &plan.old_plans {
             let day = if old.day == 0 { "today".into() } else { layout::day_name(plan, old.day, false) };
             lines.push(choice(format!("Bring back the plan from before the reset · {day} {}", layout::clock(old.minute)), ""));
@@ -932,7 +935,7 @@ impl TaskApp {
             tasks.push(Task::ShowHidden);
         }
         let (from, to) = plan.window();
-        lines.extend([MenuLine::Rule, MenuLine::Info(format!("Day window {}–{} · type  window 7-24", layout::clock(from), layout::clock(to))), MenuLine::Rule, choice("Quit".into(), "")]);
+        lines.extend([MenuLine::Rule, MenuLine::Info(format!("Day window {}–{} · type window 7-24", layout::clock(from), layout::clock(to))), MenuLine::Rule, choice("Quit".into(), "")]);
         tasks.push(Task::Quit);
         (lines, tasks)
     }
@@ -941,8 +944,9 @@ impl TaskApp {
         let held = self.console_followed();
         let selected = self.console.desk.returns_to();
         match task {
-            Task::Settings => self.settings_flag = true,
-            Task::Archive => self.toggle_archive(),
+            Task::Settings => drop(self.console_act(Act::Page(Page::Settings), selected)),
+            Task::Archive => drop(self.console_act(Act::Page(Page::Archive), selected)),
+            Task::Keys => self.console.desk.sheet = !self.console.desk.sheet,
             Task::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             // The rest changes the board, and a preview is decided first.
             _ if self.console.desk.undecided() => {}

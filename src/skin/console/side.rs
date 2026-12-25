@@ -125,6 +125,8 @@ pub struct Says {
     pub syntax: bool,
     /// A line above the keys: how far this week's share is gone through.
     pub note: Option<String>,
+    /// All keys, on a sheet of their own.
+    pub sheet: bool,
     /// How many blocks wait for an answer, and the question that is open.
     pub waiting: usize,
     pub question: Option<Question>,
@@ -144,6 +146,8 @@ pub struct Placed {
     /// what can be written.
     hints: Vec<(f32, f32)>,
     syntax: Vec<(f32, f32)>,
+    /// The top of the sheet with all keys.
+    sheet: Option<f32>,
     /// The cards: their tops and heights.
     pub follow_up: Option<(f32, f32)>,
     pub inbox: Option<(f32, f32)>,
@@ -172,6 +176,16 @@ const SYNTAX: [Hint; 9] = [
 ];
 /// The line's box, under the typed line.
 pub const SAID: [f32; 4] = [LINE_LEFT, 65.0, LINE_WIDE, 16.0];
+/// All keys of the board at rest, in three columns.
+const KEYS: [(&str, &[Hint]); 3] = [
+    ("Tasks", &[("n", "new"), ("j k", "select"), ("p", "plan it"), ("e", "edit"), ("x", "done"), ("Del", "drop"), ("/", "find"), ("u", "take back")]),
+    ("Planning", &[("f", "fill the day in front"), ("g", "reset the plan"), ("w", "this week’s share"), ("r", "reflow, or push today"), ("d", "office or remote day"), ("o", "off time"), ("c", "ended blocks"), INBOX]),
+    ("Moving", &[("h l", "day before, after"), ("Tab", "items of the day"), ("t", "today"), ("PgDn", "weeks further"), ("s", "settings"), ("a", "archive"), ("?", "close this")]),
+];
+/// The one that is only there while something waits in the inbox.
+const INBOX: Hint = ("i", "inbox");
+/// How tall their sheet is.
+const SHEET: f32 = 178.0;
 const CARD: f32 = 31.0;
 const OPEN_CARD: f32 = 72.0;
 const HINT_LINE: f32 = 19.0;
@@ -210,6 +224,8 @@ pub fn placed(pen: &Pen, says: &Says) -> Placed {
         }
         y += SYNTAX_LINE;
     }
+    let sheet = says.sheet.then_some(y + 5.0);
+    y += if says.sheet { 5.0 + SHEET } else { 0.0 };
     // How tall it is with its cards closed: what the window keeps while they
     // step aside.
     let card = |shown: bool| if shown { 5.0 + CARD } else { 0.0 };
@@ -233,7 +249,7 @@ pub fn placed(pen: &Pen, says: &Says) -> Placed {
     if says.aside {
         y = y.max(rest);
     }
-    Placed { height: y + 6.0 + 3.0 - 2.0, hints, syntax, follow_up, inbox, answers }
+    Placed { height: y + 6.0 + 3.0 - 2.0, hints, syntax, sheet, follow_up, inbox, answers }
 }
 
 /// The typed line's box. Its words are a field's, laid into it.
@@ -281,6 +297,24 @@ pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
         let end = pen.glass(*x, y + 12.0, what, words(11.0), DIM, Halo::Screen) + pen.width(" ", words(11.0));
         pen.glass(end, y + 12.0, how, set(MONO, 11.0), Color32::from_rgb(238, 243, 248), Halo::Screen);
     }
+    if let Some(y) = at.sheet {
+        pen.fill(LINE_LEFT, y, LINE_WIDE, SHEET, ink(6, 8, 12, 0.9));
+        pen.inner_line(LINE_LEFT, y, LINE_WIDE, SHEET, 1.0, ink(205, 216, 228, 0.22));
+        pen.soften();
+        for (column, (of, keys)) in KEYS.iter().enumerate() {
+            let x = (LINE_LEFT + 9.0 + 144.33 * column as f32).round();
+            pen.glass(x, y + 19.0, &of.to_uppercase(), set(LEGEND, 11.0).spaced(1.76), HEADINGS, Halo::Screen);
+            let mut base = y + 39.0;
+            for (key, does) in keys.iter().filter(|key| **key != INBOX || says.inbox > 0) {
+                let end = key_cap(pen, x, base - 11.0, 14.0, 5.0, key);
+                pen.glass(end + 3.0, base, does, words(11.0), Color32::from_rgb(217, 225, 232), Halo::Screen);
+                base += 18.0;
+            }
+            if column == 2 {
+                pen.glass(x, base, "right-click for more", words(11.0), FAINT, Halo::Screen);
+            }
+        }
+    }
     if let Some((y, tall)) = at.follow_up {
         card(pen, y, tall, if says.question.is_some() { AMBER } else { ink(255, 200, 87, 0.4) });
         let title = match &says.question {
@@ -314,6 +348,9 @@ pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
         key_cap(pen, end + 2.2, y + 10.0, 14.0, 5.0, "i");
     }
 }
+
+/// The headings of the key sheet and of the pages.
+pub const HEADINGS: Color32 = Color32::from_rgb(184, 203, 224);
 
 /// What did not work, and what to look at before Enter.
 const WARNS: Color32 = Color32::from_rgb(255, 179, 143);
@@ -1077,7 +1114,7 @@ pub fn menu(pen: &Pen, place: [f32; 4], lines: &[MenuLine], under_pointer: Optio
         pen.text(x + if sign.is_some() { 31.0 } else { 15.0 }, at + 17.0, text, words(12.0), colour);
         if !key.is_empty() {
             let wide = pen.width(key, set(MONO_SEMI, 10.0)) + 10.0;
-            key_cap(pen, x + w - 13.0 - wide, at + 5.0, 13.0, 4.0, key);
+            key_cap(pen, x + w - 13.0 - wide, at + 6.0, 14.0, 5.0, key);
         }
     };
     for line in lines {

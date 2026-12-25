@@ -89,6 +89,15 @@ pub enum Act {
     Undo,
     /// Every day row is to show these hours, from and to.
     Window(Span),
+    /// One of the pages is to open.
+    Page(Page),
+}
+
+/// What is not on the main screen has a page of its own over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Settings,
+    Archive,
 }
 
 /// A block that is held: a new one for a task, or one that was lifted.
@@ -236,6 +245,8 @@ pub struct Desk {
     pub line: Line,
     pub offer: Option<Offer>,
     pub review: Option<Review>,
+    /// The sheet with all keys is open.
+    pub sheet: bool,
     pub said: Option<Said>,
     /// The free stretches as they were when the block was taken in hand, each
     /// by its number less one, so that "3" is still "3" after a drop.
@@ -565,6 +576,16 @@ impl Desk {
             Press::Key('t') => step(self, Step::Today),
             Press::Further => step(self, Step::Weeks(5)),
             Press::Nearer => step(self, Step::Weeks(-5)),
+            Press::Key('?') => {
+                self.sheet = !self.sheet;
+                Act::Shown
+            }
+            Press::Key('s') => Act::Page(Page::Settings),
+            Press::Key('a') => Act::Page(Page::Archive),
+            Press::Escape if self.sheet => {
+                self.sheet = false;
+                Act::Shown
+            }
             Press::Escape => {
                 if !self.view.step(plan, Step::Back) {
                     self.selected = None;

@@ -60,7 +60,7 @@ impl Table {
                 None => self.desk.say("Nothing to take back"),
             },
             Act::Window(hours) => self.plan.settings.window = hours,
-            Act::Shown | Act::Nothing => {}
+            Act::Shown | Act::Nothing | Act::Page(_) => {}
         }
         self.desk.follow(&Scene { plan: &self.plan, order: &self.order, parts: ALL });
     }
@@ -969,6 +969,21 @@ fn off_days_are_left_empty() {
     t.press(Press::Escape);
     t.type_keys("lf");
     assert_eq!(t.said(), "Sat 19 is an off day, so nothing is planned on it · its label changes that");
+}
+
+/// `?` opens the sheet with all keys and closes it, and so does Escape, before
+/// it does anything else; `s` and `a` open the pages.
+#[test]
+fn the_sheet_and_the_pages_have_their_keys() {
+    let mut t = planned_table();
+    t.type_keys("jl?");
+    assert!(t.desk.sheet);
+    t.press(Press::Escape);
+    assert_eq!((t.desk.sheet, t.desk.view.front, t.desk.selected.is_some()), (false, Some(1), true), "nothing else is put away with it");
+    t.type_keys("??");
+    assert!(!t.desk.sheet);
+    let scene = Scene { plan: &t.plan, order: &t.order, parts: ALL };
+    assert_eq!(['s', 'a'].map(|key| t.desk.clone().press(&scene, Press::Key(key))), [Act::Page(Page::Settings), Act::Page(Page::Archive)]);
 }
 
 /// `w` goes through this week's share, task by task, with each block in hand.

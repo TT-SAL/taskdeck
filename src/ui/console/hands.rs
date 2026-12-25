@@ -2,7 +2,7 @@
 //! window's part of `console::desk`, which says what each of them means.
 
 use super::*;
-use crate::console::desk::{Act, Desk, Drag, Grip, Hit, Press, Scene, Under, told_of};
+use crate::console::desk::{Act, Desk, Drag, Grip, Hit, Page, Press, Scene, Under, told_of};
 use crate::console::hit::{hit, under, zone};
 use crate::console::write::{Desktop, Stays, Undo, Written};
 use crate::console::{Item, ListRow, found_list, scrolled_to};
@@ -114,6 +114,13 @@ impl TaskApp {
             Act::Edit(edits) => self.console_carry_out(&edits, selected),
             Act::Undo => {
                 self.console_take_back();
+                true
+            }
+            Act::Page(page) => {
+                match page {
+                    Page::Settings => self.settings_flag = true,
+                    Page::Archive => self.toggle_archive(),
+                }
                 true
             }
             Act::Window(window) => {
@@ -493,6 +500,7 @@ pub(super) fn press_of(event: &egui::Event) -> Option<Press> {
                 "}" | "]" => Some(Press::Longer),
                 "*" => Some(Press::Key('*')),
                 "/" => Some(Press::Key('/')),
+                "?" => Some(Press::Key('?')),
                 _ => None,
             };
         }
@@ -553,6 +561,7 @@ mod tests {
         assert_eq!((key(Key::ArrowRight, shift, false), key(Key::ArrowRight, none, false)), (Some(Press::Longer), Some(Press::Right)));
         assert_eq!((key(Key::Tab, none, false), key(Key::Tab, shift, false)), (Some(Press::Tab), Some(Press::BackTab)));
         assert_eq!(["{", "[", "}", "]", "*", "x", " "].map(|t| press_of(&Event::Text(t.into()))), [Some(Press::Shorter), Some(Press::Shorter), Some(Press::Longer), Some(Press::Longer), Some(Press::Key('*')), None, None]);
+        assert_eq!(press_of(&Event::Text("?".into())), Some(Press::Key('?')), "wherever it is on a keyboard");
         assert_eq!((key(Key::Z, command, false), key(Key::X, command, false), key(Key::J, Modifiers::ALT, false), key(Key::J, shift, false)), (Some(Press::Key('u')), None, None, None));
         assert_eq!([Key::X, Key::Enter, Key::Delete, Key::Escape, Key::U, Key::P].map(|k| key(k, none, true)), [None; 6], "held down");
         assert_eq!([Key::J, Key::ArrowDown, Key::PageDown].map(|k| key(k, none, true)), [Some(Press::Key('j')), Some(Press::Down), Some(Press::Further)]);
