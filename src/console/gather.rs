@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Local, NaiveDate, Timelike};
 
 use crate::archive::Archived;
-use crate::console::Reading;
+use crate::console::{DAYS_BACK, Reading};
 use crate::plan::{Block, Cadence, Calendar, DAY, Event, EventId, Horizon, Plan, Settings, Task};
 use crate::planner;
 use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
@@ -19,9 +19,6 @@ use crate::tasks::{Active, EVERY_DAY};
 pub const OWN: usize = 0;
 pub const ROUTINES: usize = 1;
 pub const JOB: usize = 2;
-
-/// How far back the board can be looked at: as far as the calendars reach.
-pub const DAYS_BACK: i32 = 60;
 
 /// Everything on the board that the screen reads.
 pub struct Sources<'a> {

@@ -8,7 +8,7 @@ use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use serde_json::Value;
 
 use super::Reading;
-use crate::plan::{Arrival, Block, Cadence, Calendar, DayType, Event, EventId, Horizon, Office, Plan, Remote, Settings, Task, abs};
+use crate::plan::{Arrival, Block, Cadence, Calendar, DayType, Event, EventId, Horizon, Office, Plan, Remote, Settings, Span, Task, abs};
 
 /// The demo board, and what is on it beside the plan.
 pub struct Demo {
@@ -62,9 +62,9 @@ fn kind(value: &Value) -> DayType {
 }
 
 impl Demo {
-    /// The demo board as it stands `at` a moment; the pictures' is 13:13 on
-    /// its first day.
-    pub fn read(at: Option<NaiveDateTime>) -> Demo {
+    /// The demo board as it stands `at` a moment, in a day window; the
+    /// pictures' are 13:13 on its first day, and 08 to 24.
+    pub fn read(at: Option<NaiveDateTime>, window: Span) -> Demo {
         let demo: Value = serde_json::from_str(include_str!("demo-board.json")).expect("the demo board reads");
         let moment = NaiveDateTime::parse_from_str(text(&demo["now"]), "%Y-%m-%dT%H:%M").expect("its moment reads");
         let moment = at.unwrap_or(moment);
@@ -78,6 +78,7 @@ impl Demo {
         let office = |name: &str| minute(&hours["office"][name]);
         let week = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(|name| kind(&demo["usualWeek"][name]));
         let settings = Settings {
+            window,
             week,
             office: Office { leave: office("leave"), from: office("from"), to: office("to"), home: office("home") },
             remote: Remote { from: minute(&hours["remote"]["from"]), len: hours["remote"]["minutes"].as_i64().unwrap_or(0) as i32 },

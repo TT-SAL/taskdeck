@@ -1900,6 +1900,8 @@ pub struct TaskAppConfig {
     pub trial_neon: bool,
     /// Today's glass, or PASSE-PARTOUT (v2.0.1).
     pub trial_skin: crate::initialization::TrialSkin,
+    /// The hours every day row of CONSOLE shows (§14.19).
+    pub day_window: [u32; 2],
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -2298,6 +2300,10 @@ pub struct TaskApp {
     /// Whether the window is excluded from capture now (DEV-PAIR-001).
     capture_excluded: bool,
 
+    /* ───────────────────────── CONSOLE (§14.19) ───────────────────────── */
+    /// What the new main screen keeps between frames (`ui/console.rs`).
+    console: console::ConsoleState,
+
     /* ───────────────────────── Misc ───────────────────────── */
     use_date_for_addable: bool,
 }
@@ -2496,6 +2502,8 @@ impl TaskApp {
             capture_excluded: false,
 
             /* Misc */
+            console: console::ConsoleState::new(config.day_window),
+
             use_date_for_addable: true,
         };
 
@@ -8698,6 +8706,9 @@ impl TaskApp {
         if !windows {
             self.crisp_photo = None;
         }
+        if !self.skin().own_screen {
+            self.console.rest();
+        }
         self.persist_config_value("trial_skin", crate::initialization::trial_skin_to_file(skin));
     }
 
@@ -11602,6 +11613,8 @@ mod tests {
             include_str!("sheet_print.rs"), include_str!("subscriptions.rs"), include_str!("tasks.rs"),
             include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
             include_str!("daydock.rs"), include_str!("ui/trial.rs"), include_str!("ui/console.rs"),
+            include_str!("plan.rs"), include_str!("console.rs"), include_str!("console/gather.rs"),
+            include_str!("skin/console.rs"), include_str!("skin/console/board.rs"), include_str!("skin/console/side.rs"),
         ];
         let mut glyphs: Vec<char> = sources.iter().flat_map(|s| literal_text(s).chars().collect::<Vec<_>>()).filter(|c| !c.is_ascii()).collect();
         glyphs.sort_unstable();

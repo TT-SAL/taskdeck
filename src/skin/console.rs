@@ -14,6 +14,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 pub mod board;
+pub mod side;
 pub mod soft;
 
 use super::{Backdrop, Cards, Cells, Clock, Faces, Ink, Paint, Panels, Skin, TopBar, V2_GRID, Weather};
@@ -117,11 +118,116 @@ pub struct Type {
     pub face: &'static str,
     pub size: f32,
     pub spacing: f32,
+    /// Every figure as wide as the others, so that a name does not move when a
+    /// time in it does.
+    pub even: bool,
 }
 
 /// `face` at `size`, its letters as the face sets them.
 pub const fn set(face: &'static str, size: f32) -> Type {
-    Type { face, size, spacing: 0.0 }
+    Type { face, size, spacing: 0.0, even: false }
+}
+
+/// The face for words, medium and semibold, its figures even.
+pub const fn words(size: f32) -> Type {
+    Type { even: true, ..set(WORD, size) }
+}
+pub const fn strong(size: f32) -> Type {
+    Type { even: true, ..set(WORD_SEMI, size) }
+}
+
+/// How wide the figures 0 to 9 are in the faces for words, and the width they
+/// share where they are even: the faces' own tabular figures, which egui
+/// cannot ask for. In thousandths of the size.
+const FIGURES: [(&str, [i32; 10], i32); 2] = [
+    (WORD, [507, 309, 480, 471, 505, 471, 472, 431, 478, 463], 495),
+    (WORD_SEMI, [509, 313, 488, 478, 522, 478, 479, 440, 484, 480], 507),
+];
+
+/// Adds `text` to `job`, `lead` points in: in one piece, or, for even figures,
+/// each of them a piece of its own in the middle of its width. Returns the
+/// room to keep after it.
+fn append(job: &mut LayoutJob, text: &str, set: Type, lead: f32, format: &TextFormat) -> f32 {
+    let Some((_, own, all)) = FIGURES.iter().find(|(face, ..)| set.even && *face == set.face) else {
+        job.append(text, lead, format.clone());
+        return 0.0;
+    };
+    let (mut rest, mut lead) = (text, lead);
+    while let Some(first) = rest.bytes().next() {
+        if first.is_ascii_digit() {
+            let side = (all - own[usize::from(first - b'0')]) as f32 / 2000.0 * set.size;
+            job.append(&rest[..1], lead + side, format.clone());
+            (rest, lead) = (&rest[1..], side);
+        } else {
+            let end = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
+            job.append(&rest[..end], lead, format.clone());
+            (rest, lead) = (&rest[end..], 0.0);
+        }
+    }
+    lead
+}
+
+/// A sign the faces for words do not have. It comes from DejaVu Sans, whose
+/// signs are drawn for a wider face: here is how large each is drawn beside
+/// the words, how far in, the room it takes and how far it is raised, all in
+/// parts of the words' size. Measured on the handover's pictures.
+struct Sign {
+    of: char,
+    size: f32,
+    lead: f32,
+    room: f32,
+    raise: f32,
+}
+
+const fn sign(of: char, size: f32, lead: f32, room: f32, raise: f32) -> Sign {
+    Sign { of, size, lead, room, raise }
+}
+
+const SIGNS: [Sign; 10] = [
+    sign('★', 1.19, -0.02, 0.97, -0.05),
+    sign('▲', 1.14, 0.04, 0.98, 0.2),
+    sign('■', 0.5, 0.04, 0.51, 0.22),
+    sign('✓', 1.4, -0.12, 0.73, -0.06),
+    sign('▶', 1.0, 0.0, 0.8, 0.09),
+    sign('⇄', 1.0, 0.0, 0.84, 0.05),
+    sign('↻', 1.0, 0.0, 0.84, 0.0),
+    sign('→', 1.0, 0.0, 0.84, 0.0),
+    sign('✕', 1.0, 0.0, 0.84, 0.0),
+    sign('▼', 1.0, 0.0, 0.8, 0.09),
+];
+
+/// `text` in pieces: its words, and between them the signs.
+fn pieces(text: &str) -> impl Iterator<Item = (&str, Option<&'static Sign>)> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let first = rest.chars().next()?;
+        let of = |c: char| SIGNS.iter().find(|sign| sign.of == c);
+        let sign = of(first);
+        let end = if sign.is_some() { first.len_utf8() } else { rest.find(|c| of(c).is_some()).unwrap_or(rest.len()) };
+        let piece;
+        (piece, rest) = rest.split_at(end);
+        Some((piece, sign))
+    })
+}
+
+/// Whether some of `text` has to be drawn as a sign.
+fn has_signs(text: &str, set: Type) -> bool {
+    !text.is_ascii() && (set.face == WORD || set.face == WORD_SEMI) && text.chars().any(|c| SIGNS.iter().any(|sign| sign.of == c))
+}
+
+/// `text` for a field to edit, in lines `line` points apart.
+pub fn lines(text: &str, set: Type, colour: Color32, line: f32, width: f32) -> LayoutJob {
+    let format = TextFormat { font_id: FontId::new(set.size, FontFamily::Name(set.face.into())), color: colour, line_height: Some(line), ..Default::default() };
+    let mut job = LayoutJob::default();
+    if text.is_empty() {
+        // One empty section, so that the field is a line high and its caret
+        // as tall as a letter.
+        job.append("", 0.0, format);
+    } else {
+        append(&mut job, text, set, 0.0, &format);
+    }
+    job.wrap.max_width = width;
+    job
 }
 
 impl Type {
@@ -148,6 +254,11 @@ impl Pen {
     pub fn new(painter: Painter, stage: Rect, pixels_per_point: f32, soft: Rc<RefCell<Soft>>) -> Pen {
         soft.borrow_mut().begin(pixels_per_point);
         Pen { painter, stage: stage.min, pixels_per_point, soft, fade: 1.0 }
+    }
+
+    /// The same pen on another layer: what it draws lies over the board.
+    pub fn on(&self, painter: Painter) -> Pen {
+        Pen { painter, ..self.clone() }
     }
 
     /// The same pen, everything it draws at `fade` of its strength.
@@ -180,8 +291,10 @@ impl Pen {
         Pen { painter: self.painter.with_clip_rect(rect.intersect(self.painter.clip_rect())), ..self.clone() }
     }
 
+    /// The nearest whole pixel; a half goes up, and so does what misses it by
+    /// the 64th of a point a page rounds its widths to.
     fn snap(&self, v: f32) -> f32 {
-        (v * self.pixels_per_point + 0.5).floor() / self.pixels_per_point
+        (v * self.pixels_per_point + 0.5 + 1.0 / 64.0).floor() / self.pixels_per_point
     }
 
     /// The place `x`, `y` of the stage in the window, on a whole pixel.
@@ -195,7 +308,16 @@ impl Pen {
     }
 
     pub fn fill(&self, x: f32, y: f32, w: f32, h: f32, colour: Color32) {
-        self.painter.rect_filled(self.rect(x, y, w, h), CornerRadius::ZERO, self.tint(colour));
+        let rect = self.rect(x, y, w, h);
+        // egui draws a thin box as a line; a box of a pixel or two is too
+        // short to be one, and goes missing.
+        if rect.size().max_elem() * self.pixels_per_point < 3.5 && rect.is_positive() {
+            let mut mesh = egui::Mesh::default();
+            mesh.add_colored_rect(rect, self.tint(colour));
+            self.painter.add(Shape::mesh(mesh));
+            return;
+        }
+        self.painter.rect_filled(rect, CornerRadius::ZERO, self.tint(colour));
     }
 
     /// Lines `width` wide just inside the rectangle's edges.
@@ -209,6 +331,27 @@ impl Pen {
     /// Lines `width` wide just outside the rectangle's edges.
     pub fn ring(&self, x: f32, y: f32, w: f32, h: f32, width: f32, colour: Color32) {
         self.inner_line(x - width, y - width, w + 2.0 * width, h + 2.0 * width, width, colour);
+    }
+
+    /// Lines `width` wide just outside the rectangle's edges, for a bar that is
+    /// painted already: its corners and the lines' are softened by a point.
+    pub fn round_line(&self, x: f32, y: f32, w: f32, h: f32, width: f32, colour: Color32) {
+        self.fill(x, y - width, w, width, colour);
+        self.fill(x, y + h, w, width, colour);
+        self.fill(x - width, y, width, h, colour);
+        self.fill(x + w, y, width, h, colour);
+        let faint = colour.gamma_multiply(0.22);
+        for (left, top) in [(true, true), (false, true), (true, false), (false, false)] {
+            let at = |grow: f32| (if left { x - grow } else { x + w + grow - 1.0 }, if top { y - grow } else { y + h + grow - 1.0 });
+            for (x, y) in [at(0.0), at(1.0)] {
+                self.fill(x, y, 1.0, 1.0, faint);
+            }
+        }
+    }
+
+    /// A box with rounded corners.
+    pub fn round(&self, x: f32, y: f32, w: f32, h: f32, corner: u8, colour: Color32) {
+        self.painter.rect_filled(self.rect(x, y, w, h), CornerRadius::same(corner), self.tint(colour));
     }
 
     /// A fill from `top` to `bottom`.
@@ -298,20 +441,10 @@ impl Pen {
         self.painter.add(Shape::convex_polygon(points, self.tint(colour), Stroke::NONE));
     }
 
-    /// `text` laid out on one line, `lead` points in from its left, and cut
-    /// with an ellipsis where it would be wider than `most`.
-    fn lay(&self, text: &str, set: Type, lead: f32, most: f32) -> Arc<Galley> {
-        let font_id = FontId::new(set.size, FontFamily::Name(set.face.into()));
-        let mut job = LayoutJob::default();
-        job.append(text, lead, TextFormat { font_id, color: Color32::PLACEHOLDER, extra_letter_spacing: set.spacing, ..Default::default() });
-        job.wrap = egui::text::TextWrapping { max_width: most, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-        self.painter.layout_job(job)
-    }
-
     /// How wide `text` is, a letter's spacing after its last one included, as
     /// the prototype counts it.
     pub fn width(&self, text: &str, set: Type) -> f32 {
-        if text.is_empty() { 0.0 } else { self.lay(text, set, 0.0, f32::INFINITY).size().x + set.spacing }
+        width(&self.painter, text, set)
     }
 
     /// `text` from `x`, standing on `baseline`; returns where it ends.
@@ -339,6 +472,33 @@ impl Pen {
 
     #[allow(clippy::too_many_arguments)]
     fn write(&self, x: f32, baseline: f32, text: &str, set: Type, colour: Color32, halo: Option<Halo>, most: f32) -> f32 {
+        if !has_signs(text, set) {
+            return self.write_piece(x, baseline, text, set, colour, halo, most);
+        }
+        let (from, mut x) = (x, x);
+        for (piece, sign) in pieces(text) {
+            let room = most - (x - from);
+            if room <= 0.0 {
+                break;
+            }
+            let Some(sign) = sign else {
+                let end = self.write_piece(x, baseline, piece, set, colour, halo, room);
+                if most.is_finite() && self.width(piece, set) > room {
+                    return end;
+                }
+                x = end;
+                continue;
+            };
+            let drawn = Type { size: set.size * sign.size, spacing: 0.0, even: false, ..set };
+            self.write_piece(x + set.size * sign.lead, baseline - set.size * sign.raise, piece, drawn, colour, halo, f32::INFINITY);
+            x += set.size * sign.room + set.spacing;
+        }
+        x
+    }
+
+    /// A piece of text in one face.
+    #[allow(clippy::too_many_arguments)]
+    fn write_piece(&self, x: f32, baseline: f32, text: &str, set: Type, colour: Color32, halo: Option<Halo>, most: f32) -> f32 {
         if text.is_empty() {
             return x;
         }
@@ -347,15 +507,15 @@ impl Pen {
         let pixels = x * self.pixels_per_point;
         let quarter = ((pixels - pixels.floor()) * 4.0).round();
         let lead = quarter / 4.0 / self.pixels_per_point;
-        let galley = self.lay(text, set, lead, most + lead);
-        let end = x + galley.size().x - lead + set.spacing;
+        let (galley, after) = lay(&self.painter, text, set, lead, most + lead);
+        let end = x + galley.size().x - lead + after;
         let down = galley.rows.first().map_or(0.0, |row| row.pos.y + row.row.glyphs.first().map_or(0.0, |glyph| glyph.pos.y));
         let at = pos2(self.stage.x + pixels.floor() / self.pixels_per_point, self.at(0.0, baseline).y - down);
         if let Some(halo) = halo {
             use std::hash::{Hash, Hasher};
             let mut key = std::hash::DefaultHasher::new();
             let cut = if most.is_finite() { galley.size().x } else { 0.0 };
-            (text, set.face, set.size.to_bits(), set.spacing.to_bits(), quarter as u32, cut.to_bits()).hash(&mut key);
+            (text, set.face, set.size.to_bits(), set.spacing.to_bits(), set.even, quarter as u32, cut.to_bits()).hash(&mut key);
             // Where egui will put it: on the nearest pixel.
             let snapped = pos2((at.x * self.pixels_per_point).round(), (at.y * self.pixels_per_point).round()) / self.pixels_per_point;
             self.soft.borrow_mut().text(key.finish(), &galley, snapped, halo, Color32::from_white_alpha((self.fade * 255.0).round() as u8));
@@ -371,11 +531,37 @@ impl Pen {
     }
 }
 
-/// How wide words are at `size`, medium or semibold: what `console::Measure`
-/// asks for.
+/// `text` laid out on one line, `lead` points in from its left, and cut with an
+/// ellipsis where it would be wider than `most`; and the room to keep after
+/// it.
+fn lay(painter: &Painter, text: &str, set: Type, lead: f32, most: f32) -> (Arc<Galley>, f32) {
+    let font_id = FontId::new(set.size, FontFamily::Name(set.face.into()));
+    let mut job = LayoutJob::default();
+    let format = TextFormat { font_id, color: Color32::PLACEHOLDER, extra_letter_spacing: set.spacing, ..Default::default() };
+    let after = append(&mut job, text, set, lead, &format);
+    job.wrap = egui::text::TextWrapping { max_width: most, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    (painter.layout_job(job), after + set.spacing)
+}
+
+/// How wide `text` is as `set`, on one line.
+pub fn width(painter: &Painter, text: &str, set: Type) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let of = |text: &str| {
+        let (galley, after) = lay(painter, text, set, 0.0, f32::INFINITY);
+        galley.size().x + after
+    };
+    if has_signs(text, set) {
+        return pieces(text).map(|(piece, sign)| sign.map_or_else(|| of(piece), |sign| set.size * sign.room + set.spacing)).sum();
+    }
+    of(text)
+}
+
+/// How wide words are at `size`, medium or semibold, as the face sets them:
+/// what `console::Measure` asks for.
 pub fn words_width(painter: &Painter, text: &str, size: f32, semibold: bool) -> f32 {
-    let font = FontId::new(size, FontFamily::Name(if semibold { WORD_SEMI } else { WORD }.into()));
-    painter.layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER).size().x
+    width(painter, text, set(if semibold { WORD_SEMI } else { WORD }, size))
 }
 
 // ---------------------------------------------------------------- the windows
@@ -427,9 +613,10 @@ pub fn plate(pen: &Pen, frame: &Frame) {
 /// on.
 fn lamp(pen: &Pen, x: f32, y: f32, lit: bool) {
     if lit {
-        for (grow, a) in [(3.0, 0.10), (2.0, 0.20), (1.0, 0.34)] {
-            pen.fill(x - grow, y - grow, 9.0 + 2.0 * grow, 4.0 + 2.0 * grow, ink(170, 215, 255, a));
-        }
+        pen.soften();
+        pen.glow(x, y, 9.0, 4.0, 6.0, ink(150, 200, 255, 0.35));
+        pen.glow(x, y, 9.0, 4.0, 2.5, ink(170, 215, 255, 0.8));
+        pen.glow(x, y, 9.0, 4.0, 0.5, Color32::WHITE);
         pen.fill(x, y, 9.0, 4.0, Color32::from_rgb(230, 244, 255));
     } else {
         pen.fill(x, y + 1.0, 9.0, 4.0, ink(255, 255, 255, 0.07));

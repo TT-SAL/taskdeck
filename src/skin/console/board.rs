@@ -5,7 +5,7 @@
 use egui::Color32;
 
 use super::soft::Halo;
-use super::{AMBER, AMBER_LINE, AMBER_TEXT, DIM, HOURS, LEGEND, MONO, MONO_SEMI, Pen, TEXT, Type, WHITE, WORD, WORD_SEMI, ink, set};
+use super::{AMBER, AMBER_LINE, AMBER_TEXT, DIM, HOURS, LEGEND, MONO, MONO_SEMI, Pen, TEXT, Type, WHITE, WORD, WORD_SEMI, ink, set, strong};
 use crate::console::{
     BOARD_TOP, Backdrop, Band, Bar, CELL, Cell, DayRow, LABEL, Label, LineKind, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Urgency, WeekRow, Zone, ZoneKind, rough,
 };
@@ -40,7 +40,7 @@ fn colour(calendars: &[Calendar], at: usize) -> [u8; 3] {
 }
 
 /// Its two letters' ink: two thirds its colour, one third white.
-fn letters_ink(calendars: &[Calendar], at: usize) -> Color32 {
+pub fn letters_ink(calendars: &[Calendar], at: usize) -> Color32 {
     mixed(colour(calendars, at), 0.66, [255, 255, 255], 1.0)
 }
 
@@ -147,12 +147,12 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale) {
     for band in &row.bands {
         self::band(pen, band, calendars, top, hours, row.day < 0, halo);
     }
-    for backdrop in &row.backdrops {
-        let faint = if row.day < 0 { pen.faded(0.82) } else { pen.clone() };
-        outline(&faint, backdrop, calendars, top);
-        if backdrop.words.is_none() {
-            words(pen, backdrop, calendars, top, halo);
-        }
+    // One that is on now lies over the passed hours, with its words beside the
+    // now line.
+    let on = |backdrop: &&Backdrop| backdrop.words.is_some();
+    for backdrop in row.backdrops.iter().filter(|backdrop| !on(backdrop)) {
+        outline(&if row.day < 0 { pen.faded(0.82) } else { pen.clone() }, backdrop, calendars, top);
+        words(pen, backdrop, calendars, top, halo);
     }
 
     // Bars that are not over yet; those that are, and blocks that wait for an
@@ -167,6 +167,9 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale) {
     }
     if row.passed > 0 {
         pen.hatch(LEFT, top, row.passed as f32, h, 5.0, ink(2, 3, 6, 0.62), ink(2, 3, 6, 0.5));
+    }
+    for backdrop in row.backdrops.iter().filter(on) {
+        outline(pen, backdrop, calendars, top);
     }
     pen.soften();
     if let Some(now) = &row.now {
@@ -203,7 +206,7 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale) {
     if let Some((_, _, Some(x))) = row.quiet {
         pen.glass(LEFT + x as f32 + 4.0, top + h - 5.0, "QUIET", zone_type, Color32::from_rgb(192, 202, 212), halo);
     }
-    for backdrop in row.backdrops.iter().filter(|backdrop| backdrop.words.is_some()) {
+    for backdrop in row.backdrops.iter().filter(on) {
         words(pen, backdrop, calendars, top, halo);
     }
     for bar in &row.bars {
@@ -214,7 +217,7 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale) {
     }
     if row.more > 0 {
         let text = format!("+{} more", row.more);
-        let set = set(WORD_SEMI, 11.0);
+        let set = strong(11.0);
         let wide = pen.width(&text, set) + 12.0;
         let (x, y) = (LEFT + hours - 2.0 - wide, top + (row.scale + 2) as f32);
         pen.fill(x, y, wide, 16.0, ink(6, 8, 12, 0.9));
@@ -263,7 +266,7 @@ fn band(pen: &Pen, band: &Band, calendars: &[Calendar], top: f32, wide: f32, pas
     faint.fill(LEFT, y, wide, 15.0, mixed(c, 0.13, [13, 18, 21], 0.4));
     faint.fill(LEFT, y, 3.0, 15.0, of(c, 1.0));
     tag(pen, calendars, LEFT + 8.0, y + 1.0, Tag::Calendar(band.calendar), false, false);
-    pen.cut(LEFT + 27.0, y + 12.0, wide - 32.0, &band.text, set(WORD, 11.0), TEXT, Some(halo));
+    pen.cut(LEFT + 27.0, y + 12.0, wide - 32.0, &band.text, super::words(11.0), TEXT, Some(halo));
 }
 
 /// A backdrop's outline, dashed and without filling.
@@ -280,7 +283,7 @@ fn outline(pen: &Pen, backdrop: &Backdrop, calendars: &[Calendar], top: f32) {
 /// the hours that are over.
 fn words(pen: &Pen, backdrop: &Backdrop, calendars: &[Calendar], top: f32, halo: Halo) {
     let (x, y) = (LEFT + (backdrop.x + 4) as f32, top + backdrop.y as f32 + 1.0);
-    let set = set(WORD, 11.0);
+    let set = super::words(11.0);
     match backdrop.words {
         Some(on) => {
             let x = x + on as f32;
@@ -318,12 +321,12 @@ fn bar(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
     let spine = |pen: &Pen| pen.fill(x, y, w.min(4.0), h, SPINE);
     match bar.state {
         State::Event => {
-            faint.ring(x, y, w, h, 1.0, ink(2, 3, 6, 0.7));
             faint.fill(x, y, w, h, of(c, 1.0));
+            faint.round_line(x, y, w, h, 1.0, ink(2, 3, 6, 0.7));
         }
         State::Unsorted => {
-            faint.ring(x, y, w, h, 1.0, ink(2, 3, 6, 0.7));
             faint.hatch(x, y, w, h, 4.0, of(c, 1.0), of(c, 0.22));
+            faint.round_line(x, y, w, h, 1.0, ink(2, 3, 6, 0.7));
         }
         State::Cancelled => {
             pen.inner_line(x, y, w, h, 1.0, of(c, 0.6));
@@ -334,14 +337,14 @@ fn bar(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
                 State::Overlapped => (2.0, Color32::from_rgb(255, 93, 108)),
                 _ => (1.0, Color32::from_rgb(11, 15, 17)),
             };
-            pen.ring(x, y, w, h, width, ring);
             pen.fill(x, y, w, h, PAPER);
             spine(pen);
+            pen.round_line(x, y, w, h, width, ring);
         }
         State::Waiting => {
-            pen.ring(x, y, w, h, 1.0, AMBER);
             pen.hatch(x, y, w, h, 4.0, AMBER, ink(10, 8, 4, 0.75));
             spine(pen);
+            pen.round_line(x, y, w, h, 1.0, AMBER);
         }
         State::Done => {
             pen.ring(x, y, w, h, 1.0, ink(2, 3, 6, 0.6));
@@ -354,32 +357,37 @@ fn bar(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, day: i32) {
     }
 }
 
+/// What a bar's name is set in, and the line under it.
+pub fn name_types(bar: &Bar) -> (Type, Type) {
+    (if bar.semibold() { strong(bar.size) } else { super::words(bar.size) }, set(WORD, 11.0))
+}
+
 /// A bar's whole name, on a plate just dark enough to read it on.
 fn name(pen: &Pen, bar: &Bar, calendars: &[Calendar], top: f32, halo: Halo) {
     let (x, y) = (LEFT + bar.name_x as f32, top + bar.name_y as f32);
     let two = bar.second.is_some();
     let large = bar.size == 15.0;
-    let wide = bar.plate_width(&|text, size, semibold| super::words_width(&pen.painter, text, size, semibold));
-    pen.fill(x, y, wide, bar.name_h as f32, ink(4, 6, 10, 0.34));
-    let (colour, face) = match bar.state {
-        State::Event | State::Unsorted => (TEXT, if two { WORD_SEMI } else { WORD }),
-        State::Cancelled => (DIM, WORD),
-        State::Planned | State::Running => (WHITE, WORD_SEMI),
-        State::Waiting => (AMBER, WORD_SEMI),
-        State::Done => (DIM, WORD),
-        State::Overlapped => (Color32::from_rgb(255, 154, 164), WORD_SEMI),
+    let colour = match bar.state {
+        State::Event | State::Unsorted => TEXT,
+        State::Cancelled | State::Done => DIM,
+        State::Planned | State::Running => WHITE,
+        State::Waiting => AMBER,
+        State::Overlapped => Color32::from_rgb(255, 154, 164),
     };
+    let (first, second) = name_types(bar);
+    let wide = bar.plate_width(pen.width(&bar.name, first), bar.second.as_deref().map_or(0.0, |detail| pen.width(detail, second)));
+    pen.fill(x, y, wide, bar.name_h as f32, ink(4, 6, 10, 0.34));
     // At 13 points a tag sits a point and a half lower than at 11.
     let sink = if bar.size == 13.0 { 1.5 } else { 0.0 };
     tag(pen, calendars, x + 2.0, y + sink, bar.tag, large, two);
     let words = x + 2.0 + bar.tag.width(bar.size) as f32 + 5.0;
     let down = if large { 15.0 } else if two { 12.0 } else if bar.size == 13.0 { 13.0 } else { 11.0 };
-    let end = pen.glass(words, y + down, &bar.name, set(face, bar.size), colour, halo);
+    let end = pen.glass(words, y + down, &bar.name, first, colour, halo);
     if bar.state == State::Cancelled {
         pen.fill(words, y + down - 4.0, end - words, 1.0, DIM);
     }
-    if let Some(second) = &bar.second {
-        pen.glass(x + 2.0, y + 26.0, second, set(WORD, 11.0), DIM, halo);
+    if let Some(detail) = &bar.second {
+        pen.glass(x + 2.0, y + 26.0, detail, second, DIM, halo);
     }
 }
 
@@ -443,7 +451,7 @@ fn plate(pen: &Pen, plate: &Plate, top: f32) {
         // Not a task yet: its far side is dashed.
         pen.dashes(if plate.ends { x } else { x + w - 1.0 }, y, h, true, Color32::from_rgb(159, 169, 177));
     }
-    let set = set(WORD_SEMI, plate.size);
+    let set = strong(plate.size);
     let words = plate.text.replace("  ", " ");
     let side = if plate.size == 15.0 { 16.0 } else { 13.0 };
     let tag = if plate.severity.is_some() { side + 5.0 } else { 0.0 };
@@ -474,9 +482,10 @@ fn cap(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32, x: f32
 
 /// A line for something outside the window.
 fn aside(pen: &Pen, x: f32, y: f32, w: f32, text: &str, c: [u8; 3], halo: Halo) {
-    pen.fill(x, y, w, 13.0, mixed(c, 0.26, [10, 14, 17], 0.9));
-    pen.fill(x, y, 3.0, 13.0, of(c, 1.0));
-    pen.cut(x + 8.0, y + 11.0, w - 13.0, text, set(WORD, 11.0), TEXT, Some(halo));
+    pen.round(x, y, w, 13.0, 3, mixed(c, 0.26, [10, 14, 17], 0.9));
+    let edge = pen.within(pen.rect(x, y, 3.0, 13.0));
+    edge.round(x, y, w, 13.0, 3, of(c, 1.0));
+    pen.cut(x + 8.0, y + 11.0, w - 13.0, text, super::words(11.0), TEXT, Some(halo));
 }
 
 // ---------------------------------------------------------------- the labels
@@ -499,9 +508,9 @@ fn kind_box(pen: &Pen, x: f32, y: f32, (kind, switched): (DayType, bool), halo: 
     pen.glass(x + 6.0, y + 10.0, &name, set, text, halo);
 }
 
-/// The same on a compact row and in a week's cell: a plain word, only "office"
-/// outlined. Returns where it ends.
-fn kind_word(pen: &Pen, x: f32, y: f32, baseline: f32, (kind, switched): (DayType, bool)) -> f32 {
+/// The same on a compact row and in a week's cell: a plain word, brighter with
+/// `lit`, and only "office" outlined. Returns where it ends.
+fn kind_word(pen: &Pen, x: f32, y: f32, baseline: f32, kind: DayType, lit: bool) -> f32 {
     let set = set(WORD, 11.0);
     let name = kind.name().to_lowercase();
     if kind == DayType::Office {
@@ -510,7 +519,7 @@ fn kind_word(pen: &Pen, x: f32, y: f32, baseline: f32, (kind, switched): (DayTyp
         pen.glass(x + 4.0, baseline, &name, set, Color32::from_rgb(244, 248, 252), Halo::Screen);
         return x + wide;
     }
-    pen.glass(x, baseline, &name, set, if switched { Color32::from_rgb(238, 244, 250) } else { DIM }, Halo::Screen)
+    pen.glass(x, baseline, &name, set, if lit { Color32::from_rgb(238, 244, 250) } else { DIM }, Halo::Screen)
 }
 
 fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
@@ -522,13 +531,13 @@ fn label(pen: &Pen, row: &DayRow, calendars: &[Calendar], top: f32, h: f32) {
     }
     let halo = if row.day == 0 { Halo::Primary } else { Halo::Screen };
     pen.soften();
-    let (plain, bold) = (set(WORD, 11.0), set(WORD_SEMI, 11.0));
+    let (plain, bold) = (super::words(11.0), strong(11.0));
     if row.mode == crate::console::Mode::Compact {
         pen.glass(13.0, top + 15.0, &format!("{} {}", label.weekday, label.number), set(WORD_SEMI, 12.0), TEXT, halo);
-        if let Some(kind) = label.kind {
-            kind_word(pen, 56.0, top + 3.5, top + 14.5, kind);
+        if let Some((kind, switched)) = label.kind {
+            kind_word(pen, 56.0, top + 3.5, top + 14.5, kind, switched);
         }
-        pen.glass_to(140.0, top + 14.0, &format!("{} free", label.free), plain, DIM, halo);
+        pen.glass_to(140.0, top + 14.0, &format!("{} free", label.free), set(WORD, 11.0), DIM, halo);
         let mut y = top + 17.0;
         if let Some((calendar, title, more)) = &label.all_day {
             tag(pen, calendars, 13.0, y + 0.5, Tag::Calendar(*calendar), false, false);
@@ -613,7 +622,7 @@ pub fn week(pen: &Pen, row: &WeekRow, calendars: &[Calendar]) {
     }
     pen.soften();
     let halo = Halo::Screen;
-    let plain = set(WORD, 11.0);
+    let plain = super::words(11.0);
     let end = pen.glass(14.0, top + 18.0, &format!("W{}", row.number), set(LEGEND, 13.0).spaced(2.08), Color32::from_rgb(184, 203, 224), halo);
     pen.glass(end + 2.2, top + 18.0, &row.dates, plain, DIM, halo);
     if let Some(load) = &row.load {
@@ -623,7 +632,7 @@ pub fn week(pen: &Pen, row: &WeekRow, calendars: &[Calendar]) {
             let end = pen.glass(14.0, top + 32.0, &rough(load.needs), set(MONO, 11.0).spaced(-0.11), if load.full { LATE } else { TEXT }, halo);
             let end = pen.glass(end, top + 32.0, &format!(" of {}", rough(load.capacity)), plain, if load.full { LATE } else { TEXT }, halo);
             let part = |minutes: i32| if load.capacity > 0 { (minutes as f32 / load.capacity as f32).min(1.0) } else { 0.0 };
-            segments(pen, end + 7.0, top + 26.0, 54.0, 5.0, &[(part(load.placed), PAPER), (part(load.pace), ink(190, 204, 218, 0.3))], ink(178, 191, 200, 0.1), ink(178, 191, 200, 0.3));
+            segments(pen, end + 7.0, top + 26.0, 54.0, 5.0, &[(part(load.placed), PAPER), (part(load.pace), ink(190, 204, 218, 0.3))], ink(178, 191, 200, 0.1));
         }
     } else if row.past_load {
         pen.glass(14.0, top + 32.0, "past the load horizon", plain, DIM, halo);
@@ -640,13 +649,10 @@ pub fn week(pen: &Pen, row: &WeekRow, calendars: &[Calendar]) {
 }
 
 /// A bar in lit segments, four points on and two off, from its left edge.
-#[allow(clippy::too_many_arguments)]
-pub fn segments(pen: &Pen, x: f32, y: f32, w: f32, h: f32, parts: &[(f32, Color32)], ground: Color32, line: Color32) {
+pub fn segments(pen: &Pen, x: f32, y: f32, w: f32, h: f32, parts: &[(f32, Color32)], ground: Color32) {
     let mut from = 0.0;
     while from < w {
         let to = (from + 4.0).min(w);
-        pen.fill(x + from, y - 1.0, to - from, 1.0, line);
-        pen.fill(x + from, y + h, to - from, 1.0, line);
         pen.fill(x + from, y, to - from, h, ground);
         let mut start = 0.0;
         for (part, colour) in parts {
@@ -706,8 +712,8 @@ fn cell_words(pen: &Pen, row: &WeekRow, at: usize, cell: &Cell, top: f32) {
     let mut y = top + 13.0;
     if !row.short {
         let end = pen.glass(x, y, &cell.date, date, DATE, halo);
-        if let Some(kind) = cell.kind {
-            kind_word(pen, end + 6.0, top + 2.0, y, kind);
+        if let Some((kind, _)) = cell.kind {
+            kind_word(pen, end + 6.0, top + 2.0, y, kind, false);
         }
         if let Some(free) = &cell.free {
             pen.glass_to(x + wide, y, free, set(WORD, 11.0), DIM, halo);
@@ -717,14 +723,14 @@ fn cell_words(pen: &Pen, row: &WeekRow, at: usize, cell: &Cell, top: f32) {
     for line in &cell.lines {
         let mut from = x;
         if let Some(text) = &line.date {
-            from = pen.glass(x, y, text, date, DATE, halo) + pen.width(" ", set(WORD, 11.0));
+            from = pen.glass(x, y, text, Type { even: true, ..date }, DATE, halo) + pen.width(" ", set(WORD, 11.0));
         }
-        let (face, colour) = match line.kind {
-            LineKind::Star => (WORD_SEMI, WHITE),
-            LineKind::Plain => (WORD, TEXT),
-            LineKind::Dim => (WORD, DIM),
+        let (set, colour) = match line.kind {
+            LineKind::Star => (strong(11.0), WHITE),
+            LineKind::Plain => (super::words(11.0), TEXT),
+            LineKind::Dim => (super::words(11.0), DIM),
         };
-        pen.cut(from, y, x + wide - from, &line.text, set(face, 11.0), colour, Some(halo));
+        pen.cut(from, y, x + wide - from, &line.text, set, colour, Some(halo));
         y += 13.0;
     }
 }
@@ -739,4 +745,17 @@ pub fn strip_hours(pen: &Pen, y: f32, scale: &Scale, lit: bool, cap: bool) {
         let small: Type = set(WORD_SEMI, 10.0).spaced(0.8);
         super::mark(pen, LEFT + scale.width as f32, y - 1.0, &format!("{:02}+", scale.to / 60), small, 7.0, colour);
     }
+}
+
+/// The weekdays on the far weeks' strip.
+pub fn strip_weekdays(pen: &Pen, y: f32, lit: bool) {
+    let colour = if lit { super::ETCHED_LIT } else { super::SCALE };
+    for (at, day) in crate::console::WEEKDAYS.iter().enumerate() {
+        super::mark(pen, LEFT + CELL * at as f32, y, &day.to_uppercase(), super::WEEKDAYS, 9.0, colour);
+    }
+}
+
+/// Words on a strip in place of its scale.
+pub fn strip_note(pen: &Pen, y: f32, text: &str, lit: bool) {
+    super::mark(pen, LEFT, y, &text.to_uppercase(), super::WEEKDAYS, 9.0, if lit { super::ETCHED_LIT } else { super::SCALE });
 }

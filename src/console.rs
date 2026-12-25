@@ -70,8 +70,8 @@ pub fn day_name(plan: &Plan, day: i32, month: bool) -> String {
     if month { format!("{short} {}", MONTHS[date.month0() as usize]) } else { short }
 }
 
-/// A width in the face for words: every digit as wide as a 0, so that a name
-/// does not move when a time in it does.
+/// The room `text` is given: every figure as wide as a 0, so that a name does
+/// not move when a time in it does.
 fn width(measure: Measure, text: &str, size: f32, semibold: bool) -> f32 {
     let even: String = text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
     measure(&even, size, semibold)
@@ -154,6 +154,103 @@ impl View {
             // An earlier day needs the room.
             Window::Weeks => self.weeks_rolled || self.back > 0,
         }
+    }
+}
+
+/// How far back the board can be looked at: as far as the calendars reach.
+pub const DAYS_BACK: i32 = 60;
+
+/// How far on the weeks can be paged.
+const WEEKS_ON: i32 = 95;
+
+/// A step through the board: a key, a click or the wheel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The next day to the front, or the one before; left of today is the
+    /// past, a day at a time.
+    Next,
+    Previous,
+    /// Back to the resting view; from there, today to the front.
+    Today,
+    /// One step back: Earlier, then the day in front, then the paged weeks.
+    Back,
+    /// So many weeks on, or back.
+    Weeks(i32),
+    /// A day to the front; the one that is there goes back.
+    Front(i32),
+    /// So many days further into the past, or nearer; 0 closes Earlier.
+    Earlier(i32),
+    /// Up to its title strip, or down again.
+    Roll(Window),
+}
+
+impl View {
+    /// Takes a step; `false` if it leads nowhere.
+    pub fn step(&mut self, plan: &Plan, step: Step) -> bool {
+        let before = *self;
+        let last = plan.last_row();
+        let shown = |view: &View| last + 1 + 7 * view.weeks_on..=last + 7 * (view.weeks_on + 5);
+        match step {
+            Step::Next if self.back > 0 => self.back -= 1,
+            Step::Next => self.front = Some((self.front.unwrap_or(0) + 1).min(*shown(self).end())),
+            Step::Previous if self.back > 0 || self.front.unwrap_or(0) == 0 => self.back = (self.back + 1).min(DAYS_BACK),
+            Step::Previous => self.front = self.front.map(|day| day - 1),
+            Step::Today if self.back > 0 || self.weeks_on > 0 || self.front.is_some() => (self.back, self.weeks_on, self.front) = (0, 0, None),
+            Step::Today => self.front = Some(0),
+            Step::Back if self.back > 0 => self.back = 0,
+            Step::Back if self.front.is_some() => self.front = None,
+            Step::Back => self.weeks_on = 0,
+            Step::Weeks(by) => {
+                self.weeks_on = (self.weeks_on + by).clamp(0, WEEKS_ON);
+                let away = |day: &i32| *day > last && !shown(self).contains(day);
+                self.front = self.front.filter(|day| !away(day));
+            }
+            Step::Front(day) => self.front = Some(day).filter(|_| self.front != Some(day)),
+            Step::Earlier(0) => self.back = 0,
+            Step::Earlier(by) => self.back = (self.back + by).clamp(0, DAYS_BACK),
+            Step::Roll(Window::Tomorrow) => self.tomorrow_rolled = !self.tomorrow_rolled,
+            Step::Roll(Window::DaysAfter) => self.days_rolled = !self.days_rolled,
+            Step::Roll(Window::Weeks) => self.weeks_rolled = !self.weeks_rolled,
+            Step::Roll(Window::Earlier | Window::Today) => {}
+        }
+        // A far day in front brings its week into view.
+        self.weeks_on = page_for(plan, self);
+        *self != before
+    }
+
+    /// The same days in view when `days` midnights have passed.
+    pub fn after_midnight(&mut self, days: i32) {
+        self.front = self.front.map(|day| day - days).filter(|day| *day >= 0);
+        if self.back > 0 {
+            self.back = (self.back + days).clamp(0, DAYS_BACK);
+        }
+    }
+}
+
+/// What a key on a board window's strip shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripKey {
+    /// A window, and one before another: this day to the front, or back.
+    ToFront,
+    PutBack,
+    Up,
+    Down,
+    Left,
+    Right,
+    Close,
+}
+
+/// The keys on a window's strip, from the left, and the step each takes. The
+/// last ends 20 points before the strip does.
+pub fn strip_keys(view: &View, window: Window) -> Vec<(StripKey, Step)> {
+    let front = |day: i32| (if view.front == Some(day) { StripKey::PutBack } else { StripKey::ToFront }, Step::Front(day));
+    let roll = |rolled: bool| (if rolled { StripKey::Down } else { StripKey::Up }, Step::Roll(window));
+    match window {
+        Window::Earlier => vec![(StripKey::Left, Step::Earlier(1)), (StripKey::Right, Step::Earlier(-1)), (StripKey::Close, Step::Earlier(0))],
+        Window::Today => vec![front(0)],
+        Window::Tomorrow => vec![front(1), roll(view.tomorrow_rolled)],
+        Window::DaysAfter => vec![roll(view.days_rolled)],
+        Window::Weeks => vec![(StripKey::Left, Step::Weeks(-5)), (StripKey::Right, Step::Weeks(5)), roll(view.weeks_rolled)],
     }
 }
 
@@ -317,17 +414,21 @@ pub struct Bar {
 }
 
 impl Bar {
-    /// Whether its name is semibold: a block's, and every name on two lines.
+    /// Whether its name is semibold: planned work, and what is on two lines;
+    /// not what is done or cancelled.
     pub fn semibold(&self) -> bool {
-        self.second.is_some() || matches!(self.item, Item::Block(_))
+        match self.state {
+            State::Event | State::Unsorted => self.second.is_some(),
+            State::Planned | State::Running | State::Waiting | State::Overlapped => true,
+            State::Done | State::Cancelled => false,
+        }
     }
 
-    /// How wide the plate behind its name is painted: 2 points, the tag, 5,
-    /// the words, and 4. The lanes keep a little more free (`name_w`).
-    pub fn plate_width(&self, measure: Measure) -> f32 {
-        let first = self.tag.width(self.size) as f32 + 5.0 + measure(&self.name, self.size, self.semibold());
-        let second = self.second.as_deref().map_or(0.0, |detail| measure(detail, 11.0, false));
-        first.max(second) + 6.0
+    /// How wide the plate behind its name is painted, its words being `first`
+    /// and `second` wide: 2 points, the tag, 5, the words, and 4. The lanes
+    /// keep a little more free (`name_w`).
+    pub fn plate_width(&self, first: f32, second: f32) -> f32 {
+        (self.tag.width(self.size) as f32 + 5.0 + first).max(second) + 6.0
     }
 }
 
@@ -750,9 +851,16 @@ impl Build {
         let hours = if big && !first { if front { 17 } else if rest > 0 { 16 } else { 14 } } else { 0 };
         let mut y = hours + if big { 2 } else { 3 };
         let mut lead = Vec::new();
-        if big && (0..2).contains(&day) && !input.weather[day as usize].is_empty() {
-            lead.push(Lead::Weather(y));
-            y += 21;
+        if big && (0..2).contains(&day) {
+            let forecast = !input.weather[day as usize].is_empty();
+            if forecast {
+                lead.push(Lead::Weather(y));
+            }
+            // The now flag hangs where the weather is, so today keeps its
+            // place also without a forecast: nothing else may stand there.
+            if forecast || day == 0 {
+                y += 21;
+            }
         }
         if big {
             for &at in &all_day {
@@ -1801,12 +1909,15 @@ pub struct TaskRow {
     /// "1h15 to plan", "no estimate"; and whether it is the part that counts.
     pub left: String,
     pub counts: bool,
-    /// The bar: as long as the estimate, and how much of it is planned.
+    /// The bar: as long as the estimate, and how much of it is planned. It is
+    /// drawn shorter where a long date needs the room.
     pub bar: Option<(f32, f32)>,
     pub due: String,
     pub urgency: Urgency,
     /// "overdue 19h" is boxed.
     pub overdue: bool,
+    /// The calendar it belongs to, if it does: a job task's.
+    pub calendar: Option<usize>,
     /// On one line, at its end: what is left to plan, or what is planned.
     pub amount: String,
     pub settled: bool,
@@ -1832,6 +1943,35 @@ impl ListRow {
             ListRow::Task(_) => SHORT_ROW,
         }
     }
+}
+
+/// The part of the list in sight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InSight {
+    /// How far it is scrolled, never past its end.
+    pub scroll: f32,
+    /// How much of it shows.
+    pub height: f32,
+    /// How many rows are out of sight below: "▼ 17 more below", which takes a
+    /// line of its own.
+    pub below: usize,
+}
+
+/// The list scrolled by `scroll` in a window `room` points high.
+pub fn in_sight(rows: &[ListRow], scroll: f32, room: f32) -> InSight {
+    const LINE: f32 = 14.0;
+    let whole: f32 = rows.iter().map(ListRow::height).sum();
+    let furthest = (whole - room).max(0.0);
+    let scroll = scroll.clamp(0.0, furthest);
+    if scroll >= furthest {
+        return InSight { scroll, height: room, below: 0 };
+    }
+    let (mut end, mut below) = (0.0, 0);
+    for row in rows {
+        end += row.height();
+        below += usize::from(end > scroll + room - LINE + 1.0);
+    }
+    InSight { scroll, height: room - LINE, below }
 }
 
 /// When a task is due, in the list's words (`dueShort`).
@@ -1916,6 +2056,7 @@ fn task_row(plan: &Plan, task: &Task, tall: bool) -> TaskRow {
         },
         urgency: task.due.map_or(Urgency::Far, |due| urgency(plan, due)),
         overdue,
+        calendar: plan.calendars.iter().position(|calendar| calendar.work).filter(|_| task.job),
         amount: if left > 0 { duration(left) } else if planned > 0 { duration(planned) } else { "—".into() },
         settled: plan.fully_planned(task) && !overdue,
     }

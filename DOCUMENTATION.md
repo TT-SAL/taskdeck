@@ -886,6 +886,7 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `frame_cap_mode` | string | `"auto"` | `"auto"` = twice the refresh rate of the window's display, clamped `15..=360`, `120` when the display does not say (§14.1); `"fixed"` = `frame_cap_fps`; `"uncapped"` = the uncapped loop of §14.1. Missing (a file from before the key existed): `frame_cap_fps = 0` or none reads as `"auto"`, any other number as `"fixed"` at it |
 | `present_mode` | string | `"low_latency"` (`"vsync"` on macOS) | `"low_latency"` = Mailbox where the driver offers it, else Immediate: the newest frame at each refresh, paced by the frame cap; `"vsync"` = Fifo: every frame on the display's beat, about a frame of delay, paced by the display (§14.1). Missing or unknown: the platform's default. Settings → Window → Presentation; applied on the next frame |
 | `frame_cap_fps` | u32 | `0` | The fixed cap when `frame_cap_mode = "fixed"`, clamped `FRAME_CAP_MIN..=MAX` (`15..=360`); written `0` for the other two modes |
+| `day_window` | `[int; 2]` | `[8, 24]` | the hours every day row of CONSOLE shows (§14.19), from and to: whole hours, at least six apart, ending by 24; anything else is the default |
 | `server_url` | string | `""` | a `taskdeck-server` to keep the board on, `http://host:port`; empty means the board lives here (§22) |
 | `server_token` | string | `""` | that server's `phone_token`. **A credential** |
 
@@ -1740,8 +1741,55 @@ until it is finished the old screen stays as it is, one F4 away.
 - **F5 to F10 and F12** change nothing on it and are left alone there, so that they do not change the
   other skins' settings unseen. F4 and F11 work as everywhere.
 
-What is built so far: the frame of the screen, with the windows, their title strips, the hour scale,
-and the clock.
+**How it is made.** Four parts, of which only the last needs the window:
+
+- `src/plan.rs`: the days as plain data, counted from today, and the rules on them: what takes time,
+  what of a day is free, what is planned, overdue, and how much work a week asks for against what it
+  can carry. Its tests hold it to the handover's 91 boards (`src/plan/boards.json`).
+- `src/console/gather.rs`: the real board as that data. Items, blocks and routines; the subscribed
+  calendars' events, without those this desktop hides (§23), which are neither drawn nor busy here;
+  and from the archive what the last 60 days were spent on. Read only.
+- `src/console.rs`: where everything stands, as functions from that data to positions: the height of
+  each row, the lane of each name, where a line stops at a word, what a week's cell says, Next up and
+  the task list. Its tests hold it to the measurements the handover took of its pictures
+  (`src/console/measured.json`), and to no two names lying on each other with 0, 5 and 100 tasks.
+- `src/skin/console.rs` and `src/skin/console/`: how it looks. `src/ui/console.rs`: the keys, the
+  mouse and the notes' field.
+
+The board is gathered again when it, the forecast, the filters or the minute changed, and laid out
+again when that or the view did; a frame in between only draws. Halos and glows are blurred once
+each and kept in textures of their own (`skin/console/soft.rs`).
+
+**What it shows of the board:**
+
+- Every row of days has one hour scale, the **day window** (`day_window` in `userconfig.toml`, §11).
+  A bar has its exact length and its whole name under it. What is over before the window opens is
+  written on the day's label; what comes after it closes, in a dark cap at the row's end.
+- An event marked free, or of 12 hours and more, is a **backdrop**, a dashed outline that takes no
+  time (the rule of §23's background events). Everything else that has a length takes time.
+- Routines are **quiet zones**, not bars. A calendar does not say that an event repeats: one whose
+  title comes on three or more of the days in view counts as a routine where lanes and weeks are
+  short of room.
+- Each calendar has **two letters**, the first two of its name or the next pair that is free; ME, RT
+  and WK are the user's own, the routines' and the job's.
+- A severity is the board's own number plus one, 1 to 5, and a dot where there is none. The tasks are
+  in the board's own order (§14.4) under Overdue, To plan and Planned.
+- Blocks of earlier days count as done. A block of today that has ended is drawn as over.
+
+**Moving around:** `l` `h` or `→` `←` bring the next or the previous day to the front, and left of
+today the past, a day at a time; `t` goes back to the resting view, and from there brings today to the
+front; `Esc` goes one step back; `Page Down` and `Page Up`, or the wheel over them, page the far weeks.
+A click on a day's label, a compact row or a week's cell brings that day to the front, and again puts
+it back. The small keys on the title strips do the same, and roll a window up. The TaskDeck window's
+menu has Settings, the archive and Quit, and its strip says how sync stands.
+
+**To compare it with the pictures**, a debug build shows the handover's demo board when it is started
+with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release build has neither the
+demo board nor the switch.
+
+What waits for its step: the typed line and its cards, load, the kinds of day, stars and landmarks,
+and planning. Their places are free, so that nothing moves when they come. What the other screen can
+do and this one cannot yet is one F4 away.
 
 ---
 

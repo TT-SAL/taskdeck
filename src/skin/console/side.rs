@@ -1,0 +1,602 @@
+//! CONSOLE's top band and side column, painted: the clock, Next up, the
+//! landmarks, load, the task list and the grounds of the rest; and the keys on
+//! the windows' strips, with the small menu. Positions are the handover's own
+//! measurements, in the stage's points.
+
+use egui::Color32;
+
+use super::board::{PAPER, letters_ink, segments, severity};
+use super::soft::Halo;
+use super::{
+    AMBER, AMBER_TEXT, DIM, ETCHED, ETCHED_LIT, FAINT, Frame, GLASS_NOTES, GLASS_SIDE, GLASS_TOP, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, TEXT, WHITE, WORD, WORD_SEMI, ink, plate, set, strip, strong, ticks, words,
+};
+use crate::console::{HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, rough};
+use crate::plan::{Calendar, DAY, Load, Plan};
+
+/// The windows whose place never changes.
+pub const LANDMARKS: Frame = Frame::new(993.0, 2.0, 456.0, 90.0, 20.0);
+pub const NOTES: Frame = Frame::new(1455.0, 970.0, 463.0, 106.0, 20.0);
+
+/// How tall the typed line's window and Load are at rest.
+pub const TASKDECK_AT_REST: f32 = 160.0;
+pub const LOAD_AT_REST: f32 = 110.0;
+
+/// The side column's upper windows, 6 apart: the typed line's and Load as tall
+/// as what is in them, the tasks with all that is left above the notes.
+pub fn column(taskdeck: f32, load: f32) -> [Frame; 3] {
+    let y = 2.0 + taskdeck + 6.0;
+    let tasks = y + load + 6.0;
+    [Frame::new(1455.0, 2.0, 463.0, taskdeck, 20.0), Frame::new(1455.0, y, 463.0, load, 20.0), Frame::new(1455.0, tasks, 463.0, NOTES.y - 6.0 - tasks, 20.0)]
+}
+
+/// What a window's strip says beside its legend.
+#[derive(Clone, Copy, Default)]
+pub struct Beside<'a> {
+    /// In the legend's own type: a count.
+    pub count: &'a str,
+    /// In small words, after it, so far on: what stands before them.
+    pub note: &'a str,
+    pub room: f32,
+    /// Where the strip's keys start, if it has any.
+    pub keys: Option<f32>,
+}
+
+/// A window with its plate, its glass and its strip. Returns where the note
+/// starts and ends.
+pub fn window(pen: &Pen, frame: &Frame, legend: &str, code: &str, glass: Color32, lit: bool, beside: Beside) -> (f32, f32) {
+    plate(pen, frame);
+    let [x, y, w, h] = frame.screen();
+    pen.fill(x, y, w, h, glass);
+    let mut end = strip(pen, frame, legend, code, lit);
+    let ink = if lit { ETCHED_LIT } else { ETCHED };
+    let gap = pen.width(" ", LEGEND_LARGE);
+    if !beside.count.is_empty() {
+        end = pen.etched(end + gap, frame.y + 17.0, &beside.count.to_uppercase(), LEGEND_LARGE, ink, 0.4);
+    }
+    let from = end + 8.0;
+    if !beside.note.is_empty() || beside.room > 0.0 {
+        end = pen.etched(from + beside.room, frame.y + 17.0, beside.note, set(WORD, 11.0).spaced(0.22), Color32::from_rgb(188, 194, 200), 0.4);
+    }
+    ticks(pen, frame.y + 10.0, end + 10.0, beside.keys.map_or(frame.x + frame.w - 62.0, |keys| keys - 10.0));
+    (from, end)
+}
+
+// ---------------------------------------------------------------- the top band
+
+/// The lines beside the clock.
+pub struct ClockLines {
+    pub day: String,
+    pub week: String,
+    /// What matters about today's job, and whether there is still something to
+    /// act on.
+    pub note: Option<(String, bool)>,
+    pub weather: Option<String>,
+}
+
+/// The clock's window, as wide as what stands in it. Returns where it ends.
+pub fn clock(pen: &Pen, lines: &ClockLines, time: &str) -> f32 {
+    let bold = set(MONO_SEMI, 13.0).spaced(0.52);
+    let plain = set(MONO, 13.0).spaced(0.52);
+    let first = pen.width(&lines.day, bold) + pen.width(&lines.week, bold);
+    let second = lines.note.as_ref().map_or(0.0, |(text, _)| pen.width(text, bold));
+    let third = lines.weather.as_ref().map_or(0.0, |text| pen.width(text, plain));
+    // Its own margins, the figure (164 units at 58/60), and the lines.
+    let across = 3.0 + 12.0 + 164.0 * 58.0 / 60.0 + 16.0;
+    let frame = Frame::new(2.0, 2.0, across + first.max(second).max(third) + 16.0 + 3.0, 90.0, 0.0);
+    plate(pen, &frame);
+    let [x, y, w, h] = frame.screen();
+    pen.fill(x, y, w, h, GLASS_TOP);
+    super::clock(pen, 17.0, 18.0, time);
+    const LIT: Color32 = Color32::from_rgb(227, 235, 242);
+    let x = frame.x + across;
+    let end = pen.text(x, 32.5, &lines.day, bold, LIT);
+    pen.text(end, 32.5, &lines.week, bold, FAINT);
+    if let Some((text, on)) = &lines.note {
+        pen.text(x, 51.5, text, bold, if *on { Color32::from_rgb(255, 194, 77) } else { LIT });
+    }
+    if let Some(text) = &lines.weather {
+        pen.text(x, 70.5, text, plain, Color32::from_rgb(203, 213, 222));
+    }
+    frame.x + frame.w
+}
+
+/// Next up, from the clock to the landmarks.
+pub fn next_up_frame(clock: f32) -> Frame {
+    Frame::new(clock + 6.0, 2.0, 987.0 - clock - 6.0, 90.0, 20.0)
+}
+
+/// How wide its lines may be.
+pub fn next_up_room(frame: &Frame) -> f32 {
+    frame.screen()[2] - 24.0
+}
+
+/// One thing large and one line under it, with a bar for how much of it has
+/// passed.
+pub fn next_up(pen: &Pen, frame: &Frame, says: &Headline) {
+    window(pen, frame, "Next up", "M-02", GLASS_TOP, false, Beside::default());
+    let [x, y, w, h] = frame.screen();
+    let bar = y + h - 3.0;
+    pen.fill(x, bar, w, 3.0, ink(178, 191, 200, 0.1));
+    let far = (w * says.passed).round();
+    pen.soften();
+    if far > 0.0 {
+        pen.glow(x, bar, far, 3.0, 2.5, ink(255, 200, 87, 0.6));
+    }
+    pen.glass(frame.x + 15.0, frame.y + 55.0, &says.large, set(WORD_SEMI, says.large_size).spaced(0.005 * says.large_size), WHITE, Halo::Primary);
+    pen.glass(frame.x + 15.0, frame.y + 80.0, &says.small, set(MONO, says.small_size).spaced(-0.02 * says.small_size), WHITE, Halo::Primary);
+    let mut from = 0.0;
+    while from < far {
+        pen.fill(x + from, bar, 4.0f32.min(far - from), 3.0, AMBER);
+        from += 6.0;
+    }
+}
+
+/// The landmarks, the nearest three: how far off, what, and what is still to
+/// plan for it at which pace.
+pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark]) {
+    const ROWS: usize = 3;
+    let shown = if marks.len() > ROWS { ROWS - 1 } else { marks.len() };
+    let count = if shown < marks.len() { format!("{shown} of {}", marks.len()) } else if marks.is_empty() { String::new() } else { marks.len().to_string() };
+    window(pen, &LANDMARKS, "Landmarks", "M-03", GLASS_TOP, false, Beside { count: &count, ..Beside::default() });
+    let [x, top, w, _] = LANDMARKS.screen();
+    for row in 0..marks.len().min(ROWS) {
+        pen.fill(x, top + 21.0 * row as f32, w, 20.0, ink(254, 255, 255, 0.035));
+    }
+    pen.soften();
+    let halo = Halo::Screen;
+    for (row, mark) in marks.iter().take(ROWS).enumerate() {
+        let y = top + 21.0 * row as f32;
+        let count = |text: &str| {
+            pen.glass_to(1064.0, y + 16.0, text, set(LEGEND, 15.0), Color32::from_rgb(207, 216, 222), halo);
+        };
+        if row >= shown {
+            count(&format!("+{}", marks.len() - shown));
+            pen.glass(1072.0, y + 15.0, "more landmarks", strong(12.0), TEXT, halo);
+            break;
+        }
+        count(&match mark.day {
+            ..0 => "late".to_string(),
+            0 => "today".to_string(),
+            1 => "tmrw".to_string(),
+            day => format!("{day} d"),
+        });
+        let (plain, bold) = (set(MONO, 11.0).spaced(-0.11), set(MONO_SEMI, 11.0).spaced(-0.11));
+        let (words, pace) = match mark.task.and_then(|id| plan.task(id)) {
+            Some(task) => {
+                let (planned, left, whole) = (plan.planned(task), plan.left(task), task.estimate.unwrap_or(0));
+                let pace = (f64::from(left) / (f64::from(mark.day) / 7.0).max(1.0) / 15.0).ceil() as i32 * 15;
+                let words = if left == 0 {
+                    format!("all {} planned", duration(whole))
+                } else if planned > 0 {
+                    format!("{} of {}", duration(planned), duration(whole))
+                } else {
+                    format!("{} to plan", duration(whole))
+                };
+                if left > 0 && pace < left { (format!("{words} · "), format!("{}/wk", duration(pace))) } else { (words, String::new()) }
+            }
+            None => (at_clock(mark.minute), String::new()),
+        };
+        let from = 1438.0 - pen.width(&pace, bold) - pen.width(&words, plain);
+        let end = pen.glass(from, y + 14.0, &words, plain, Color32::from_rgb(218, 225, 231), halo);
+        pen.glass(end, y + 14.0, &pace, bold, TEXT, halo);
+        let date = plan.date(mark.day);
+        let title = format!("★ {} · {} {}", mark.title, chrono::Datelike::day(&date), MONTHS[chrono::Datelike::month0(&date) as usize]);
+        pen.cut(1072.0, y + 15.0, from - 8.0 - 1072.0, &title, strong(12.0), TEXT, Some(halo));
+    }
+}
+
+// ---------------------------------------------------------------- the strips' keys
+
+const GLYPHS: [(StripKey, [&str; 7]); 7] = [
+    (StripKey::ToFront, ["#######", "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######"]),
+    (StripKey::PutBack, ["..#####", "..#####", "#####.#", "#####.#", "#...###", "#...#..", "#####.."]),
+    (StripKey::Up, [".......", "...#...", "..###..", ".#####.", "#######", ".......", "......."]),
+    (StripKey::Down, [".......", ".......", "#######", ".#####.", "..###..", "...#...", "......."]),
+    (StripKey::Left, ["....#..", "...##..", "..###..", ".####..", "..###..", "...##..", "....#.."]),
+    (StripKey::Right, ["..#....", "..##...", "..###..", "..####.", "..###..", "..##...", "..#...."]),
+    (StripKey::Close, ["##...##", "###.###", ".#####.", "..###..", ".#####.", "###.###", "##...##"]),
+];
+
+/// A strip key's size, and how far apart they stand.
+pub const KEY: [f32; 2] = [17.0, 13.0];
+const KEY_STEP: f32 = 20.0;
+
+/// Where the `at`th of `of` keys on a board strip at `y` is.
+pub fn key_at(at: usize, of: usize, y: f32) -> [f32; 2] {
+    [1413.0 - KEY_STEP * (of - 1 - at) as f32, y + 4.0]
+}
+
+const GRAPHITE: Color32 = Color32::from_rgb(18, 19, 21);
+const SIGN: Color32 = Color32::from_rgb(217, 221, 226);
+
+/// A key on a board window's strip.
+pub fn key(pen: &Pen, [x, y]: [f32; 2], shows: StripKey, under_pointer: bool) {
+    let [w, h] = KEY;
+    let (top, bottom) = if under_pointer { (Color32::from_rgb(80, 85, 91), Color32::from_rgb(57, 61, 66)) } else { (Color32::from_rgb(74, 77, 82), Color32::from_rgb(54, 57, 61)) };
+    pen.ring(x, y, w, h, 1.0, GRAPHITE);
+    pen.gradient(x, y, w, h, top, bottom);
+    pen.fill(x, y, w, 1.0, ink(255, 255, 255, 0.16));
+    pen.fill(x, y + h - 1.0, w, 1.0, ink(0, 0, 0, 0.45));
+    let Some((_, rows)) = GLYPHS.iter().find(|(key, _)| *key == shows) else { return };
+    for (down, row) in rows.iter().enumerate() {
+        // A run of lit points is one fill.
+        let mut run = 0;
+        for (across, point) in row.bytes().chain([b'.']).enumerate() {
+            if point == b'#' {
+                run += 1;
+            } else if run > 0 {
+                pen.fill(x + 5.0 + (across - run) as f32, y + 3.0 + down as f32, run as f32, 1.0, SIGN);
+                run = 0;
+            }
+        }
+    }
+}
+
+/// Where the menu's key is on the TaskDeck window's strip: x and width; it is
+/// as tall as the strip.
+pub const MENU_KEY: [f32; 2] = [1822.0, 34.0];
+
+/// The menu's key, three lines.
+pub fn menu_key(pen: &Pen, frame: &Frame, under_pointer: bool) {
+    let ([x, w], y, h) = (MENU_KEY, frame.y + 3.0, frame.strip - 1.0);
+    pen.fill(x, y, w, h, ink(254, 255, 255, if under_pointer { 0.14 } else { 0.07 }));
+    for (at, colour) in [(x - 1.0, GRAPHITE), (x + w, GRAPHITE), (x, ink(178, 191, 200, 0.2)), (x + w - 1.0, ink(178, 191, 200, 0.2))] {
+        pen.fill(at, y, 1.0, h, colour);
+    }
+    for line in 0..3 {
+        pen.fill(x + 12.0, y + 6.0 + 3.0 * line as f32, 9.0, 1.0, SIGN);
+    }
+}
+
+/// How sync stands, as the TaskDeck strip shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lamp {
+    InSync,
+    /// Changes wait to be sent.
+    Waiting,
+    Offline,
+}
+
+/// The lamp before the words on sync, at `x`; it and the gap after it take
+/// `LAMP_ROOM`.
+pub const LAMP_ROOM: f32 = 12.0;
+pub fn sync_lamp(pen: &Pen, frame: &Frame, x: f32, lamp: Lamp) {
+    let (colour, light) = match lamp {
+        Lamp::InSync => (Color32::from_rgb(213, 233, 251), Some(ink(170, 215, 255, 0.6))),
+        Lamp::Waiting => (AMBER_TEXT, Some(ink(255, 178, 56, 0.6))),
+        Lamp::Offline => (Color32::from_rgb(92, 97, 103), None),
+    };
+    let y = frame.y + 10.0;
+    if let Some(light) = light {
+        pen.soften();
+        pen.glow(x, y, 7.0, 7.0, 2.5, light);
+    }
+    pen.ring(x, y, 7.0, 7.0, 1.0, GRAPHITE);
+    pen.fill(x, y, 7.0, 7.0, colour);
+}
+
+// ---------------------------------------------------------------- load
+
+/// Load: what this week still asks for, and this week and next against what
+/// they can carry.
+pub fn load(pen: &Pen, frame: &Frame, load: &Load, plan: &Plan) {
+    window(pen, frame, "Load", "M-05", GLASS_SIDE, false, Beside::default());
+    let y = frame.screen()[1];
+    let halo = Halo::Screen;
+    let (plain, bold) = (words(12.0), strong(12.0));
+    pen.soften();
+    let swatch = |x: f32, colour: Color32| {
+        pen.ring(x, y + 12.0, 9.0, 7.0, 1.0, ink(178, 191, 200, 0.35));
+        pen.fill(x, y + 12.0, 9.0, 7.0, colour);
+    };
+    let base = y + 19.0;
+    let to_plan = ink(255, 178, 56, 0.42);
+    let Some(this) = load.weeks.first() else { return };
+    let mut x = 1466.0;
+    let says = |x: f32, text: &str, set, colour| pen.glass(x, base, text, set, colour, halo);
+    if load.short > 0 {
+        let near = (f64::from(load.short) / 15.0 + 0.5).floor() as i32 * 15;
+        let miss = load.miss.map_or(String::new(), |at| format!(" · first miss {}", moment(plan, at)));
+        says(x, &format!("✕ {} will not fit{miss}", duration(near)), bold, Color32::from_rgb(255, 163, 170));
+    } else if load.jobs.is_empty() && load.weeks.iter().all(|week| week.placed == 0) {
+        says(x, "nothing with a deadline is waiting to be planned", plain, TEXT);
+    } else if this.pace < 15 && this.capacity < 15 {
+        says(x, "no free time is left this week", plain, TEXT);
+    } else {
+        if this.pace >= 15 {
+            swatch(x + 1.0, to_plan);
+            x = says(x + 14.0, &duration(this.pace), bold, AMBER);
+            x = says(x, " to plan · ", plain, TEXT);
+        } else {
+            x = says(x, "on pace · ", plain, TEXT);
+        }
+        swatch(x + 1.0, PAPER);
+        x = says(x + 14.0, &duration(this.placed), bold, TEXT);
+        says(x, &format!(" planned · {} free", rough(this.free)), plain, TEXT);
+    }
+    for (at, week) in load.weeks.iter().take(2).enumerate() {
+        let base = y + 39.0 + 17.0 * at as f32;
+        let part = |minutes: i32| if week.capacity > 0 { (minutes as f32 / week.capacity as f32).min(1.0) } else { 0.0 };
+        let colour = if at == 0 { TEXT } else { DIM };
+        pen.glass(1466.0, base, if at == 0 { "This week" } else { "Next week" }, set(WORD_SEMI, 11.0), colour, halo);
+        let share = if at == 0 { to_plan } else { ink(190, 204, 218, 0.3) };
+        segments(pen, 1538.0, base - 9.0, 285.0, 9.0, &[(part(week.placed), PAPER), (part(week.pace), share)], ink(178, 191, 200, 0.09));
+        let (plain, bold) = (set(MONO, 11.0).spaced(-0.11), set(MONO_SEMI, 11.0).spaced(-0.11));
+        let whole = format!(" of {}", rough(week.capacity));
+        let needs = if week.needs > 0 { rough(week.needs) } else { "–".into() };
+        let from = 1907.0 - pen.width(&whole, plain) - pen.width(&needs, bold);
+        let end = pen.glass(from, base - 1.0, &needs, bold, TEXT, halo);
+        pen.glass(end, base - 1.0, &whole, plain, DIM, halo);
+    }
+    let mut base = y + 74.0;
+    for note in load_notes(load, plan) {
+        pen.glass(1466.0, base, &note, words(11.0), DIM, halo);
+        base += NOTE;
+    }
+}
+
+/// A line of the load's notes, and how tall its window is with so many.
+const NOTE: f32 = 17.0;
+pub fn load_height(notes: usize) -> f32 {
+    93.0 + NOTE * notes as f32
+}
+
+/// A moment as the load says it: "Mon 21 Dec 12:00"; the end of a day belongs
+/// to that day, and says no time.
+fn moment(plan: &Plan, at: i32) -> String {
+    let (day, minute) = (at.div_euclid(DAY), at.rem_euclid(DAY));
+    let (day, minute) = if minute == 0 { (day - 1, DAY) } else { (day, minute) };
+    let date = day_name(plan, day, true);
+    if minute >= plan.window().1 { date } else { format!("{date} {}", at_clock(minute)) }
+}
+
+/// What else is to be said about the load, a line each.
+pub fn load_notes(load: &Load, plan: &Plan) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(until) = load.full_until.filter(|_| load.short == 0) {
+        notes.push(format!("every free hour is needed until {}", moment(plan, until)));
+    }
+    if load.overdue > 0 {
+        notes.push(format!("{} overdue, counted as due by tomorrow night", duration(load.overdue)));
+    }
+    if load.short > 0 && !load.late.is_empty() {
+        notes.push(format!("{} planned after its deadline", duration(load.late.iter().map(|(_, minutes)| minutes).sum())));
+    }
+    if load.without_estimate > 0 {
+        notes.push(format!("{} without an estimate, not counted", load.without_estimate));
+    }
+    if load.later > 0 {
+        notes.push(format!("{} due after {}", rough(load.later), day_name(plan, plan.days() - 1, true)));
+    }
+    notes
+}
+
+// ---------------------------------------------------------------- the tasks
+
+/// The task list in `frame`, whose heading says how many there are.
+pub fn tasks(pen: &Pen, frame: &Frame, rows: &[ListRow], sight: &InSight, calendars: &[Calendar], finished: usize) {
+    let count = rows.iter().filter(|row| matches!(row, ListRow::Task(_))).count().to_string();
+    let note = format!("most pressing first · {finished} finished");
+    window(pen, frame, "Tasks", "M-06", GLASS_SIDE, false, Beside { count: &count, note: &note, ..Beside::default() });
+    let [x, y, w, _] = frame.screen();
+    let list = &pen.within(pen.rect(x, y, w, sight.height));
+    list.soften();
+    let mut top = y - sight.scroll;
+    let mut headings = Vec::new();
+    for row in rows {
+        let seen = top + row.height() > y && top < y + sight.height;
+        match row {
+            ListRow::Heading(group, count) => headings.push((top, group.name(), *count)),
+            ListRow::Task(task) if seen => task_row(list, task, calendars, x, top, w),
+            ListRow::Task(_) => {}
+        }
+        top += row.height();
+    }
+    // A heading stays at the top while its group goes by, and the next one
+    // slides over it.
+    for (top, name, count) in headings {
+        let top = top.max(y);
+        if top < y + sight.height {
+            heading(list, name, count, x, top, w);
+        }
+    }
+    if sight.below > 0 {
+        pen.soften();
+        let (text, set) = (format!("▼ {} more below", sight.below), set(MONO, 11.0).spaced(-0.11));
+        pen.glass(x + (w - pen.width(&text, set)) / 2.0, y + sight.height + 11.0, &text, set, DIM, Halo::Screen);
+    }
+    if count == "0" {
+        pen.soften();
+        pen.glass(x + 9.0, y + 23.0, "No tasks yet.", set(WORD, 12.0), DIM, Halo::Screen);
+    }
+}
+
+fn heading(pen: &Pen, name: &str, count: usize, x: f32, y: f32, w: f32) {
+    pen.fill(x, y, w, HEADING, ink(19, 26, 30, 0.97));
+    pen.fill(x, y + HEADING - 1.0, w, 1.0, ink(178, 191, 200, 0.1));
+    pen.soften();
+    let end = pen.glass(x + 9.0, y + 12.5, &name.to_uppercase(), set(LEGEND, 11.0).spaced(1.76), Color32::from_rgb(203, 211, 218), Halo::Screen);
+    pen.glass(end + 7.0, y + 11.5, &count.to_string(), set(MONO, 11.0), DIM, Halo::Screen);
+}
+
+fn task_row(pen: &Pen, task: &TaskRow, calendars: &[Calendar], x: f32, y: f32, w: f32) {
+    let halo = Halo::Screen;
+    let height = if task.tall { crate::console::TALL_ROW } else { crate::console::SHORT_ROW };
+    pen.fill(x, y + height - 1.0, w, 1.0, ink(178, 191, 200, 0.06));
+    severity(pen, x + 9.0, y + if task.tall { 4.0 } else { 2.5 }, 13.0, task.severity);
+    let left = x + 28.0;
+    let letters = |x: f32, baseline: f32| {
+        if let Some(at) = task.calendar {
+            let letters = calendars.get(at).map_or("", |calendar| calendar.letters.as_str());
+            pen.glass(x, baseline, letters, set(MONO_SEMI, 10.0), letters_ink(calendars, at), halo);
+        }
+    };
+    let due_ink = match task.urgency {
+        Urgency::Far | Urgency::Past => DIM,
+        Urgency::Today => Color32::from_rgb(255, 191, 138),
+        Urgency::LastHour | Urgency::Final | Urgency::Missed => Color32::from_rgb(255, 138, 148),
+    };
+    let near = matches!(task.urgency, Urgency::LastHour | Urgency::Final | Urgency::Missed);
+    let mono = set(if near { MONO_SEMI } else { MONO }, 11.0).spaced(-0.11);
+    let (right, base) = if task.tall { (x + 451.0, y + 29.5) } else { (x + 401.0, y + 13.0) };
+    // When it is due; what is overdue stands in a box.
+    let due = if task.overdue {
+        let wide = pen.width(&task.due, mono) + 12.0;
+        let (from, top) = (right - wide, base - 11.5);
+        let missed = task.urgency == Urgency::Missed;
+        if missed {
+            pen.fill(from, top, wide, 15.0, Color32::from_rgb(255, 107, 127));
+        } else {
+            pen.inner_line(from, top, wide, 15.0, 1.0, ink(255, 107, 127, 0.5));
+        }
+        if missed {
+            pen.text(from + 6.0, base, &task.due, mono, Color32::from_rgb(16, 21, 25));
+        } else {
+            pen.glass(from + 6.0, base, &task.due, mono, Color32::from_rgb(234, 163, 174), halo);
+        }
+        from
+    } else {
+        pen.glass_to(right, base, &task.due, mono, if task.settled { DIM } else { due_ink }, halo)
+    };
+    if !task.tall {
+        let colour = if task.settled { DIM } else { TEXT };
+        let room = due - if task.calendar.is_some() { 28.0 } else { 8.0 } - left;
+        pen.cut(left, y + 13.5, room, &task.name, words(11.0), colour, Some(halo));
+        letters(due - 20.0, y + 12.5);
+        let amount = set(MONO, 11.0).spaced(-0.11);
+        pen.glass_to(x + 451.0, y + 13.0, &task.amount, amount, if task.settled || task.amount == "—" { DIM } else { TEXT }, halo);
+        return;
+    }
+    let room = x + 451.0 - left - if task.calendar.is_some() { 20.0 } else { 0.0 };
+    let end = pen.cut(left, y + 15.0, room, &task.name, strong(12.0), TEXT, Some(halo));
+    letters(end + 6.0, y + 14.0);
+    let mut end = left;
+    if let Some(planned) = &task.planned {
+        end = pen.glass(end, y + 30.0, planned, words(11.0), DIM, halo);
+    }
+    let (set, colour) = if task.counts { (strong(11.0), TEXT) } else { (words(11.0), DIM) };
+    pen.cut(end, y + 30.0, left + 124.0 - end, &task.left, set, colour, Some(halo));
+    if let Some((long, done)) = task.bar {
+        let (x, y) = (x + 160.0, y + 23.0);
+        let long = long.min(due - 8.0 - x);
+        pen.fill(x + 1.0, y + 1.0, (long - 2.0) * done, 4.0, PAPER);
+        pen.inner_line(x, y, long, 6.0, 1.0, ink(214, 224, 234, 0.5));
+    }
+}
+
+// ---------------------------------------------------------------- the notes
+
+/// The notes' window. The text goes in `notes_text`.
+pub fn notes(pen: &Pen, note: &str, lit: bool) -> (f32, f32) {
+    let place = window(pen, &NOTES, "Notes", "M-07", GLASS_NOTES, false, Beside { note, ..Beside::default() });
+    if lit {
+        let [x, y, w, h] = NOTES.screen();
+        pen.inner_line(x, y, w, h, 1.0, AMBER);
+    }
+    place
+}
+
+/// Where the notes' text goes: x, y, width, height.
+pub fn notes_text() -> [f32; 4] {
+    let [x, y, w, h] = NOTES.screen();
+    [x + 8.0, y + 6.0, w - 16.0, h - 12.0]
+}
+
+// ---------------------------------------------------------------- the menu
+
+/// A line of the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuLine {
+    /// A choice, by its place among them.
+    Choice(String),
+    Rule,
+}
+
+/// The menu's box, under its key: x, y, width, height.
+pub fn menu_box(lines: &[MenuLine]) -> [f32; 4] {
+    [1660.0, 26.0, 250.0, 12.0 + lines.iter().map(menu_line).sum::<f32>()]
+}
+
+fn menu_line(line: &MenuLine) -> f32 {
+    match line {
+        MenuLine::Choice(_) => 25.0,
+        MenuLine::Rule => 8.0,
+    }
+}
+
+/// Where each choice is: y and height, across the whole box.
+pub fn menu_choices(lines: &[MenuLine]) -> Vec<[f32; 2]> {
+    let mut y = 26.0 + 6.0;
+    let mut places = Vec::new();
+    for line in lines {
+        if let MenuLine::Choice(_) = line {
+            places.push([y, menu_line(line)]);
+        }
+        y += menu_line(line);
+    }
+    places
+}
+
+/// The menu, open.
+pub fn menu(pen: &Pen, lines: &[MenuLine], under_pointer: Option<usize>) {
+    let [x, y, w, h] = menu_box(lines);
+    pen.soften();
+    pen.glow(x, y + 10.0, w, h, 14.0, ink(0, 0, 0, 0.6));
+    pen.ring(x, y, w, h, 1.0, ink(200, 212, 224, 0.26));
+    pen.fill(x, y, w, h, Color32::from_rgb(14, 17, 21));
+    let (mut at, mut choice) = (y + 6.0, 0);
+    for line in lines {
+        match line {
+            MenuLine::Choice(text) => {
+                let on = under_pointer == Some(choice);
+                if on {
+                    pen.fill(x + 3.0, at, w - 6.0, 25.0, ink(184, 203, 224, 0.14));
+                }
+                pen.text(x + 15.0, at + 17.0, text, set(WORD, 12.0), if on { Color32::WHITE } else { TEXT });
+                choice += 1;
+            }
+            MenuLine::Rule => {
+                pen.fill(x + 5.0, at + 3.0, w - 10.0, 1.0, ink(0, 0, 0, 0.5));
+                pen.fill(x + 5.0, at + 4.0, w - 10.0, 1.0, ink(254, 255, 255, 0.1));
+            }
+        }
+        at += menu_line(line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The column keeps the handover's places at rest, and gives the tasks what
+    /// the windows above them do not need.
+    #[test]
+    fn the_side_column_fills_the_height() {
+        let [taskdeck, load, tasks] = column(TASKDECK_AT_REST, LOAD_AT_REST);
+        assert_eq!((taskdeck.y, taskdeck.h), (2.0, 160.0));
+        assert_eq!((load.y, load.h), (168.0, 110.0));
+        assert_eq!((tasks.y, tasks.h), (284.0, 680.0));
+        let [_, _, tasks] = column(200.0, 125.0);
+        assert_eq!(tasks.y + tasks.h + 6.0, NOTES.y);
+        assert_eq!(tasks.h, 625.0);
+        assert_eq!(load_height(1), LOAD_AT_REST);
+    }
+
+    #[test]
+    fn the_strips_keys_stand_from_the_right() {
+        assert_eq!(key_at(0, 1, 100.0), [1413.0, 104.0]);
+        assert_eq!([0, 1, 2].map(|at| key_at(at, 3, 734.0)[0]), [1373.0, 1393.0, 1413.0]);
+        for (_, rows) in GLYPHS {
+            assert!(rows.iter().all(|row| row.len() == 7));
+        }
+    }
+
+    #[test]
+    fn the_menus_choices_stand_in_its_box() {
+        let lines = [MenuLine::Choice("Settings".into()), MenuLine::Choice("Archive".into()), MenuLine::Rule, MenuLine::Choice("Quit".into())];
+        let [_, y, _, h] = menu_box(&lines);
+        let places = menu_choices(&lines);
+        assert_eq!(places, [[32.0, 25.0], [57.0, 25.0], [90.0, 25.0]]);
+        assert!(places.iter().all(|[top, tall]| *top >= y && top + tall <= y + h));
+    }
+}

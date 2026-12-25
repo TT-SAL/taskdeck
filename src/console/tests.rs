@@ -4,6 +4,9 @@ use super::*;
 /// Everything a real board gets to show only later is there on the pictures.
 const ALL: Parts = Parts { kinds: true, quiet: true, follow_up: true };
 
+/// The day window on the pictures.
+const WINDOW: Span = (480, 1440);
+
 /// Words as wide as Barlow Semi Condensed sets them on average, for tests
 /// that need no exact widths and no window's fonts.
 fn roughly(text: &str, size: f32, semibold: bool) -> f32 {
@@ -39,7 +42,7 @@ fn times_and_lengths_are_said_shortly() {
 /// front: at rest, with each day in front, looking back, paged, rolled up.
 #[test]
 fn the_rows_fill_the_board() {
-    let demo = Demo::read(None);
+    let demo = Demo::read(None, WINDOW);
     let load = demo.plan.load();
     let mut views = vec![View::default(), View { back: 3, ..View::default() }, View { weeks_on: 5, ..View::default() }];
     views.extend((0..45).map(|front| View { front: Some(front), ..View::default() }));
@@ -71,12 +74,88 @@ fn the_rows_fill_the_board() {
 /// words. On the demo board, with every day in front in turn.
 #[test]
 fn no_two_names_overlap() {
-    let demo = Demo::read(None);
+    let demo = Demo::read(None, WINDOW);
     let load = demo.plan.load();
     for front in std::iter::once(None).chain((0..45).map(Some)) {
         let mut view = View { front, ..View::default() };
         view.weeks_on = page_for(&demo.plan, &view);
         check_names(&board(&input(&demo, &load, view, &roughly)), &roughly);
+    }
+}
+
+/// A board of so many tasks, half of them with a deadline in the weeks in
+/// view, some with a severity, an estimate and blocks; and on day 3 `meetings`
+/// that overlap each other. Names are of every length.
+fn crowded(tasks: u64, meetings: i32, now: i32) -> Demo {
+    const WORDS: [&str; 8] = ["Call", "Write the report on the third quarter", "Taxes", "Prepare slides for the kickoff in January", "Book", "Clean the workshop, then list what is missing", "Study", "Water the plants"];
+    let mut demo = Demo::read(None, WINDOW);
+    let settings = plan::Settings { window: WINDOW, ..plan::Settings::default() };
+    let mut plan = Plan::new(demo.plan.today, now, settings);
+    plan.calendars = std::mem::take(&mut demo.plan.calendars);
+    for n in 0..tasks {
+        let mut task = Task::new(n + 1, format!("{} {n}", WORDS[n as usize % WORDS.len()]));
+        task.severity = [None, Some(1), Some(3), Some(4), Some(5)][n as usize % 5];
+        task.estimate = [Some(30), Some(120), None, Some(600)][n as usize % 4];
+        task.due = (n % 2 == 0).then_some(((n * 7 % 45) as i32, 480 + (n * 45 % 960) as i32));
+        plan.tasks.push(task);
+        if n % 3 == 0 {
+            let start = 480 + (n * 75 % 900) as i32;
+            plan.blocks.push(plan::Block::new(n, n + 1, (n % 13) as i32, start, start + 45));
+        }
+    }
+    for n in 0..meetings {
+        let start = 540 + 20 * n;
+        plan.events.push(plan::Event::new(EventId::Feed(n as u64), 3, start, start + 60, format!("{} with everybody", WORDS[n as usize % WORDS.len()]), 3));
+    }
+    plan.index();
+    demo.ranked = plan.tasks.iter().map(|task| task.id).collect();
+    Demo { plan, ..demo }
+}
+
+/// With no task, 5 and 100, on empty days and on one with nine meetings at
+/// once, whatever is in front and whatever hours the rows show: every name
+/// keeps to its place, and the rows to the board.
+#[test]
+fn names_keep_apart_with_few_and_with_many_tasks() {
+    for (tasks, meetings) in [(0, 0), (5, 0), (5, 9), (100, 0), (100, 9)] {
+        for now in [300, 793, 1290] {
+            let demo = crowded(tasks, meetings, now);
+            let load = demo.plan.load();
+            for front in [None, Some(0), Some(3), Some(5), Some(20)] {
+                let mut view = View { front, ..View::default() };
+                view.weeks_on = page_for(&demo.plan, &view);
+                let board = board(&input(&demo, &load, view, &roughly));
+                check_names(&board, &roughly);
+                let last = board.windows.last().unwrap();
+                assert_eq!(last.y + last.h, BOARD);
+                for row in &board.days {
+                    let shown = row.bars.len() + row.plates.len() + row.more;
+                    let there = row.pins.len() + row.bars.len();
+                    assert!(shown >= there, "day {}: what has no room is counted", row.day);
+                }
+            }
+        }
+    }
+}
+
+/// Without a forecast nothing moves up under the now flag: its place is kept.
+#[test]
+fn the_now_flag_lies_on_nothing() {
+    let demo = Demo::read(None, WINDOW);
+    let load = demo.plan.load();
+    for hour in 0..24 {
+        let mut demo = Demo::read(Some(demo.plan.today.and_hms_opt(hour, 25, 0).unwrap()), WINDOW);
+        demo.weather = [Vec::new(), Vec::new()];
+        for front in [None, Some(0)] {
+            let board = board(&input(&demo, &load, View { front, ..View::default() }, &roughly));
+            let today = board.days.iter().find(|row| row.day == 0).unwrap();
+            let Some((_, down, _)) = today.now.as_ref().filter(|now| !now.waits).and_then(|now| now.flag.clone()) else { continue };
+            let under = down + if today.at_rest { 17 } else { 14 };
+            let highest = today.bars.iter().map(|bar| bar.y).chain(today.plates.iter().map(|plate| plate.y)).chain(today.bands.iter().map(|band| band.y)).chain(today.backdrops.iter().map(|backdrop| backdrop.y));
+            for y in highest {
+                assert!(y >= under, "{hour}:25, front {front:?}: something stands at {y}, under the flag down to {under}");
+            }
+        }
     }
 }
 
@@ -110,7 +189,7 @@ fn check_names(board: &Board, measure: Measure) {
 /// week before it; at rest nothing is paged.
 #[test]
 fn a_far_day_brings_its_week_into_view() {
-    let demo = Demo::read(None);
+    let demo = Demo::read(None, WINDOW);
     let page = |front: i32, weeks_on: i32| page_for(&demo.plan, &View { front: Some(front), weeks_on, ..View::default() });
     assert_eq!((page(3, 0), page(10, 0), page(44, 0)), (0, 0, 0), "in view already");
     assert_eq!(page(45, 0), 4, "the sixth week, the fifth before it");
@@ -119,9 +198,100 @@ fn a_far_day_brings_its_week_into_view() {
 }
 
 /// The task list's groups and the words of its rows, on the demo board.
+/// `l`, `h`, `t` and Esc walk as the handover's 1.12 says.
+#[test]
+fn keys_walk_through_the_days_and_back() {
+    let demo = Demo::read(None, WINDOW);
+    let walk = |steps: &[Step]| {
+        let mut view = View::default();
+        for step in steps {
+            view.step(&demo.plan, *step);
+        }
+        (view.front, view.back, view.weeks_on)
+    };
+    use Step::*;
+    assert_eq!(walk(&[Next]), (Some(1), 0, 0), "from rest, tomorrow");
+    assert_eq!(walk(&[Next, Previous]), (Some(0), 0, 0));
+    assert_eq!(walk(&[Previous]), (None, 1, 0), "left of today is yesterday");
+    assert_eq!(walk(&[Previous, Previous, Next]), (None, 1, 0), "one day a press, and back the same way");
+    assert_eq!(walk(&[Previous, Next, Next]), (Some(1), 0, 0));
+    assert_eq!(walk(&[Previous; 70]), (None, DAYS_BACK, 0));
+    assert_eq!(walk(&[Today]), (Some(0), 0, 0));
+    assert_eq!(walk(&[Today, Today]), (None, 0, 0));
+    assert_eq!(walk(&[Weeks(5), Today]), (None, 0, 0), "anything else than rest goes back to rest first");
+    assert_eq!(walk(&[Front(4), Previous, Previous, Previous, Previous, Previous]), (Some(0), 1, 0));
+    // Esc, one step at a time.
+    let from = [Weeks(5), Front(3), Earlier(2)];
+    assert_eq!(walk(&[from[0], from[1], from[2], Back]), (Some(3), 0, 5));
+    assert_eq!(walk(&[from[0], from[1], from[2], Back, Back]), (None, 0, 5));
+    assert_eq!(walk(&[from[0], from[1], from[2], Back, Back, Back]), (None, 0, 0));
+    let mut rest = View::default();
+    assert!(!rest.step(&demo.plan, Back), "at rest there is nothing to go back from");
+}
+
+/// A day clicked comes to the front, and goes back when it is clicked again;
+/// the far weeks follow it, and paging them away from it puts it back.
+#[test]
+fn clicks_and_the_wheel_move_the_view() {
+    let demo = Demo::read(None, WINDOW);
+    let last = demo.plan.last_row();
+    let mut view = View::default();
+    assert!(view.step(&demo.plan, Step::Front(last + 3)));
+    assert_eq!(view.front, Some(last + 3));
+    view.step(&demo.plan, Step::Weeks(1));
+    assert_eq!((view.front, view.weeks_on), (None, 1), "its week has gone out of view");
+    view.step(&demo.plan, Step::Front(last + 38));
+    assert_eq!(view.weeks_on, 1, "in view already");
+    view.step(&demo.plan, Step::Next);
+    view.step(&demo.plan, Step::Front(last + 39));
+    assert_eq!(view.front, None, "clicked again, it goes back");
+    view.step(&demo.plan, Step::Weeks(500));
+    assert_eq!(view.weeks_on, 95);
+    view.step(&demo.plan, Step::Weeks(-500));
+    assert_eq!(view.weeks_on, 0);
+    for window in [Window::Tomorrow, Window::DaysAfter, Window::Weeks] {
+        view.step(&demo.plan, Step::Roll(window));
+        assert!(view.rolled(window));
+        assert_eq!(strip_keys(&view, window).last(), Some(&(StripKey::Down, Step::Roll(window))));
+        view.step(&demo.plan, Step::Roll(window));
+        assert!(!view.rolled(window));
+    }
+    for window in [Window::Earlier, Window::Today] {
+        assert!(!view.step(&demo.plan, Step::Roll(window)), "they cannot be rolled up");
+    }
+}
+
+/// At midnight the day in front stays the same day.
+#[test]
+fn the_view_keeps_its_days_over_midnight() {
+    let mut view = View { front: Some(3), back: 2, ..View::default() };
+    view.after_midnight(1);
+    assert_eq!((view.front, view.back), (Some(2), 3));
+    view.after_midnight(3);
+    assert_eq!((view.front, view.back), (None, 6), "a day that is over cannot be in front");
+    let mut rest = View::default();
+    rest.after_midnight(1);
+    assert_eq!(rest, View::default());
+}
+
+/// The list never scrolls past its end, and the line under it counts what is
+/// out of sight; with everything in sight it is not there.
+#[test]
+fn the_list_says_how_much_is_below() {
+    let demo = Demo::read(None, WINDOW);
+    let rows = task_list(&demo.plan, &demo.ranked);
+    let whole: f32 = rows.iter().map(ListRow::height).sum();
+    let top = in_sight(&rows, 0.0, 654.0);
+    assert_eq!((top.height, top.below), (640.0, 17), "as on the picture");
+    let end = in_sight(&rows, 1e6, 654.0);
+    assert_eq!((end.scroll, end.height, end.below), (whole - 654.0, 654.0, 0));
+    assert!(in_sight(&rows, whole - 655.0, 654.0).below >= 1);
+    assert_eq!(in_sight(&rows[..3], 40.0, 654.0), InSight { scroll: 0.0, height: 654.0, below: 0 });
+}
+
 #[test]
 fn the_task_list_says_what_is_left() {
-    let demo = Demo::read(None);
+    let demo = Demo::read(None, WINDOW);
     let rows = task_list(&demo.plan, &demo.ranked);
     let headings: Vec<_> = rows.iter().filter_map(|row| if let ListRow::Heading(group, n) = row { Some((group.name(), *n)) } else { None }).collect();
     assert_eq!(headings, [("Overdue", 1), ("To plan", 30), ("Planned", 6)]);
@@ -142,7 +312,7 @@ fn the_task_list_says_what_is_left() {
 #[test]
 fn next_up_says_one_thing_large_and_one_under_it() {
     let said = |date: &str, room: f32| {
-        let demo = Demo::read(Some(chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%dT%H:%M").unwrap()));
+        let demo = Demo::read(Some(chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%dT%H:%M").unwrap()), WINDOW);
         let headline = headline(&demo.plan, room, &roughly);
         (headline.large, headline.small)
     };
@@ -161,7 +331,7 @@ fn next_up_says_one_thing_large_and_one_under_it() {
 /// What the clock says about the job, through an office day and beside others.
 #[test]
 fn the_clock_says_what_matters_about_the_job() {
-    let note = |date: &str| day_note(&Demo::read(Some(chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%dT%H:%M").unwrap())).plan);
+    let note = |date: &str| day_note(&Demo::read(Some(chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%dT%H:%M").unwrap()), WINDOW).plan);
     let is = |text: &str, on| (text.to_string(), on);
     assert_eq!(note("2026-12-18T13:13"), is("job until 15:00", true));
     assert_eq!(note("2026-12-18T11:00"), is("daily 12:00", true));
@@ -181,15 +351,21 @@ mod measured {
     use crate::initialization::{TrialFont, TrialText};
     use serde_json::Value;
 
-    /// Runs `f` with words measured in the fonts they are drawn in.
-    fn in_the_faces(f: impl Fn(Measure)) {
+    /// Runs `f` with words measured in the fonts they are drawn in, and how
+    /// wide the plate behind a bar's name is painted.
+    fn in_the_faces(f: impl Fn(Measure, &dyn Fn(&Bar) -> f32)) {
+        use crate::skin::console::{board::name_types, width, words_width};
         let ctx = egui::Context::default();
         crate::ui::load_fonts(&ctx, TrialFont::Current, TrialText::Egui);
         // The fonts are there from the second frame on.
         for frame in 0..2 {
             let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
                 if frame == 1 {
-                    f(&|text, size, semibold| crate::skin::console::words_width(ui.painter(), text, size, semibold));
+                    let painter = ui.painter();
+                    f(&|text, size, semibold| words_width(painter, text, size, semibold), &|bar| {
+                        let (first, second) = name_types(bar);
+                        bar.plate_width(width(painter, &bar.name, first), bar.second.as_deref().map_or(0.0, |detail| width(painter, detail, second)))
+                    });
                 }
             });
         }
@@ -246,8 +422,8 @@ mod measured {
     }
 
     fn check(state: &str, front: Option<i32>) {
-        in_the_faces(|measure| {
-            let demo = Demo::read(None);
+        in_the_faces(|measure, painted| {
+            let demo = Demo::read(None, WINDOW);
             let load = demo.plan.load();
             let board = board(&input(&demo, &load, View { front, ..View::default() }, measure));
             check_names(&board, measure);
@@ -273,13 +449,9 @@ mod measured {
             same(state, ".bk", bars().filter(|(_, bar)| !is_event(bar)).map(bar).collect(), 0.5, true);
             let name = |(row, bar): (&DayRow, &Bar)| {
                 let text = format!("{}{}{}", letters(bar.tag), bar.name, bar.second.as_deref().unwrap_or(""));
-                assert!(bar.plate_width(measure) <= bar.name_w as f32, "{state}: {text:?} keeps to its place");
-                // The page sets every digit as wide as a 0, but not on a second
-                // line; the app's text cannot, and is a little narrower.
-                let even = bar.plate_width(&|text, size, semibold| {
-                    if bar.second.as_deref() == Some(text) { measure(text, size, semibold) } else { width(measure, text, size, semibold) }
-                });
-                Part { w: even, ..part(left + bar.name_x, top + row.y + bar.name_y, 0, bar.name_h, text) }
+                let wide = painted(bar);
+                assert!(wide <= bar.name_w as f32, "{state}: {text:?} keeps to its place");
+                Part { w: wide, ..part(left + bar.name_x, top + row.y + bar.name_y, 0, bar.name_h, text) }
             };
             same(state, ".cap", bars().map(name).collect(), 1.5, true);
             let plates = days().flat_map(|row| row.plates.iter().map(move |p| (row, p)));
@@ -359,8 +531,8 @@ mod measured {
     /// The headline and the list beside it, too.
     #[test]
     fn next_up_and_the_task_list_are_the_pictures() {
-        in_the_faces(|measure| {
-            let demo = Demo::read(None);
+        in_the_faces(|measure, _| {
+            let demo = Demo::read(None, WINDOW);
             let (large, small) = (&expected("rest", "#free")[0], &expected("rest", "#next")[0]);
             let headline = headline(&demo.plan, large.w, measure);
             assert_eq!((&headline.large, &headline.small), (&large.text, &small.text));
@@ -383,5 +555,31 @@ mod measured {
             same("rest", ".tg", shown(headings), 0.5, true);
             same("rest", ".t", shown(tasks), 0.5, true);
         });
+    }
+
+    /// Even figures: every one takes the same room, and the others are where
+    /// the face has them.
+    #[test]
+    fn figures_are_as_wide_as_each_other() {
+        use crate::skin::console::{WORD, set, strong, width, words};
+        let ctx = egui::Context::default();
+        crate::ui::load_fonts(&ctx, TrialFont::Current, TrialText::Egui);
+        for frame in 0..2 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                if frame == 0 {
+                    return;
+                }
+                let wide = |text: &str, set| width(ui.painter(), text, set);
+                for (set, all) in [(words(20.0), 9.9), (strong(20.0), 10.14)] {
+                    for figure in '0'..='9' {
+                        assert!((wide(&figure.to_string(), set) - all).abs() < 0.02, "{figure} in {}: {}", set.face, wide(&figure.to_string(), set));
+                    }
+                    assert!((wide("11:11", set) - wide("08:45", set)).abs() < 0.05);
+                    assert!((wide("a17b", set) - wide("a", set) - wide("b", set) - 2.0 * all).abs() < 0.05);
+                }
+                assert_eq!(wide("Haircut", words(11.0)), wide("Haircut", set(WORD, 11.0)));
+                assert!(wide("11:11", words(11.0)) > wide("11:11", set(WORD, 11.0)) + 5.0);
+            });
+        }
     }
 }
