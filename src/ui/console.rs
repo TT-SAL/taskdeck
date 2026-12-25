@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use super::*;
 use chrono::NaiveDateTime;
-use crate::console::desk::{Act, Acting, Choice, Desk, Mode, Page, Press, Scene};
+use crate::console::desk::{Act, Acting, Choice, Desk, Mode, Page, Press, Scene, USUAL};
 use crate::console::line::For;
 use crate::console::marks::{FeedEvent, Marks};
 use crate::console::write::Undo;
@@ -30,6 +30,7 @@ use typing::Keyboard;
 
 mod hands;
 mod lights;
+mod pages;
 mod typing;
 
 /// What the screen keeps between frames.
@@ -66,6 +67,8 @@ pub(super) struct ConsoleState {
     found_shown: Option<(String, usize)>,
     keyboard: Keyboard,
     menu: Option<Menu>,
+    /// The page that lies over the board.
+    page: Option<pages::Opened>,
     /// When the wheel last turned a page.
     wheel_at: f64,
     /// What this desktop has settled about its days: the hours a row shows, the
@@ -124,6 +127,7 @@ impl ConsoleState {
             found_shown: None,
             keyboard: Keyboard::default(),
             menu: None,
+            page: None,
             wheel_at: 0.0,
             settings,
             elsewhere: None,
@@ -141,6 +145,7 @@ impl ConsoleState {
         self.held = None;
         self.laid = None;
         self.menu = None;
+        self.page = None;
         self.grabbed = None;
         self.desk.leave_line();
         self.keyboard = Keyboard::default();
@@ -260,10 +265,16 @@ impl TaskApp {
         // A window over the board owns the keys and the mouse, and so does the
         // menu, though that one is this screen's own.
         // In the dark nothing answers either, but to wake.
-        let covered = modal_owned_frame || self.any_modal_open() || self.console.night.is_deaf();
+        let deaf = modal_owned_frame || self.any_modal_open() || self.console.night.is_deaf();
         self.console_begin();
         self.console_followed();
-        self.console_keys(&ctx, covered);
+        if self.console.page.is_some() {
+            // What was being written lies under it.
+            ctx.memory_mut(|memory| memory.stop_text_input());
+        }
+        self.console_keys(&ctx, deaf);
+        // A page lies over all of it, and has the keys now.
+        let covered = deaf || self.console.page.is_some();
         let laid = self.console_laid(&pen);
         let shines = self.console_shines(&ctx, &laid);
 
@@ -293,6 +304,7 @@ impl TaskApp {
         }
         self.console_line_keys(&ctx);
         self.console_menu(ui, &pen, &laid.held, covered);
+        self.console_page(ui, &pen, deaf);
         pen.lay_soft();
     }
 
@@ -301,7 +313,10 @@ impl TaskApp {
     fn console_begin(&mut self) {
         if !self.console.marks_read {
             self.console.marks_read = true;
-            if !demo() {
+            if demo() {
+                // Its own week, and what a picture needs otherwise.
+                self.console.settings = demo_settings(&self.console.settings);
+            } else {
                 self.console.marks = Marks::read(&self.dirs.data);
                 if self.console.marks.since.is_none() {
                     self.console.marks.since = Some(self.date);
@@ -899,7 +914,8 @@ impl TaskApp {
                 let selected = self.console.desk.returns_to();
                 let act = match DayType::ALL.get(n) {
                     Some(kind) => self.console.desk.switch(&held.plan, &[day], *kind),
-                    None => self.console.desk.back_to_usual(&held.plan, day),
+                    None if n == DayType::ALL.len() && is_changed(&held.plan, day) => self.console.desk.back_to_usual(&held.plan, day),
+                    None => Act::Page(Page::Settings),
                 };
                 self.console_act(act, selected);
             }
@@ -917,7 +933,7 @@ impl TaskApp {
         let choice = |text: String, key| MenuLine::Choice(text, key);
         let mut lines = vec![
             choice("Settings".into(), "s"),
-            choice(format!("Archive · {} in it", self.board.archive.entries().len()), "a"),
+            choice(format!("Archive · {} in it", if demo() { demo_archive().len() } else { self.board.archive.entries().iter().filter(|row| layout::page::is_kept(row)).count() }), "a"),
             choice("All keys".into(), "?"),
             choice("Fill the day in front".into(), "f"),
             choice("Reset the plan".into(), "g"),
@@ -983,12 +999,17 @@ fn day_menu(plan: &Plan, day: i32) -> Vec<side::MenuLine> {
     let (kind, own) = (plan.day_type(day), plan.own_job.contains_key(&day));
     let mut lines = vec![MenuLine::Info(layout::day_name(plan, day, true))];
     lines.extend(DayType::ALL.iter().map(|of| MenuLine::One(*of == kind && !own, format!("{} · {}", named(*of), hours_said(plan, *of)))));
-    let switched = plan.switched.contains_key(&day);
-    if switched || own {
-        let hours = if own && !switched { " hours" } else { "" };
+    if is_changed(plan, day) {
+        let hours = if own && !plan.switched.contains_key(&day) { " hours" } else { "" };
         lines.extend([MenuLine::Rule, MenuLine::Choice(format!("Back to the usual{hours}: {}", plan.usual_type(day).name().to_lowercase()), "")]);
     }
+    lines.extend([MenuLine::Rule, MenuLine::Choice(USUAL.into(), "")]);
     lines
+}
+
+/// Whether a day is not as the usual week has it.
+fn is_changed(plan: &Plan, day: i32) -> bool {
+    plan.switched.contains_key(&day) || plan.own_job.contains_key(&day)
 }
 
 /// How long the other days take to step back, in seconds.
@@ -999,10 +1020,7 @@ const STEP_BACK: f32 = 0.18;
 #[cfg(debug_assertions)]
 fn held_demo(source: Source, settings: &plan::Settings, played: &[Edit]) -> Held {
     let mut demo = layout::demo::Demo::read(Some(source.minute), settings.window);
-    if settings.limit != plan::Settings::default().limit {
-        // For the picture of work that will not fit.
-        demo.plan.settings.limit = settings.limit;
-    }
+    demo.plan.settings = *settings;
     demo.plan.carry_out(played);
     let load = demo.plan.load();
     let tasks = layout::task_list(&demo.plan, &demo.ranked, Some(&load));
@@ -1016,17 +1034,40 @@ fn held_demo(source: Source, settings: &plan::Settings, played: &[Edit]) -> Held
         parts: PARTS,
         feeds: HashMap::new(),
         inbox: demo.inbox,
-        finished: demo.finished,
+        finished: demo.archive.len(),
         weather: demo.weather,
         plan: demo.plan,
         source,
     }
 }
 
+#[cfg(debug_assertions)]
+fn demo_archive() -> Vec<crate::archive::Archived> {
+    layout::demo::Demo::read(None, plan::Settings::default().window).archive
+}
+
+/// The demo's usual week, with the window and the limit a picture is taken
+/// with.
+#[cfg(debug_assertions)]
+fn demo_settings(own: &plan::Settings) -> plan::Settings {
+    plan::Settings { window: own.window, limit: own.limit, ..layout::demo::Demo::read(None, own.window).plan.settings }
+}
+
 #[cfg(not(debug_assertions))]
 fn held_demo(_: Source, _: &plan::Settings, _: &[Edit]) -> Held {
     unreachable!("a release build has no demo board")
 }
+
+#[cfg(not(debug_assertions))]
+fn demo_archive() -> Vec<crate::archive::Archived> {
+    Vec::new()
+}
+
+#[cfg(not(debug_assertions))]
+fn demo_settings(own: &plan::Settings) -> plan::Settings {
+    *own
+}
+
 
 /// Whether the pointer is over a place of the stage.
 fn over(ui: &Ui, pen: &Pen, [x, y, w, h]: [f32; 4]) -> bool {

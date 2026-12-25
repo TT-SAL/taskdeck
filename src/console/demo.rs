@@ -4,11 +4,13 @@
 //! measurements; a debug build shows it with `TASKDECK_DEMO`, to be compared
 //! with the pictures themselves. No release build has it.
 
-use chrono::{NaiveDate, NaiveDateTime, Timelike};
+use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde_json::Value;
 
 use super::Reading;
+use crate::archive::{Archived, Outcome};
 use crate::plan::{Arrival, Block, Cadence, Calendar, DayType, Event, EventId, Horizon, JOB, Office, Plan, ROUTINES, Remote, Settings, Span, Task, abs};
+use crate::tasks::Session;
 
 /// The demo board, and what is on it beside the plan.
 pub struct Demo {
@@ -17,7 +19,8 @@ pub struct Demo {
     pub notes: String,
     /// The tasks in the order of the pictures.
     pub ranked: Vec<u64>,
-    pub finished: usize,
+    /// What was finished.
+    pub archive: Vec<Archived>,
     /// How many imported things wait to be sorted.
     pub inbox: usize,
 }
@@ -50,6 +53,26 @@ fn yes(of: &Value, name: &str) -> bool {
 
 fn list(of: &Value) -> impl Iterator<Item = &Value> {
     of.as_array().into_iter().flatten()
+}
+
+/// A task that was finished, as the archive has it.
+fn finished(id: u64, row: &Value) -> Option<Archived> {
+    let date: NaiveDate = text(&row["day"]).parse().ok()?;
+    let at = |hour| Local.from_local_datetime(&date.and_hms_opt(hour, 0, 0)?).earliest();
+    Some(Archived {
+        id,
+        name: text(&row["name"]).into(),
+        created: at(0)?,
+        deadline: None,
+        is_event: false,
+        importance: row["severity"].as_u64().map(|severity| severity as u8 - 1),
+        time_importance: None,
+        sessions: vec![Session { start: at(9)?, minutes: row["minutesSpent"].as_u64()? as u32 }],
+        duration_minutes: row["estimateMinutes"].as_u64().map(|minutes| minutes as u32),
+        recurrence: None,
+        archived_at: at(20)?,
+        outcome: Outcome::Finished,
+    })
 }
 
 fn kind(value: &Value) -> DayType {
@@ -170,7 +193,7 @@ impl Demo {
             ranked: ranked.iter().map(|task| task.id).collect(),
             weather: [readings(&demo["weather"]["today"]), readings(&demo["weather"]["tomorrow"])],
             notes: text(&demo["notes"]).into(),
-            finished: list(&demo["finished"]).count(),
+            archive: list(&demo["finished"]).enumerate().filter_map(|(n, row)| finished(n as u64 + 1, row)).collect(),
             inbox: list(&demo["inbox"]).count(),
             plan,
         }

@@ -146,6 +146,19 @@ impl Plan {
         Some(Routine { id, name: first.title.clone(), weekdays, day: first.day, start: first.start, end: first.end })
     }
 
+    /// The routines that come round, in the order the board has them.
+    pub fn routines(&self) -> Vec<Routine> {
+        let mut ids: Vec<u64> = Vec::new();
+        for event in self.events.iter().filter(|event| event.repeats) {
+            if let EventId::Item(id) = event.id
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        ids.into_iter().filter_map(|id| self.routine(id)).filter(|routine| routine.weekdays != 0).collect()
+    }
+
     /// Whether a routine is on a day.
     pub fn falls_on(&self, routine: &Routine, day: i32) -> bool {
         if routine.weekdays == 0 { day == routine.day } else { routine.weekdays >> self.weekday(day) & 1 == 1 }

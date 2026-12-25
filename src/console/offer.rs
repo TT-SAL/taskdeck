@@ -75,7 +75,7 @@ impl Board {
 }
 
 /// "an office", "a no-job", as a day is called.
-fn a_kind(kind: DayType) -> &'static str {
+pub(super) fn a_kind(kind: DayType) -> &'static str {
     match kind {
         DayType::Office => "an office",
         DayType::Remote => "a remote",
@@ -104,7 +104,7 @@ impl Offer {
             Err(Nothing::Full) => {
                 let job = plan.job_minutes(day);
                 let of_it = if job > 0 { format!(", {} of it job", duration(job)) } else { String::new() };
-                Err(format!("{name} is already at your daily limit of {}{of_it}", duration(plan.settings.limit)))
+                Err(format!("{name} is already at your daily limit of {}{of_it} · Settings, Workload, raises it", duration(plan.settings.limit)))
             }
             Err(Nothing::NoneFits) => Err(format!("Nothing to propose for {name}: no task that still needs time fits there before its deadline")),
         }

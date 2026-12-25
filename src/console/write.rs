@@ -14,18 +14,28 @@ use super::marks::{FeedEvent, ItemMark, Marks, OfBlock, Prepares};
 use crate::board::{BoardError, Command, Kind, Reply};
 use crate::deck::Deck;
 use crate::plan::edit::{Edit, Routine};
-use crate::plan::{Block, DAY, Event, EventId, JOB, Task};
+use crate::plan::{Block, DAY, Event, EventId, JOB, Settings, Task};
 use crate::planner::{self, MIN_BLOCK_MINUTES};
 use crate::tasks::{Active, Session};
 
 /// The last change, as what takes it back.
 #[derive(Clone, Debug)]
 pub struct Undo {
-    pub edits: Vec<Edit>,
-    /// The day the edits count from.
+    pub back: Back,
+    /// The day it counts from.
     pub today: NaiveDate,
     /// The task that was selected before.
     pub selected: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Back {
+    /// These are carried out.
+    Edits(Vec<Edit>),
+    /// This desktop's settings are these again.
+    Settings(Settings),
+    /// What was put back from the archive goes there again, as it was there.
+    Archive { id: u64, archived_at: DateTime<Local>, dropped: bool },
 }
 
 /// What came of writing edits.

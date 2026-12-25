@@ -83,6 +83,9 @@ pub struct Plates {
     metal: TextureHandle,
     reflect: TextureHandle,
     masks: TextureHandle,
+    /// A tile of the brushed metal without the ceiling's light on it: for the
+    /// strip of a page, which lies in front of the plates.
+    plain: TextureHandle,
     /// Where each mask is on the page, in pixels: x, y, width, height.
     places: Vec<(&'static str, [usize; 4])>,
 }
@@ -118,10 +121,8 @@ fn page() -> (ColorImage, Vec<(&'static str, [usize; 4])>) {
     (page, places)
 }
 
-/// The metal of the whole stage: the plates' colour with the brushing in it
-/// (soft light), and the broad sheen the ceiling light puts on that (screen).
-fn metal(size: [usize; 2]) -> ColorImage {
-    let (grain, sheen) = (pixels(GRAIN), pixels(SHEEN));
+/// The plates' colour under each strength of the brushing (soft light).
+fn brushed() -> Vec<[f32; 3]> {
     let soft = |c: f32, g: f32| {
         if g <= 0.5 {
             c - (1.0 - 2.0 * g) * c * (1.0 - c)
@@ -130,7 +131,13 @@ fn metal(size: [usize; 2]) -> ColorImage {
             c + (2.0 * g - 1.0) * (curve - c)
         }
     };
-    let brushed: Vec<[f32; 3]> = (0..=255u8).map(|g| [METAL.r(), METAL.g(), METAL.b()].map(|c| soft(f32::from(c) / 255.0, f32::from(g) / 255.0))).collect();
+    (0..=255u8).map(|g| [METAL.r(), METAL.g(), METAL.b()].map(|c| soft(f32::from(c) / 255.0, f32::from(g) / 255.0))).collect()
+}
+
+/// The metal of the whole stage: the plates' colour with the brushing in it,
+/// and the broad sheen the ceiling light puts on that (screen).
+fn metal(size: [usize; 2]) -> ColorImage {
+    let (grain, sheen, brushed) = (pixels(GRAIN), pixels(SHEEN), brushed());
     let [w, h] = size;
     let (across, down) = (sheen.width() as usize, sheen.height() as usize);
     let light: Vec<f32> = sheen.pixels().map(|p| f32::from(p[3]) / 255.0 * f32::from(p[0]) / 255.0).collect();
@@ -185,7 +192,14 @@ impl Plates {
     pub fn load(ctx: &Context) -> Plates {
         let (page, places) = page();
         let texture = |name: &str, picture: ColorImage| ctx.load_texture(format!("console {name}"), picture, TextureOptions::LINEAR);
+        let mut plain = pixels(GRAIN);
+        let brushed = brushed();
+        for pixel in plain.pixels_mut() {
+            let [r, g, b] = brushed[usize::from(pixel[0])].map(|v| (v * 255.0 + 0.5) as u8);
+            *pixel = image::Rgba([r, g, b, 255]);
+        }
         Plates {
+            plain: texture("plain metal", picture(&plain)),
             metal: texture("metal", metal([SIZE.x as usize, SIZE.y as usize])),
             reflect: texture("reflection", picture(&pixels(REFLECT))),
             masks: texture("masks", page),
@@ -201,6 +215,19 @@ impl Plates {
         for ([x0, y0, x1, y1], [u0, v0, u1, v1]) in nine([*mw as f32, *mh as f32], insets, w, h) {
             let uv = |u: f32, v: f32| pos2((*mx as f32 + u) / PAGE as f32, (*my as f32 + v) / PAGE as f32);
             mesh.add_rect_with_uv(pen.rect(x + x0, y + y0, x1 - x0, y1 - y0), Rect::from_min_max(uv(u0, v0), uv(u1, v1)), tint);
+        }
+        pen.painter.add(Shape::mesh(mesh));
+    }
+
+    /// The metal of a page's strip.
+    pub fn plain(&self, pen: &Pen, [x, y, w, h]: [f32; 4]) {
+        let tile = self.plain.size_vec2();
+        let mut mesh = Mesh::with_texture(self.plain.id());
+        let mut from = 0.0;
+        while from < w && tile.x > 0.0 {
+            let wide = tile.x.min(w - from);
+            mesh.add_rect_with_uv(pen.rect(x + from, y, wide, h), Rect::from_min_max(pos2(0.0, 0.0), pos2(wide / tile.x, h / tile.y)), Color32::WHITE);
+            from += wide;
         }
         pen.painter.add(Shape::mesh(mesh));
     }

@@ -114,6 +114,10 @@ impl TaskApp {
             self.console.night.take(&mut i.events, held, now, night);
         });
         let asleep = self.console.night.watch.asleep(now, night);
+        if asleep {
+            // A page is put away; what was changed on it holds already.
+            self.console.page = None;
+        }
         let dark = ctx.animate_bool_with_time(egui::Id::new("console_dark"), night, FALLS_ASLEEP);
         let sleeps = ctx.animate_bool_with_time(egui::Id::new("console_sleeps"), asleep, if asleep { FALLS_ASLEEP } else { WAKES });
         let of = &mut self.console.night;

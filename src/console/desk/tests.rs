@@ -306,8 +306,7 @@ fn previews_are_what_they_are_in_the_prototype() {
             });
             let mut blocks: Vec<&Block> = plan.blocks.iter().collect();
             blocks.sort_by_key(|block| (block.day, block.start, named(block.task).to_string(), block.end));
-            // The page that raises the limit does not exist yet.
-            let theirs = state["says"].as_str().unwrap_or("").replace("‖", "·").replace(" · Settings, Workload, raises it", "").replace('\'', "’");
+            let theirs = state["says"].as_str().unwrap_or("").replace("‖", "·").replace('\'', "’");
             let ours = json!({
                 "hand": desk.hand.as_ref().map(|hand| json!([named(hand.task), hand.day, hand.start, hand.end])),
                 "sel": desk.selected.map(named),
@@ -918,7 +917,7 @@ fn the_job_of_one_day_is_changed_by_hand() {
     assert_eq!(hours(&t), [(570, 600, false), (600, 960, true), (960, 1005, false)]);
     let office = Item::Event(EventId::Job(3, 1));
     let choices: Vec<String> = Desk::choices(&t.plan, office).into_iter().map(|(_, name)| name).collect();
-    assert_eq!(choices, ["Edit this day only", "Half an hour longer", "Half an hour shorter", "Make Mon 21 another kind of day…", "No job on this day"]);
+    assert_eq!(choices, ["Edit this day only", "Half an hour longer", "Half an hour shorter", "Make Mon 21 another kind of day…", "Usual week and hours…", "No job on this day"]);
     t.choose(office, Choice::LongerJob);
     assert_eq!(hours(&t), [(570, 600, false), (600, 990, true), (990, 1035, false)]);
     assert_eq!(t.said(), "Office until 16:30 on Mon 21 · 30m of the limit left for tasks");

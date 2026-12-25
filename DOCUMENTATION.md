@@ -1740,8 +1740,9 @@ until it is finished the old screen stays as it is, one F4 away.
   saving, and loading and freeing pictures and fonts work as for the others. It is the one skin with
   a main screen of its own (`Skin::own_screen`): for it `TaskApp::ui` draws nothing of the top bar,
   the task list, the calendar and the right column, and `src/ui/console.rs` draws the whole window.
-  The app's windows (Settings, the archive, the questions, the sync's sheets) open over it as over
-  any skin. The other skins are untouched by it, to the pixel.
+  The settings of the day and the archive are pages of its own; the app's windows (the other settings,
+  the archive with its search, the questions, the sync's sheets) open over it as over any skin. The
+  other skins are untouched by it, to the pixel.
 - **Its size** is 1920 by 1080 points, everything at a fixed place. A window of another size shows
   the same screen smaller or larger, centred: the zoom is the smaller of the two fits, as it is
   (`skin::console::fit`), without the quarter steps and the limit at 100 % that Fixedsys needs
@@ -1783,6 +1784,9 @@ until it is finished the old screen stays as it is, one F4 away.
 - `src/console/days.rs`: the usual week and the hours in `userconfig.toml` (§11).
 - `src/console/watch.rs`: what the screen does by itself: how the lights breathe and pulse, and when it
   sleeps at night. `src/ui/console/lights.rs` is where that meets the window.
+- `src/console/page.rs`: the two pages, as plain data: what can be set and to what, what gives way when
+  it is, which rows the archive has, and what the keys do there. `src/ui/console/pages.rs` is where
+  they meet the window, the board and the settings' file.
 - `src/console/write.rs`: carries those changes out through `Deck::apply`, a command each, and
   `src/console/marks.rs`: what the board has no field for, in this desktop's own file.
 - `src/console.rs`: where everything stands, as functions from that data to positions: the height of
@@ -1962,8 +1966,29 @@ today the past, a day at a time; `t` goes back to the resting view, and from the
 front; `Esc` goes one step back; `Page Down` and `Page Up`, or the wheel over them, page the far weeks.
 A click on a day's label, a compact row or a week's cell brings that day to the front, and again puts
 it back. The small keys on the title strips do the same, and roll a window up. The TaskDeck window's
-menu has Settings, the archive, `f` and `g`, the replaced plans and Quit, and its strip says how sync
-stands.
+menu has both pages, all keys, `f` and `g`, the replaced plans and Quit, and its strip says how sync
+stands. `?` opens and closes a sheet with all keys under the typed line.
+
+**The two pages** lie over the darkened board: the settings (`s`) and the archive (`a`). Each closes on its
+own key and on `Esc`, and `u` takes the last change back there, too. At night they are put away when the
+screen falls asleep.
+
+- *Settings* has what this desktop has settled about its days (the eight keys of §11): the hours of a day
+  row, the daily limit, the usual week with the hours of each kind of day, the quiet evening, the
+  breathing room, and the night. A change holds and is saved at once. `Tab` goes from box to box, `↑` `↓`
+  choose the next one or the one before, `Enter` opens the list; the mouse does the same. The four times
+  of an office day stay in their order: the others give way to the one that was changed. Nothing that is
+  planned moves by it, and the page says that `g` plans around the new hours. The routines can be edited
+  and removed there. What only the app's own window has, the skins, the picture, sync and the rest, is
+  one button further ("Other settings…").
+- *The archive* has the tasks that were finished or dropped, the latest first, with the time spent on
+  each against its estimate (the bar's middle is the estimate), and says how the last fifty with both
+  numbers ran: "the work took 1.36× your estimate". Time spent is what a task's blocks up to the moment
+  it left the board add up to. An event or a routine is there only if it was dropped. `r` puts the marked
+  row back on the board, and `u` returns it to the archive with the day it had. `f` asks, and a second `f`
+  forgets the row for good, which nothing takes back; on a synced board the page then says where the text
+  lingers, in the words of §17's dialog. That window, with its search and filters, is the settings page's
+  "Search the archive…".
 
 **From the chair.** Nothing pops up and nothing makes a sound; the light does it.
 
@@ -1988,11 +2013,12 @@ stands.
 with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release build has neither the
 demo board nor the switch.
 
-What waits for its step: the sheet with all keys, and the pages for settings and the archive, which open as
-windows until then, so that the usual week and the hours are set in `userconfig.toml` for now; the inbox.
-The two-note sound that the handover offers with a start and a block's end is left out: the app has nothing
-that plays sound, and a new dependency is the owner's to allow (`deny.toml`, `supply-chain/`). What the other screen can do and this one cannot yet is one F4
-away.
+What waits for its step: the inbox, and what a calendar's events do before they were looked at. Left out of
+what the handover has: the two-note sound with a start and a block's end, for the app has nothing that
+plays sound, and a new dependency is the owner's to allow (`deny.toml`, `supply-chain/`); exporting,
+importing and emptying the data, which the prototype needs because it keeps them in a browser, while the
+board has its backups and its sync; and printing the day, which the prototype only names. What the other
+screen can do and this one cannot yet is one F4 away.
 
 ---
 

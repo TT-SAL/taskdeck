@@ -2,9 +2,10 @@
 //! window's part of `console::desk`, which says what each of them means.
 
 use super::*;
-use crate::console::desk::{Act, Desk, Drag, Grip, Hit, Page, Press, Scene, Under, told_of};
+use crate::board::Command;
+use crate::console::desk::{Act, Desk, Drag, Grip, Hit, Press, Scene, Under, told_of};
 use crate::console::hit::{hit, under, zone};
-use crate::console::write::{Desktop, Stays, Undo, Written};
+use crate::console::write::{Back, Desktop, Stays, Undo, Written};
 use crate::console::{Item, ListRow, found_list, scrolled_to};
 use crate::plan::edit::Edit;
 use typing::{Keyed, let_go};
@@ -40,6 +41,10 @@ impl Keyed for TaskApp {
     }
 
     fn pressed(&mut self, key: Press) -> bool {
+        if self.console.page.is_some() {
+            self.console_page_pressed(key);
+            return true;
+        }
         if self.console.menu.is_some() {
             // The topmost open thing owns the keyboard, and any key puts it
             // away; Escape does nothing else.
@@ -117,14 +122,11 @@ impl TaskApp {
                 true
             }
             Act::Page(page) => {
-                match page {
-                    Page::Settings => self.settings_flag = true,
-                    Page::Archive => self.toggle_archive(),
-                }
+                self.console_open(page);
                 true
             }
             Act::Window(window) => {
-                self.console_settle(plan::Settings { window, ..self.console.settings });
+                self.console_set(plan::Settings { window, ..self.console.settings });
                 true
             }
         };
@@ -132,8 +134,19 @@ impl TaskApp {
         done
     }
 
-    /// What this desktop has settled about its days is changed, on the screen
-    /// at once and in its file.
+    /// What this desktop has settled about its days is changed, and can be
+    /// taken back. `false` where nothing is different.
+    pub(super) fn console_set(&mut self, settings: plan::Settings) -> bool {
+        let before = self.console.settings;
+        if before == settings {
+            return false;
+        }
+        self.console_settle(settings);
+        self.console.undo = Some(Undo { back: Back::Settings(before), today: self.date.date_naive(), selected: self.console.desk.returns_to() });
+        true
+    }
+
+    /// The settings are these, on the screen at once and in their file.
     fn console_settle(&mut self, settings: plan::Settings) {
         let (before, after) = (crate::console::days::written(&self.console.settings), crate::console::days::written(&settings));
         self.console.settings = settings;
@@ -156,7 +169,7 @@ impl TaskApp {
             self.console_write(edits)
         };
         self.console.desk.carried_out(&done);
-        self.console.undo = (!done.is_empty()).then(|| Undo { edits: done.iter().rev().map(Edit::inverse).collect(), today, selected });
+        self.console.undo = (!done.is_empty()).then(|| Undo { back: Back::Edits(done.iter().rev().map(Edit::inverse).collect()), today, selected });
         match refused {
             Some(error) => {
                 self.console.desk.hand = None;
@@ -169,40 +182,63 @@ impl TaskApp {
 
     /// `u`: the last change is taken back, and only that one.
     fn console_take_back(&mut self) {
-        let Some(mut undo) = self.console.undo.take() else {
+        let Some(Undo { back, today, selected }) = self.console.undo.take() else {
             self.console.desk.say("Nothing to take back");
             return;
         };
-        let days = (self.date.date_naive() - undo.today).num_days() as i32;
-        undo.edits.iter_mut().for_each(|edit| edit.after_midnight(days));
+        let done = match back {
+            Back::Settings(settings) => {
+                self.console_settle(settings);
+                Ok(None)
+            }
+            Back::Archive { id, archived_at, dropped } => {
+                let at = Some(archived_at);
+                let command = if dropped { Command::Delete { id, at } } else { Command::Complete { id, at } };
+                let done = self.board.apply(command).map(|_| None);
+                self.after_board_change(false);
+                self.console.changes += 1;
+                done.map_err(|error| format!("Not taken back: {}", error.message))
+            }
+            Back::Edits(mut edits) => {
+                let days = (self.date.date_naive() - today).num_days() as i32;
+                edits.iter_mut().for_each(|edit| edit.after_midnight(days));
+                self.console_carry_back(&edits)
+            }
+        };
+        match done {
+            Ok(stays) => {
+                self.console.desk.selected = selected;
+                match stays {
+                    None => self.console.desk.say("Taken back"),
+                    Some(what) => self.console.desk.warn(format!("Taken back, but {what}")),
+                }
+            }
+            Err(why) => self.console.desk.warn(why),
+        }
+    }
+
+    /// Carries out the edits that take others back: with what had to stay, or
+    /// why it could not be.
+    fn console_carry_back(&mut self, edits: &[Edit]) -> Result<Option<String>, String> {
         if demo() {
-            let kept = self.console.played.len().saturating_sub(undo.edits.len());
+            let kept = self.console.played.len().saturating_sub(edits.len());
             self.console.played.truncate(kept);
             self.console.changes += 1;
-        } else {
-            let held = self.console_held();
-            let desktop = Desktop { deck: &mut self.board, marks: &mut self.console.marks, feeds: &held.feeds, today: self.date.date_naive() };
-            if !desktop.can(&undo.edits) {
-                self.console.desk.warn("The board has changed since, so this cannot be taken back");
-                return;
-            }
-            let Written { refused, stays, .. } = self.console_write(&undo.edits);
-            if let Some(error) = refused {
-                self.console.desk.warn(format!("Not taken back: {}", error.message));
-                return;
-            }
-            if let Some(stays) = stays.first() {
-                let what = match stays {
-                    Stays::Length(minutes) => format!("its {} stay: the board cannot clear a length yet", layout::duration(*minutes)),
-                    Stays::Severity(level) => format!("its severity {level} stays: the board cannot clear one yet"),
-                };
-                self.console.desk.selected = undo.selected;
-                self.console.desk.warn(format!("Taken back, but {what}"));
-                return;
-            }
+            return Ok(None);
         }
-        self.console.desk.selected = undo.selected;
-        self.console.desk.say("Taken back");
+        let held = self.console_held();
+        let desktop = Desktop { deck: &mut self.board, marks: &mut self.console.marks, feeds: &held.feeds, today: self.date.date_naive() };
+        if !desktop.can(edits) {
+            return Err("The board has changed since, so this cannot be taken back".into());
+        }
+        let Written { refused, stays, .. } = self.console_write(edits);
+        if let Some(error) = refused {
+            return Err(format!("Not taken back: {}", error.message));
+        }
+        Ok(stays.first().map(|stays| match stays {
+            Stays::Length(minutes) => format!("its {} stay: the board cannot clear a length yet", layout::duration(*minutes)),
+            Stays::Severity(level) => format!("its severity {level} stays: the board cannot clear one yet"),
+        }))
     }
 
     /// Writes edits to the board and to this desktop's marks.

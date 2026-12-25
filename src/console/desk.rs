@@ -192,6 +192,9 @@ pub struct Said {
     pub warns: bool,
 }
 
+/// What leads to the page where the usual week is set.
+pub const USUAL: &str = "Usual week and hours…";
+
 /// A choice of the small menu on an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -210,8 +213,10 @@ pub enum Choice {
     LongerJob,
     ShorterJob,
     NoJob,
-    /// The kinds that day can be, in a menu of their own.
+    /// The kinds that day can be, in a menu of their own; and the page where
+    /// the usual week is set.
     Kinds,
+    Usual,
     /// The days of an event over several days become off days.
     OffDays,
 }
@@ -1025,6 +1030,7 @@ impl Desk {
                         choices.extend([(Choice::LongerJob, "Half an hour longer".to_string()), (Choice::ShorterJob, "Half an hour shorter".to_string())]);
                     }
                     choices.push((Choice::Kinds, format!("Make {} another kind of day…", day_name(plan, event.day, false))));
+                    choices.push((Choice::Usual, USUAL.to_string()));
                     choices.push((Choice::NoJob, "No job on this day".to_string()));
                     return choices;
                 }
@@ -1083,6 +1089,7 @@ impl Desk {
                 self.told(format!("Moved to {} {}–{}", day_name(plan, day, false), clock(place.0), clock(place.1)), plan.block_edits(&after))
             }
             (Choice::RemoveBlock | Choice::RemoveEvent, ..) => self.remove(plan, item),
+            (Choice::Usual, ..) => Act::Page(Page::Settings),
             (Choice::LongerJob, Item::Event(id), _) => self.stretch(plan, id, 30),
             (Choice::ShorterJob, Item::Event(id), _) => self.stretch(plan, id, -30),
             (Choice::NoJob, Item::Event(EventId::Job(day, _)), _) => self.switch(plan, &[day], DayType::Free),
@@ -1430,7 +1437,7 @@ impl Desk {
             return match hours {
                 Some((from, to)) if to <= 24 && to - from >= 6 => {
                     self.close_line();
-                    self.say(format!("Day window is now {}–{}", clock(from * 60), clock(to * 60)));
+                    self.said = Some(Said { text: format!("Day window is now {}–{}", clock(from * 60), clock(to * 60)), undo: true, warns: false });
                     Act::Window((from * 60, to * 60))
                 }
                 Some(_) => {

@@ -2558,6 +2558,7 @@ pub mod hit;
 pub mod line;
 pub mod marks;
 pub mod offer;
+pub mod page;
 pub mod watch;
 pub mod write;
 

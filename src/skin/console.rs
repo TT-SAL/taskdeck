@@ -14,6 +14,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 pub mod board;
+pub mod page;
 pub mod picture;
 pub mod plates;
 pub mod side;
@@ -298,6 +299,11 @@ impl Pen {
     /// Light around a box, blurred by `sigma` points.
     pub fn glow(&self, x: f32, y: f32, w: f32, h: f32, sigma: f32, colour: Color32) {
         self.soft.borrow_mut().rect(self.rect(x, y, w, h), sigma, self.tint(colour));
+    }
+
+    /// The metal of a page's strip.
+    pub fn metal(&self, place: [f32; 4]) {
+        self.plates.plain(self, place);
     }
 
     /// Light that a box throws outward, none of it on the box itself: `spread`
