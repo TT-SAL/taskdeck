@@ -233,9 +233,10 @@ impl Event {
         }
     }
 
-    /// Takes time: not an all-day event, not a backdrop, not cancelled.
+    /// Takes time: not an all-day event, not a backdrop, not cancelled, and
+    /// not a mere moment.
     pub fn takes_time(&self) -> bool {
-        !self.all_day && !self.backdrop && self.change != Some(Change::Cancelled)
+        !self.all_day && !self.backdrop && self.change != Some(Change::Cancelled) && self.end > self.start
     }
 
     /// The same every day or every weekday.

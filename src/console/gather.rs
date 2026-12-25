@@ -1,0 +1,392 @@
+//! The real board as the plain [`Plan`] the new main screen is laid out from:
+//! items, blocks and routines of the board, the subscribed calendars' events
+//! that this desktop does not hide, and what the archive knows of the last
+//! sixty days. Read only, and no window in here.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Local, NaiveDate, Timelike};
+
+use crate::archive::Archived;
+use crate::console::Reading;
+use crate::plan::{Block, Cadence, Calendar, DAY, Event, EventId, Horizon, Plan, Settings, Task};
+use crate::planner;
+use crate::subscriptions::{FeedFilters, Overlay, OverlayEvent, Subscription};
+use crate::tasks::{Active, EVERY_DAY};
+
+/// The calendars every board has: the user's own, the routines', and the
+/// job's. The subscribed ones follow, in their own order.
+pub const OWN: usize = 0;
+pub const ROUTINES: usize = 1;
+pub const JOB: usize = 2;
+
+/// How far back the board can be looked at: as far as the calendars reach.
+pub const DAYS_BACK: i32 = 60;
+
+/// Everything on the board that the screen reads.
+pub struct Sources<'a> {
+    pub items: &'a [Active],
+    pub archive: &'a [Archived],
+    pub overlay: &'a Overlay,
+    pub subscriptions: &'a [Subscription],
+    pub filters: &'a FeedFilters,
+    pub now: DateTime<Local>,
+}
+
+/// What a block on the screen is on the board: its item, and which of the
+/// item's sessions.
+pub type BlockAt = (u64, usize);
+
+/// The plan at `sources.now`, `ahead` days on, and what each of its blocks is
+/// on the board. A block's id is its place in that list.
+pub fn plan(sources: &Sources, settings: Settings, ahead: i32) -> (Plan, Vec<BlockAt>) {
+    let now = sources.now.naive_local();
+    let today = now.date();
+    let mut plan = Plan::new(today, (now.hour() * 60 + now.minute()) as i32, settings);
+    plan.calendars = calendars(sources.subscriptions);
+    let day = |date: NaiveDate| i32::try_from((date - today).num_days()).unwrap_or(i32::MAX);
+    let at = |time: DateTime<Local>| {
+        let local = time.naive_local();
+        (day(local.date()), (local.hour() * 60 + local.minute()) as i32)
+    };
+    let ahead = ahead.max(plan.days());
+    let mut blocks_at = Vec::new();
+
+    for item in sources.items {
+        if let Some(rule) = item.recurrence {
+            let cadence = if !rule.repeats() { Cadence::Once } else if rule.days & 0b1_1111 == 0b1_1111 && matches!(rule.days, 0b1_1111 | EVERY_DAY) { Cadence::Daily } else { Cadence::Weekly };
+            let start = rule.start_minutes.clamp(0, DAY - 1);
+            let days: Vec<i32> = (0..ahead).filter(|on| rule.falls_on(plan.date(*on))).collect();
+            for on in days {
+                let mut event = Event::new(EventId::Item(item.id), on, start, (start + rule.minutes as i32).min(DAY), item.name.as_str(), ROUTINES);
+                event.routine = Some(cadence);
+                event.repeats = rule.repeats();
+                plan.events.push(event);
+            }
+        } else if item.is_event {
+            let Some((on, start)) = item.deadline.map(at) else { continue };
+            // Its end by the clock, so also over a change to summer time.
+            let end = item.deadline.zip(item.duration_minutes).map_or(start, |(from, minutes)| {
+                let (day, minute) = at(from + chrono::Duration::minutes(i64::from(minutes.max(planner::MIN_BLOCK_MINUTES))));
+                (day - on) * DAY + minute
+            });
+            if (-DAYS_BACK..ahead).contains(&on) {
+                plan.events.push(Event::new(EventId::Item(item.id), on, start, end, item.name.as_str(), OWN));
+            }
+        } else {
+            let mut task = Task::new(item.id, item.name.as_str());
+            task.severity = item.importance.map(|importance| importance.min(4) + 1);
+            task.estimate = item.duration_minutes.filter(|minutes| *minutes > 0).map(|minutes| minutes as i32);
+            // A deadline is a time of its day; the last one is the day's end.
+            task.due = item.deadline.map(at).map(|(day, minute)| (day, if minute == DAY - 1 { DAY } else { minute }));
+            task.horizon = match item.time_importance {
+                Some(0) => Horizon::Month,
+                Some(1) => Horizon::Week,
+                Some(2) => Horizon::Days,
+                _ => Horizon::Whenever,
+            };
+            plan.tasks.push(task);
+            for (index, session) in item.sessions.iter().enumerate() {
+                let (on, start) = at(session.start);
+                plan.blocks.push(Block::new(blocks_at.len() as u64, item.id, on, start, start + session.minutes.max(planner::MIN_BLOCK_MINUTES) as i32));
+                blocks_at.push((item.id, index));
+            }
+        }
+    }
+
+    // What earlier days were spent on for tasks that have left the board.
+    for row in sources.archive.iter().filter(|row| !row.is_event && row.recurrence.is_none()) {
+        for (index, session) in row.sessions.iter().enumerate().filter(|(_, session)| session.start < row.archived_at) {
+            let (on, start) = at(session.start);
+            if (-DAYS_BACK..0).contains(&on) {
+                let mut block = Block::new(blocks_at.len() as u64, row.id, on, start, start + session.minutes as i32);
+                block.gone = Some((row.name.clone(), row.importance.map(|importance| importance.min(4) + 1)));
+                block.done = true;
+                plan.blocks.push(block);
+                blocks_at.push((row.id, index));
+            }
+        }
+    }
+
+    feeds(&mut plan, sources, ahead);
+    plan.index();
+    (plan, blocks_at)
+}
+
+/// The board's calendars with their colours and letters.
+fn calendars(subscriptions: &[Subscription]) -> Vec<Calendar> {
+    let calendar = |name: &str, letters: &str, colour, work| Calendar { name: name.into(), letters: letters.into(), colour, work };
+    let mut all = vec![
+        calendar("Mine", "ME", [116, 180, 217], false),
+        calendar("Routines", "RT", [139, 139, 166], false),
+        calendar("Job", "WK", [207, 188, 245], true),
+    ];
+    let mut taken: HashSet<String> = all.iter().map(|calendar| calendar.letters.clone()).collect();
+    for subscription in subscriptions {
+        let letters = letters_for(&subscription.name, &taken);
+        taken.insert(letters.clone());
+        let [r, g, b, _] = subscription.color;
+        all.push(Calendar { name: subscription.name.clone(), letters, colour: [r, g, b], work: false });
+    }
+    all
+}
+
+/// Two letters for a calendar: the first two of its name, or its first with
+/// the next one that is still free, or with a digit.
+fn letters_for(name: &str, taken: &HashSet<String>) -> String {
+    let mut of: Vec<char> = name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_uppercase).collect();
+    if of.is_empty() {
+        of.push('C');
+    }
+    let first = of[0];
+    let next = of[1..].iter().copied().chain('2'..='9').chain('A'..='Z');
+    next.map(|second| format!("{first}{second}")).find(|pair| !taken.contains(pair)).unwrap_or_else(|| format!("{first}{first}"))
+}
+
+/// The subscribed calendars' events. A reader hands them over cut at midnight
+/// and one day at a time: a piece that goes on where another ends is one event
+/// again, and so is an all-day event over several days.
+fn feeds(plan: &mut Plan, sources: &Sources, ahead: i32) {
+    let today = plan.today;
+    let place: HashMap<u64, usize> = sources.subscriptions.iter().enumerate().filter(|(_, s)| s.enabled).map(|(at, s)| (s.id, JOB + 1 + at)).collect();
+    let mut shown: Vec<(i32, &OverlayEvent)> = sources
+        .overlay
+        .events
+        .iter()
+        .filter(|event| place.contains_key(&event.subscription) && !sources.filters.hides(event))
+        .filter_map(|event| Some((i32::try_from((event.day - today).num_days()).ok()?, event)))
+        .filter(|(day, _)| (-DAYS_BACK..ahead).contains(day))
+        .collect();
+    shown.sort_by(|(a, x), (b, y)| (a, x.start, x.end, &x.summary).cmp(&(b, y.start, y.end, &y.summary)));
+
+    // The last event each run of days could still go on from.
+    let mut running: HashMap<(u64, bool, &str), usize> = HashMap::new();
+    for (day, event) in shown {
+        let run = (event.subscription, event.all_day, event.summary.as_str());
+        if let Some(&at) = running.get(&run) {
+            let last = &mut plan.events[at];
+            if event.all_day && last.day + last.days == day {
+                last.days += 1;
+                continue;
+            }
+            // At midnight and not longer than the night: the same evening.
+            if !event.all_day && event.start == 0 && last.end == DAY && last.day + 1 == day && event.end < DAY / 2 {
+                last.end = DAY + event.end;
+                continue;
+            }
+        }
+        let (start, end) = if event.all_day { plan.settings.window } else { (event.start, event.end) };
+        let mut entry = Event::new(EventId::Feed(fingerprint(event)), day, start, end, event.summary.as_str(), place[&event.subscription]);
+        entry.place = event.location.trim().to_string();
+        entry.all_day = event.all_day;
+        entry.backdrop = !event.all_day && (event.free || event.is_background());
+        running.insert(run, plan.events.len());
+        plan.events.push(entry);
+    }
+}
+
+/// What an event of a calendar is known by: its calendar, title, day and
+/// start.
+fn fingerprint(event: &OverlayEvent) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (event.subscription, &event.summary, event.day, event.start, event.all_day).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// An hour of the forecast as the relay reports it: its local time, its
+/// temperature and its WMO code.
+pub struct Hour<'a> {
+    pub time: &'a str,
+    pub degrees: f64,
+    pub code: i32,
+}
+
+/// The readings of today and tomorrow, every second hour of the window. Each
+/// hour is taken by its own date: a report kept over midnight begins with
+/// yesterday.
+pub fn weather<'a>(hours: impl Iterator<Item = Hour<'a>>, today: NaiveDate, window: (i32, i32)) -> [Vec<Reading>; 2] {
+    let mut days = [Vec::new(), Vec::new()];
+    for hour in hours {
+        let Ok(time) = chrono::NaiveDateTime::parse_from_str(hour.time, "%Y-%m-%dT%H:%M") else { continue };
+        let at = time.hour() as i32 * 60;
+        let Some(day) = usize::try_from((time.date() - today).num_days()).ok().filter(|day| *day < 2) else { continue };
+        if (window.0..window.1).contains(&at) && (at - window.0) % 120 == 0 {
+            days[day].push(Reading { hour: at / 60, degrees: hour.degrees.round() as i32, sky: sky(hour.code) });
+        }
+    }
+    days
+}
+
+/// The sky in one short word. A clear one is always "clear": beside weekday
+/// names "sun" would read as Sunday.
+pub fn sky(code: i32) -> &'static str {
+    match code {
+        0 | 1 => "clear",
+        45 | 48 => "fog",
+        51..=67 | 80..=82 => "rain",
+        71..=77 | 85 | 86 => "snow",
+        95.. => "storm",
+        _ => "cloud",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::Outcome;
+    use crate::subscriptions::FeedFilter;
+    use crate::tasks::{Recurrence, Session};
+    use chrono::TimeZone;
+
+    /// Friday, 18 December 2026, 13:13.
+    fn now() -> DateTime<Local> {
+        at(18, 13, 13)
+    }
+
+    fn at(day: u32, hour: u32, minute: u32) -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, day, hour, minute, 0).single().unwrap()
+    }
+
+    fn item(id: u64, name: &str) -> Active {
+        Active { id, importance: None, time_importance: None, name: name.into(), created: at(1, 9, 0), deadline: None, is_event: false, sessions: Vec::new(), planned_start: None, duration_minutes: None, recurrence: None }
+    }
+
+    fn feed(id: u64, name: &str, enabled: bool) -> Subscription {
+        Subscription { id, name: name.into(), url: String::new(), color: [10, 20, 30, 255], enabled }
+    }
+
+    fn entry(subscription: u64, day: u32, start: i32, end: i32, summary: &str) -> OverlayEvent {
+        OverlayEvent { subscription, day: NaiveDate::from_ymd_opt(2026, 12, day).unwrap(), start, end, all_day: false, free: false, summary: summary.into(), location: " Room 1 ".into(), description: String::new() }
+    }
+
+    fn gathered(items: Vec<Active>, archive: Vec<Archived>, events: Vec<OverlayEvent>, filters: FeedFilters) -> (Plan, Vec<BlockAt>) {
+        let overlay = Overlay { events, ..Overlay::default() };
+        let subscriptions = [feed(7, "Lectures", true), feed(8, "Lessons", false), feed(9, "Leisure", true)];
+        plan(&Sources { items: &items, archive: &archive, overlay: &overlay, subscriptions: &subscriptions, filters: &filters, now: now() }, Settings::default(), 0)
+    }
+
+    /// Tasks keep what the board knows of them; what it does not know is not
+    /// made up: no severity is none, and no horizon is no hurry.
+    #[test]
+    fn a_task_is_what_the_board_says() {
+        let mut dated = item(1, "report");
+        (dated.importance, dated.deadline, dated.duration_minutes) = (Some(4), Some(at(21, 12, 0)), Some(90));
+        dated.sessions = vec![Session { start: at(19, 10, 0), minutes: 45 }, Session { start: at(17, 9, 0), minutes: 5 }];
+        let mut wish = item(2, "wish");
+        wish.time_importance = Some(1);
+        let mut last = item(3, "by the day's end");
+        last.deadline = Some(at(18, 23, 59));
+        let (plan, at) = gathered(vec![dated, wish, last, item(4, "bare")], vec![], vec![], FeedFilters::default());
+        assert_eq!((plan.today.to_string().as_str(), plan.now), ("2026-12-18", 793));
+        let [dated, wish, last, bare] = &plan.tasks[..] else { panic!("four tasks") };
+        assert_eq!((dated.severity, dated.due, dated.estimate), (Some(5), Some((3, 720)), Some(90)));
+        assert_eq!((wish.severity, wish.horizon, bare.horizon, bare.severity), (None, Horizon::Week, Horizon::Whenever, None));
+        assert_eq!(last.due, Some((0, 1440)));
+        assert_eq!(plan.blocks.iter().map(|b| (b.task, b.day, b.start, b.end)).collect::<Vec<_>>(), [(1, 1, 600, 645), (1, -1, 540, 555)], "at least a quarter of an hour");
+        assert_eq!(at, [(1, 0), (1, 1)]);
+    }
+
+    /// Own events run on past midnight in one piece; one without a length is
+    /// there, but takes no time.
+    #[test]
+    fn an_event_runs_on_past_midnight() {
+        let mut party = item(1, "party");
+        (party.is_event, party.deadline, party.duration_minutes) = (true, Some(at(18, 22, 0)), Some(240));
+        let mut bell = item(2, "bell");
+        (bell.is_event, bell.deadline) = (true, Some(at(19, 9, 0)));
+        let (plan, _) = gathered(vec![party, bell], vec![], vec![], FeedFilters::default());
+        assert_eq!((plan.events[0].day, plan.events[0].start, plan.events[0].end), (0, 1320, 1560));
+        let none = |_: u64| false;
+        assert_eq!(plan.busy(1, &none, false), [(0, 120)], "until two in the morning; the bell takes nothing");
+        assert_eq!(plan.items_on(1), 1);
+    }
+
+    /// Routines fall on their days from today on, and how often they come
+    /// decides how loud they are.
+    #[test]
+    fn routines_come_round() {
+        let rule = |id, name: &str, days, anchor| {
+            let mut item = item(id, name);
+            item.recurrence = Some(Recurrence { days, anchor: NaiveDate::from_ymd_opt(2026, 12, anchor).unwrap(), start_minutes: 1320, minutes: 180 });
+            item
+        };
+        let items = vec![rule(1, "sleep", EVERY_DAY, 1), rule(2, "work", 0b1_1111, 1), rule(3, "class", 0b10, 1), rule(4, "once", 0, 20)];
+        let (plan, _) = gathered(items, vec![], vec![], FeedFilters::default());
+        let days = |id| plan.events.iter().filter(|e| e.id == EventId::Item(id)).map(|e| e.day).collect::<Vec<_>>();
+        assert_eq!(days(1).len(), 45);
+        assert_eq!(days(3)[..2], [4, 11], "Tuesdays");
+        assert_eq!(days(4), [2]);
+        let cadence = |id| plan.events.iter().find(|e| e.id == EventId::Item(id)).and_then(|e| e.routine);
+        assert_eq!([1, 2, 3, 4].map(cadence), [Some(Cadence::Daily), Some(Cadence::Daily), Some(Cadence::Weekly), Some(Cadence::Once)]);
+        assert_eq!(plan.events[0].end, DAY, "a routine ends by midnight");
+    }
+
+    /// Of the calendars only what is switched on and not hidden; pieces cut at
+    /// midnight, and an all-day event's days, are one event again; free time
+    /// and half a day or more are backdrops.
+    #[test]
+    fn a_calendars_events_are_put_together_again() {
+        let mut trip: Vec<OverlayEvent> = (22..=25).map(|day| OverlayEvent { all_day: true, ..entry(7, day, 0, 1440, "trip") }).collect();
+        trip.push(OverlayEvent { all_day: true, ..entry(7, 27, 0, 1440, "trip") });
+        let mut events = vec![
+            entry(7, 18, 1320, 1440, "late film"),
+            entry(7, 19, 0, 90, "late film"),
+            entry(8, 19, 600, 660, "of a calendar that is off"),
+            entry(9, 19, 600, 660, "hidden"),
+            entry(9, 20, 480, 1200, "course period"),
+            OverlayEvent { free: true, ..entry(9, 20, 600, 660, "maybe") },
+            entry(9, 21, 600, 660, "lecture"),
+        ];
+        events.extend(trip);
+        let mut filters = FeedFilters::default();
+        filters.feeds.insert(9, FeedFilter { titles: vec!["Hidden".into()], containing: vec![] });
+        let (plan, _) = gathered(vec![], vec![], events, filters);
+        let film = plan.events.iter().find(|e| e.title == "late film").unwrap();
+        assert_eq!((film.day, film.start, film.end, film.place.as_str()), (0, 1320, 1530, "Room 1"));
+        assert_eq!(plan.events.iter().filter(|e| e.title == "late film").count(), 1);
+        assert!(!plan.events.iter().any(|e| e.title.starts_with("of a") || e.title == "hidden"));
+        let trips: Vec<_> = plan.events.iter().filter(|e| e.all_day).map(|e| (e.day, e.days)).collect();
+        assert_eq!(trips, [(4, 4), (9, 1)], "a day between them makes two");
+        let backdrops: Vec<_> = plan.events.iter().filter(|e| e.backdrop).map(|e| e.title.as_str()).collect();
+        assert_eq!(backdrops, ["course period", "maybe"]);
+        assert_eq!(plan.calendars.iter().map(|c| c.letters.as_str()).collect::<Vec<_>>(), ["ME", "RT", "WK", "LE", "LS", "LI"]);
+    }
+
+    /// Earlier days show the blocks of tasks that have left the board, as
+    /// done; time that was planned after they left is not among them.
+    #[test]
+    fn earlier_days_know_the_archive() {
+        let mut done = item(5, "old report");
+        done.importance = Some(2);
+        done.sessions = vec![Session { start: at(16, 10, 0), minutes: 60 }, Session { start: at(17, 10, 0), minutes: 60 }, Session { start: at(20, 10, 0), minutes: 60 }];
+        let row = Archived::retire(done, Outcome::Finished, at(16, 12, 0));
+        let (plan, _) = gathered(vec![], vec![row], vec![], FeedFilters::default());
+        assert_eq!(plan.blocks.len(), 1);
+        let block = &plan.blocks[0];
+        assert_eq!((block.day, block.done, block.gone.clone()), (-2, true, Some(("old report".into(), Some(3)))));
+    }
+
+    /// Two letters each, never the same twice.
+    #[test]
+    fn calendars_get_two_letters_each() {
+        let mut taken: HashSet<String> = ["ME", "RT", "WK"].map(String::from).into();
+        let mut next = |name: &str| {
+            let letters = letters_for(name, &taken);
+            assert!(taken.insert(letters.clone()), "{name}: {letters} is free");
+            letters
+        };
+        assert_eq!(["Meetings", "Me", "Work", "Älä!", "", "1:1", "Work"].map(&mut next), ["MT", "M2", "WO", "ÄL", "C2", "11", "WR"]);
+    }
+
+    /// The forecast by each hour's own date, every second hour of the window.
+    #[test]
+    fn a_report_kept_over_midnight_shows_no_yesterday() {
+        let times = ["2026-12-17T08:00", "2026-12-18T07:00", "2026-12-18T08:00", "2026-12-18T09:00", "2026-12-18T10:00", "2026-12-19T22:00", "2026-12-20T08:00", "nonsense"];
+        let hours = times.iter().map(|time| Hour { time, degrees: -2.6, code: 73 });
+        let [today, tomorrow] = weather(hours, now().date_naive(), (480, 1440));
+        assert_eq!(today.iter().map(|r| (r.hour, r.degrees, r.sky)).collect::<Vec<_>>(), [(8, -3, "snow"), (10, -3, "snow")]);
+        assert_eq!(tomorrow.len(), 1);
+        assert_eq!([0, 2, 45, 61, 81, 75, 95, -1].map(sky), ["clear", "cloud", "fog", "rain", "rain", "snow", "storm", "cloud"]);
+    }
+}

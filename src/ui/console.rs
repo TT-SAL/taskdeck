@@ -30,7 +30,7 @@ impl TaskApp {
             let uv = cover_uv(picture.size_vec2(), stage.size());
             ground.image(picture.id(), stage, uv, Color32::from_gray(176));
         }
-        let pen = Pen::new(ground.with_clip_rect(stage), stage, ctx.pixels_per_point());
+        let pen = Pen::new(ground.with_clip_rect(stage), stage, ctx.pixels_per_point(), Default::default());
         self.console_top(&pen);
         self.console_board(&pen);
         self.console_side(&pen);

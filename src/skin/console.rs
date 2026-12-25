@@ -5,14 +5,20 @@
 //! its own (`Skin::own_screen`, `src/ui/console.rs`), so the parts below are
 //! the glass's: only the app's windows, which open over it, read them.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use egui::epaint::CornerRadius;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
+pub mod board;
+pub mod soft;
+
 use super::{Backdrop, Cards, Cells, Clock, Faces, Ink, Paint, Panels, Skin, TopBar, V2_GRID, Weather};
 use crate::initialization::TrialSkin;
+use soft::{Halo, Soft};
 
 /// CONSOLE's description.
 pub static CONSOLE: Skin = Skin {
@@ -132,11 +138,41 @@ pub struct Pen {
     pub painter: Painter,
     stage: Pos2,
     pixels_per_point: f32,
+    soft: Rc<RefCell<Soft>>,
+    /// The opacity of everything drawn.
+    fade: f32,
 }
 
 impl Pen {
-    pub fn new(painter: Painter, stage: Rect, pixels_per_point: f32) -> Pen {
-        Pen { painter, stage: stage.min, pixels_per_point }
+    /// A pen for one frame; `lay_soft` ends it.
+    pub fn new(painter: Painter, stage: Rect, pixels_per_point: f32, soft: Rc<RefCell<Soft>>) -> Pen {
+        soft.borrow_mut().begin(pixels_per_point);
+        Pen { painter, stage: stage.min, pixels_per_point, soft, fade: 1.0 }
+    }
+
+    /// The same pen, everything it draws at `fade` of its strength.
+    pub fn faded(&self, fade: f32) -> Pen {
+        Pen { fade: self.fade * fade, ..self.clone() }
+    }
+
+    fn tint(&self, colour: Color32) -> Color32 {
+        if self.fade >= 1.0 { colour } else { colour.gamma_multiply(self.fade) }
+    }
+
+    /// Keeps a place for halos and glows: those asked for until the next call
+    /// lie here, over what is painted already and under what comes.
+    pub fn soften(&self) {
+        self.soft.borrow_mut().open(&self.painter);
+    }
+
+    /// Fills the places `soften` kept. Once a frame, when all is painted.
+    pub fn lay_soft(&self) {
+        self.soft.borrow_mut().finish(self.painter.ctx());
+    }
+
+    /// Light around a box, blurred by `sigma` points.
+    pub fn glow(&self, x: f32, y: f32, w: f32, h: f32, sigma: f32, colour: Color32) {
+        self.soft.borrow_mut().rect(self.rect(x, y, w, h), sigma, self.tint(colour));
     }
 
     /// The same pen, drawing only inside `rect` (a rectangle of the window).
@@ -159,7 +195,7 @@ impl Pen {
     }
 
     pub fn fill(&self, x: f32, y: f32, w: f32, h: f32, colour: Color32) {
-        self.painter.rect_filled(self.rect(x, y, w, h), CornerRadius::ZERO, colour);
+        self.painter.rect_filled(self.rect(x, y, w, h), CornerRadius::ZERO, self.tint(colour));
     }
 
     /// Lines `width` wide just inside the rectangle's edges.
@@ -178,6 +214,7 @@ impl Pen {
     /// A fill from `top` to `bottom`.
     pub fn gradient(&self, x: f32, y: f32, w: f32, h: f32, top: Color32, bottom: Color32) {
         let rect = self.rect(x, y, w, h);
+        let (top, bottom) = (self.tint(top), self.tint(bottom));
         let mut mesh = egui::Mesh::default();
         for (at, colour) in [(rect.left_top(), top), (rect.right_top(), top), (rect.right_bottom(), bottom), (rect.left_bottom(), bottom)] {
             mesh.colored_vertex(at, colour);
@@ -187,35 +224,143 @@ impl Pen {
         self.painter.add(Shape::mesh(mesh));
     }
 
-    /// `text` laid out on one line, `lead` points in from its left.
-    fn lay(&self, text: &str, set: Type, lead: f32) -> Arc<Galley> {
+    /// Fine lines at 45 degrees, falling from upper right to lower left, one
+    /// point wide and `period` apart across them, on a ground: the pattern of
+    /// time that is spoken for, has passed, or waits for a word. It starts in
+    /// the rectangle's upper left corner. Drawn as plain triangles, whose hard
+    /// edges give the same pixels as the stops of a page's gradient.
+    #[allow(clippy::too_many_arguments)]
+    pub fn hatch(&self, x: f32, y: f32, w: f32, h: f32, period: f32, line: Color32, ground: Color32) {
+        self.fill(x, y, w, h, ground);
+        let rect = self.rect(x, y, w, h);
+        let (line, w, h) = (self.over(line, ground), rect.width(), rect.height());
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        // Along the top and the sides a diagonal step is a point times root 2.
+        let root = std::f32::consts::SQRT_2;
+        let mut mesh = egui::Mesh::default();
+        let mut start = 0.0;
+        while start < w + h {
+            let end = (start + root).min(w + h);
+            let upper = |s: f32| pos2(s.min(w), (s - w).max(0.0));
+            let lower = |s: f32| pos2((s - h).max(0.0), s.min(h));
+            let mut corners = vec![upper(start)];
+            if start < w && w < end {
+                corners.push(pos2(w, 0.0));
+            }
+            corners.extend([upper(end), lower(end)]);
+            if start < h && h < end {
+                corners.push(pos2(0.0, h));
+            }
+            corners.push(lower(start));
+            let first = mesh.vertices.len() as u32;
+            for corner in &corners {
+                mesh.colored_vertex(rect.min + corner.to_vec2(), line);
+            }
+            for at in 1..corners.len() as u32 - 1 {
+                mesh.add_triangle(first, first + at, first + at + 1);
+            }
+            start += period * root;
+        }
+        self.painter.add(Shape::mesh(mesh));
+    }
+
+    /// What to lay over `ground` so that both together look like `line`
+    /// alone: a hatch's lines are not on its ground, but beside it.
+    fn over(&self, line: Color32, ground: Color32) -> Color32 {
+        let (line, ground) = (self.tint(line), self.tint(ground));
+        if ground.a() == 255 || line.a() <= ground.a() {
+            return line;
+        }
+        // Both are premultiplied: line = top + ground * (1 - top's alpha).
+        let part = |v: u8| f32::from(v) / 255.0;
+        let alpha = 1.0 - (1.0 - part(line.a())) / (1.0 - part(ground.a()));
+        let channel = |l: u8, g: u8| ((part(l) - part(g) * (1.0 - alpha)).clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color32::from_rgba_premultiplied(channel(line.r(), ground.r()), channel(line.g(), ground.g()), channel(line.b(), ground.b()), (alpha * 255.0).round() as u8)
+    }
+
+    /// A dashed line a point wide, from `x`, `y`, `length` points down, or
+    /// across. Three points on and three off, fitted so that it ends on a dash.
+    pub fn dashes(&self, x: f32, y: f32, length: f32, down: bool, colour: Color32) {
+        let gaps = ((length / 3.0 - 1.0) / 2.0).round().max(0.0);
+        let step = if gaps > 0.0 { (length - 3.0) / gaps } else { 0.0 };
+        for n in 0..=gaps as i32 {
+            let at = step * n as f32;
+            if down { self.fill(x, y + at, 1.0, 3.0, colour) } else { self.fill(x + at, y, 3.0, 1.0, colour) }
+        }
+    }
+
+    /// A small triangle on its base, its top at `x`, `y`.
+    pub fn pointer(&self, x: f32, y: f32, w: f32, h: f32, colour: Color32) {
+        let top = self.at(x, y);
+        let points = vec![top, top + vec2(w / 2.0, h), top + vec2(-w / 2.0, h)];
+        self.painter.add(Shape::convex_polygon(points, self.tint(colour), Stroke::NONE));
+    }
+
+    /// `text` laid out on one line, `lead` points in from its left, and cut
+    /// with an ellipsis where it would be wider than `most`.
+    fn lay(&self, text: &str, set: Type, lead: f32, most: f32) -> Arc<Galley> {
         let font_id = FontId::new(set.size, FontFamily::Name(set.face.into()));
         let mut job = LayoutJob::default();
         job.append(text, lead, TextFormat { font_id, color: Color32::PLACEHOLDER, extra_letter_spacing: set.spacing, ..Default::default() });
-        job.wrap.max_width = f32::INFINITY;
+        job.wrap = egui::text::TextWrapping { max_width: most, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
         self.painter.layout_job(job)
     }
 
     /// How wide `text` is, a letter's spacing after its last one included, as
     /// the prototype counts it.
     pub fn width(&self, text: &str, set: Type) -> f32 {
-        if text.is_empty() { 0.0 } else { self.lay(text, set, 0.0).size().x + set.spacing }
+        if text.is_empty() { 0.0 } else { self.lay(text, set, 0.0, f32::INFINITY).size().x + set.spacing }
     }
 
     /// `text` from `x`, standing on `baseline`; returns where it ends.
     pub fn text(&self, x: f32, baseline: f32, text: &str, set: Type, colour: Color32) -> f32 {
+        self.write(x, baseline, text, set, colour, None, f32::INFINITY)
+    }
+
+    /// The same behind glass, on its dark halo.
+    pub fn glass(&self, x: f32, baseline: f32, text: &str, set: Type, colour: Color32, halo: Halo) -> f32 {
+        self.write(x, baseline, text, set, colour, Some(halo), f32::INFINITY)
+    }
+
+    /// The same, cut with an ellipsis where it would be wider than `most`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cut(&self, x: f32, baseline: f32, most: f32, text: &str, set: Type, colour: Color32, halo: Option<Halo>) -> f32 {
+        self.write(x, baseline, text, set, colour, halo, most)
+    }
+
+    /// The same, ending at `right`; returns where it starts.
+    pub fn glass_to(&self, right: f32, baseline: f32, text: &str, set: Type, colour: Color32, halo: Halo) -> f32 {
+        let x = right - self.width(text, set);
+        self.glass(x, baseline, text, set, colour, halo);
+        x
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write(&self, x: f32, baseline: f32, text: &str, set: Type, colour: Color32, halo: Option<Halo>, most: f32) -> f32 {
         if text.is_empty() {
             return x;
         }
         // egui sets a text on a whole pixel and its letters to a quarter of
         // one: what `x` has past a pixel goes before the first letter.
         let pixels = x * self.pixels_per_point;
-        let lead = ((pixels - pixels.floor()) * 4.0).round() / 4.0 / self.pixels_per_point;
-        let galley = self.lay(text, set, lead);
+        let quarter = ((pixels - pixels.floor()) * 4.0).round();
+        let lead = quarter / 4.0 / self.pixels_per_point;
+        let galley = self.lay(text, set, lead, most + lead);
         let end = x + galley.size().x - lead + set.spacing;
         let down = galley.rows.first().map_or(0.0, |row| row.pos.y + row.row.glyphs.first().map_or(0.0, |glyph| glyph.pos.y));
         let at = pos2(self.stage.x + pixels.floor() / self.pixels_per_point, self.at(0.0, baseline).y - down);
-        self.painter.galley(at, galley, colour);
+        if let Some(halo) = halo {
+            use std::hash::{Hash, Hasher};
+            let mut key = std::hash::DefaultHasher::new();
+            let cut = if most.is_finite() { galley.size().x } else { 0.0 };
+            (text, set.face, set.size.to_bits(), set.spacing.to_bits(), quarter as u32, cut.to_bits()).hash(&mut key);
+            // Where egui will put it: on the nearest pixel.
+            let snapped = pos2((at.x * self.pixels_per_point).round(), (at.y * self.pixels_per_point).round()) / self.pixels_per_point;
+            self.soft.borrow_mut().text(key.finish(), &galley, snapped, halo, Color32::from_white_alpha((self.fade * 255.0).round() as u8));
+        }
+        self.painter.galley(at, galley, self.tint(colour));
         end
     }
 

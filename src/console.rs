@@ -555,7 +555,8 @@ struct Build {
     day: i32,
     mode: Mode,
     big: bool,
-    /// The names' size at rest: 15 for today, 13 for tomorrow, 0 elsewhere.
+    /// The names' size at rest: 15 for today, 13 for tomorrow and an earlier
+    /// day, 0 elsewhere.
     rest: i32,
     scale: i32,
     /// Where the lanes start, and how tall one is.
@@ -745,7 +746,7 @@ impl Build {
         all_day.sort_by_key(|&at| plan.events[at].day != day);
         let backdrops: Vec<usize> = plan.placed_events_on(day).filter(|(_, event)| event.backdrop && !event.all_day).map(|(at, _)| at).collect();
 
-        let rest = if mode == Mode::Large && (0..2).contains(&day) && input.view.front.is_none() { if day == 0 { 15 } else { 13 } } else { 0 };
+        let rest = if mode == Mode::Large && day < 2 && input.view.front.is_none() { if day == 0 { 15 } else { 13 } } else { 0 };
         let hours = if big && !first { if front { 17 } else if rest > 0 { 16 } else { 14 } } else { 0 };
         let mut y = hours + if big { 2 } else { 3 };
         let mut lead = Vec::new();
@@ -850,7 +851,8 @@ impl Placed {
         };
         let shown_end = if end > plan::DAY { end - plan::DAY } else { end };
         let place = if place.is_empty() { String::new() } else { format!("{place} · ") };
-        let detail = format!("{place}{}–{} · {}", clock(start), clock(shown_end), duration(end - start));
+        // One without a length has only its moment.
+        let detail = if end > start { format!("{place}{}–{} · {}", clock(start), clock(shown_end), duration(end - start)) } else { format!("{place}{}", clock(start)) };
         Placed { of, start, end, title, line, detail, rank, tagged: true, x: 0, w: 0, name_x: 0, name_w: 0, left: 0, needs: 0, ends_at: None, starts_at: 0, ends: false, lane: 0 }
     }
 }
@@ -1918,6 +1920,8 @@ fn task_row(plan: &Plan, task: &Task, tall: bool) -> TaskRow {
         settled: plan.fully_planned(task) && !overdue,
     }
 }
+
+pub mod gather;
 
 #[cfg(any(test, debug_assertions))]
 pub mod demo;
