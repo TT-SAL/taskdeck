@@ -2186,16 +2186,17 @@ fn now_and_next(entries: &[Entry], now: i32) -> (Option<&Entry>, Option<&Entry>)
 const SOON: i32 = 5;
 
 /// What of a board another hand has changed: tasks that are new or say
-/// something else, and blocks that are new or have moved.
+/// something else, and blocks and events that are new or have moved.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Changed {
     pub tasks: std::collections::HashSet<u64>,
     /// By their keys on the screen.
-    pub blocks: std::collections::HashSet<u64>,
+    pub items: std::collections::HashSet<Item>,
 }
 
 /// What is not the same on two boards of one day. The marks of this desktop do
-/// not count: nobody else makes them.
+/// not count: nobody else makes them. Nor do the calendars' events: what became
+/// of those is said by the inbox.
 pub fn changed(before: &Plan, after: &Plan) -> Changed {
     let says = |task: &Task| (task.name.clone(), task.due, task.horizon, task.estimate, task.severity);
     let known: std::collections::HashMap<u64, _> = before.tasks.iter().map(|task| (task.id, says(task))).collect();
@@ -2203,9 +2204,15 @@ pub fn changed(before: &Plan, after: &Plan) -> Changed {
     let there: std::collections::HashSet<_> = before.blocks.iter().map(place).collect();
     let mut changed = Changed { tasks: after.tasks.iter().filter(|task| known.get(&task.id) != Some(&says(task))).map(|task| task.id).collect(), ..Changed::default() };
     for block in after.blocks.iter().filter(|block| block.gone.is_none() && !there.contains(&place(block))) {
-        changed.blocks.insert(block.id);
+        changed.items.insert(Item::Block(block.id));
         changed.tasks.insert(block.task);
     }
+    // Both boards may know another number of days.
+    let days = before.days().min(after.days());
+    let says = |event: &plan::Event| (event.id, event.day, event.start, event.end, event.title.clone());
+    let known: std::collections::HashSet<_> = before.events.iter().map(says).collect();
+    let new = |event: &&plan::Event| matches!(event.id, EventId::Item(_)) && event.day < days && !known.contains(&says(event));
+    changed.items.extend(after.events.iter().filter(new).map(|event| Item::Event(event.id)));
     changed
 }
 

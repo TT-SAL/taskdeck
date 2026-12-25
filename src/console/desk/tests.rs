@@ -1571,3 +1571,119 @@ fn the_inbox_sorts_as_in_the_prototype() {
         }
     }
 }
+
+/// "x archives it" is said only where the next `x` does that: not while the
+/// card goes on to another block, and whatever was selected before.
+#[test]
+fn x_archives_the_task_it_was_offered_for() {
+    let with = |blocks: Vec<Block>| {
+        let mut t = table();
+        t.plan.blocks = blocks;
+        t.plan.key_blocks();
+        t
+    };
+    // The letters are done with their one block; the report has one behind it.
+    let mut t = with(vec![Block::new(1, 2, 0, 600, 645), Block::new(2, 1, 0, 660, 720)]);
+    t.type_keys("cd");
+    assert_eq!(t.said(), "Done: letters · 45m · all of its time is done");
+    // The last one that waits, or one that was picked, with another selected.
+    for keys in [vec![Press::Key('j'), Press::Key('c'), Press::Key('d')], vec![Press::Key('j'), Press::BackTab, Press::Key('x')]] {
+        let mut t = with(vec![Block::new(1, 2, 0, 600, 645)]);
+        t.keys(&keys);
+        assert_eq!((t.said(), t.desk.selected), ("Done: letters · 45m · all of its time is done, x archives it", Some(1)));
+        let mut later = t.desk.clone();
+        t.type_keys("x");
+        assert_eq!((t.said(), t.plan.task(2).is_none(), t.desk.selected), ("Done: letters", true, Some(1)));
+        // The offer goes with its words.
+        std::mem::swap(&mut t.desk, &mut later);
+        t.press(Press::Escape);
+        t.type_keys("jx");
+        assert_eq!(t.said(), "Done: report");
+    }
+}
+
+/// Earlier days are only looked at, with the mouse, too.
+#[test]
+fn a_click_changes_nothing_on_an_earlier_day() {
+    let mut t = table();
+    t.plan.blocks = vec![Block { done: true, ..Block::new(1, 1, -1, 600, 660) }];
+    t.plan.events.push(Event::new(EventId::Item(77), -1, 900, 960, "dentist", 0));
+    t.plan.key_blocks();
+    t.type_keys("h");
+    let id = t.block(-1, 600).id;
+    for on in [Hit::Block { id, minute: 630.0, end: None }, Hit::Event { id: EventId::Item(77), day: -1, minute: 930.0, compact: false }] {
+        t.click(on);
+        assert_eq!((t.desk.mode(), t.hand(), t.desk.picked, t.desk.view.back), (Mode::Rest, None, None, 1), "{on:?}");
+    }
+}
+
+/// A line that was left half written does not hold its day in front: the keys
+/// would act on another day than the one that is seen.
+#[test]
+fn a_line_that_is_left_lets_go_of_its_day() {
+    let mut t = table();
+    t.type_keys("n");
+    t.write("Dentist mon 14-15");
+    assert_eq!(t.desk.shown(&t.plan).front, Some(3));
+    t.desk.leave_line();
+    assert_eq!((t.desk.line.text.as_str(), t.desk.shown(&t.plan).front), ("Dentist mon 14-15", None));
+    t.press(Press::Right);
+    assert_eq!(t.desk.shown(&t.plan).front, Some(1));
+    // `n` goes on with it.
+    t.type_keys("n");
+    assert_eq!(t.desk.shown(&t.plan).front, Some(3));
+}
+
+/// A task that is written over as days off is still there, and that is said.
+#[test]
+fn days_off_replace_nothing() {
+    let mut t = table();
+    t.type_keys("je");
+    t.write("off 22.12");
+    assert!(t.line_says().ends_with("OFF DAY Tue 22 Dec · nothing is planned there · the original stays"), "{}", t.line_says());
+    t.press(Press::Enter);
+    assert_eq!((t.plan.task(1).is_some(), t.plan.day_type(4)), (true, DayType::Off));
+}
+
+/// What another device takes away is let go, and that is said, so that the next
+/// key does not hit something else in its place.
+#[test]
+fn what_leaves_elsewhere_is_let_go() {
+    let follow = |t: &mut Table| t.desk.follow(&Scene { plan: &t.plan, order: &t.order, parts: ALL });
+    // The event that is picked, with a task selected under it.
+    let mut t = table();
+    t.plan.events.push(Event::new(EventId::Item(77), 0, 900, 960, "haircut", 0));
+    t.type_keys("j");
+    t.click(Hit::Event { id: EventId::Item(77), day: 0, minute: 930.0, compact: false });
+    t.plan.events.retain(|event| event.id != EventId::Item(77));
+    follow(&mut t);
+    assert_eq!((t.said(), t.desk.picked, t.desk.selected), ("What was selected has changed elsewhere and was let go", None, None));
+    let tasks = t.plan.tasks.len();
+    t.press(Press::Remove);
+    assert_eq!(t.plan.tasks.len(), tasks);
+    // The block that is asked about: the question is not about the next one.
+    let mut t = table();
+    t.plan.blocks = vec![Block::new(1, 2, 0, 600, 645), Block::new(2, 1, 0, 660, 720)];
+    t.plan.key_blocks();
+    t.type_keys("c");
+    t.plan.blocks.remove(0);
+    follow(&mut t);
+    assert_eq!((t.said(), t.desk.asking), ("The block that was asked about has changed elsewhere", None));
+    // Another one that goes leaves it open, at its new place.
+    let mut t = table();
+    t.plan.blocks = vec![Block::new(1, 2, 0, 600, 645), Block::new(2, 1, 0, 660, 720)];
+    t.plan.key_blocks();
+    t.type_keys("cj");
+    assert_eq!(t.desk.asking, Some(1));
+    t.plan.blocks.remove(0);
+    follow(&mut t);
+    assert_eq!((t.said(), t.desk.asking), ("", Some(0)));
+    // What was done here is no news.
+    let mut t = table();
+    t.type_keys("jx");
+    assert_eq!(t.said(), "Done: report");
+    t.type_keys("je");
+    t.write("\"letters\" mon 9-10");
+    t.press(Press::Enter);
+    assert!(t.said().starts_with("Saved: letters"), "{}", t.said());
+}

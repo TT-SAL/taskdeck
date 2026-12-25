@@ -20,6 +20,8 @@ pub(super) struct Opened {
     begun: Option<Field>,
     /// The archive's rows, of this version of the board and this day.
     rows: Option<(u64, NaiveDate, Rc<Vec<ArchiveRow>>)>,
+    /// What answers on the page with the settings, as it was last.
+    controls: Vec<Control>,
 }
 
 impl TaskApp {
@@ -33,7 +35,7 @@ impl TaskApp {
         self.console.desk.said = None;
         self.console.menu = None;
         self.console.grabbed = None;
-        self.console.page = Some(Opened { open: Open::new(page), scroll: 0.0, shown: None, begun: None, rows: None });
+        self.console.page = Some(Opened { open: Open::new(page), scroll: 0.0, shown: None, begun: None, rows: None, controls: Vec::new() });
     }
 
     /// The calendars as the page with the settings has them.
@@ -56,7 +58,14 @@ impl TaskApp {
         let held = self.console_held();
         let plan = &held.plan;
         let calendars = self.console_calendars(plan);
-        (page::settings(plan.bedtime(0), &calendars, &plan.routines(), &plan.sorting.rules), calendars)
+        let sections = page::settings(plan.bedtime(0), &calendars, &plan.routines(), &plan.sorting.rules);
+        // Another device may have taken a calendar or a routine away.
+        if let Some(page) = &mut self.console.page {
+            let controls = page::controls(&sections);
+            page.open.moved(&page.controls, &controls);
+            page.controls = controls;
+        }
+        (sections, calendars)
     }
 
     /// The archive's rows as its page shows them.
@@ -126,7 +135,7 @@ impl TaskApp {
                 if self.console_set(to)
                     && let Some(text) = setting.says(&to)
                 {
-                    self.console.desk.said = Some(crate::console::desk::Said { text, undo: true, warns: false });
+                    self.console.desk.said = Some(crate::console::desk::Said { text, undo: true, warns: false, archives: None });
                 }
             }
             Does::Push(button) => self.console_push(button),
@@ -163,7 +172,7 @@ impl TaskApp {
                     let rule = sorting.rules.remove(at);
                     if self.console_sort(sorting) {
                         let text = format!("The rule for {} is removed; what it did stays", rule.label);
-                        self.console.desk.said = Some(crate::console::desk::Said { text, undo: true, warns: false });
+                        self.console.desk.said = Some(crate::console::desk::Said { text, undo: true, warns: false, archives: None });
                     }
                 }
                 if let Some(page) = &mut self.console.page {
@@ -195,7 +204,7 @@ impl TaskApp {
             Ok(reply) => {
                 let back = Back::Archive { id: reply.id.unwrap_or(key.id), archived_at: key.archived_at, dropped: *dropped };
                 self.console.undo = Some(Undo { back, today, selected });
-                self.console.desk.said = Some(crate::console::desk::Said { text: format!("Put back: {name}"), undo: true, warns: false });
+                self.console.desk.said = Some(crate::console::desk::Said { text: format!("Put back: {name}"), undo: true, warns: false, archives: None });
             }
             Err(error) => self.console.desk.warn(format!("Not put back: {}", error.message)),
         }

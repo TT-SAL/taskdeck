@@ -7,7 +7,7 @@ use egui::Color32;
 use super::soft::Halo;
 use super::{AMBER, AMBER_LINE, AMBER_TEXT, DIM, HOURS, LEGEND, MONO, MONO_SEMI, Pen, TEXT, Type, WHITE, WORD, WORD_SEMI, ink, set, strong};
 use crate::console::{
-    Aside, BOARD_TOP, Backdrop, Band, Bar, CELL, CUT_BEFORE, Cell, CellFrame, Changed, DayRow, Free, Held, Item, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, rough,
+    Aside, BOARD_TOP, Backdrop, Band, Bar, CELL, CUT_BEFORE, Cell, CellFrame, Changed, DayRow, Free, Held, LABEL, Label, LineKind, Lit, NowLine, Piece, PieceKind, Pin, Plate, Scale, State, TIME, Tag, Typed, Urgency, WeekRow, Zone, ZoneKind, rough,
 };
 use crate::plan::{Calendar, DayType};
 
@@ -225,8 +225,7 @@ pub fn day(pen: &Pen, row: &DayRow, calendars: &[Calendar], scale: &Scale, stren
             pen.shine(around, 3.0, 5.0, of(HAND, 0.95 * lights.begins));
         }
         if let Some((changed, light)) = lights.changed
-            && let Item::Block(id) = bar.item
-            && changed.blocks.contains(&id)
+            && changed.items.contains(&bar.item)
         {
             let [x, y, w, h] = [LEFT + bar.x as f32 - 2.0, top + bar.y as f32 - 2.0, bar.w as f32 + 4.0, bar.h as f32 + 4.0];
             pen.shine([x, y, w, h], 5.0, 9.0, of(ELSEWHERE, 0.75 * light));

@@ -296,7 +296,7 @@ impl TaskApp {
             // What was being written lies under it.
             ctx.memory_mut(|memory| memory.stop_text_input());
         }
-        self.console_keys(&ctx, deaf);
+        self.console_keys(&ctx, &pen, deaf);
         // A page lies over all of it, and has the keys now.
         let covered = deaf || self.console.page.is_some();
         let laid = self.console_laid(&pen);
@@ -366,7 +366,8 @@ impl TaskApp {
         let today = self.date.date_naive();
         if let Some(from) = self.console.from.filter(|from| *from != today) {
             self.console.desk.after_midnight((today - from).num_days() as i32);
-            self.console.grabbed = None;
+            // A menu that is open would be about the day after its own.
+            (self.console.grabbed, self.console.menu) = (None, None);
         }
         self.console.from = Some(today);
     }
@@ -1060,7 +1061,7 @@ impl TaskApp {
                     && self.console_sort(sorting)
                 {
                     let text = "What was skipped waits in the inbox again · i opens it".into();
-                    self.console.desk.said = Some(crate::console::desk::Said { text, undo: true, warns: false });
+                    self.console.desk.said = Some(crate::console::desk::Said { text, undo: true, warns: false, archives: None });
                 }
             }
         }

@@ -436,9 +436,14 @@ fn what_changed_elsewhere_is_found() {
     after.blocks[at].done = true;
     after.key_blocks();
     let moved = after.blocks[at].clone();
+    // The board's own event moves, and one of a calendar.
+    let own = EventId::Item(77);
+    after.events.push(plan::Event::new(own, 2, 600, 660, "Vet with the cat", plan::OWN));
+    let of_calendar = after.events.iter().position(|event| matches!(event.id, EventId::Feed(_))).unwrap();
+    after.events[of_calendar].end += 15;
     let found = changed(&before, &after);
     assert_eq!(found.tasks, [after.tasks[3].id, 9001, moved.task].into());
-    assert_eq!(found.blocks, [moved.id].into());
+    assert_eq!(found.items, [Item::Block(moved.id), Item::Event(own)].into());
     // A minute, and a mark, are no news.
     after = before.clone();
     after.now += 1;

@@ -197,6 +197,8 @@ pub struct Said {
     pub undo: bool,
     /// Something did not work.
     pub warns: bool,
+    /// The task that it offers to archive with `x`.
+    pub archives: Option<u64>,
 }
 
 /// What leads to the page where the usual week is set.
@@ -252,8 +254,10 @@ pub struct Desk {
     pub selected: Option<u64>,
     pub hand: Option<Hand>,
     pub picked: Option<Item>,
-    /// The question that is open, by its place among those that wait.
+    /// The question that is open, by its place among those that wait; and the
+    /// block it is about, as long as it was not answered.
     pub asking: Option<usize>,
+    asks: Option<u64>,
     /// The entry of the inbox that is open, by its place; and what it is
     /// about, as long as nothing was decided there.
     pub inbox: Option<usize>,
@@ -267,6 +271,8 @@ pub struct Desk {
     /// The free stretches as they were when the block was taken in hand, each
     /// by its number less one, so that "3" is still "3" after a drop.
     numbers: BTreeMap<i32, Vec<Span>>,
+    /// The board has changed by what was done here.
+    mine: bool,
 }
 
 impl Desk {
@@ -296,7 +302,7 @@ impl Desk {
             view.front = Some(hand.day);
         } else if let Some(day) = self.offer.as_ref().and_then(Offer::day) {
             view.front = Some(day);
-        } else if let Some(day) = self.typed_day(plan).filter(|day| (0..plan.days()).contains(day)) {
+        } else if let Some(day) = self.typed_day(plan).filter(|day| self.line.open && (0..plan.days()).contains(day)) {
             view.front = Some(day);
         } else if let Some(day) = self.sorted_day(plan) {
             // Its week comes into view, or it to the front. A deadline that has
@@ -314,7 +320,7 @@ impl Desk {
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
-        self.said = Some(Said { text: text.into(), undo: false, warns: false });
+        self.said = Some(Said { text: text.into(), undo: false, warns: false, archives: None });
     }
 
     /// Says that a change was taken back. `waited` entries of the inbox had been
@@ -344,12 +350,12 @@ impl Desk {
 
     /// Says why something did not work.
     pub fn warn(&mut self, text: impl Into<String>) {
-        self.said = Some(Said { text: text.into(), undo: false, warns: true });
+        self.said = Some(Said { text: text.into(), undo: false, warns: true, archives: None });
     }
 
     /// Says what a change did; it can be taken back.
     pub(super) fn told(&mut self, text: impl Into<String>, edits: Vec<Edit>) -> Act {
-        self.said = Some(Said { text: text.into(), undo: true, warns: false });
+        self.said = Some(Said { text: text.into(), undo: true, warns: false, archives: None });
         Act::Edit(edits)
     }
 
@@ -407,15 +413,34 @@ impl Desk {
     /// What was asked for has been done: a task that was just made is the one
     /// to go on with.
     pub fn carried_out(&mut self, edits: &[Edit]) {
+        (self.asks, self.mine) = (None, true);
         let made = edits.iter().find_map(|edit| if let Edit::Task { from: None, to: Some(task) } = edit { Some(task.id) } else { None });
         self.selected = made.or(self.selected);
     }
 
+    /// The last change was taken back, and this is selected again.
+    pub fn returned(&mut self, selected: Option<u64>) {
+        (self.selected, self.asks, self.mine) = (selected, None, true);
+    }
+
     /// Goes on after the board has changed, here or on another device: what is
-    /// no longer there is let go of.
+    /// no longer there is let go of. Where that was not done here it is said,
+    /// for the next key would act on something else.
     pub fn follow(&mut self, scene: &Scene) {
         let plan = scene.plan;
+        let elsewhere = !std::mem::take(&mut self.mine);
+        let held = (self.selected, self.picked);
         self.selected = self.selected.filter(|id| plan.task(*id).is_some());
+        self.picked = self.picked.filter(|item| match item {
+            Item::Event(id) => plan.event(*id).is_some(),
+            Item::Block(id) => plan.block(*id).is_some(),
+            Item::Proposed(_) => false,
+        });
+        if elsewhere && held != (self.selected, self.picked) {
+            // Nor is a task selected any more that lay under what was picked.
+            (self.selected, self.picked) = (None, None);
+            self.warn("What was selected has changed elsewhere and was let go");
+        }
         if let Some(hand) = &self.hand {
             let there = plan.task(hand.task).is_some() && hand.from.as_ref().is_none_or(|from| plan.block(from.id).is_some_and(|block| block.end == from.end));
             if !there {
@@ -444,13 +469,14 @@ impl Desk {
             self.put_away();
             self.warn("The board has changed meanwhile, so the preview was put away");
         }
-        self.picked = self.picked.filter(|item| match item {
-            Item::Event(id) => plan.event(*id).is_some(),
-            Item::Block(id) => plan.block(*id).is_some(),
-            Item::Proposed(_) => false,
-        });
-        let waiting = self.waiting(scene).len();
-        self.asking = self.asking.filter(|_| waiting > 0).map(|at| at.min(waiting.saturating_sub(1)));
+        // The question that is open stays with its block.
+        let waiting = self.waiting(scene);
+        let still = self.asks.map(|id| waiting.iter().position(|block| block.id == id));
+        if still == Some(None) && self.asking.take().is_some() {
+            self.warn("The block that was asked about has changed elsewhere");
+        }
+        self.asking = self.asking.filter(|_| !waiting.is_empty()).map(|at| still.flatten().unwrap_or(at).min(waiting.len().saturating_sub(1)));
+        self.asks = self.asking.and_then(|at| waiting.get(at)).map(|block| block.id);
         // The entry that is being read stays open, also where a calendar has
         // brought something before it.
         let still = self.reads.and_then(|id| plan.inbox.iter().position(|waiting| waiting.first() == id));
@@ -494,8 +520,9 @@ impl Desk {
 
     /// A key is pressed.
     pub fn press(&mut self, scene: &Scene, key: Press) -> Act {
-        self.said = None;
+        let offered = self.said.take().and_then(|said| said.archives);
         let act = match self.mode() {
+            Mode::Rest if key == Press::Key('x') && offered.is_some() => self.leave(scene, offered, true),
             Mode::Typing => self.line_key(scene, key),
             Mode::Hand => self.hand_key(scene, key),
             Mode::Offered => self.offer_key(scene.plan, key),
@@ -513,6 +540,7 @@ impl Desk {
         if !matches!(act, Act::Edit(_)) {
             self.number(plan);
         }
+        self.asks = self.asking.filter(|_| !matches!(act, Act::Edit(_) | Act::Undo)).and_then(|at| plan.waiting().get(at).map(|block| block.id));
         // Where something was decided, the next one takes its place.
         self.reads = self.inbox.filter(|_| !matches!(act, Act::Edit(_) | Act::Undo)).and_then(|at| plan.inbox.get(at)).map(Waiting::first);
         act
@@ -554,8 +582,8 @@ impl Desk {
                 }
                 Act::Shown
             }
-            Press::Key('x') => self.leave(scene, true),
-            Press::Remove => self.leave(scene, false),
+            Press::Key('x') => self.leave(scene, self.selected, true),
+            Press::Remove => self.leave(scene, self.selected, false),
             Press::Key('b') => {
                 if let Some(first) = blocks_of(plan, day).first() {
                     self.lift(first);
@@ -649,12 +677,14 @@ impl Desk {
         }
     }
 
-    /// The selected task leaves the board, finished or dropped, and the next
-    /// one is selected.
-    fn leave(&mut self, scene: &Scene, finished: bool) -> Act {
-        let Some(task) = self.selected.and_then(|id| scene.plan.task(id)) else { return Act::Nothing };
-        let at = scene.order.iter().position(|id| *id == task.id).unwrap_or(0);
-        self.selected = scene.order.get(at + 1).or_else(|| at.checked_sub(1).and_then(|before| scene.order.get(before))).copied();
+    /// A task leaves the board, finished or dropped. If it was selected, the
+    /// next one is.
+    fn leave(&mut self, scene: &Scene, id: Option<u64>, finished: bool) -> Act {
+        let Some(task) = id.and_then(|id| scene.plan.task(id)) else { return Act::Nothing };
+        if self.selected == id {
+            let at = scene.order.iter().position(|id| *id == task.id).unwrap_or(0);
+            self.selected = scene.order.get(at + 1).or_else(|| at.checked_sub(1).and_then(|before| scene.order.get(before))).copied();
+        }
         if finished {
             self.told(format!("Done: {}", task.name), vec![Edit::Finish(task.id)])
         } else {
@@ -911,7 +941,7 @@ impl Desk {
             (Press::Key('t'), Item::Event(id)) => self.prepare_for(plan, id),
             (Press::Remove, _) => self.remove(plan, item),
             (Press::Key('x'), Item::Block(id)) => match plan.block(id) {
-                Some(block) => self.confirm(plan, block),
+                Some(block) => self.confirm(scene, block),
                 None => Act::Shown,
             },
             (Press::Key('x'), Item::Event(_)) => {
@@ -964,14 +994,23 @@ impl Desk {
     }
 
     /// The user says that a block was done.
-    fn confirm(&mut self, plan: &Plan, block: &Block) -> Act {
+    fn confirm(&mut self, scene: &Scene, block: &Block) -> Act {
+        let plan = scene.plan;
         let done = Block { done: true, ..block.clone() };
         let mut text = plan.task(block.task).map_or(String::new(), |task| format!("Done: {} · {}", task.name, duration(block.minutes())));
+        let mut archives = None;
         let others = plan.blocks.iter().any(|other| other.task == block.task && other.gone.is_none() && !other.done && other.id != block.id);
         if plan.task(block.task).is_some_and(|task| task.estimate.is_some() && plan.left(task) == 0) && !others {
-            text += " · all of its time is done, x archives it";
+            text += " · all of its time is done";
+            // The next x is this task's, unless another question comes first.
+            archives = Some(block.task).filter(|_| self.asking.is_none() || self.waiting(scene).len() == 1);
+            text += if archives.is_some() { ", x archives it" } else { "" };
         }
-        self.told(text, vec![Edit::Block { from: Some(block.clone()), to: Some(done) }])
+        let act = self.told(text, vec![Edit::Block { from: Some(block.clone()), to: Some(done) }]);
+        if let Some(said) = &mut self.said {
+            said.archives = archives;
+        }
+        act
     }
 
     // ------------------------------------------------------------ what happened to a block
@@ -996,7 +1035,7 @@ impl Desk {
                 let kept = Block { kept: true, ..block.clone() };
                 return self.told("Kept where it is", vec![Edit::Block { from: Some(block), to: Some(kept) }]);
             }
-            Press::Enter | Press::Key('d') => return self.confirm(plan, &block),
+            Press::Enter | Press::Key('d') => return self.confirm(scene, &block),
             Press::Key('n') => {
                 // Straight back in hand.
                 let mut after = plan.clone();
@@ -1486,7 +1525,7 @@ impl Desk {
             return match hours {
                 Some((from, to)) if to <= 24 && to - from >= 6 => {
                     self.close_line();
-                    self.said = Some(Said { text: format!("Day window is now {}–{}", clock(from * 60), clock(to * 60)), undo: true, warns: false });
+                    self.said = Some(Said { text: format!("Day window is now {}–{}", clock(from * 60), clock(to * 60)), undo: true, warns: false, archives: None });
                     Act::Window((from * 60, to * 60))
                 }
                 Some(_) => {
@@ -1737,14 +1776,15 @@ impl Desk {
                 self.selected = Some(id).filter(|_| self.selected != Some(id));
                 Act::Shown
             }
+            // Earlier days are only looked at.
             Hit::Block { id, .. } => {
-                if let Some(block) = plan.block(id).filter(|block| block.gone.is_none()) {
+                if let Some(block) = plan.block(id).filter(|block| block.gone.is_none() && block.day >= 0) {
                     self.selected = Some(block.task);
                     self.lift(block);
                 }
                 Act::Shown
             }
-            Hit::Event { id, compact: false, .. } => {
+            Hit::Event { id, day, compact: false, .. } if day >= 0 => {
                 let item = Item::Event(id);
                 let again = self.picked == Some(item);
                 self.picked = Some(item).filter(|_| !again && plan.event(id).is_some_and(|event| !event.is_zone()));
@@ -1943,6 +1983,15 @@ pub enum Under {
 }
 
 impl Drag {
+    /// Whether what it holds is still where it was taken from.
+    pub fn holds(&self, plan: &Plan) -> bool {
+        match &self.grip {
+            Grip::Block { block, .. } | Grip::Start { block } | Grip::End { block } => plan.block(block.id).is_some_and(|now| now.end == block.end),
+            Grip::Task { id } => plan.task(*id).is_some(),
+            Grip::Open { task, .. } => task.is_none_or(|id| plan.task(id).is_some()),
+        }
+    }
+
     /// A drag begins with a press on something that can be dragged.
     pub fn begin(scene: &Scene, on: Hit, selected: Option<u64>, scale: &Scale) -> Option<Drag> {
         let plan = scene.plan;

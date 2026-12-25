@@ -273,7 +273,9 @@ impl Desk {
             return Act::Shown;
         };
         let Some(entry) = plan.entry(waiting.first()) else { return Act::Shown };
-        if waiting.is_change() && !matches!(key, Press::Key('i' | 'j' | 'k' | 'u') | Press::Alone(_) | Press::Escape | Press::Down | Press::Up) {
+        // A change has no kind to decide for: a letter means the same with Shift.
+        let key = if let (Press::Alone(letter), true) = (key, waiting.is_change()) { Press::Key(letter) } else { key };
+        if waiting.is_change() && !matches!(key, Press::Key('i' | 'j' | 'k' | 'u') | Press::Escape | Press::Down | Press::Up) {
             return self.change_key(scene, waiting, key);
         }
         let (letter, kind) = match key {

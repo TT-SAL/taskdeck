@@ -215,6 +215,8 @@ pub fn made(plan: &Plan, line: &Line, front: i32) -> Option<Made> {
     match line.purpose {
         For::Prepare(_) => says.push((Ink::Dim, " · new".into())),
         For::Sort { .. } => says.push((Ink::Dim, " · from the inbox".into())),
+        // A task that is written over as days off is no task less.
+        _ if saves && matches!(kept, Ok(Kept::Off(..))) => says.push((Ink::Dim, " · the original stays".into())),
         _ if saves => says.push((Ink::Dim, " · replaces the original".into())),
         _ => {}
     }

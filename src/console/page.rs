@@ -525,6 +525,18 @@ impl Open {
         Open { page, at: None, list: None, writes: None, row: 0, forgets: false }
     }
 
+    /// The page has other `controls` now than `before`: the keys stay on the one
+    /// they were on, and what is written goes where it was begun, or nowhere.
+    pub fn moved(&mut self, before: &[Control], controls: &[Control]) {
+        if before == controls {
+            return;
+        }
+        self.at = self.at.and_then(|at| before.get(at)).and_then(|was| controls.iter().position(|control| control == was));
+        if self.at.is_none() {
+            (self.list, self.writes) = (None, None);
+        }
+    }
+
     /// The archive has other `rows` now than `before`: the keys stay on the row
     /// they were on. Where that has left, nothing is asked about any more.
     pub fn follow(&mut self, before: &[ArchiveRow], rows: &[ArchiveRow]) {
@@ -874,6 +886,22 @@ mod tests {
         assert_eq!(boxes(&mut open, &settings, &[Further]), Does::Shown);
         assert_eq!(boxes(&mut open, &settings, &[Key('u')]), Does::Undo);
         assert_eq!([Key('s'), Escape, Key('a')].map(|key| boxes(&mut open, &settings, &[key])), [Does::Close, Does::Close, Does::Shown]);
+    }
+
+    /// When another device takes a calendar away, or a routine, the keys stay
+    /// where they were, and what is being written is not another calendar's.
+    #[test]
+    fn what_is_written_stays_with_its_field() {
+        let of = |ids: &[u64]| ids.iter().flat_map(|id| [Control::Write(Field::Letters(*id)), Control::Pick(Setting::Role(*id)), Control::Write(Field::Stars(*id))]).collect::<Vec<_>>();
+        let (before, less) = (of(&[41, 42, 43]), of(&[42, 43]));
+        let open = Open { at: Some(5), writes: Some("exam".into()), ..Open::new(Page::Settings) };
+        let mut page = open.clone();
+        page.moved(&before, &before);
+        assert_eq!(page, open);
+        page.moved(&before, &less);
+        assert_eq!((page.at, page.writes.as_deref()), (Some(2), Some("exam")), "the stars of 42");
+        page.moved(&less, &of(&[43]));
+        assert_eq!((page.at, page.writes), (None, None));
     }
 
     /// The archive goes round with `j` and `k`, and forgets only what was asked

@@ -85,6 +85,7 @@ impl TaskApp {
     /// followed by what is in hand.
     pub(super) fn console_followed(&mut self) -> Rc<super::Held> {
         let before = self.console.held.clone();
+        let said = self.console.desk.said.clone();
         let mut held = self.console_held();
         let mut changed = !before.is_some_and(|before| Rc::ptr_eq(&before, &held));
         self.console.unsorted |= changed;
@@ -98,8 +99,20 @@ impl TaskApp {
             }
         }
         if changed {
+            // What a calendar has done says more than what was let go for it.
+            let news = self.console.desk.said.clone().filter(|_| self.console.desk.said != said);
             let scene = self.console_scene(&held);
             self.console.desk.follow(&scene);
+            if news.is_some() {
+                self.console.desk.said = news;
+            }
+            // Let go of, what is dragged would be put down a second time.
+            if let Some(grabbed) = &mut self.console.grabbed
+                && grabbed.drag.as_ref().is_some_and(|drag| !drag.holds(&held.plan))
+            {
+                (grabbed.drag, grabbed.moved) = (None, true);
+                self.console.desk.warn("What was dragged has changed elsewhere and was let go");
+            }
         }
         held
     }
@@ -180,12 +193,13 @@ impl TaskApp {
 
     /// The keys act on the board, or write in the typed line; nothing answers
     /// while the notes have the keyboard or a window lies over the board.
-    pub(super) fn console_keys(&mut self, ctx: &Context, covered: bool) {
+    pub(super) fn console_keys(&mut self, ctx: &Context, pen: &Pen, covered: bool) {
         let mut keyboard = std::mem::take(&mut self.console.keyboard);
         // What had the keyboard when the frame began: Escape has let go of the
         // notes by now, and was meant for them.
         let elsewhere = self.notes_focused;
-        keyboard.keys(self, ctx, covered, elsewhere);
+        let fields = [side::FIELD, side::notes_text()].map(|[x, y, w, h]| pen.rect(x, y, w, h));
+        keyboard.keys(self, ctx, &fields, covered, elsewhere);
         self.console.keyboard = keyboard;
     }
 
@@ -298,7 +312,7 @@ impl TaskApp {
         };
         match done {
             Ok(stays) => {
-                self.console.desk.selected = selected;
+                self.console.desk.returned(selected);
                 match stays {
                     None => {
                         let held = self.console_held();
@@ -323,7 +337,10 @@ impl TaskApp {
         let held = self.console_held();
         let desktop = Desktop { deck: &mut self.board, marks: &mut self.console.marks, feeds: &held.feeds, today: self.date.date_naive() };
         if !desktop.can(edits) {
-            return Err("The board has changed since, so this cannot be taken back".into());
+            // A whole plan is taken back by the menu, too, and by all that is
+            // still as it was.
+            let menu = if edits.iter().any(|edit| matches!(edit, Edit::Plans { .. })) { " · the menu can bring back the plan from before" } else { "" };
+            return Err(format!("The board has changed since, so this cannot be taken back{menu}"));
         }
         let Written { refused, stays, .. } = self.console_write(edits);
         if let Some(error) = refused {
@@ -389,11 +406,13 @@ impl TaskApp {
             }
         }
         if self.console.grabbed.is_some() {
-            match at.filter(|_| down) {
+            match at {
+                // The system took the pointer away: nothing was meant.
+                _ if !down => self.console.grabbed = None,
                 // It may rest where it is, and open a day by that.
                 Some(at) => self.console_moved(laid, pen.on_stage(at), time),
-                // The system took the pointer away: nothing was meant.
-                None => self.console.grabbed = None,
+                // Over the window's edge it is still held.
+                None => {}
             }
             ui.ctx().request_repaint();
         } else if let Some(on) = at.and_then(|at| self.console_on(ui, pen, laid, &place, at)) {
@@ -646,17 +665,26 @@ fn row_at(rows: &[ListRow], scroll: f32, down: f32) -> Option<usize> {
 }
 
 /// What a key means to the board. Letters and digits go by the key, signs by
-/// what was typed, for they sit elsewhere on every keyboard. A key that is held
-/// down moves on, but does not change the board again and again.
-pub(super) fn press_of(event: &egui::Event) -> Option<Press> {
+/// what was typed, for they sit elsewhere on every keyboard, and so do the
+/// digits where these need Shift. A key that is held down moves on, but does
+/// not change the board again and again. `by` is the key that has written a
+/// text.
+pub(super) fn press_of(event: &egui::Event, by: Option<&egui::Event>) -> Option<Press> {
     let (key, repeat, modifiers) = match event {
         egui::Event::Text(text) => {
+            let held = matches!(by, Some(egui::Event::Key { repeat: true, .. }));
             return match text.as_str() {
                 "{" | "[" => Some(Press::Shorter),
                 "}" | "]" => Some(Press::Longer),
+                _ if held => None,
                 "*" => Some(Press::Key('*')),
                 "/" => Some(Press::Key('/')),
                 "?" => Some(Press::Key('?')),
+                digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => {
+                    let digit = Press::Key(char::from(digit.as_bytes()[0]));
+                    // Unless the key has said so itself.
+                    Some(digit).filter(|_| by.and_then(|key| press_of(key, None)) != Some(digit))
+                }
                 _ => None,
             };
         }
@@ -704,7 +732,7 @@ mod tests {
     use egui::{Event, Modifiers};
 
     fn key(key: Key, modifiers: Modifiers, repeat: bool) -> Option<Press> {
-        press_of(&Event::Key { key, physical_key: None, pressed: true, repeat, modifiers })
+        press_of(&Event::Key { key, physical_key: None, pressed: true, repeat, modifiers }, None)
     }
 
     /// A key means the same on every keyboard, and one that is held down only
@@ -716,13 +744,19 @@ mod tests {
         assert_eq!([Key::Space, Key::Enter, Key::Backspace, Key::Delete].map(|k| key(k, none, false)), [Some(Press::Enter), Some(Press::Enter), Some(Press::Remove), Some(Press::Remove)]);
         assert_eq!((key(Key::ArrowRight, shift, false), key(Key::ArrowRight, none, false)), (Some(Press::Longer), Some(Press::Right)));
         assert_eq!((key(Key::Tab, none, false), key(Key::Tab, shift, false)), (Some(Press::Tab), Some(Press::BackTab)));
-        assert_eq!(["{", "[", "}", "]", "*", "x", " "].map(|t| press_of(&Event::Text(t.into()))), [Some(Press::Shorter), Some(Press::Shorter), Some(Press::Longer), Some(Press::Longer), Some(Press::Key('*')), None, None]);
-        assert_eq!(press_of(&Event::Text("?".into())), Some(Press::Key('?')), "wherever it is on a keyboard");
+        assert_eq!(["{", "[", "}", "]", "*", "x", " "].map(|t| press_of(&Event::Text(t.into()), None)), [Some(Press::Shorter), Some(Press::Shorter), Some(Press::Longer), Some(Press::Longer), Some(Press::Key('*')), None, None]);
+        assert_eq!(press_of(&Event::Text("?".into()), None), Some(Press::Key('?')), "wherever it is on a keyboard");
         assert_eq!((key(Key::Z, command, false), key(Key::X, command, false), key(Key::J, Modifiers::ALT, false), key(Key::J, shift, false)), (Some(Press::Key('u')), None, None, Some(Press::Alone('j'))));
         assert_eq!((key(Key::A, shift, false), key(Key::Num8, shift, false), key(Key::A, shift, true)), (Some(Press::Alone('a')), None, None), "Shift is for one alone");
         assert_eq!([Key::X, Key::Enter, Key::Delete, Key::Escape, Key::U, Key::P].map(|k| key(k, none, true)), [None; 6], "held down");
         assert_eq!([Key::J, Key::ArrowDown, Key::PageDown].map(|k| key(k, none, true)), [Some(Press::Key('j')), Some(Press::Down), Some(Press::Further)]);
         assert_eq!(key(Key::F4, none, false), None);
-        assert_eq!(press_of(&Event::Key { key: Key::J, physical_key: None, pressed: false, repeat: false, modifiers: none }), None);
+        assert_eq!(press_of(&Event::Key { key: Key::J, physical_key: None, pressed: false, repeat: false, modifiers: none }, None), None);
+        // A sign knows by its key whether that is held down, and a digit
+        // whether the key has said it: a French 4 is written with Shift.
+        let written = |text: &str, key: Key, modifiers, repeat| press_of(&Event::Text(text.into()), Some(&Event::Key { key, physical_key: None, pressed: true, repeat, modifiers }));
+        assert_eq!(["*", "?", "/", "4"].map(|sign| written(sign, Key::Quote, shift, true)), [None; 4]);
+        assert_eq!((written("*", Key::Quote, shift, false), written("}", Key::Num0, none, true)), (Some(Press::Key('*')), Some(Press::Longer)));
+        assert_eq!((written("4", Key::Num4, none, false), written("4", Key::Num4, shift, false), written("'", Key::Quote, none, false)), (None, Some(Press::Key('4')), None));
     }
 }

@@ -7,7 +7,6 @@ use crate::initialization::get_check_and_set_config;
 use crate::console::desk::Desk;
 use chrono::TimeZone;
 use egui::{Event, Modifiers, PointerButton};
-use taskdeck_core::intent::Intent;
 
 struct Bench {
     ctx: Context,
@@ -160,9 +159,10 @@ impl Bench {
         &self.app.console.desk
     }
 
-    /// What another device does to the board.
-    fn elsewhere(&mut self, intent: Intent) {
-        self.app.board.device().unwrap().submit(intent).unwrap();
+    /// The board is changed, but not by this screen: it was another device.
+    fn elsewhere(&mut self, command: Command) {
+        self.app.board.apply(command).unwrap();
+        self.app.after_board_change(false);
         self.quiet(2);
     }
 
@@ -213,7 +213,7 @@ fn the_archive_forgets_what_it_asked_about() {
     bench.keys(&[Key::A, Key::J, Key::F]);
     assert!(bench.shows("press f again"), "{:?}", bench.texts);
     let letters = bench.task("letters");
-    bench.elsewhere(Intent::Complete { id: letters, at: None });
+    bench.elsewhere(Command::Complete { id: letters, at: None });
     assert_eq!(bench.archive().len(), 3);
     bench.keys(&[Key::F]);
     assert_eq!(bench.archive(), ["letters", "essay"]);
@@ -221,9 +221,7 @@ fn the_archive_forgets_what_it_asked_about() {
     // forget then.
     bench.keys(&[Key::F]);
     let row = bench.app.board.archive.entries().iter().find(|row| row.name == "essay").map(|row| (row.id, row.archived_at)).unwrap();
-    bench.app.board.apply(Command::Restore { id: row.0, archived_at: row.1 }).unwrap();
-    bench.app.console.changes += 1;
-    bench.quiet(2);
+    bench.elsewhere(Command::Restore { id: row.0, archived_at: row.1 });
     bench.keys(&[Key::F]);
     assert_eq!(bench.archive(), ["letters"]);
 }
@@ -239,7 +237,7 @@ fn notes_from_another_device_are_not_written_over() {
     bench.app.board.flush_notes_draft().unwrap();
     bench.quiet(2);
     assert_eq!((bench.app.board.notes_text().as_str(), bench.app.board.notes_unsaved()), ("eggs", false));
-    bench.elsewhere(Intent::SetNotes { text: "eggs\nmilk".into(), base: None });
+    bench.elsewhere(Command::SetNotes { text: "eggs\nmilk".into() });
     assert_eq!(bench.app.notes_input, "eggs\nmilk");
     bench.types("!");
     assert!(bench.app.notes_input.contains("milk") && bench.app.notes_input.contains('!'), "{:?}", bench.app.notes_input);
@@ -247,12 +245,12 @@ fn notes_from_another_device_are_not_written_over() {
     assert!(bench.app.board.notes_text().contains("milk"));
     // Shorter than where the cursor is, with all of it marked.
     bench.frame(vec![Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
-    bench.elsewhere(Intent::SetNotes { text: "x".into(), base: None });
+    bench.elsewhere(Command::SetNotes { text: "x".into() });
     bench.quiet(1);
     bench.types("y");
     assert!(["xy", "y"].contains(&bench.app.notes_input.as_str()), "{:?}", bench.app.notes_input);
     // One's own words that are not saved stand.
-    bench.elsewhere(Intent::SetNotes { text: "z".into(), base: None });
+    bench.elsewhere(Command::SetNotes { text: "z".into() });
     bench.types("!");
     assert!(bench.app.notes_input.starts_with(['x', 'y']) && bench.app.notes_input.ends_with('!'), "{:?}", bench.app.notes_input);
 }
@@ -295,4 +293,118 @@ fn the_night_begins_when_nobody_is_there() {
     assert_eq!((bench.app.console.night.asleep(), bench.app.notes_focused), (0.0, false));
     bench.keys(&[Key::K]);
     assert_eq!(bench.app.notes_input, "");
+}
+
+impl Bench {
+    /// A place of the window where the board has what is wanted.
+    fn place(&self, wanted: impl Fn(&crate::console::desk::Hit) -> bool) -> Place {
+        let laid = self.app.console.laid.as_ref().unwrap();
+        let mut places = (layout::BOARD_TOP..1080).step_by(3).flat_map(|y| (4..1448).step_by(6).map(move |x| (x as f32, y as f32)));
+        places.find(|(x, y)| crate::console::hit::hit(&laid.board, &laid.scale, *x, *y).is_some_and(|hit| wanted(&hit))).expect("it is on the board")
+    }
+
+    fn button(&mut self, (x, y): Place, pressed: bool) {
+        self.frame(vec![Event::PointerButton { pos: pos2(x, y), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+    }
+
+    /// The blocks of a task: their first minute, and how long they are.
+    fn blocks(&self, name: &str) -> Vec<(u32, u32)> {
+        use chrono::Timelike;
+        self.app.board.items.iter().find(|item| item.name == name).unwrap().sessions.iter().map(|session| (session.start.hour() * 60 + session.start.minute(), session.minutes)).collect()
+    }
+}
+
+fn on_a_block(hit: &crate::console::desk::Hit) -> bool {
+    matches!(hit, crate::console::desk::Hit::Block { end: None, .. })
+}
+
+/// Three tasks, and a block of the first this evening.
+fn a_block(deck: &mut Deck) {
+    some_tasks(deck);
+    let id = deck.items.iter().find(|item| item.name == "report").unwrap().id;
+    deck.apply(Command::AddBlock { id, day: moment("2026-12-18T00:00:00").date_naive(), start: 1080, minutes: Some(120) }).unwrap();
+}
+
+/// A letter that follows a click into a field is written there, also when one
+/// slow frame has both. On the board it would finish the task that is selected.
+#[test]
+fn a_letter_after_a_click_into_a_field_is_written() {
+    let [x, y, _, h] = side::FIELD;
+    for (field, place) in [("line", (x + 60.0, y + h / 2.0)), ("notes", notes())] {
+        let mut bench = Bench::new("2026-12-18T13:13:20", some_tasks);
+        bench.keys(&[Key::J]);
+        let pos = pos2(place.0, place.1);
+        let click = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        bench.frame(vec![Event::PointerMoved(pos)]);
+        bench.frame([vec![click(true), click(false)], down(Key::X), vec![pressed(Key::X, false)]].concat());
+        bench.quiet(3);
+        assert_eq!(bench.app.board.items.len(), 3, "{field}");
+        let written = if field == "line" { &bench.desk().line.text } else { &bench.app.notes_input };
+        assert_eq!(written, "x", "{field}");
+    }
+}
+
+/// A block that is dragged is still held when the pointer leaves the window for
+/// a moment, and is let go when another device has moved it meanwhile: put
+/// down then, there would be two.
+#[test]
+fn a_drag_holds_what_it_took() {
+    let mut bench = Bench::new("2026-12-18T13:13:20", a_block);
+    let (x, y) = bench.place(on_a_block);
+    let dragged = |bench: &Bench| bench.app.console.grabbed.as_ref().is_some_and(|grabbed| grabbed.drag.is_some());
+    bench.frame(vec![Event::PointerMoved(pos2(x, y))]);
+    bench.button((x, y), true);
+    bench.frame(vec![Event::PointerMoved(pos2(x - 60.0, y))]);
+    assert!(dragged(&bench));
+    bench.frame(vec![Event::PointerGone]);
+    bench.quiet(3);
+    assert!(dragged(&bench));
+    bench.frame(vec![Event::PointerMoved(pos2(x - 120.0, y))]);
+    bench.button((x - 120.0, y), false);
+    let moved = bench.blocks("report");
+    assert!(moved.len() == 1 && moved[0].0 < 1080 && moved[0].1 == 120, "{moved:?}");
+
+    let (x, y) = bench.place(on_a_block);
+    bench.frame(vec![Event::PointerMoved(pos2(x, y))]);
+    bench.button((x, y), true);
+    bench.frame(vec![Event::PointerMoved(pos2(x + 60.0, y))]);
+    assert!(dragged(&bench));
+    let id = bench.task("report");
+    bench.elsewhere(Command::MoveBlock { id, session: Some(0), day: moment("2026-12-19T00:00:00").date_naive(), start: 900, minutes: 120 });
+    assert!(!dragged(&bench));
+    assert_eq!(bench.desk().said.as_ref().map(|said| said.text.as_str()), Some("What was dragged has changed elsewhere and was let go"));
+    bench.button((x + 60.0, y), false);
+    bench.quiet(2);
+    assert_eq!(bench.blocks("report"), [(900, 120)]);
+}
+
+/// A key that is held down stars once, and opens the sheet with all keys once.
+#[test]
+fn a_sign_that_is_held_down_counts_once() {
+    let mut bench = Bench::new("2026-12-18T13:13:20", |deck| {
+        deck.apply(Command::Create { kind: crate::board::Kind::Event, name: "party".into(), day: moment("2026-12-18T00:00:00").date_naive(), start: 1080, minutes: 60 }).unwrap();
+    });
+    bench.keys(&[Key::Tab]);
+    let party = bench.task("party");
+    for (sign, key) in [("*", Key::Quote), ("?", Key::Plus)] {
+        // egui itself finds out that a key is held.
+        for _ in 0..6 {
+            bench.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::SHIFT }, Event::Text(sign.into())]);
+        }
+        bench.frame(vec![pressed(key, false)]);
+    }
+    assert_eq!((bench.app.console.marks.of_item(party).star, bench.desk().sheet), (true, true));
+}
+
+/// A menu on a day goes with its day at midnight.
+#[test]
+fn a_menu_does_not_go_over_midnight() {
+    let mut bench = Bench::new("2026-12-18T23:59:58", some_tasks);
+    bench.click(bench.place(|hit| matches!(hit, crate::console::desk::Hit::Day(5))));
+    bench.app.console.menu = Some(Menu::Day { day: 1, at: [400.0, 400.0] });
+    bench.quiet(1);
+    assert!(bench.app.console.menu.is_some());
+    bench.after(3.0, Vec::new());
+    bench.quiet(1);
+    assert!(bench.app.console.menu.is_none());
 }
