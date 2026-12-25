@@ -1,0 +1,444 @@
+//! What CONSOLE does with the keys and the mouse, and to the board: the
+//! window's part of `console::desk`, which says what each of them means.
+
+use super::*;
+use crate::console::desk::{Act, Desk, Drag, Grip, Hit, Press, Scene, Under, told_of};
+use crate::console::hit::{hit, under};
+use crate::console::write::{Desktop, Undo};
+use crate::console::{Item, scrolled_to};
+use crate::plan::edit::Edit;
+
+/// A press of the mouse that is not over yet.
+pub(super) struct Grabbed {
+    on: Hit,
+    /// Where it began, in the stage's points.
+    from: (f32, f32),
+    pub(super) drag: Option<Drag>,
+    /// It was moved, or called off: it is no click any more.
+    moved: bool,
+    /// The day the pointer rests on, and since when.
+    rests: Option<(i32, f64)>,
+}
+
+/// Where in the side column and on the strips the mouse finds something.
+struct Places<'a> {
+    deck: &'a side::Placed,
+    /// The task list.
+    list: &'a [f32; 4],
+    spots: &'a [[f32; 4]],
+}
+
+/// How far the pointer moves before a press is a drag, and how long it rests
+/// on a small day before that opens.
+const DRAG_FROM: f32 = 4.0;
+const OPENS_AFTER: f64 = 0.42;
+
+impl TaskApp {
+    fn console_scene<'a>(&self, held: &'a super::Held) -> Scene<'a> {
+        Scene { plan: &held.plan, order: &held.order, parts: held.parts }
+    }
+
+    /// The board as the desk has it: read again when it has changed, and then
+    /// followed by what is in hand.
+    pub(super) fn console_followed(&mut self) -> Rc<super::Held> {
+        let before = self.console.held.clone();
+        let held = self.console_held();
+        if !before.is_some_and(|before| Rc::ptr_eq(&before, &held)) {
+            let scene = self.console_scene(&held);
+            self.console.desk.follow(&scene);
+        }
+        held
+    }
+
+    // ------------------------------------------------------------ the keys
+
+    /// The keys act on the board; nothing answers while a field has the
+    /// keyboard or a window lies over the board.
+    pub(super) fn console_keys(&mut self, ctx: &Context, covered: bool) {
+        // What had the keyboard when the frame began: Escape has let go of the
+        // notes by now, and was meant for them.
+        if covered || self.notes_focused || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        // Tab and the arrows are the board's; egui would give the next field
+        // the keyboard.
+        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        let pressed: Vec<Press> = ctx.input(|i| i.events.iter().filter_map(press_of).collect());
+        for key in pressed {
+            if self.console.menu.is_some() {
+                // The topmost open thing owns the keyboard, and any key puts it
+                // away; Escape does nothing else.
+                self.console.menu = None;
+                if key == Press::Escape {
+                    continue;
+                }
+            }
+            if let Some(grabbed) = self.console.grabbed.as_mut().filter(|grabbed| grabbed.drag.is_some()) {
+                // During a drag there is only Escape, and it only ends that.
+                if key == Press::Escape {
+                    (grabbed.drag, grabbed.moved) = (None, true);
+                }
+                continue;
+            }
+            let held = self.console_followed();
+            let selected = self.console.desk.selected;
+            let act = self.console.desk.press(&self.console_scene(&held), key);
+            self.console_act(act, selected);
+        }
+    }
+
+    // ------------------------------------------------------------ changes
+
+    /// Does what a key or the mouse asked for. `selected` is what was selected
+    /// before it.
+    pub(super) fn console_act(&mut self, act: Act, selected: Option<u64>) {
+        match act {
+            Act::Nothing | Act::Shown => {}
+            Act::Edit(edits) => self.console_carry_out(&edits, selected),
+            Act::Undo => self.console_take_back(),
+        }
+        self.console_followed();
+    }
+
+    fn console_carry_out(&mut self, edits: &[Edit], selected: Option<u64>) {
+        let today = self.date.date_naive();
+        let result = if demo() {
+            self.console.played.extend(edits.iter().cloned());
+            self.console.changes += 1;
+            (edits.to_vec(), Ok(()))
+        } else {
+            self.console_write(edits)
+        };
+        let (done, result) = result;
+        self.console.undo = (!done.is_empty()).then(|| Undo { edits: done.iter().rev().map(Edit::inverse).collect(), today, selected });
+        if let Err(error) = result {
+            self.console.desk.hand = None;
+            self.console.desk.warn(format!("Not changed: {}", error.message));
+        }
+    }
+
+    /// `u`: the last change is taken back, and only that one.
+    fn console_take_back(&mut self) {
+        let Some(mut undo) = self.console.undo.take() else {
+            self.console.desk.say("Nothing to take back");
+            return;
+        };
+        let days = (self.date.date_naive() - undo.today).num_days() as i32;
+        undo.edits.iter_mut().for_each(|edit| edit.after_midnight(days));
+        if demo() {
+            let kept = self.console.played.len().saturating_sub(undo.edits.len());
+            self.console.played.truncate(kept);
+            self.console.changes += 1;
+        } else {
+            let held = self.console_held();
+            let desktop = Desktop { deck: &mut self.board, marks: &mut self.console.marks, feeds: &held.feeds, today: self.date.date_naive() };
+            if !desktop.can(&undo.edits) {
+                self.console.desk.warn("The board has changed since, so this cannot be taken back");
+                return;
+            }
+            if let (_, Err(error)) = self.console_write(&undo.edits) {
+                self.console.desk.warn(format!("Not taken back: {}", error.message));
+                return;
+            }
+        }
+        self.console.desk.selected = undo.selected;
+        self.console.desk.say("Taken back");
+    }
+
+    /// Writes edits to the board and to this desktop's marks.
+    fn console_write(&mut self, edits: &[Edit]) -> (Vec<Edit>, Result<(), crate::board::BoardError>) {
+        let held = self.console_held();
+        let today = self.date.date_naive();
+        let written = Desktop { deck: &mut self.board, marks: &mut self.console.marks, feeds: &held.feeds, today }.carry_out(edits);
+        self.after_board_change(false);
+        self.console.changes += 1;
+        self.console_save_marks();
+        written
+    }
+
+    pub(super) fn console_save_marks(&mut self) {
+        self.console.marks.tidy(&self.board.items, self.date);
+        if let Err(error) = self.console.marks.save(&self.dirs.data) {
+            self.console.desk.warn(format!("This desktop's marks could not be saved: {error}"));
+        }
+    }
+
+    // ------------------------------------------------------------ the mouse
+
+    /// The mouse on the board, the list and the cards. `spots` are the places
+    /// that answer for themselves: the strips' keys. What the pointer did since
+    /// the last frame is gone through in order, so that a press counts where it
+    /// was made also when frames are slow.
+    pub(super) fn console_mouse(&mut self, ui: &Ui, pen: &Pen, laid: &Laid, deck: &side::Placed, list: &[f32; 4], spots: &[[f32; 4]]) {
+        let (events, at, down, time) = ui.input(|i| {
+            let ours = |event: &&egui::Event| matches!(event, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. } | egui::Event::PointerGone);
+            (i.events.iter().filter(ours).cloned().collect::<Vec<_>>(), i.pointer.latest_pos(), i.pointer.primary_down(), i.time)
+        });
+        let place = Places { deck, list, spots };
+        for event in events {
+            match event {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => self.console_pressed(ui, pen, laid, &place, pos),
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } => {
+                    self.console_moved(laid, pen.on_stage(pos), time);
+                    self.console_released();
+                }
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed: true, .. } => self.console_asked(ui, pen, laid, &place, pos),
+                egui::Event::PointerMoved(pos) => self.console_moved(laid, pen.on_stage(pos), time),
+                _ => {}
+            }
+        }
+        if self.console.grabbed.is_some() {
+            match at.filter(|_| down) {
+                // It may rest where it is, and open a day by that.
+                Some(at) => self.console_moved(laid, pen.on_stage(at), time),
+                // The system took the pointer away: nothing was meant.
+                None => self.console.grabbed = None,
+            }
+            ui.ctx().request_repaint();
+        } else if let Some(on) = at.and_then(|at| self.console_on(ui, pen, laid, &place, at)) {
+            self.console_point(ui, on);
+            let scene = Scene { plan: &laid.held.plan, order: &laid.held.order, parts: laid.held.parts };
+            if let Some(text) = told_of(&scene, on) {
+                // All of it, for what the board had no room to say.
+                ui.interact(ui.max_rect(), egui::Id::new(("console_told", &text)), egui::Sense::hover()).on_hover_text_at_pointer(text);
+            }
+        }
+    }
+
+    /// What of the board or the list is at a place of the window, where nothing
+    /// lies over it.
+    fn console_on(&self, ui: &Ui, pen: &Pen, laid: &Laid, place: &Places, at: Pos2) -> Option<Hit> {
+        let (x, y) = pen.on_stage(at);
+        let inside = |[left, top, w, h]: &[f32; 4]| (*left..left + w).contains(&x) && (*top..top + h).contains(&y);
+        if ui.ctx().layer_id_at(at).is_some_and(|layer| layer.order != egui::Order::Background) || place.spots.iter().any(inside) {
+            return None;
+        }
+        if inside(place.list) {
+            return self.console_task_at(&laid.held, y - place.list[1]).map(Hit::Task);
+        }
+        hit(&laid.board, &laid.scale, x, y).filter(|_| y >= layout::BOARD_TOP as f32)
+    }
+
+    fn console_pressed(&mut self, ui: &Ui, pen: &Pen, laid: &Laid, place: &Places, at: Pos2) {
+        self.console.desk.said = None;
+        let (x, y) = pen.on_stage(at);
+        if self.console_card(place.deck, &|[left, top, w, h]| (left..left + w).contains(&x) && (top..top + h).contains(&y)) {
+            return;
+        }
+        self.console.grabbed = self.console_on(ui, pen, laid, place, at).map(|on| Grabbed { on, from: (x, y), drag: None, moved: false, rests: None });
+    }
+
+    /// The pointer has moved, or rests, with something held or not.
+    fn console_moved(&mut self, laid: &Laid, (x, y): (f32, f32), time: f64) {
+        let Some(mut grabbed) = self.console.grabbed.take() else { return };
+        let held = self.console_followed();
+        let scene = Scene { plan: &held.plan, order: &held.order, parts: held.parts };
+        if !grabbed.moved && (x - grabbed.from.0).hypot(y - grabbed.from.1) >= DRAG_FROM {
+            grabbed.moved = true;
+            grabbed.drag = Drag::begin(&scene, grabbed.on, self.console.desk.selected, &laid.scale);
+            if grabbed.drag.is_some() {
+                self.console.desk.hand = None;
+                self.console.desk.picked = None;
+            }
+        }
+        if let Some(drag) = &mut grabbed.drag {
+            let there = under(&laid.board, &laid.scale, x, y);
+            drag.over(&scene, &laid.scale, x - layout::LABEL as f32, there);
+            // Resting on a small day opens it.
+            let small = match there {
+                Under::Row { day, compact: true } | Under::Cell { day } if day >= 0 && !matches!(drag.grip, Grip::Open { .. }) => Some(day),
+                _ => None,
+            };
+            match (small, grabbed.rests) {
+                (Some(day), Some((on, since))) if day == on => {
+                    if time - since > OPENS_AFTER && self.console.desk.view.front != Some(day) {
+                        self.console.desk.view.step(&held.plan, Step::Front(day));
+                    }
+                }
+                (Some(day), _) => grabbed.rests = Some((day, time)),
+                (None, _) => grabbed.rests = None,
+            }
+        }
+        self.console.grabbed = Some(grabbed);
+    }
+
+    /// The press is over: a drag lands, and what was not moved was a click.
+    fn console_released(&mut self) {
+        let Some(grabbed) = self.console.grabbed.take() else { return };
+        let held = self.console_followed();
+        let scene = Scene { plan: &held.plan, order: &held.order, parts: held.parts };
+        let selected = self.console.desk.selected;
+        let act = match (&grabbed.drag, grabbed.moved) {
+            (Some(drag), _) => self.console.desk.release(&scene, drag),
+            (None, false) => self.console.desk.click(&scene, grabbed.on),
+            (None, true) => Act::Nothing,
+        };
+        self.console_act(act, selected);
+    }
+
+    /// The other button opens the small menu of a block or an event, where it
+    /// has one.
+    fn console_asked(&mut self, ui: &Ui, pen: &Pen, laid: &Laid, place: &Places, at: Pos2) {
+        if self.console.grabbed.is_some() || self.console.desk.hand.is_some() {
+            return;
+        }
+        let item = match self.console_on(ui, pen, laid, place, at) {
+            Some(Hit::Block { id, .. }) => Item::Block(id),
+            Some(Hit::Event { id, day, .. }) if day >= 0 => Item::Event(id),
+            _ => return,
+        };
+        let held = self.console_followed();
+        if !Desk::choices(&held.plan, item).is_empty() {
+            let (x, y) = pen.on_stage(at);
+            self.console.menu = Some(Menu::Item { item, at: [x, y] });
+        }
+    }
+
+    /// The task whose row is `down` points under the list's upper edge.
+    fn console_task_at(&self, held: &super::Held, down: f32) -> Option<u64> {
+        let mut top = -self.console.scroll;
+        for row in &held.tasks {
+            if (top..top + row.height()).contains(&down) {
+                return if let ListRow::Task(task) = row { Some(task.id) } else { None };
+            }
+            top += row.height();
+        }
+        None
+    }
+
+    /// A press on the follow-up card opens it, or closes it; one on an answer
+    /// gives it. `false` where the press was on neither.
+    fn console_card(&mut self, deck: &side::Placed, inside: &dyn Fn([f32; 4]) -> bool) -> bool {
+        let Some((top, tall)) = deck.follow_up else { return false };
+        if !inside([side::SAID[0], top, side::SAID[2], tall]) {
+            return false;
+        }
+        let held = self.console_followed();
+        let answer = deck.answers.iter().position(|place| inside(*place));
+        let answers = self.console_says(&held).question.map(|question| question.answers).unwrap_or_default();
+        let key = answer.and_then(|at| answers.get(at)).and_then(|(key, _)| key.chars().next()).unwrap_or('c');
+        let selected = self.console.desk.selected;
+        let act = self.console.desk.press(&self.console_scene(&held), Press::Key(key));
+        self.console_act(act, selected);
+        true
+    }
+
+    /// The pointer's shape says what a press would do.
+    fn console_point(&self, ui: &Ui, on: Hit) {
+        use egui::CursorIcon;
+        let icon = match on {
+            Hit::Block { end: Some(_), .. } => CursorIcon::ResizeHorizontal,
+            Hit::Block { .. } | Hit::Task(_) => CursorIcon::Grab,
+            Hit::Open { free: Some(_), .. } if self.console.desk.selected.is_some() => CursorIcon::Copy,
+            Hit::Day(day) | Hit::Open { day, compact: true, .. } if day >= 0 => CursorIcon::PointingHand,
+            _ => return,
+        };
+        ui.ctx().set_cursor_icon(icon);
+    }
+
+    /// What is dragged, over everything else.
+    pub(super) fn console_dragged(&self, ui: &Ui, pen: &Pen, laid: &Laid) {
+        let Some(drag) = self.console.grabbed.as_ref().and_then(|grabbed| grabbed.drag.as_ref()) else { return };
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let Some((x, y)) = ui.input(|i| i.pointer.latest_pos()).map(|at| pen.on_stage(at)) else { return };
+        match (&drag.grip, drag.target) {
+            // An end that is pulled shows on the board itself.
+            (Grip::Start { .. } | Grip::End { .. }, _) => {}
+            (_, Some((_, (start, end)))) => {
+                let left = layout::LABEL as f32 + laid.scale.x(start) as f32;
+                side::dragged(pen, left, y - 10.0, (laid.scale.x(end) - laid.scale.x(start)) as f32, true, &drag.says);
+            }
+            (Grip::Block { off, .. }, None) => side::dragged(pen, x - off, y - 10.0, drag.wide, false, &drag.says),
+            _ => side::dragged(pen, x, y - 10.0, drag.wide, false, &drag.says),
+        }
+    }
+
+    /// Scrolls the list so that a task that was just selected is in sight.
+    pub(super) fn console_show_selected(&mut self, held: &super::Held, room: f32) {
+        let selected = self.console.desk.selected;
+        if self.console.shown != selected {
+            self.console.shown = selected;
+            if let Some(task) = selected {
+                self.console.scroll = scrolled_to(&held.tasks, task, self.console.scroll, room);
+            }
+        }
+    }
+}
+
+/// What a key means to the board. Letters and digits go by the key, signs by
+/// what was typed, for they sit elsewhere on every keyboard. A key that is held
+/// down moves on, but does not change the board again and again.
+fn press_of(event: &egui::Event) -> Option<Press> {
+    let (key, repeat, modifiers) = match event {
+        egui::Event::Text(text) => {
+            return match text.as_str() {
+                "{" | "[" => Some(Press::Shorter),
+                "}" | "]" => Some(Press::Longer),
+                "*" => Some(Press::Key('*')),
+                _ => None,
+            };
+        }
+        egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => (*key, *repeat, *modifiers),
+        _ => return None,
+    };
+    if modifiers.ctrl || modifiers.command || modifiers.alt {
+        return (key == Key::Z && modifiers.command && !modifiers.alt && !modifiers.shift && !repeat).then_some(Press::Key('u'));
+    }
+    let shift = modifiers.shift;
+    let moves = match key {
+        Key::ArrowLeft => Some(if shift { Press::Shorter } else { Press::Left }),
+        Key::ArrowRight => Some(if shift { Press::Longer } else { Press::Right }),
+        Key::Tab => Some(if shift { Press::BackTab } else { Press::Tab }),
+        _ if shift => None,
+        Key::ArrowUp => Some(Press::Up),
+        Key::ArrowDown => Some(Press::Down),
+        Key::PageDown => Some(Press::Further),
+        Key::PageUp => Some(Press::Nearer),
+        Key::J | Key::K | Key::L | Key::H => key.name().chars().next().map(|letter| Press::Key(letter.to_ascii_lowercase())),
+        _ => None,
+    };
+    if moves.is_some() || repeat {
+        return moves;
+    }
+    match key {
+        Key::Escape => Some(Press::Escape),
+        Key::Enter | Key::Space => Some(Press::Enter),
+        Key::Delete | Key::Backspace => Some(Press::Remove),
+        _ if shift => None,
+        _ => {
+            // Letters and digits are called by themselves.
+            let mut name = key.name().chars();
+            match (name.next(), name.next()) {
+                (Some(one), None) if one.is_ascii_alphanumeric() => Some(Press::Key(one.to_ascii_lowercase())),
+                _ => None,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers};
+
+    fn key(key: Key, modifiers: Modifiers, repeat: bool) -> Option<Press> {
+        press_of(&Event::Key { key, physical_key: None, pressed: true, repeat, modifiers })
+    }
+
+    /// A key means the same on every keyboard, and one that is held down only
+    /// moves.
+    #[test]
+    fn keys_are_read_by_what_they_say() {
+        let (none, shift, command) = (Modifiers::NONE, Modifiers::SHIFT, Modifiers::COMMAND);
+        assert_eq!([Key::J, Key::Num3, Key::X].map(|k| key(k, none, false)), [Some(Press::Key('j')), Some(Press::Key('3')), Some(Press::Key('x'))]);
+        assert_eq!([Key::Space, Key::Enter, Key::Backspace, Key::Delete].map(|k| key(k, none, false)), [Some(Press::Enter), Some(Press::Enter), Some(Press::Remove), Some(Press::Remove)]);
+        assert_eq!((key(Key::ArrowRight, shift, false), key(Key::ArrowRight, none, false)), (Some(Press::Longer), Some(Press::Right)));
+        assert_eq!((key(Key::Tab, none, false), key(Key::Tab, shift, false)), (Some(Press::Tab), Some(Press::BackTab)));
+        assert_eq!(["{", "[", "}", "]", "*", "x", " "].map(|t| press_of(&Event::Text(t.into()))), [Some(Press::Shorter), Some(Press::Shorter), Some(Press::Longer), Some(Press::Longer), Some(Press::Key('*')), None, None]);
+        assert_eq!((key(Key::Z, command, false), key(Key::X, command, false), key(Key::J, Modifiers::ALT, false), key(Key::J, shift, false)), (Some(Press::Key('u')), None, None, None));
+        assert_eq!([Key::X, Key::Enter, Key::Delete, Key::Escape, Key::U, Key::P].map(|k| key(k, none, true)), [None; 6], "held down");
+        assert_eq!([Key::J, Key::ArrowDown, Key::PageDown].map(|k| key(k, none, true)), [Some(Press::Key('j')), Some(Press::Down), Some(Press::Further)]);
+        assert_eq!(key(Key::F4, none, false), None);
+        assert_eq!(press_of(&Event::Key { key: Key::J, physical_key: None, pressed: false, repeat: false, modifiers: none }), None);
+    }
+}

@@ -311,6 +311,11 @@ impl Pen {
         (v * self.pixels_per_point + 0.5 + 1.0 / 32.0).floor() / self.pixels_per_point
     }
 
+    /// Where a place of the window is on the stage.
+    pub fn on_stage(&self, at: Pos2) -> (f32, f32) {
+        (at.x - self.stage.x, at.y - self.stage.y)
+    }
+
     /// The place `x`, `y` of the stage in the window, on a whole pixel.
     pub fn at(&self, x: f32, y: f32) -> Pos2 {
         self.stage + vec2(self.snap(x), self.snap(y))
@@ -374,6 +379,19 @@ impl Pen {
         let (top, bottom) = (self.tint(top), self.tint(bottom));
         let mut mesh = egui::Mesh::default();
         for (at, colour) in [(rect.left_top(), top), (rect.right_top(), top), (rect.right_bottom(), bottom), (rect.left_bottom(), bottom)] {
+            mesh.colored_vertex(at, colour);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        self.painter.add(Shape::mesh(mesh));
+    }
+
+    /// A fill from `left` to `right`.
+    pub fn across(&self, x: f32, y: f32, w: f32, h: f32, left: Color32, right: Color32) {
+        let rect = self.rect(x, y, w, h);
+        let (left, right) = (self.tint(left), self.tint(right));
+        let mut mesh = egui::Mesh::default();
+        for (at, colour) in [(rect.left_top(), left), (rect.right_top(), right), (rect.right_bottom(), right), (rect.left_bottom(), left)] {
             mesh.colored_vertex(at, colour);
         }
         mesh.add_triangle(0, 1, 2);

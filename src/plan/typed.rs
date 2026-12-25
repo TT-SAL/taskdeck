@@ -729,6 +729,27 @@ impl Plan {
     }
 }
 
+impl Plan {
+    /// An event as a line: its name, its day or days, its hours, its calendar
+    /// and its star.
+    pub fn event_line(&self, event: &Event) -> String {
+        let mut line = format!("{} {}", quoted(&event.title), self.day_written(event.day));
+        if event.days > 1 {
+            line += &format!("-{}", self.day_written(event.day + event.days - 1));
+        }
+        if event.all_day {
+            line += " allday";
+        } else {
+            let end = if event.end > DAY { event.end - DAY } else { event.end };
+            line += &format!(" {}-{}", time(event.start), time(end));
+        }
+        if let Some(calendar) = self.calendars.get(event.calendar) {
+            line += &format!(" @{}", calendar.letters.to_lowercase());
+        }
+        line + if event.star { " *" } else { "" }
+    }
+}
+
 /// `7-9pm`, `9am-10am`, `11-1pm` by the clock of 24 hours.
 fn twelve_hours(word: &str) -> Option<String> {
     let mut w = Word(word);
@@ -944,6 +965,22 @@ mod tests {
         }
         assert_eq!(plan.day_written(74), "2.3");
         assert_eq!(plan.day_written(-3), "15.12.2026", "alone it would be next year's");
+    }
+
+    /// The same for an event, past midnight and over days, too.
+    #[test]
+    fn an_event_written_out_reads_as_itself() {
+        let plan = plan();
+        for (start, end, days, all_day) in [(480, 540, 1, false), (1320, 1560, 1, false), (1380, 1440, 1, false), (480, 1440, 1, true), (480, 1440, 4, true)] {
+            for day in [0, 5, 13, 40] {
+                let mut event = Event::new(EventId::Item(9), day, start, end, "tea at 5 \"sharp\"", 1);
+                (event.days, event.all_day, event.star) = (days, all_day, day == 5);
+                let line = plan.event_line(&event);
+                let read = plan.read(&line, 0, None).unwrap_or_else(|| panic!("{line}: nothing"));
+                let what = if all_day { What::AllDay { day, days } } else { What::Event { day, start, end, off: false, repeats: None } };
+                assert_eq!((read.title.as_str(), read.what, read.calendar, read.star), ("tea at 5 'sharp'", what, Some(1), event.star), "{line}");
+            }
+        }
     }
 
     /// The day in front takes an event that names none; the hour after `by`

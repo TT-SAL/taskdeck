@@ -618,23 +618,22 @@ impl Plan {
         self.blocks.retain(|block| !drops.contains(&block.id));
         self.index();
         let mut lost = 0;
-        let mut next = self.blocks.iter().map(|block| block.id).chain(old.keys().copied()).max().unwrap_or(0) + 1;
         for new in blocks {
             let fits = self.task(new.task).is_some() && self.fit(new.day, new.start, new.minutes(), &none, self.is_job(new.task)).is_some_and(|(_, end)| end >= new.end);
             if !fits {
                 lost += 1;
                 continue;
             }
-            let mut block = Block::new(next, new.task, new.day, new.start, new.end);
+            let key = self.unused_key();
+            let mut block = Block::new(key, new.task, new.day, new.start, new.end);
             // A block that only moves stays whose it was.
             block.by_planner = new.from.and_then(|from| old.get(&from)).is_none_or(|was| was.by_planner);
             block.why = Some(new.why);
             self.blocks.push(block);
             self.index();
             if merge {
-                self.merge(next, true);
+                self.merge(key, true);
             }
-            next += 1;
         }
         lost
     }

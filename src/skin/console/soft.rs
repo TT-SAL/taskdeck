@@ -31,6 +31,8 @@ pub enum Halo {
     Lit,
     /// The time on the now line's flag.
     Flag,
+    /// An amber title that asks for something.
+    Lamp,
 }
 
 /// One blur of a halo: its radius as CSS counts it (twice the Gaussian's
@@ -52,6 +54,7 @@ impl Halo {
             Halo::Star => &[(5.0, [255.0; 3], 0.3)],
             Halo::Lit => &[(5.0, [190.0, 225.0, 255.0], 0.45)],
             Halo::Flag => &[(4.0, [255.0, 160.0, 40.0], 0.5)],
+            Halo::Lamp => &[(7.0, [255.0, 170.0, 50.0], 0.45)],
         }
     }
 

@@ -304,7 +304,8 @@ impl Task {
 }
 
 /// Why the planner put a block where it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Why {
     /// Needed on this day to make a deadline.
     Must,
@@ -571,7 +572,8 @@ impl Plan {
         block.day < 0 || (block.day == 0 && block.end <= self.now)
     }
 
-    fn is_job(&self, id: u64) -> bool {
+    /// Whether a task is the job's own work.
+    pub fn is_job(&self, id: u64) -> bool {
         self.task(id).is_some_and(|task| task.job)
     }
 
@@ -1057,6 +1059,7 @@ impl Plan {
     }
 }
 
+pub mod edit;
 pub mod planner;
 pub mod typed;
 

@@ -177,6 +177,7 @@ Files inside `taskdeck_data/`:
 | `subscriptions.json` | JSON array of `subscriptions::Subscription` | `subscriptions::save` (atomic) — the calendars this board subscribes to (§23). Board data: it changes only through `Board::apply` |
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
 | `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
+| `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable` |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -1241,6 +1242,11 @@ The follow-on — a task dragged out in the planner has no deadline and therefor
 the calendar — is accepted, not overlooked. It is still visible in the task list, and its slot
 drives its priority there (§7). See §16.4.
 
+On **CONSOLE** (§14.19) this does not hold, by the owner's decision of December 2026: planning happens
+on the main screen itself. Its days are rows on an hour scale, not cells of three items, so a plan has
+its own place there and crowds nothing out; what is due keeps the one mark that is always solid. The
+other skins' calendar is as it was.
+
 ### 14.6 UI scale instead of a responsive layout
 
 The three columns are laid out at fixed point sizes summing to
@@ -1750,18 +1756,27 @@ until it is finished the old screen stays as it is, one F4 away.
   block goes, what fills a day, a new plan for every day, where the blocks of a switched day go, and
   what a late day pushes. It never changes the board. Every case of the 91 boards is a test, block for
   block, and the rules are tested on their own as well.
+- `src/plan/edit.rs`: a change of the board as the screen asks for it, what it makes of the plain data,
+  and what takes it back. Of two plans it gives the fewest changes between them.
 - `src/plan/typed.rs`: the typed line, words in any order that make a task, an event or a routine,
   held to the handover's 93 lines (`src/plan/typed-lines.json`). A date or an hour that does not exist
   stays in the name instead of becoming another one.
 - `src/console/gather.rs`: the real board as that data. Items, blocks and routines; the subscribed
   calendars' events, without those this desktop hides (§23), which are neither drawn nor busy here;
-  and from the archive what the last 60 days were spent on. Read only.
+  this desktop's marks; and from the archive what the last 60 days were spent on. Read only.
+- `src/console/desk.rs`: what the keys and the mouse do: which task is selected, the block in hand, the
+  picked item, the open question. A key goes in with the board as data, and changes come out. Its tests
+  play 920 keys on 20 invented boards as they were played on the prototype
+  (`src/console/desk/played.json`), and compare the state after every one.
+- `src/console/write.rs`: carries those changes out through `Deck::apply`, a command each, and
+  `src/console/marks.rs`: what the board has no field for, in this desktop's own file.
 - `src/console.rs`: where everything stands, as functions from that data to positions: the height of
   each row, the lane of each name, where a line stops at a word, what a week's cell says, Next up and
   the task list. Its tests hold it to the measurements the handover took of its pictures
   (`src/console/measured.json`), and to no two names lying on each other with 0, 5 and 100 tasks.
-- `src/skin/console.rs` and `src/skin/console/`: how it looks. `src/ui/console.rs`: the keys, the
-  mouse and the notes' field.
+  `src/console/hit.rs` says what of it is under the pointer.
+- `src/skin/console.rs` and `src/skin/console/`: how it looks. `src/ui/console.rs` and
+  `src/ui/console/hands.rs`: the window's part, which is the keys, the mouse and the notes' field.
 
 The board is gathered again when it, the forecast, the filters or the minute changed, and laid out
 again when that or the view did; a frame in between only draws. Halos and glows are blurred once
@@ -1798,7 +1813,45 @@ about it is a setting: Settings' picture brightness, blur and colour scheme do n
   and WK are the user's own, the routines' and the job's.
 - A severity is the board's own number plus one, 1 to 5, and a dot where there is none. The tasks are
   in the board's own order (§14.4) under Overdue, To plan and Planned.
-- Blocks of earlier days count as done. A block of today that has ended is drawn as over.
+- A block that has ended waits for an answer, hatched in amber with a `?`, today and on earlier days.
+  What ended before this screen was first used counts as done: nobody has to answer for weeks that are
+  over. Over the landmarks stands how much of it there is ("1h45 behind").
+
+**Planning by hand.** Everything is done on the board, with the keys or the mouse; the planner window
+(§16) is not needed and not opened from here.
+
+- `j` `k`, `↓` `↑` or a click select a task. It lights up where it touches the board: its deadline, its
+  blocks, its week's cell; all free time is tinted, and a dashed outline shows where `p` would put it.
+- `p` or `Enter` takes it **in hand**, `b` the first block of the day in front, a click any block. In hand
+  it moves with `←` `→` a quarter at a time and on into the next free stretch, `Tab` and `Shift+Tab` go
+  from stretch to stretch, `1` to `9` to the one with that number, `↑` `↓` to another day, `{` `}` (or `[`
+  `]`, or `Shift` with `←` `→`) make it shorter and longer, `Enter` drops it, `Del` takes it off the
+  board, `Esc` puts everything back. The numbers stay the same while it is in hand. What a task still
+  needs after a drop is in hand at once; when all of it is planned, the next task is selected. Blocks
+  start and end on quarters, as the board keeps them, so a stretch without a whole quarter is passed
+  over. Two blocks of one task that touch become one.
+- The mouse drags blocks, their ends, tasks from the list, and across free time for the selected task.
+  Resting on a small day opens it; let go over the side column, a block goes back to the list. The
+  right button has a small menu: split, move to the next day, remove; star, backdrop, remove.
+- `Tab` picks the items of the day in front one after the other: `Enter` lifts a block, `x` says it is
+  done, `Del` removes, `*` stars, `b` makes an event a backdrop or takes its time back. An event of a
+  calendar cannot be deleted: removing hides it on this desktop, and the menu shows the hidden ones
+  again.
+- `c` goes through the blocks that wait for an answer: `d` it was done, `n` it was not and is back in
+  hand, `x` the whole task is finished. A block an event has landed on is asked about, too: plan it
+  again, split it around the event (`s`), or keep it there.
+- `x` finishes the selected task, `Del` drops it; both go to the archive.
+- `u`, or `Ctrl+Z`, takes the last change back, whole and once, and brings the selection back. It asks
+  first whether the board is still as the change left it: what another device has moved since is not
+  touched, and the line says so.
+- The line under the typed line's place says what the keys act on, and after a change what it did. An
+  error is said there, too, not in a window.
+
+**What only this desktop knows** is in `desktop-marks.json`: which blocks were done, may lie under an
+event, or were made by the planner; stars; backdrops and hidden events; and when this screen was first
+used. A mark names a block by its item, its start and its length. When no block is there any more,
+someone has moved it, and the mark is dropped at the next change. A file that cannot be read is kept
+aside once as `desktop-marks.json.unreadable`.
 
 **Moving around:** `l` `h` or `→` `←` bring the next or the previous day to the front, and left of
 today the past, a day at a time; `t` goes back to the resting view, and from there brings today to the
@@ -1811,10 +1864,10 @@ menu has Settings, the archive and Quit, and its strip says how sync stands.
 with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4). A release build has neither the
 demo board nor the switch.
 
-What waits for its step: the typed line and its cards, load, the kinds of day, stars and landmarks,
-and planning; the planner and the line's reading are written and tested, but nothing on the screen
-calls them yet. Their places are free, so that nothing moves when they come. What the other screen can
-do and this one cannot yet is one F4 away.
+What waits for its step: the typed line, and with it "partly" done, editing, prep tasks and `r`; load,
+the kinds of day, `f` and `g`; the inbox. The planner and the line's reading are written and tested, but
+nothing on the screen calls them yet. What the other screen can do and this one cannot yet is one F4
+away.
 
 ---
 
@@ -2185,6 +2238,13 @@ deadline until the due editor gives it one, so it **does not appear in the calen
 lives in the task list — where its sessions drive its priority (§7) — and on the planner's
 timeline. A dragged-out *event* does appear in the calendar, because its slot is its deadline;
 so does any task the moment it is given a due date.
+
+**On CONSOLE (§14.19)** two sentences of this are otherwise, by the owner's decision of December 2026.
+Plans are on its main screen. And a session whose time has passed is *asked about*: it was done, or it
+was not and its time goes back to the task. The answer is no field of the session, and the board knows
+nothing of it: it is a mark of that desktop, in a file beside `feed-filters.json` (`desktop-marks.json`),
+named by the item and the session's time. So a session is still a start and a length, a task still has
+one ✓, and the phone and the other desktops see what they saw before.
 
 ### 16.5 Structure
 
@@ -2572,6 +2632,12 @@ something. That is why `toggle` takes the shown day.
 > and "does not repeat" living inside the repeat control is what every calendar does — but if a
 > better word turns up, this is the thing it would fix. `Block` is taken (a task's session is a
 > block, and `＋ Block` adds one), which rules out the obvious candidate.
+
+"No business on the wall calendar" still holds for the other skins' month. On **CONSOLE** (§14.19) a
+routine is on the main screen, by the owner's decision of December 2026: as a *quiet zone*, a fine hatch
+behind the day and never a bar, for there it is what is left of a day that is planned, and a routine
+that did not show would leave a hole nobody could explain. In the far weeks only a weekly one is
+counted, and one of every day is not mentioned at all.
 
 ### 18.5 Which days, and what a drag means
 

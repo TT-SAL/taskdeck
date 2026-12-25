@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use chrono::Datelike;
 
 use crate::plan::{self, Change, DayType, EventId, Horizon, Load, Plan, Span, Task};
+use desk::Acting;
 
 /// How wide `text` is at a size, medium or semibold, in the face for words.
 pub type Measure<'a> = &'a dyn Fn(&str, f32, bool) -> f32;
@@ -110,6 +111,20 @@ impl Scale {
     /// The same, at the nearer edge for a minute outside the window.
     pub fn within(&self, minute: i32) -> i32 {
         self.x(minute).clamp(0, self.width)
+    }
+
+    /// How wide an hour is.
+    pub fn hour(&self) -> f32 {
+        self.width as f32 * 60.0 / (self.to - self.from) as f32
+    }
+
+    /// Where a point of time is, not on a whole point, and what time a point
+    /// across is.
+    pub fn across(&self, minute: f32) -> f32 {
+        (minute - self.from as f32) / 60.0 * self.hour()
+    }
+    pub fn minute(&self, x: f32) -> f32 {
+        self.from as f32 + x / self.hour() * 60.0
     }
 
     /// The window's whole hours.
@@ -284,11 +299,22 @@ pub struct Input<'a> {
     /// Today's and tomorrow's readings; empty without a forecast.
     pub weather: [&'a [Reading]; 2],
     pub measure: Measure<'a>,
+    /// What is being done on the board.
+    pub acting: &'a Acting,
 }
 
 impl Input<'_> {
     fn scale(&self) -> Scale {
         Scale::new(self.plan.window())
+    }
+
+    /// The block that is in hand has left its place.
+    fn lifted(&self, id: u64) -> bool {
+        self.acting.hand.as_ref().is_some_and(|hand| hand.from == Some(id))
+    }
+
+    fn selected(&self, task: Option<u64>) -> bool {
+        task.is_some() && task == self.acting.selected
     }
 
     fn windows_of(&self, day: i32) -> Window {
@@ -411,6 +437,21 @@ pub struct Bar {
     pub size: f32,
     /// Over: drawn at 62 %.
     pub over: bool,
+    /// What is being done with it.
+    pub lit: Lit,
+}
+
+/// How a bar stands out while something is done on the board.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lit {
+    #[default]
+    No,
+    /// A block of the selected task.
+    Selected,
+    /// The item cursor is on it.
+    Picked,
+    /// It is being dragged elsewhere: this is where it came from.
+    Lifted,
 }
 
 impl Bar {
@@ -446,8 +487,9 @@ pub struct Plate {
     pub severity: Option<Option<u8>>,
     pub text: String,
     pub size: f32,
-    /// The task it belongs to, if it is one.
+    /// The task it belongs to, if it is one; and whether that is selected.
     pub task: Option<u64>,
+    pub selected: bool,
 }
 
 /// A deadline's line, in the pieces between the words it would cross.
@@ -457,6 +499,7 @@ pub struct Pin {
     pub pieces: Vec<(f32, f32)>,
     pub urgency: Urgency,
     pub task: Option<u64>,
+    pub selected: bool,
 }
 
 /// Time that is spoken for.
@@ -488,8 +531,32 @@ pub struct Free {
     pub x: i32,
     pub w: i32,
     pub text: Option<String>,
+    /// Its number, while a block is in hand on this day.
+    pub number: Option<usize>,
     /// Its words keep clear of the waiting now flag.
     pub after_flag: bool,
+}
+
+/// The block in hand, on its day.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    pub x: i32,
+    pub w: i32,
+    /// It ends after its task's deadline.
+    pub late: bool,
+    /// What it says where the row has room for more than a bar.
+    pub words: Option<HeldWords>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeldWords {
+    /// When it starts and ends, on the scale.
+    pub times: [String; 2],
+    /// The free time before it and after it: from, how wide, how long.
+    pub around: Vec<(i32, i32, String)>,
+    pub name: String,
+    /// The line under the name, its parts; those that count are set stronger.
+    pub detail: Vec<(String, bool)>,
 }
 
 /// The now line of today's row.
@@ -511,6 +578,8 @@ pub struct Band {
     pub y: i32,
     pub calendar: usize,
     pub text: String,
+    /// The item cursor is on it.
+    pub picked: bool,
 }
 
 /// A backdrop: a dashed outline. While it is on, its words stand beside the
@@ -524,6 +593,7 @@ pub struct Backdrop {
     pub calendar: usize,
     pub text: String,
     pub words: Option<i32>,
+    pub picked: bool,
 }
 
 /// A line for something before the window, or after it.
@@ -599,6 +669,11 @@ pub struct DayRow {
     pub more: usize,
     /// What starts after the window, or runs on past it.
     pub later: Vec<Aside>,
+    /// Free time takes a block: a task is selected, or one is in hand.
+    pub open: bool,
+    /// Where `p` would put the selected task: from, how wide.
+    pub preview: Option<(i32, i32)>,
+    pub held: Option<Held>,
 }
 
 /// An item on its way into a lane.
@@ -902,7 +977,7 @@ impl Build {
             let routine = event.repeats || event.unsorted || titles.often(&event.title);
             items.push(Placed::new(Of::Event(at), event.start, event.end, title, &event.place, if routine { 3 } else { 2 }));
         }
-        for (at, block) in plan.placed_blocks_on(day) {
+        for (at, block) in plan.placed_blocks_on(day).filter(|(_, block)| !input.lifted(block.id)) {
             let mark = match block_state(plan, block, input.parts) {
                 State::Done => "✓ ",
                 State::Waiting => "? ",
@@ -1051,22 +1126,28 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         }
     }
 
-    let none = |_: u64| false;
+    let lifted = |id: u64| input.lifted(id);
     let across = |start: i32, end: i32| (scale.within(start), scale.within(end) - scale.within(start));
-    let taken = plan.busy(day, &none, false).into_iter().filter(|(start, end)| *end > scale.from && *start < scale.to).map(|(start, end)| across(start, end)).collect();
+    let taken = plan.busy(day, &lifted, false).into_iter().filter(|(start, end)| *end > scale.from && *start < scale.to).map(|(start, end)| across(start, end)).collect();
 
-    // Free time, with its length written in it.
-    let gaps = if day < 0 { Vec::new() } else { plan.gaps(day, &none, false) };
+    // Free time, with its length written in it, and with a block in hand its
+    // number; but nothing where that one is.
+    let hand = input.acting.hand.as_ref().filter(|hand| hand.day == day);
+    let gaps = if day < 0 { Vec::new() } else { plan.gaps(day, &lifted, false) };
     let mut free = Vec::new();
     for (start, end) in gaps {
         let (x, w) = (scale.x(start), scale.x(end) - scale.x(start));
-        let text = (big && w > 34).then(|| format!("{}{}", duration(end - start), if w > 84 { " free" } else { "" }));
-        if let Some(text) = &text {
-            let half = text.chars().count() as f32 * if rest > 0 { 13.0 } else { 11.0 } * 0.3 + 4.0;
+        let under = hand.is_some_and(|hand| hand.start < end && hand.end > start);
+        let number = hand.filter(|_| big && !under).and_then(|hand| hand.number_of((start, end))).filter(|number| *number <= 9);
+        let room = if number.is_some() { 20 } else { 0 };
+        let text = (big && !under && w > 34 + room).then(|| format!("{}{}", duration(end - start), if w > 84 + room { " free" } else { "" }));
+        if text.is_some() || number.is_some() {
+            let letters = text.as_ref().map_or(0, |text| text.chars().count());
+            let half = letters as f32 * if rest > 0 { 13.0 } else { 11.0 } * 0.3 + if number.is_some() { 14.0 } else { 4.0 };
             let middle = x as f32 + w as f32 / 2.0;
             words.push([middle - half, middle + half, (h - if rest > 0 { 20 } else { 17 }) as f32, h as f32]);
         }
-        free.push(Free { span: (start, end), x, w, text, after_flag: day == 0 && now < scale.from && start <= scale.from });
+        free.push(Free { span: (start, end), x, w, text, number, after_flag: day == 0 && now < scale.from && start <= scale.from });
     }
 
     // Routines and the job's hours: zones, never bars.
@@ -1117,6 +1198,7 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
     });
 
     // What stands above the lanes.
+    let picked = |id: EventId| input.acting.picked == Some(Item::Event(id));
     let (mut weather, mut bands, mut backdrops) = (None, Vec::new(), Vec::new());
     for lead in &build.lead {
         match *lead {
@@ -1134,14 +1216,14 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
             Lead::AllDay(at, y) => {
                 let event = &plan.events[at];
                 let when = if event.days > 1 { format!("day {} of {}", day - event.day + 1, event.days) } else { "all day".into() };
-                bands.push(Band { id: event.id, y, calendar: event.calendar, text: format!("{}{} · {when}", if event.star { "★ " } else { "" }, event.title) });
+                bands.push(Band { id: event.id, y, calendar: event.calendar, text: format!("{}{} · {when}", if event.star { "★ " } else { "" }, event.title), picked: picked(event.id) });
             }
             Lead::Backdrop(at, y) => {
                 let event = &plan.events[at];
                 let (x, w) = across(event.start, event.end);
                 let on = running(event) && scale.within(event.end) - scale.x(now) > 170;
                 let when = if on { format!("until {}", clock(event.end)) } else { format!("{}–{}", clock(event.start), clock(event.end)) };
-                backdrops.push(Backdrop { id: event.id, x, y, w, calendar: event.calendar, text: format!("{when} {}", event.title), words: on.then(|| scale.x(now) - x + 8) });
+                backdrops.push(Backdrop { id: event.id, x, y, w, calendar: event.calendar, text: format!("{when} {}", event.title), words: on.then(|| scale.x(now) - x + 8), picked: picked(event.id) });
             }
         }
     }
@@ -1153,14 +1235,17 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         if let Of::Due(at) = item.of {
             let due = &build.dues[at];
             // A pin costs no height, so it stays also when its name does not.
-            pins.push(Pin { x: item.x.min(scale.width - 1), pieces: between(&words, item.x, pins_from as f32, h as f32), urgency: due.urgency, task: due.task });
-            if hidden {
+            let selected = input.selected(due.task);
+            pins.push(Pin { x: item.x.min(scale.width - 1), pieces: between(&words, item.x, pins_from as f32, h as f32), urgency: due.urgency, task: due.task, selected });
+            if hidden && !selected {
                 more += 1;
                 continue;
             }
             plates.push(Plate {
                 x: item.left,
-                y: top,
+                // The deadline of the task that is being planned keeps its
+                // name: at the top of its pin.
+                y: if hidden { build.scale + 2 } else { top },
                 w: item.needs,
                 h: plate_h,
                 ends: item.ends,
@@ -1169,6 +1254,7 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
                 text: due.title.clone(),
                 size: due_size(build.mode, rest),
                 task: due.task,
+                selected,
             });
             continue;
         }
@@ -1188,7 +1274,19 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
             }
             Of::Due(_) => unreachable!("a deadline has a pin"),
         };
+        let acting = input.acting;
+        let block = if let Item::Block(id) = item_of { plan.block(id) } else { None };
+        let lit = if acting.picked == Some(item_of) {
+            Lit::Picked
+        } else if block.is_some_and(|block| acting.lifted == Some(block.id)) {
+            Lit::Lifted
+        } else if input.selected(block.filter(|block| block.gone.is_none()).map(|block| block.task)) {
+            Lit::Selected
+        } else {
+            Lit::No
+        };
         bars.push(Bar {
+            lit,
             item: item_of,
             state,
             calendar,
@@ -1246,7 +1344,51 @@ fn day_row(input: &Input, mut build: Build, y: i32, given: i32) -> DayRow {
         bars,
         more,
         later,
+        open: input.acting.selected.is_some() || input.acting.hand.is_some(),
+        preview: input.acting.preview.filter(|(on, _)| *on == day).map(|(_, (start, end))| (scale.within(start), (scale.within(end) - scale.within(start)).max(3))),
+        held: hand.map(|hand| held(plan, &scale, hand, h)),
     }
+}
+
+/// `handHTML`: the block in hand on a row `h` points high.
+fn held(plan: &Plan, scale: &Scale, hand: &desk::InHand, h: i32) -> Held {
+    let (day, start, end) = (hand.day, hand.start, hand.end);
+    let (x, right) = (scale.within(start), scale.within(end));
+    let task = plan.task(hand.task);
+    let late = task.is_some_and(|task| desk::too_late(plan, task, day, end));
+    let words = (h >= 100).then(|| {
+        // How far it is from what comes before and after it.
+        let taken = plan.busy(day, &|id| hand.from == Some(id), plan.is_job(hand.task));
+        let before = taken.iter().filter(|span| span.1 <= start).map(|span| span.1).fold(plan.day_start(day), i32::max);
+        let after = taken.iter().filter(|span| span.0 >= end).map(|span| span.0).fold(scale.to, i32::min);
+        let around = [(before, start), (end, after)]
+            .into_iter()
+            .map(|(from, to)| (scale.within(from), scale.within(to) - scale.within(from), to - from))
+            .filter(|(_, w, minutes)| *minutes >= 5 && *w > 26)
+            .map(|(x, w, minutes)| (x, w, duration(minutes)))
+            .collect();
+        let mut detail = vec![(format!("{}–{} · ", clock(start), clock(end)), false), (duration(end - start), true)];
+        let mut say = |text: String| detail.push((text, false));
+        let was = hand.from.and_then(|id| plan.block(id)).map(plan::Block::minutes);
+        let left = task.map_or(0, |task| plan.left(task)) - (end - start);
+        match was {
+            Some(was) if was > end - start => say(format!(" · {} shorter than it was", duration(was - (end - start)))),
+            None if left > 0 => say(format!(" · {} more to plan", duration(left))),
+            _ => {}
+        }
+        if let Some((task, due)) = task.and_then(|task| Some((task, task.due?))) {
+            let when = desk::due_said(plan, due);
+            if late {
+                say(" · ".into());
+                detail.push(("AFTER ITS DEADLINE".into(), true));
+                detail.push((format!(", {when}"), false));
+            } else {
+                say(format!(" · {} {when}", if plan.overdue(task) { "was due" } else { "due" }));
+            }
+        }
+        HeldWords { times: [clock(start), clock(end)], around, name: task.map_or(String::new(), |task| task.name.clone()), detail }
+    });
+    Held { x, w: (right - x).max(3), late, words }
 }
 
 /// A zone's name, where it says something: on compact rows a routine of every
@@ -1322,6 +1464,8 @@ pub enum LineKind {
 pub struct CellLine {
     pub text: String,
     pub kind: LineKind,
+    /// It is the selected task's.
+    pub selected: bool,
     /// On a short row the date stands before the first name.
     pub date: Option<String>,
 }
@@ -1355,6 +1499,20 @@ pub struct Cell {
     pub weekend: bool,
     pub lines: Vec<CellLine>,
     pub strip: Vec<Piece>,
+    pub frame: CellFrame,
+}
+
+/// How a cell is framed while something is done on the board.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CellFrame {
+    #[default]
+    Plain,
+    /// The selected task has something here.
+    Selected,
+    /// The block in hand is on this day.
+    Hand,
+    /// `p` would put the selected task here.
+    Preview,
 }
 
 /// A week's row.
@@ -1393,20 +1551,23 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
         items += count_here;
         let often = |event: &plan::Event| event.repeats || titles.often(&event.title);
         // Names, the most important first.
-        let mut names: Vec<(LineKind, String)> = Vec::new();
-        let mut name = |kind, text| names.push((kind, text));
+        let mut names: Vec<(LineKind, String, bool)> = Vec::new();
+        let mut own = |kind, text, task: u64| names.push((kind, text, input.selected(Some(task))));
+        let mut name = |kind, text| own(kind, text, 0);
         for event in events.iter().filter(|event| event.star) {
             name(LineKind::Star, format!("★ {}{}", if event.all_day { String::new() } else { format!("{} ", clock(event.start)) }, event.title));
         }
         for task in dues.iter().filter(|task| task.star) {
-            name(LineKind::Star, format!("★ ▲ {}", task.name));
+            own(LineKind::Star, format!("★ ▲ {}", task.name), task.id);
         }
+        let mut name = |kind, text| own(kind, text, 0);
         for event in events.iter().filter(|event| !event.star && event.all_day) {
             name(LineKind::Plain, format!("{}{}", if event.days > 1 && day > event.day { "… " } else { "" }, event.title));
         }
         for task in dues.iter().filter(|task| !task.star) {
-            name(LineKind::Plain, format!("▲ {}", task.name));
+            own(LineKind::Plain, format!("▲ {}", task.name), task.id);
         }
+        let mut name = |kind, text| own(kind, text, 0);
         for event in events.iter().filter(|event| !event.star && event.backdrop && !event.all_day) {
             name(LineKind::Plain, event.title.clone());
         }
@@ -1418,8 +1579,11 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
             name(LineKind::Plain, format!("{moved}{} {}{}{end}", clock(event.start), event.title, if event.unsorted { " ?" } else { "" }));
         }
         for block in plan.blocks_on(day) {
-            name(LineKind::Plain, format!("■ {} {}", block_task(plan, block).0, duration(block.minutes())));
+            own(LineKind::Plain, format!("■ {} {}", block_task(plan, block).0, duration(block.minutes())), block.task);
         }
+        // The selected task's own lines first, so that a full cell never hides
+        // them.
+        names.sort_by_key(|(.., selected)| !selected);
         // Counted, not named: a weekly routine of your own, and what comes on
         // three or more of the days in view.
         let routines = events
@@ -1427,18 +1591,20 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
             .filter(|e| !e.star && !e.all_day && !e.backdrop && e.job.is_none())
             .filter(|e| if e.routine.is_some() { e.routine == Some(plan::Cadence::Weekly) } else { often(e) })
             .count();
-        stars += names.iter().filter(|(kind, _)| *kind == LineKind::Star).count();
+        stars += names.iter().filter(|(kind, ..)| *kind == LineKind::Star).count();
+        let selected = names.iter().any(|(.., selected)| *selected);
 
         let shown = if names.len() > room { room - 1 } else { names.len() };
         let more = names.len() - shown;
         let date = plan.date(day);
         let date_text = if date.day() == 1 || day == first { format!("{} {}", date.day(), MONTHS[date.month0() as usize]) } else { date.day().to_string() };
-        let mut lines: Vec<CellLine> = names.into_iter().take(shown).map(|(kind, text)| CellLine { text, kind, date: None }).collect();
+        let line = |text: String, kind: LineKind| CellLine { text, kind, selected: false, date: None };
+        let mut lines: Vec<CellLine> = names.into_iter().take(shown).map(|(kind, text, selected)| CellLine { selected, ..line(text, kind) }).collect();
         if more > 0 {
-            lines.push(CellLine { text: format!("+{more} more"), kind: LineKind::Dim, date: None });
+            lines.push(line(format!("+{more} more"), LineKind::Dim));
         }
         if routines > 0 && lines.len() < room {
-            lines.push(CellLine { text: count(routines, "routine"), kind: LineKind::Dim, date: None });
+            lines.push(line(count(routines, "routine"), LineKind::Dim));
         }
         if short {
             // The date stands before the first name; alone, or before a count,
@@ -1446,7 +1612,7 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
             if shown > 0 {
                 lines[0].date = Some(date_text.clone());
             } else {
-                lines.insert(0, CellLine { text: String::new(), kind: LineKind::Plain, date: Some(date_text.clone()) });
+                lines.insert(0, CellLine { date: Some(date_text.clone()), ..line(String::new(), LineKind::Plain) });
             }
         }
 
@@ -1478,6 +1644,15 @@ fn week_row(input: &Input, titles: &Titles, usual_free: i32, first: i32, at: usi
             weekend: plan.weekday(day) > 4,
             lines,
             strip,
+            frame: if selected {
+                CellFrame::Selected
+            } else if input.acting.hand.as_ref().is_some_and(|hand| hand.day == day) {
+                CellFrame::Hand
+            } else if input.acting.preview.is_some_and(|(on, _)| on == day) {
+                CellFrame::Preview
+            } else {
+                CellFrame::Plain
+            },
         });
     }
     let (start, end) = (plan.date(first), plan.date(first + 6));
@@ -1876,6 +2051,37 @@ pub fn landmarks(plan: &Plan) -> Vec<Landmark> {
     marks
 }
 
+/// What is wrong, over the landmarks: one thing at a time, the worst first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alert {
+    /// Large on its left: how much, or how many.
+    pub figure: String,
+    pub head: String,
+    pub text: String,
+}
+
+/// The blocks that ended without an answer, or that an event has landed on.
+/// `reflows`: whether there is a key that pushes them on.
+pub fn alert(plan: &Plan, parts: Parts, reflows: bool) -> Option<Alert> {
+    let waiting = if parts.follow_up { plan.waiting() } else { Vec::new() };
+    let late: Vec<_> = waiting.iter().filter(|block| plan.ended(block)).collect();
+    if waiting.is_empty() {
+        return None;
+    }
+    if late.is_empty() {
+        let head = if waiting.len() == 1 { "block overlapped" } else { "blocks overlapped" };
+        return Some(Alert { figure: waiting.len().to_string(), head: head.into(), text: "an event now lies on planned time · press c".into() });
+    }
+    let mut text = format!("{} ended without an answer · c answers", count(late.len(), "block"));
+    if reflows {
+        text += ", r reflows";
+    }
+    if waiting.len() > late.len() {
+        text += &format!(" · {} overlapped", waiting.len() - late.len());
+    }
+    Some(Alert { figure: duration(late.iter().map(|block| block.minutes()).sum()), head: "behind".into(), text })
+}
+
 // ---------------------------------------------------------------- the task list
 
 /// The list's groups.
@@ -1974,6 +2180,28 @@ pub fn in_sight(rows: &[ListRow], scroll: f32, room: f32) -> InSight {
     InSight { scroll, height: room - LINE, below }
 }
 
+/// How far the list has to be scrolled for a task to be in sight, if it is not
+/// already: a group's heading stays at the top, so a row stops below it.
+pub fn scrolled_to(rows: &[ListRow], task: u64, scroll: f32, room: f32) -> f32 {
+    let mut top = 0.0;
+    for row in rows {
+        if matches!(row, ListRow::Task(row) if row.id == task) {
+            let bottom = top + row.height();
+            let above = if matches!(rows.first(), Some(ListRow::Heading(..))) { HEADING } else { 0.0 };
+            let sight = in_sight(rows, scroll, room);
+            return if top - above < sight.scroll {
+                (top - above).max(0.0)
+            } else if bottom > sight.scroll + room - 14.0 {
+                bottom - room + 14.0
+            } else {
+                scroll
+            };
+        }
+        top += row.height();
+    }
+    scroll
+}
+
 /// When a task is due, in the list's words (`dueShort`).
 pub fn due_words(plan: &Plan, task: &Task) -> String {
     let Some((day, minute)) = task.due else {
@@ -2062,7 +2290,11 @@ fn task_row(plan: &Plan, task: &Task, tall: bool) -> TaskRow {
     }
 }
 
+pub mod desk;
 pub mod gather;
+pub mod hit;
+pub mod marks;
+pub mod write;
 
 #[cfg(any(test, debug_assertions))]
 pub mod demo;

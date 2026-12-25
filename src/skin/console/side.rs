@@ -5,21 +5,20 @@
 
 use egui::Color32;
 
-use super::board::{PAPER, letters_ink, segments, severity};
+use super::board::{PAPER, key_cap, letters_ink, segments, severity};
 use super::plates::Level;
 use super::soft::Halo;
 use super::{
-    AMBER, AMBER_TEXT, DIM, ETCHED, ETCHED_LIT, FAINT, Frame, GLASS_NOTES, GLASS_SIDE, GLASS_TOP, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, TEXT, WHITE, WORD, WORD_SEMI, ink, plate, set, strip, strong, ticks, words,
+    AMBER, AMBER_LINE, AMBER_TEXT, DIM, ETCHED, ETCHED_LIT, FAINT, Frame, GLASS_NOTES, GLASS_SIDE, GLASS_TOP, LEGEND, LEGEND_LARGE, MONO, MONO_SEMI, Pen, TEXT, WHITE, WORD, WORD_SEMI, ink, plate, set, strip, strong, ticks, words,
 };
-use crate::console::{HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, rough};
+use crate::console::{Alert, HEADING, Headline, InSight, Landmark, ListRow, MONTHS, StripKey, TaskRow, Urgency, clock as at_clock, day_name, duration, rough};
 use crate::plan::{Calendar, DAY, Load, Plan};
 
 /// The windows whose place never changes.
 pub const LANDMARKS: Frame = Frame::new(993.0, 2.0, 456.0, 90.0, 20.0);
 pub const NOTES: Frame = Frame::new(1455.0, 970.0, 463.0, 106.0, 20.0).lit(Level::Quiet);
 
-/// How tall the typed line's window and Load are at rest.
-pub const TASKDECK_AT_REST: f32 = 160.0;
+/// How tall Load is at rest.
 pub const LOAD_AT_REST: f32 = 110.0;
 
 /// The side column's upper windows, 6 apart: the typed line's and Load as tall
@@ -62,6 +61,250 @@ pub fn window(pen: &Pen, frame: &Frame, legend: &str, code: &str, glass: Color32
     }
     ticks(pen, frame.y + 10.0, end + 10.0, beside.keys.map_or(frame.x + frame.w - 62.0, |keys| keys - 10.0));
     (from, end)
+}
+
+// ---------------------------------------------------------------- the typed line's window
+
+/// The line under the typed line: what the keys act on, or what just happened.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line {
+    /// At rest: the first keys to know.
+    Keys(Vec<Hint>),
+    /// "IN HAND" and what is.
+    Mode(&'static str, String),
+    /// The selected item as a line that could be typed, cut so that what
+    /// follows it stays in view: words, and keys among them.
+    Item(String, Vec<Piece>),
+    /// What a change did, or why there was none.
+    Said { text: String, undo: bool, warns: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    Words(String),
+    Key(&'static str),
+}
+
+/// A key and what it does.
+pub type Hint = (&'static str, &'static str);
+
+/// A question about a block, open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    /// "1 of 2", when the block was, its task with its length, and the answers.
+    pub count: String,
+    pub when: String,
+    pub severity: Option<u8>,
+    pub task: String,
+    pub answers: Vec<Hint>,
+}
+
+/// What the window says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Says {
+    pub line: Line,
+    /// The keys of what is going on, under the line.
+    pub hints: Vec<Hint>,
+    /// How many blocks wait for an answer, and the question that is open.
+    pub waiting: usize,
+    pub question: Option<Question>,
+    /// How many imported things wait to be sorted.
+    pub inbox: usize,
+    /// While something is in hand or picked the cards step aside, and the
+    /// window keeps the height it has with them.
+    pub aside: bool,
+}
+
+/// Where everything in the window is, in the stage's points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    /// How tall the window is.
+    pub height: f32,
+    /// Each key's cap: where it starts, and its line's top.
+    hints: Vec<(f32, f32)>,
+    /// The cards: their tops and heights.
+    pub follow_up: Option<(f32, f32)>,
+    pub inbox: Option<(f32, f32)>,
+    /// The answers, to be clicked.
+    pub answers: Vec<[f32; 4]>,
+}
+
+const LINE_LEFT: f32 = 1466.0;
+const LINE_WIDE: f32 = 441.0;
+/// The line's box, under the typed line.
+pub const SAID: [f32; 4] = [LINE_LEFT, 65.0, LINE_WIDE, 16.0];
+const CARD: f32 = 31.0;
+const OPEN_CARD: f32 = 72.0;
+const HINT_LINE: f32 = 19.0;
+
+/// Places the window's parts under each other.
+pub fn placed(pen: &Pen, says: &Says) -> Placed {
+    let plain = words(11.0);
+    let cap = |key: &str| pen.width(key, set(MONO_SEMI, 10.0)) + 10.0;
+    let mut y = SAID[1] + SAID[3];
+    let mut hints = Vec::new();
+    if !says.hints.is_empty() {
+        y += 4.0;
+        let mut x = LINE_LEFT;
+        for (key, does) in &says.hints {
+            let wide = cap(key) + 3.0 + pen.width(does, plain) + 10.0;
+            if x > LINE_LEFT && x + wide > LINE_LEFT + LINE_WIDE {
+                (x, y) = (LINE_LEFT, y + HINT_LINE);
+            }
+            hints.push((x, y));
+            x += wide;
+        }
+        y += HINT_LINE;
+    }
+    // How tall it is with its cards closed: what the window keeps while they
+    // step aside.
+    let card = |shown: bool| if shown { 5.0 + CARD } else { 0.0 };
+    let rest = SAID[1] + SAID[3] + card(says.waiting > 0) + card(says.inbox > 0);
+    let (mut follow_up, mut inbox, mut answers) = (None, None, Vec::new());
+    if says.aside {
+        y = y.max(rest);
+    } else {
+        if says.waiting > 0 {
+            let tall = if says.question.is_some() { OPEN_CARD } else { CARD };
+            follow_up = Some((y + 5.0, tall));
+            let mut x = LINE_LEFT + 10.0;
+            for (key, does) in says.question.iter().flat_map(|question| &question.answers) {
+                let wide = cap(key) + 3.0 + pen.width(does, plain);
+                answers.push([x, y + 5.0 + 48.0, wide, 18.0]);
+                x += wide + 10.0;
+            }
+            y += 5.0 + tall;
+        }
+        if says.inbox > 0 {
+            inbox = Some((y + 5.0, CARD));
+            y += 5.0 + CARD;
+        }
+    }
+    Placed { height: y + 6.0 + 3.0 - 2.0, hints, follow_up, inbox, answers }
+}
+
+/// The line, the keys and the cards of the TaskDeck window.
+pub fn deck(pen: &Pen, says: &Says, at: &Placed) {
+    pen.soften();
+    line(pen, &says.line);
+    for ((key, does), (x, y)) in says.hints.iter().zip(&at.hints) {
+        let end = key_cap(pen, *x, y + 4.0, 14.0, 5.0, key);
+        pen.glass(end + 3.0, y + 14.0, does, words(11.0), DIM, Halo::Screen);
+    }
+    if let Some((y, tall)) = at.follow_up {
+        card(pen, y, tall, if says.question.is_some() { AMBER } else { ink(255, 200, 87, 0.4) });
+        let title = match &says.question {
+            Some(question) => format!("Follow-up {}", question.count),
+            None => format!("Follow-up {}", says.waiting),
+        };
+        pen.soften();
+        let end = pen.glass(LINE_LEFT + 10.0, y + 20.0, &title.to_uppercase(), CARD_TITLE, AMBER_LINE, Halo::Lamp) + 2.2;
+        match &says.question {
+            None => {
+                let end = pen.glass(end, y + 20.0, if says.waiting == 1 { "block needs an answer" } else { "blocks need an answer" }, words(11.0), DIM, Halo::Screen);
+                key_cap(pen, end + 2.2, y + 10.0, 14.0, 5.0, "c");
+            }
+            Some(question) => {
+                pen.glass(end, y + 20.0, &format!("· {}", question.when), words(11.0), DIM, Halo::Screen);
+                severity(pen, LINE_LEFT + 10.0, y + 29.0, 13.0, question.severity);
+                pen.cut(LINE_LEFT + 26.0, y + 40.0, LINE_WIDE - 36.0, &question.task, strong(13.0), TEXT, Some(Halo::Screen));
+                for ((key, does), [x, top, ..]) in question.answers.iter().zip(&at.answers) {
+                    let end = key_cap(pen, *x, top + 2.0, 14.0, 5.0, key);
+                    pen.glass(end + 3.0, top + 12.0, does, words(11.0), TEXT, Halo::Screen);
+                }
+            }
+        }
+    }
+    if let Some((y, tall)) = at.inbox {
+        card(pen, y, tall, ink(178, 191, 200, 0.1));
+        let end = pen.text(LINE_LEFT + 10.0, y + 20.0, &format!("INBOX {}", says.inbox), CARD_TITLE, Color32::from_rgb(223, 234, 245)) + 2.2;
+        let text = if says.inbox == 1 { "imported item to sort, hatched on the board" } else { "imported items to sort, hatched on the board" };
+        pen.soften();
+        let end = pen.glass(end, y + 20.0, text, words(11.0), DIM, Halo::Screen);
+        key_cap(pen, end + 2.2, y + 10.0, 14.0, 5.0, "i");
+    }
+}
+
+const CARD_TITLE: super::Type = set(LEGEND, 13.0).spaced(2.08);
+
+/// A card's ground.
+fn card(pen: &Pen, y: f32, tall: f32, line: Color32) {
+    pen.fill(LINE_LEFT, y + tall, LINE_WIDE, 1.0, ink(255, 255, 255, 0.06));
+    pen.gradient(LINE_LEFT, y, LINE_WIDE, tall, ink(16, 18, 22, 0.92), ink(10, 12, 15, 0.92));
+    pen.inner_line(LINE_LEFT, y, LINE_WIDE, tall, 1.0, line);
+    pen.inner_line(LINE_LEFT + 1.0, y + 1.0, LINE_WIDE - 2.0, tall - 2.0, 1.0, ink(0, 0, 0, 0.8));
+    pen.fill(LINE_LEFT + 1.0, y + 1.0, LINE_WIDE - 2.0, 1.0, ink(255, 255, 255, 0.05));
+}
+
+/// The line under the typed line.
+fn line(pen: &Pen, says: &Line) {
+    let (x, wide, base) = (LINE_LEFT + 2.0, LINE_WIDE - 4.0, SAID[1] + 13.0);
+    let halo = Halo::Screen;
+    let cap = |x: f32, key: &str| key_cap(pen, x, SAID[1] + 3.0, 12.0, 4.0, key);
+    match says {
+        Line::Keys(keys) => {
+            let mut x = x;
+            for (key, does) in keys {
+                let end = cap(x, key);
+                x = pen.glass(end + 3.0, base, does, words(12.0), Color32::from_rgb(219, 226, 233), halo) + 12.0;
+            }
+        }
+        Line::Mode(mode, text) => {
+            let end = pen.glass(x, base, mode, set(MONO_SEMI, 11.0).spaced(0.66), Color32::from_rgb(190, 222, 250), halo) + pen.width(" ", words(12.0));
+            pen.cut(end, base, x + wide - end, text, words(12.0), TEXT, Some(halo));
+        }
+        Line::Item(text, after) => {
+            let gap = pen.width(" ", words(12.0));
+            let of = |piece: &Piece| match piece {
+                Piece::Words(text) => pen.width(text, words(12.0)),
+                Piece::Key(key) => pen.width(key, set(MONO_SEMI, 10.0)) + 8.0 + 3.0,
+            };
+            let tail: f32 = after.iter().map(of).sum();
+            let mut x = pen.cut(x, base - 1.0, wide - tail, text, set(MONO, 12.0), TEXT, Some(halo));
+            for piece in after {
+                x = match piece {
+                    Piece::Words(text) => {
+                        // Spaces at its ends keep it from the keys.
+                        let lead = if text.starts_with(' ') { gap } else { 0.0 };
+                        pen.glass(x + lead, base, text.trim(), words(12.0), FAINT, halo);
+                        x + of(piece)
+                    }
+                    Piece::Key(key) => cap(x, key) + 3.0,
+                };
+            }
+        }
+        Line::Said { text, undo, warns } => {
+            let tail = "· u takes it back";
+            let gap = pen.width(" ", words(12.0));
+            let room = if *undo { pen.width(tail, words(12.0)) + gap } else { 0.0 };
+            let end = pen.cut(x, base, wide - room, text, words(12.0), if *warns { Color32::from_rgb(255, 159, 125) } else { AMBER }, Some(halo));
+            if *undo {
+                pen.glass(end + gap, base, tail, words(12.0), FAINT, halo);
+            }
+        }
+    }
+}
+
+/// What is dragged: a bar where it would land, at the pointer's height, and
+/// under it a plate with where that is; grey and dashed where it fits nowhere.
+pub fn dragged(pen: &Pen, x: f32, y: f32, w: f32, lands: bool, says: &str) {
+    pen.soften();
+    if lands {
+        pen.glow(x, y, w, 14.0, 5.0, ink(255, 170, 50, 0.4));
+        pen.fill(x, y, w, 14.0, ink(255, 200, 87, 0.42));
+        pen.inner_line(x, y, w, 14.0, 1.0, AMBER);
+    } else {
+        pen.fill(x, y, w, 14.0, ink(205, 216, 228, 0.16));
+        let line = Color32::from_rgb(207, 216, 224);
+        for (x, y, long, down) in [(x, y, w, false), (x, y + 13.0, w, false), (x, y, 14.0, true), (x + w - 1.0, y, 14.0, true)] {
+            pen.dashes(x, y, long, down, line);
+        }
+    }
+    let set = strong(12.0);
+    let (y, wide) = (y + 17.0, pen.width(says, set) + 16.0);
+    pen.fill(x, y, wide, 21.0, ink(7, 11, 13, 0.95));
+    pen.inner_line(x, y, wide, 21.0, 1.0, if lands { AMBER } else { ink(205, 216, 228, 0.5) });
+    pen.text(x + 8.0, y + 15.0, says, set, if lands { Color32::WHITE } else { DIM });
 }
 
 // ---------------------------------------------------------------- the top band
@@ -132,19 +375,33 @@ pub fn next_up(pen: &Pen, frame: &Frame, says: &Headline) {
 }
 
 /// The landmarks, the nearest three: how far off, what, and what is still to
-/// plan for it at which pace.
-pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark]) {
-    const ROWS: usize = 3;
-    let shown = if marks.len() > ROWS { ROWS - 1 } else { marks.len() };
+/// plan for it at which pace. What is wrong takes the place of the first two.
+pub fn landmarks(pen: &Pen, plan: &Plan, marks: &[Landmark], alert: Option<&Alert>) {
+    let rows = if alert.is_some() { 1 } else { 3 };
+    let shown = if alert.is_some() { marks.len().min(1) } else if marks.len() > rows { rows - 1 } else { marks.len() };
     let count = if shown < marks.len() { format!("{shown} of {}", marks.len()) } else if marks.is_empty() { String::new() } else { marks.len().to_string() };
     window(pen, &LANDMARKS, "Landmarks", "M-03", GLASS_TOP, false, Beside { count: &count, ..Beside::default() });
-    let [x, top, w, _] = LANDMARKS.screen();
-    for row in 0..marks.len().min(ROWS) {
+    let [x, mut top, w, _] = LANDMARKS.screen();
+    if alert.is_some() {
+        pen.fill(x, top, w, 41.0, ink(58, 69, 77, 0.7));
+        top += 42.0;
+    }
+    for row in 0..marks.len().min(rows) {
         pen.fill(x, top + 21.0 * row as f32, w, 20.0, ink(254, 255, 255, 0.035));
     }
     pen.soften();
     let halo = Halo::Screen;
-    for (row, mark) in marks.iter().take(ROWS).enumerate() {
+    if let Some(alert) = alert {
+        let y = LANDMARKS.screen()[1];
+        // The figure ends beside the landmarks' own, a long one further on.
+        let set = set(MONO, 24.0).spaced(-0.96);
+        let from = (1068.0 - pen.width(&alert.figure, set)).max(1004.0);
+        let end = pen.glass(from, y + 29.0, &alert.figure, set, AMBER, halo).max(1068.0) + 12.0;
+        let room = 1438.0 - end;
+        pen.cut(end, y + 21.5, room, &alert.head, strong(20.0), WHITE, Some(halo));
+        pen.cut(end, y + 36.5, room, &alert.text, words(12.0), Color32::from_rgb(226, 237, 246), Some(halo));
+    }
+    for (row, mark) in marks.iter().take(rows).enumerate() {
         let y = top + 21.0 * row as f32;
         let count = |text: &str| {
             pen.glass_to(1064.0, y + 16.0, text, set(LEGEND, 15.0), Color32::from_rgb(207, 216, 222), halo);
@@ -373,11 +630,13 @@ pub fn load_notes(load: &Load, plan: &Plan) -> Vec<String> {
 
 // ---------------------------------------------------------------- the tasks
 
-/// The task list in `frame`, whose heading says how many there are.
-pub fn tasks(pen: &Pen, frame: &Frame, rows: &[ListRow], sight: &InSight, calendars: &[Calendar], finished: usize) {
+/// The task list in `frame`, whose heading says how many there are; `lit` when
+/// the keys act on it.
+#[allow(clippy::too_many_arguments)]
+pub fn tasks(pen: &Pen, frame: &Frame, rows: &[ListRow], sight: &InSight, calendars: &[Calendar], finished: usize, selected: Option<u64>, lit: bool) {
     let count = rows.iter().filter(|row| matches!(row, ListRow::Task(_))).count().to_string();
     let note = format!("most pressing first · {finished} finished");
-    window(pen, frame, "Tasks", "M-06", GLASS_SIDE, false, Beside { count: &count, note: &note, sink: 0.5, ..Beside::default() });
+    window(pen, frame, "Tasks", "M-06", GLASS_SIDE, lit, Beside { count: &count, note: &note, sink: 0.5, ..Beside::default() });
     let [x, y, w, _] = frame.screen();
     let list = &pen.within(pen.rect(x, y, w, sight.height));
     list.soften();
@@ -387,7 +646,12 @@ pub fn tasks(pen: &Pen, frame: &Frame, rows: &[ListRow], sight: &InSight, calend
         let seen = top + row.height() > y && top < y + sight.height;
         match row {
             ListRow::Heading(group, count) => headings.push((top, group.name(), *count)),
-            ListRow::Task(task) if seen => task_row(list, task, calendars, x, top, w),
+            ListRow::Task(task) if seen => {
+                if selected == Some(task.id) {
+                    selection(list, x, top, w, row.height());
+                }
+                task_row(list, task, calendars, x, top, w);
+            }
             ListRow::Task(_) => {}
         }
         top += row.height();
@@ -409,6 +673,15 @@ pub fn tasks(pen: &Pen, frame: &Frame, rows: &[ListRow], sight: &InSight, calend
         pen.soften();
         pen.glass(x + 9.0, y + 23.0, "No tasks yet.", set(WORD, 12.0), DIM, Halo::Screen);
     }
+}
+
+/// The ground of the selected task's row.
+fn selection(pen: &Pen, x: f32, y: f32, w: f32, h: f32) {
+    pen.soften();
+    pen.glow(x, y, w, h, 4.5, ink(255, 200, 87, 0.16));
+    pen.across(x, y, w, h, ink(255, 200, 87, 0.2), ink(255, 200, 87, 0.03));
+    pen.fill(x, y, 4.0, h, AMBER);
+    pen.soften();
 }
 
 fn heading(pen: &Pen, name: &str, count: usize, x: f32, y: f32, w: f32) {
@@ -512,9 +785,14 @@ pub enum MenuLine {
     Rule,
 }
 
-/// The menu's box, under its key: x, y, width, height.
-pub fn menu_box(lines: &[MenuLine]) -> [f32; 4] {
-    [1660.0, 26.0, 250.0, 12.0 + lines.iter().map(menu_line).sum::<f32>()]
+/// Where the TaskDeck menu hangs, under its key.
+pub const MENU: [f32; 2] = [1660.0, 26.0];
+
+/// A menu's box from its corner `at`, moved so that all of it is on the stage:
+/// x, y, width, height.
+pub fn menu_box(at: [f32; 2], lines: &[MenuLine]) -> [f32; 4] {
+    let (w, h) = (250.0, 12.0 + lines.iter().map(menu_line).sum::<f32>());
+    [at[0].min(super::SIZE.x - w - 4.0), at[1].min(super::SIZE.y - h - 4.0), w, h]
 }
 
 fn menu_line(line: &MenuLine) -> f32 {
@@ -524,9 +802,10 @@ fn menu_line(line: &MenuLine) -> f32 {
     }
 }
 
-/// Where each choice is: y and height, across the whole box.
-pub fn menu_choices(lines: &[MenuLine]) -> Vec<[f32; 2]> {
-    let mut y = 26.0 + 6.0;
+/// Where each choice is in a box that starts at `top`: y and height, across
+/// all of it.
+pub fn menu_choices(top: f32, lines: &[MenuLine]) -> Vec<[f32; 2]> {
+    let mut y = top + 6.0;
     let mut places = Vec::new();
     for line in lines {
         if let MenuLine::Choice(_) = line {
@@ -537,9 +816,9 @@ pub fn menu_choices(lines: &[MenuLine]) -> Vec<[f32; 2]> {
     places
 }
 
-/// The menu, open.
-pub fn menu(pen: &Pen, lines: &[MenuLine], under_pointer: Option<usize>) {
-    let [x, y, w, h] = menu_box(lines);
+/// A menu, open.
+pub fn menu(pen: &Pen, place: [f32; 4], lines: &[MenuLine], under_pointer: Option<usize>) {
+    let [x, y, w, h] = place;
     pen.soften();
     pen.glow(x, y + 10.0, w, h, 14.0, ink(0, 0, 0, 0.6));
     pen.ring(x, y, w, h, 1.0, ink(200, 212, 224, 0.26));
@@ -552,7 +831,15 @@ pub fn menu(pen: &Pen, lines: &[MenuLine], under_pointer: Option<usize>) {
                 if on {
                     pen.fill(x + 3.0, at, w - 6.0, 25.0, ink(184, 203, 224, 0.14));
                 }
-                pen.text(x + 15.0, at + 17.0, text, set(WORD, 12.0), if on { Color32::WHITE } else { TEXT });
+                let colour = if on { Color32::WHITE } else { TEXT };
+                match text.strip_prefix("★ ") {
+                    // A sign has a place of its own before the words.
+                    Some(rest) => {
+                        pen.text(x + 15.0, at + 17.0, "★", set(WORD, 12.0), colour);
+                        pen.text(x + 31.0, at + 17.0, rest, set(WORD, 12.0), colour);
+                    }
+                    None => drop(pen.text(x + 15.0, at + 17.0, text, set(WORD, 12.0), colour)),
+                }
                 choice += 1;
             }
             MenuLine::Rule => {
@@ -572,7 +859,7 @@ mod tests {
     /// the windows above them do not need.
     #[test]
     fn the_side_column_fills_the_height() {
-        let [taskdeck, load, tasks] = column(TASKDECK_AT_REST, LOAD_AT_REST);
+        let [taskdeck, load, tasks] = column(160.0, LOAD_AT_REST);
         assert_eq!((taskdeck.y, taskdeck.h), (2.0, 160.0));
         assert_eq!((load.y, load.h), (168.0, 110.0));
         assert_eq!((tasks.y, tasks.h), (284.0, 680.0));
@@ -594,9 +881,11 @@ mod tests {
     #[test]
     fn the_menus_choices_stand_in_its_box() {
         let lines = [MenuLine::Choice("Settings".into()), MenuLine::Choice("Archive".into()), MenuLine::Rule, MenuLine::Choice("Quit".into())];
-        let [_, y, _, h] = menu_box(&lines);
-        let places = menu_choices(&lines);
+        let [_, y, _, h] = menu_box(MENU, &lines);
+        let places = menu_choices(y, &lines);
         assert_eq!(places, [[32.0, 25.0], [57.0, 25.0], [90.0, 25.0]]);
         assert!(places.iter().all(|[top, tall]| *top >= y && top + tall <= y + h));
+        let [x, y, w, h] = menu_box([1900.0, 1060.0], &lines);
+        assert!(x + w <= 1920.0 && y + h <= 1080.0, "all of it is on the stage");
     }
 }

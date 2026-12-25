@@ -18,6 +18,8 @@ pub struct Demo {
     /// The tasks in the order of the pictures.
     pub ranked: Vec<u64>,
     pub finished: usize,
+    /// How many imported things wait to be sorted.
+    pub inbox: usize,
 }
 
 /// The calendars on the pictures: the user's own first, then the routines'
@@ -149,7 +151,7 @@ impl Demo {
                 plan.arrivals.push(Arrival { id: EventId::Feed(900 + n as u64), title: text(&i["deadline"]).into(), calendar: calendar(&i["calendar"]), due });
             }
         }
-        plan.index();
+        plan.key_blocks();
 
         let readings = |of: &Value| {
             list(of)
@@ -171,6 +173,7 @@ impl Demo {
             weather: [readings(&demo["weather"]["today"]), readings(&demo["weather"]["tomorrow"])],
             notes: text(&demo["notes"]).into(),
             finished: list(&demo["finished"]).count(),
+            inbox: list(&demo["inbox"]).count(),
             plan,
         }
     }

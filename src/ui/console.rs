@@ -12,12 +12,21 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use std::collections::HashMap;
+
 use super::*;
 use chrono::NaiveDateTime;
-use crate::console::{self as layout, Input, ListRow, Parts, Reading, Scale, Step, View, Window as BoardWindow, gather};
+use crate::console::desk::{Acting, Choice, Desk, Mode, Scene};
+use crate::console::marks::{FeedEvent, Marks};
+use crate::console::write::Undo;
+use crate::console::{self as layout, Input, Item, ListRow, Parts, Reading, Scale, Step, View, Window as BoardWindow, gather};
+use crate::plan::edit::Edit;
 use crate::plan::{self, Plan};
 use crate::skin::console::plates::{Level, Plates};
 use crate::skin::console::{self as look, Frame, Pen, board, side};
+use hands::Grabbed;
+
+mod hands;
 
 /// What the screen keeps between frames.
 pub(super) struct ConsoleState {
@@ -27,12 +36,25 @@ pub(super) struct ConsoleState {
     /// the file it was made from; both while the skin is on.
     plates: Option<Rc<Plates>>,
     picture: Option<(String, TextureHandle)>,
-    /// What has been brought into view, counted from this day.
-    view: View,
+    /// What is being done on the board and what is in view, counted from this
+    /// day; and the press of the mouse that is not over yet.
+    desk: Desk,
     from: Option<NaiveDate>,
-    /// How far the task list is scrolled.
+    grabbed: Option<Grabbed>,
+    /// What takes the last change back.
+    undo: Option<Undo>,
+    /// This desktop's marks, once they were read; and how often the screen has
+    /// changed the board or them.
+    marks: Marks,
+    marks_read: bool,
+    changes: u64,
+    /// What was done to the demo board.
+    played: Vec<Edit>,
+    /// How far the task list is scrolled, and the selection it was last
+    /// scrolled for.
     scroll: f32,
-    menu: bool,
+    shown: Option<u64>,
+    menu: Option<Menu>,
     /// When the wheel last turned a page.
     wheel_at: f64,
     /// The hours every day row shows, from and to, in minutes.
@@ -42,16 +64,32 @@ pub(super) struct ConsoleState {
     laid: Option<Rc<Laid>>,
 }
 
+/// A menu that is open.
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    /// The TaskDeck window's.
+    App,
+    /// The small one on a block or an event, where the pointer was.
+    Item { item: Item, at: [f32; 2] },
+}
+
 impl ConsoleState {
     pub(super) fn new([from, to]: [u32; 2]) -> ConsoleState {
         ConsoleState {
             soft: Rc::default(),
             plates: None,
             picture: None,
-            view: View::default(),
+            desk: Desk::default(),
             from: None,
+            grabbed: None,
+            undo: None,
+            marks: Marks::default(),
+            marks_read: false,
+            changes: 0,
+            played: Vec::new(),
             scroll: 0.0,
-            menu: false,
+            shown: None,
+            menu: None,
             wheel_at: 0.0,
             window: (from as i32 * 60, to as i32 * 60),
             held: None,
@@ -67,7 +105,8 @@ impl ConsoleState {
         self.picture = None;
         self.held = None;
         self.laid = None;
-        self.menu = false;
+        self.menu = None;
+        self.grabbed = None;
     }
 }
 
@@ -80,6 +119,7 @@ struct Source {
     minute: NaiveDateTime,
     weeks_on: i32,
     filters: crate::subscriptions::FeedFilters,
+    changes: u64,
 }
 
 /// The board, and what depends on nothing else.
@@ -90,22 +130,37 @@ struct Held {
     load: Option<plan::Load>,
     weather: [Vec<Reading>; 2],
     marks: Vec<layout::Landmark>,
+    alert: Option<layout::Alert>,
     tasks: Vec<ListRow>,
+    /// The tasks as the list has them, from the top.
+    order: Vec<u64>,
     finished: usize,
+    /// The calendars' events as their files name them, by the ids they have on
+    /// the board; and how many imported things wait to be sorted.
+    feeds: HashMap<u64, FeedEvent>,
+    inbox: usize,
 }
 
-/// The board laid out for a view.
+/// The tasks of a list, from the top.
+fn order_of(rows: &[ListRow]) -> Vec<u64> {
+    rows.iter().filter_map(|row| if let ListRow::Task(task) = row { Some(task.id) } else { None }).collect()
+}
+
+/// The board laid out for a view, and for what is being done on it.
 struct Laid {
     held: Rc<Held>,
     view: View,
+    acting: Acting,
+    /// The board while a block's end is pulled.
+    draft: Option<Plan>,
     pixels_per_point: f32,
     scale: Scale,
     board: layout::Board,
 }
 
-/// What a real board shows before its later parts are built: the kinds of
-/// day, the quiet evening and the questions about ended blocks are not there.
-const SO_FAR: Parts = Parts { kinds: false, quiet: false, follow_up: false };
+/// What a real board shows before its later parts are built: the kinds of day
+/// and the quiet evening are not there.
+const SO_FAR: Parts = Parts { kinds: false, quiet: false, follow_up: true };
 
 /// Whether a debug build shows the handover's demo board, all parts of it, to
 /// be compared with the reference pictures. A release build never does.
@@ -113,13 +168,12 @@ fn demo() -> bool {
     cfg!(debug_assertions) && std::env::var_os("TASKDECK_DEMO").is_some()
 }
 
-/// Something on the board that takes a click.
+/// A key on a strip of the board.
 struct Spot {
     /// In the stage's points: x, y, width, height.
     at: [f32; 4],
     step: Step,
-    /// What a key does; the days say nothing.
-    tip: Option<&'static str>,
+    tip: &'static str,
 }
 
 impl TaskApp {
@@ -138,19 +192,41 @@ impl TaskApp {
         // A window over the board owns the keys and the mouse, and so does the
         // menu, though that one is this screen's own.
         let covered = modal_owned_frame || self.any_modal_open();
-        self.console_follow_midnight();
-        let held = self.console_held();
-        self.console_keys(&ctx, &held.plan, covered);
+        self.console_begin();
+        self.console_followed();
+        self.console_keys(&ctx, covered);
         let laid = self.console_laid(&pen);
 
-        let under = covered || self.console.menu;
-        self.console_board(ui, &pen, &laid, under);
+        let under = covered || self.console.menu.is_some();
+        let mut spots = self.console_board(ui, &pen, &laid, under);
         self.console_top(&pen, &laid.held);
-        self.console_side(ui, &pen, &laid.held, under);
-        // The light on the glass lies over everything but the menu.
+        let (deck, list) = self.console_side(ui, &pen, &laid.held, under);
+        // The light on the glass lies over everything but what is dragged and
+        // the menus.
         pen.cover();
-        self.console_menu(ui, &pen, covered);
+        self.console_dragged(ui, &pen, &laid);
+        spots.push([side::MENU_KEY[0], 0.0, side::MENU_KEY[1], 25.0]);
+        if !under {
+            self.console_mouse(ui, &pen, &laid, &deck, &list, &spots);
+        }
+        self.console_menu(ui, &pen, &laid.held, covered);
         pen.lay_soft();
+    }
+
+    /// Before anything else: this desktop's marks, the first time, and the days
+    /// counted from today.
+    fn console_begin(&mut self) {
+        if !self.console.marks_read {
+            self.console.marks_read = true;
+            if !demo() {
+                self.console.marks = Marks::read(&self.dirs.data);
+                if self.console.marks.since.is_none() {
+                    self.console.marks.since = Some(self.date);
+                    self.console_save_marks();
+                }
+            }
+        }
+        self.console_follow_midnight();
     }
 
     /// The chosen picture as it lies behind the glass, made again when another
@@ -175,7 +251,8 @@ impl TaskApp {
     fn console_follow_midnight(&mut self) {
         let today = self.date.date_naive();
         if let Some(from) = self.console.from.filter(|from| *from != today) {
-            self.console.view.after_midnight((today - from).num_days() as i32);
+            self.console.desk.after_midnight((today - from).num_days() as i32);
+            self.console.grabbed = None;
         }
         self.console.from = Some(today);
     }
@@ -188,13 +265,14 @@ impl TaskApp {
             version: self.board.version(),
             weather: self.board.weather_version(),
             minute: now.naive_local().with_second(0).and_then(|t| t.with_nanosecond(0)).unwrap_or(now.naive_local()),
-            weeks_on: self.console.view.weeks_on,
+            weeks_on: self.console.desk.view.weeks_on,
             filters: self.feed_filters.clone(),
+            changes: self.console.changes,
         };
         if let Some(held) = self.console.held.as_ref().filter(|held| held.source == source) {
             return held.clone();
         }
-        let held = Rc::new(if demo() { held_demo(source, self.console.window) } else { self.console_gather(source) });
+        let held = Rc::new(if demo() { held_demo(source, self.console.window, &self.console.played) } else { self.console_gather(source) });
         self.console.held = Some(held.clone());
         held
     }
@@ -207,20 +285,27 @@ impl TaskApp {
             overlay: self.board.overlay(),
             subscriptions: self.board.subscriptions(),
             filters: &self.feed_filters,
+            marks: &self.console.marks,
             now: self.date,
         };
-        // This week and the next, and five weeks from wherever they are paged.
-        let ahead = 14 + 7 * (source.weeks_on + 5) + 1;
-        let (plan, _) = gather::plan(&sources, settings, ahead);
+        // This week and the next, five weeks from wherever they are paged, and
+        // the two more in which `p` may look for room.
+        let ahead = 14 + 7 * (source.weeks_on + 5) + 15;
+        let gather::Gathered { plan, feeds } = gather::plan(&sources, settings, ahead);
         let today = self.date.date_naive();
         let weather = self
             .board
             .with_weather(|report| gather::weather(report.hours.iter().map(|hour| gather::Hour { time: &hour.t, degrees: hour.temp, code: hour.code }), today, self.console.window))
             .unwrap_or_default();
+        let tasks = layout::task_list(&plan, &self.board.ranked_ids(self.date));
         Held {
-            tasks: layout::task_list(&plan, &self.board.ranked_ids(self.date)),
+            order: order_of(&tasks),
+            tasks,
             finished: self.board.archive.entries().iter().filter(|row| row.outcome == Outcome::Finished && !row.is_event && row.recurrence.is_none()).count(),
-            marks: Vec::new(),
+            marks: layout::landmarks(&plan),
+            alert: layout::alert(&plan, SO_FAR, false),
+            feeds,
+            inbox: 0,
             parts: SO_FAR,
             load: None,
             weather,
@@ -232,57 +317,30 @@ impl TaskApp {
     /// The board laid out, again when it or the view has changed.
     fn console_laid(&mut self, pen: &Pen) -> Rc<Laid> {
         let held = self.console_held();
-        let (view, pixels_per_point) = (self.console.view, pen.painter.ctx().pixels_per_point());
-        if let Some(laid) = self.console.laid.as_ref().filter(|laid| Rc::ptr_eq(&laid.held, &held) && laid.view == view && laid.pixels_per_point == pixels_per_point) {
+        let scene = Scene { plan: &held.plan, order: &held.order, parts: held.parts };
+        let drag = self.console.grabbed.as_ref().and_then(|grabbed| grabbed.drag.as_ref());
+        let (acting, draft) = (self.console.desk.acting(&scene, drag), drag.and_then(|drag| drag.draft(&held.plan)));
+        let (view, pixels_per_point) = (self.console.desk.shown(&held.plan), pen.painter.ctx().pixels_per_point());
+        let same = |laid: &&Rc<Laid>| {
+            Rc::ptr_eq(&laid.held, &held) && laid.view == view && laid.acting == acting && laid.pixels_per_point == pixels_per_point && laid.draft.as_ref().map(|plan| &plan.blocks) == draft.as_ref().map(|plan| &plan.blocks)
+        };
+        if let Some(laid) = self.console.laid.as_ref().filter(same) {
             return laid.clone();
         }
         let measure = |text: &str, size: f32, semibold: bool| look::words_width(&pen.painter, text, size, semibold);
-        let input = Input { plan: &held.plan, view, parts: held.parts, load: held.load.as_ref(), weather: [&held.weather[0], &held.weather[1]], measure: &measure };
+        let plan = draft.as_ref().unwrap_or(&held.plan);
+        let input = Input { plan, view, parts: held.parts, load: held.load.as_ref(), weather: [&held.weather[0], &held.weather[1]], measure: &measure, acting: &acting };
         let board = layout::board(&input);
-        let laid = Rc::new(Laid { view, pixels_per_point, scale: Scale::new(held.plan.window()), board, held });
+        let laid = Rc::new(Laid { view, acting, draft, pixels_per_point, scale: Scale::new(held.plan.window()), board, held });
         self.console.laid = Some(laid.clone());
         laid
     }
 
-    // ------------------------------------------------------------ the keys
-
-    /// The keys that move the view; nothing answers while a field has the
-    /// keyboard or a window lies over the board.
-    fn console_keys(&mut self, ctx: &Context, plan: &Plan, covered: bool) {
-        if covered || ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        let pressed: Vec<Key> = ctx.input(|i| {
-            let plain = |event: &egui::Event| match event {
-                egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.any() => Some(*key),
-                _ => None,
-            };
-            i.events.iter().filter_map(plain).collect()
-        });
-        for key in pressed {
-            if self.console.menu {
-                // The topmost open thing owns the keyboard.
-                self.console.menu = key != Key::Escape;
-                continue;
-            }
-            let step = match key {
-                Key::L | Key::ArrowRight => Step::Next,
-                Key::H | Key::ArrowLeft => Step::Previous,
-                Key::T => Step::Today,
-                Key::Escape => Step::Back,
-                Key::PageDown => Step::Weeks(5),
-                Key::PageUp => Step::Weeks(-5),
-                _ => continue,
-            };
-            self.console.view.step(plan, step);
-        }
-    }
-
     // ------------------------------------------------------------ the board, drawn
 
-    /// The board's windows: plates, rows and strips. What was clicked is in
-    /// view from the next frame on.
-    fn console_board(&mut self, ui: &mut Ui, pen: &Pen, laid: &Laid, covered: bool) {
+    /// The board's windows: plates, rows and strips. Returns where the strips'
+    /// keys are.
+    fn console_board(&mut self, ui: &mut Ui, pen: &Pen, laid: &Laid, covered: bool) -> Vec<[f32; 4]> {
         let (plan, view) = (&laid.held.plan, laid.view);
         let top = layout::BOARD_TOP as f32;
         let level = |window: BoardWindow| match window {
@@ -296,41 +354,34 @@ impl TaskApp {
         for frame in &frames {
             look::plate(pen, frame);
         }
+        // While a block is in hand the days it is not on step back.
+        let steps = ui.ctx().animate_bool_with_time(egui::Id::new("console_steps_back"), laid.acting.hand.is_some(), STEP_BACK);
+        let strength = |front: bool, after: bool| 1.0 - (1.0 - if front { 1.0 } else if after { 0.82 } else { 0.5 }) * steps;
         for row in &laid.board.days {
-            board::day(pen, row, &plan.calendars, &laid.scale);
+            board::day(pen, row, &plan.calendars, &laid.scale, strength(row.in_front, row.after_front));
         }
         for row in &laid.board.weeks {
-            board::week(pen, row, &plan.calendars);
-        }
-
-        let mut spots: Vec<Spot> = Vec::new();
-        for row in laid.board.days.iter().filter(|row| row.day >= 0) {
-            // A day's label brings it to the front; so does all of a compact
-            // row, which has nothing else to click yet.
-            let wide = if row.mode == layout::Mode::Compact { layout::LABEL + layout::TIME } else { layout::LABEL };
-            spots.push(Spot { at: [0.0, top + row.y as f32, wide as f32, row.h as f32], step: Step::Front(row.day), tip: None });
-        }
-        for row in &laid.board.weeks {
-            let y = top + row.y as f32;
-            if let Some(first) = row.cells.first() {
-                spots.push(Spot { at: [0.0, y, layout::LABEL as f32, row.h as f32], step: Step::Front(first.day), tip: None });
-            }
-            for (at, cell) in row.cells.iter().enumerate() {
-                let (x, w) = board::cell_across(at);
-                spots.push(Spot { at: [x, y, w, row.h as f32 - 3.0], step: Step::Front(cell.day), tip: None });
-            }
+            board::week(pen, row, &plan.calendars, strength(false, false));
         }
 
         // One lit title: the window the keys act on.
-        let acts = match view.front {
-            _ if view.back > 0 => BoardWindow::Earlier,
-            None | Some(0) => BoardWindow::Today,
-            Some(1) => BoardWindow::Tomorrow,
-            Some(day) if day <= plan.last_row() => BoardWindow::DaysAfter,
-            Some(_) => BoardWindow::Weeks,
+        let mut spots: Vec<Spot> = Vec::new();
+        let day = match (view.front, self.console.desk.mode()) {
+            (_, Mode::Rest | Mode::Asking) if view.back > 0 => Some(-view.back),
+            (None, Mode::Picked) => Some(0),
+            (None, Mode::Rest) if laid.acting.selected.is_none() => Some(0),
+            (_, Mode::Asking) => None,
+            (front, _) => front,
         };
+        let acts = day.map(|day| match day {
+            ..0 => BoardWindow::Earlier,
+            0 => BoardWindow::Today,
+            1 => BoardWindow::Tomorrow,
+            _ if day <= plan.last_row() => BoardWindow::DaysAfter,
+            _ => BoardWindow::Weeks,
+        });
         for (window, frame) in laid.board.windows.iter().zip(&frames) {
-            let (y, lit) = (frame.y, window.window == acts);
+            let (y, lit) = (frame.y, Some(window.window) == acts);
             let paged = format!("Weeks +{}", view.weeks_on);
             let legend = match window.window {
                 BoardWindow::Earlier => "Earlier",
@@ -351,27 +402,26 @@ impl TaskApp {
                 let place = side::key_at(at, keys.len(), y);
                 let at = [place[0], place[1], side::KEY[0], side::KEY[1]];
                 side::key(pen, place, *shows, !covered && over(ui, pen, at));
-                spots.push(Spot { at, step: *step, tip: Some(tip(*shows, window.window)) });
+                spots.push(Spot { at, step: *step, tip: tip(*shows, window.window) });
             }
         }
 
-        if covered {
-            return;
-        }
-        let mut taken = None;
-        for (n, spot) in spots.iter().enumerate() {
-            let [x, y, w, h] = spot.at;
-            let answer = ui.interact(pen.rect(x, y, w, h), egui::Id::new(("console_spot", n)), egui::Sense::click());
-            let answer = if let Some(tip) = spot.tip { answer.on_hover_text(tip) } else { answer };
-            if answer.clicked() {
-                taken = Some(spot.step);
+        if !covered {
+            let mut taken = None;
+            for (n, spot) in spots.iter().enumerate() {
+                let [x, y, w, h] = spot.at;
+                // Not one that Tab could go to: Tab is the board's.
+                if ui.interact(pen.rect(x, y, w, h), egui::Id::new(("console_spot", n)), egui::Sense::CLICK).on_hover_text(spot.tip).clicked() {
+                    taken = Some(spot.step);
+                }
             }
+            if let Some(step) = taken {
+                self.console.desk.view.step(plan, step);
+                ui.ctx().request_repaint();
+            }
+            self.console_wheel(ui, pen, laid);
         }
-        if let Some(step) = taken {
-            self.console.view.step(plan, step);
-            ui.ctx().request_repaint();
-        }
-        self.console_wheel(ui, pen, laid);
+        spots.into_iter().map(|spot| spot.at).collect()
     }
 
     /// The wheel pages the weeks ahead, a week at a time, and walks through the
@@ -390,11 +440,12 @@ impl TaskApp {
         let step = match under.map(|window| window.window) {
             Some(BoardWindow::Weeks) => Step::Weeks(if turned < 0.0 { 1 } else { -1 }),
             // Never past the last of them: closing Earlier is Esc's.
-            Some(BoardWindow::Earlier) if turned > 0.0 || self.console.view.back > 1 => Step::Earlier(if turned < 0.0 { -1 } else { 1 }),
+            Some(BoardWindow::Earlier) if turned > 0.0 || self.console.desk.view.back > 1 => Step::Earlier(if turned < 0.0 { -1 } else { 1 }),
             _ => return,
         };
         self.console.wheel_at = time;
-        self.console.view.step(&laid.held.plan, step);
+        self.console.desk.said = None;
+        self.console.desk.view.step(&laid.held.plan, step);
         ui.ctx().request_repaint();
     }
 
@@ -413,20 +464,92 @@ impl TaskApp {
         let frame = side::next_up_frame(clock);
         let measure = |text: &str, size: f32, semibold: bool| look::words_width(&pen.painter, text, size, semibold);
         side::next_up(pen, &frame, &layout::headline(plan, side::next_up_room(&frame), &measure));
-        side::landmarks(pen, plan, &held.marks);
+        side::landmarks(pen, plan, &held.marks, held.alert.as_ref());
     }
 
-    /// The side column: the typed line, load, the tasks and the notes.
-    fn console_side(&mut self, ui: &mut Ui, pen: &Pen, held: &Held, covered: bool) {
+    /// What the TaskDeck window says: what the keys act on and which there are,
+    /// or what just happened, and what waits for an answer.
+    fn console_says(&self, held: &Held) -> side::Says {
+        use side::{Line, Piece};
+        let (desk, plan) = (&self.console.desk, &held.plan);
+        let scene = Scene { plan, order: &held.order, parts: held.parts };
+        let waiting = desk.waiting(&scene);
+        let mode = desk.mode();
+        let named = |id: u64| plan.task(id).map_or("", |task| task.name.as_str());
+        let mut question = None;
+        let (line, hints) = match (mode, desk.hand.as_ref()) {
+            (Mode::Hand, Some(hand)) => (
+                Line::Mode("IN HAND", format!("{} · {} {}–{}", named(hand.task), layout::day_name(plan, hand.day, false), layout::clock(hand.start), layout::clock(hand.end))),
+                vec![("← →", "move"), ("Tab", "next gap"), ("1–9", "that gap"), ("↑ ↓", "day"), ("{ }", "shorter / longer"), ("Enter", "drop"), ("Del", "remove"), ("Esc", "cancel")],
+            ),
+            (Mode::Asking, _) => {
+                if let Some(block) = desk.asked(&scene) {
+                    let overlapped = !plan.ended(block);
+                    let day = match block.day {
+                        _ if overlapped => format!("an event now overlaps it · {}", layout::day_name(plan, block.day, false)),
+                        0 => "today".into(),
+                        -1 => "yesterday".into(),
+                        day => format!("{} days ago", -day),
+                    };
+                    question = Some(side::Question {
+                        count: format!("{} of {}", desk.asking.unwrap_or(0) + 1, waiting.len()),
+                        when: format!("{day} {}–{}", layout::clock(block.start), layout::clock(block.end)),
+                        severity: plan.task(block.task).and_then(|task| task.severity),
+                        task: format!("{} · {}", named(block.task), layout::duration(block.minutes())),
+                        answers: if overlapped {
+                            vec![("n", "plan it again"), ("s", "split around it"), ("d", "keep it there")]
+                        } else {
+                            vec![("d", "did it"), ("n", "not done"), ("x", "whole task finished")]
+                        },
+                    });
+                }
+                (Line::Mode("FOLLOW-UP", "what happened to this block?".into()), vec![("j k", "next / previous"), ("u", "take back"), ("Esc", "leave")])
+            }
+            (Mode::Picked, _) => {
+                let event = if let Some(Item::Event(id)) = desk.picked { plan.event(id) } else { None };
+                let block = if let Some(Item::Block(id)) = desk.picked { plan.block(id) } else { None };
+                let text = event.map(|event| plan.event_line(event)).or_else(|| Some(plan.task_line(plan.task(block?.task)?)));
+                let own = !matches!(desk.picked, Some(Item::Event(plan::EventId::Feed(_))));
+                let mut hints = if event.is_some() { vec![("Del", if own { "remove" } else { "hide" }), ("*", "star"), ("b", "backdrop or blocking")] } else { vec![("Enter", "lift it"), ("x", "done"), ("Del", "remove")] };
+                hints.extend([("Tab", "next item"), ("Esc", "leave")]);
+                (Line::Item(text.unwrap_or_default(), Vec::new()), hints)
+            }
+            _ => {
+                let line = match desk.selected.and_then(|id| plan.task(id)) {
+                    Some(task) => {
+                        let place = desk.preview(&scene).map(|(day, (start, end))| {
+                            let when = format!(" {} {}–{}", layout::day_name(plan, day, false), layout::clock(start), layout::clock(end));
+                            vec![Piece::Words(" · ".into()), Piece::Key("p"), Piece::Words(when)]
+                        });
+                        Line::Item(plan.task_line(task), place.unwrap_or_default())
+                    }
+                    None => Line::Keys(vec![("j k", "pick a task"), ("Tab", "pick an item"), ("h l", "another day"), ("t", "today")]),
+                };
+                (line, Vec::new())
+            }
+        };
+        let line = match &desk.said {
+            Some(said) => Line::Said { text: said.text.clone(), undo: said.undo && self.console.undo.is_some(), warns: said.warns },
+            None => line,
+        };
+        side::Says { line, hints, waiting: waiting.len(), question, inbox: held.inbox, aside: matches!(mode, Mode::Hand | Mode::Picked) }
+    }
+
+    /// The side column: the typed line, load, the tasks and the notes. Returns
+    /// where things are in the first window, and where the list is.
+    fn console_side(&mut self, ui: &mut Ui, pen: &Pen, held: &Held, covered: bool) -> (side::Placed, [f32; 4]) {
         let load_height = held.load.as_ref().map_or(side::LOAD_AT_REST, |load| side::load_height(side::load_notes(load, &held.plan).len()));
-        let [taskdeck, load, tasks] = side::column(side::TASKDECK_AT_REST, load_height);
+        let says = self.console_says(held);
+        let placed = side::placed(pen, &says);
+        let [taskdeck, load, tasks] = side::column(placed.height, load_height);
+        let mode = self.console.desk.mode();
 
         let (lamp, mut words, hint) = self.console_sync();
         if self.enable_fps_counter {
             words = format!("{words}{}{}", if words.is_empty() { "" } else { " · " }, self.fps_counter.text());
         }
         let room = if lamp.is_some() { side::LAMP_ROOM } else { 0.0 };
-        let (from, end) = side::window(pen, &taskdeck, "TaskDeck", "M-04", look::GLASS_SIDE, false, side::Beside { note: &words, room, keys: Some(side::MENU_KEY[0]), ..Default::default() });
+        let (from, end) = side::window(pen, &taskdeck, "TaskDeck", "M-04", look::GLASS_SIDE, mode == Mode::Asking, side::Beside { note: &words, room, keys: Some(side::MENU_KEY[0]), ..Default::default() });
         if let Some(lamp) = lamp {
             side::sync_lamp(pen, &taskdeck, from, lamp);
             if !covered {
@@ -434,6 +557,7 @@ impl TaskApp {
             }
         }
 
+        side::deck(pen, &says, &placed);
         match &held.load {
             Some(says) => side::load(pen, &load, says, &held.plan),
             None => {
@@ -445,11 +569,15 @@ impl TaskApp {
         if !covered && over(ui, pen, [x, y, w, room]) {
             self.console.scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
+        self.console_show_selected(held, room);
         let sight = layout::in_sight(&held.tasks, self.console.scroll, room);
         self.console.scroll = sight.scroll;
-        side::tasks(pen, &tasks, &held.tasks, &sight, &held.plan.calendars, held.finished);
+        let desk = &self.console.desk;
+        let lit = mode == Mode::Rest && desk.selected.is_some() && desk.view.front.is_none() && desk.view.back == 0;
+        side::tasks(pen, &tasks, &held.tasks, &sight, &held.plan.calendars, held.finished, desk.selected, lit);
 
         self.console_notes(ui, pen, covered);
+        (placed, [x, y, w, sight.height])
     }
 
     /// How sync stands: the lamp, a few words, and all of it for the pointer.
@@ -529,70 +657,110 @@ impl TaskApp {
         }
     }
 
-    // ------------------------------------------------------------ the menu
+    // ------------------------------------------------------------ the menus
 
-    /// The menu's key, and the menu while it is open: what the old screen's
-    /// top bar had and the board has no key for yet.
-    fn console_menu(&mut self, ui: &mut Ui, pen: &Pen, covered: bool) {
-        let [taskdeck, ..] = side::column(side::TASKDECK_AT_REST, side::LOAD_AT_REST);
-        let place = [side::MENU_KEY[0], taskdeck.y + 3.0, side::MENU_KEY[1], taskdeck.strip];
-        side::menu_key(pen, &taskdeck, !covered && over(ui, pen, place));
+    /// The menu's key on the TaskDeck strip, and the menu that is open: that
+    /// one, with what the old screen's top bar had and the board has no key for
+    /// yet, or the small one on an item.
+    fn console_menu(&mut self, ui: &mut Ui, pen: &Pen, held: &Held, covered: bool) {
+        let place = [side::MENU_KEY[0], 5.0, side::MENU_KEY[1], 20.0];
+        side::menu_key(pen, &Frame::new(1455.0, 2.0, 463.0, 0.0, 20.0), !covered && over(ui, pen, place));
         if covered {
-            self.console.menu = false;
+            self.console.menu = None;
             return;
         }
-        let key = ui.interact(pen.rect(place[0], place[1], place[2], place[3]), egui::Id::new("console_menu"), egui::Sense::click()).on_hover_text("Settings, archive, quit");
+        let key = ui.interact(pen.rect(place[0], place[1], place[2], place[3]), egui::Id::new("console_menu"), egui::Sense::CLICK).on_hover_text("Settings, archive, quit");
         if key.clicked() {
-            self.console.menu = !self.console.menu;
-        } else if self.console.menu {
-            let archived = self.board.archive.entries().len();
-            let choice = |text: &str| side::MenuLine::Choice(text.to_string());
-            let lines = [choice("Settings"), side::MenuLine::Choice(format!("Archive · {archived} in it")), side::MenuLine::Rule, choice("Quit")];
-            let place = side::menu_box(&lines);
-            let area = egui::Area::new(egui::Id::new("console_menu_lines")).order(egui::Order::Foreground).fade_in(false).fixed_pos(pen.rect(place[0], place[1], 1.0, 1.0).min);
-            let chosen = area
-                .show(ui.ctx(), |ui| {
-                    let [x, y, w, h] = place;
-                    ui.allocate_rect(pen.rect(x, y, w, h), egui::Sense::hover());
-                    let (mut pointed, mut chosen) = (None, None);
-                    for (n, [y, h]) in side::menu_choices(&lines).into_iter().enumerate() {
-                        let row = ui.interact(pen.rect(x, y, w, h), ui.id().with(n), egui::Sense::click());
-                        if row.hovered() {
-                            pointed = Some(n);
-                        }
-                        if row.clicked() {
-                            chosen = Some(n);
-                        }
-                    }
-                    // The shadow reaches past the area.
-                    side::menu(&pen.on(ui.ctx().layer_painter(ui.layer_id())), &lines, pointed);
-                    chosen
-                })
-                .inner;
-            match chosen {
-                Some(0) => self.settings_flag = true,
-                Some(1) => self.toggle_archive(),
-                Some(_) => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
-                None => {}
-            }
-            // A press anywhere else puts it away, and does nothing more.
-            if chosen.is_some() || (ui.input(|i| i.pointer.any_pressed()) && !over(ui, pen, place)) {
-                self.console.menu = false;
-            }
+            self.console.menu = if self.console.menu == Some(Menu::App) { None } else { Some(Menu::App) };
+            return;
         }
+        let Some(menu) = self.console.menu else { return };
+        let choice = |text: &str| side::MenuLine::Choice(text.to_string());
+        let hidden = self.console.marks.hidden();
+        let choices = if let Menu::Item { item, .. } = menu { Desk::choices(&held.plan, item) } else { Vec::new() };
+        let (corner, lines) = match menu {
+            Menu::App => {
+                let mut lines = vec![choice("Settings"), choice(&format!("Archive · {} in it", self.board.archive.entries().len()))];
+                if hidden > 0 {
+                    let events = if hidden == 1 { "event".to_string() } else { format!("{hidden} events") };
+                    lines.push(choice(&format!("Show the hidden {events} again")));
+                }
+                lines.extend([side::MenuLine::Rule, choice("Quit")]);
+                (side::MENU, lines)
+            }
+            Menu::Item { at, .. } => (at, choices.iter().map(|(_, name)| choice(name)).collect()),
+        };
+        let place = side::menu_box(corner, &lines);
+        let area = egui::Area::new(egui::Id::new("console_menu_lines")).order(egui::Order::Foreground).fade_in(false).fixed_pos(pen.rect(place[0], place[1], 1.0, 1.0).min);
+        let chosen = area
+            .show(ui.ctx(), |ui| {
+                let [x, y, w, h] = place;
+                ui.allocate_rect(pen.rect(x, y, w, h), egui::Sense::hover());
+                let (mut pointed, mut chosen) = (None, None);
+                for (n, [y, h]) in side::menu_choices(y, &lines).into_iter().enumerate() {
+                    let row = ui.interact(pen.rect(x, y, w, h), ui.id().with(n), egui::Sense::CLICK);
+                    if row.hovered() {
+                        pointed = Some(n);
+                    }
+                    if row.clicked() {
+                        chosen = Some(n);
+                    }
+                }
+                // The shadow reaches past the area.
+                side::menu(&pen.on(ui.ctx().layer_painter(ui.layer_id())), place, &lines, pointed);
+                chosen
+            })
+            .inner;
+        match (menu, chosen) {
+            (Menu::App, Some(0)) => self.settings_flag = true,
+            (Menu::App, Some(1)) => self.toggle_archive(),
+            (Menu::App, Some(2)) if hidden > 0 => {
+                self.console.marks.show_hidden();
+                self.console.changes += 1;
+                self.console_save_marks();
+            }
+            (Menu::App, Some(_)) => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+            (Menu::Item { item, .. }, Some(n)) => {
+                if let Some((choice, _)) = choices.get(n) {
+                    self.console_choose(item, *choice);
+                }
+            }
+            (_, None) => {}
+        }
+        // A press anywhere else puts it away, and does nothing more.
+        if chosen.is_some() || (ui.input(|i| i.pointer.any_pressed()) && !over(ui, pen, place)) {
+            self.console.menu = None;
+        }
+    }
+
+    fn console_choose(&mut self, item: Item, choice: Choice) {
+        let held = self.console_followed();
+        let selected = self.console.desk.selected;
+        let act = self.console.desk.choose(&Scene { plan: &held.plan, order: &held.order, parts: held.parts }, item, choice);
+        self.console_act(act, selected);
     }
 }
 
+/// How long the other days take to step back, in seconds.
+const STEP_BACK: f32 = 0.18;
+
 /// The demo board as `TASKDECK_DEMO` shows it, at the clock's minute: with
-/// everything the pictures have.
+/// everything the pictures have, and what was done to it since.
 #[cfg(debug_assertions)]
-fn held_demo(source: Source, window: plan::Span) -> Held {
-    let demo = layout::demo::Demo::read(Some(source.minute), window);
+fn held_demo(source: Source, window: plan::Span, played: &[Edit]) -> Held {
+    let mut demo = layout::demo::Demo::read(Some(source.minute), window);
+    demo.plan.carry_out(played);
+    let parts = Parts { kinds: true, quiet: true, follow_up: true };
+    let tasks = layout::task_list(&demo.plan, &demo.ranked);
     Held {
-        tasks: layout::task_list(&demo.plan, &demo.ranked),
+        order: order_of(&tasks),
+        tasks,
         marks: layout::landmarks(&demo.plan),
+        alert: layout::alert(&demo.plan, parts, true),
         load: Some(demo.plan.load()),
-        parts: Parts { kinds: true, quiet: true, follow_up: true },
+        parts,
+        feeds: HashMap::new(),
+        inbox: demo.inbox,
         finished: demo.finished,
         weather: demo.weather,
         plan: demo.plan,
@@ -601,7 +769,7 @@ fn held_demo(source: Source, window: plan::Span) -> Held {
 }
 
 #[cfg(not(debug_assertions))]
-fn held_demo(_: Source, _: plan::Span) -> Held {
+fn held_demo(_: Source, _: plan::Span, _: &[Edit]) -> Held {
     unreachable!("a release build has no demo board")
 }
 

@@ -11618,6 +11618,7 @@ mod tests {
             include_str!("sheet_print.rs"), include_str!("subscriptions.rs"), include_str!("tasks.rs"),
             include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
             include_str!("daydock.rs"), include_str!("ui/trial.rs"), include_str!("ui/console.rs"),
+            include_str!("ui/console/hands.rs"), include_str!("console/desk.rs"), include_str!("console/write.rs"), include_str!("plan/typed.rs"),
             include_str!("plan.rs"), include_str!("console.rs"), include_str!("console/gather.rs"),
             include_str!("skin/console.rs"), include_str!("skin/console/board.rs"), include_str!("skin/console/side.rs"),
         ];

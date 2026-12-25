@@ -614,7 +614,7 @@ pub fn save_feed_filters(filters: &FeedFilters, data_dir: &Path) -> Result<(), B
     write_atomically(data_dir, FEED_FILTERS_FILE, &serde_json::to_string_pretty(filters)?)
 }
 
-fn write_atomically(dir: &Path, name: &str, text: &str) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_atomically(dir: &Path, name: &str, text: &str) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(text.as_bytes())?;

@@ -7,6 +7,9 @@ const ALL: Parts = Parts { kinds: true, quiet: true, follow_up: true };
 /// The day window on the pictures.
 const WINDOW: Span = (480, 1440);
 
+/// Nothing is being done.
+static IDLE: Acting = Acting { selected: None, hand: None, preview: None, picked: None, lifted: None };
+
 /// Words as wide as Barlow Semi Condensed sets them on average, for tests
 /// that need no exact widths and no window's fonts.
 fn roughly(text: &str, size: f32, semibold: bool) -> f32 {
@@ -14,7 +17,7 @@ fn roughly(text: &str, size: f32, semibold: bool) -> f32 {
 }
 
 fn input<'a>(demo: &'a Demo, load: &'a plan::Load, view: View, measure: Measure<'a>) -> Input<'a> {
-    Input { plan: &demo.plan, view, parts: ALL, load: Some(load), weather: [&demo.weather[0], &demo.weather[1]], measure }
+    Input { plan: &demo.plan, view, parts: ALL, load: Some(load), weather: [&demo.weather[0], &demo.weather[1]], measure, acting: &IDLE }
 }
 
 /// The hours share the time area on whole points; a window that closes before
@@ -274,6 +277,52 @@ fn the_view_keeps_its_days_over_midnight() {
     assert_eq!(rest, View::default());
 }
 
+/// A task that is selected with the keys is brought into sight.
+#[test]
+fn the_list_scrolls_to_what_is_selected() {
+    let demo = crowded(100, 0, 793);
+    let rows = task_list(&demo.plan, &demo.ranked);
+    let place = |id: u64, scroll: f32, room: f32| {
+        let mut top = -scroll;
+        for row in &rows {
+            if matches!(row, ListRow::Task(row) if row.id == id) {
+                return (top, top + row.height(), room);
+            }
+            top += row.height();
+        }
+        panic!("task {id} is in the list")
+    };
+    let (room, mut scroll) = (654.0, 0.0);
+    // Down the list and up again: every row in sight, below the group's name.
+    let ids: Vec<u64> = rows.iter().filter_map(|row| if let ListRow::Task(row) = row { Some(row.id) } else { None }).collect();
+    for id in ids.iter().chain(ids.iter().rev()) {
+        scroll = in_sight(&rows, scrolled_to(&rows, *id, scroll, room), room).scroll;
+        let (top, bottom, room) = place(*id, scroll, room);
+        assert!(top >= HEADING - 0.5 && bottom <= room + 0.5, "task {id}: {top} to {bottom}");
+    }
+    assert_eq!(scrolled_to(&rows, ids[0], 0.0, room), 0.0);
+}
+
+/// What is wrong is said over the landmarks, how much of it and what to do.
+#[test]
+fn what_waits_for_an_answer_is_said() {
+    let mut demo = crowded(5, 0, 793);
+    let blocks = |list: &[(i32, i32, i32)]| list.iter().map(|(day, start, end)| plan::Block::new(0, 1, *day, *start, *end)).collect::<Vec<_>>();
+    demo.plan.blocks = blocks(&[(1, 600, 660)]);
+    demo.plan.key_blocks();
+    assert_eq!(alert(&demo.plan, ALL, true), None);
+    demo.plan.blocks = blocks(&[(-1, 885, 930), (0, 600, 660), (1, 600, 660)]);
+    demo.plan.events.push(plan::Event::new(EventId::Feed(1), 1, 630, 690, "a call", 3));
+    demo.plan.key_blocks();
+    let said = alert(&demo.plan, ALL, true).unwrap();
+    assert_eq!((said.figure.as_str(), said.head.as_str(), said.text.as_str()), ("1h45", "behind", "2 blocks ended without an answer · c answers, r reflows · 1 overlapped"));
+    demo.plan.blocks = blocks(&[(1, 600, 660)]);
+    demo.plan.key_blocks();
+    let said = alert(&demo.plan, ALL, false).unwrap();
+    assert_eq!((said.figure.as_str(), said.head.as_str()), ("1", "block overlapped"));
+    assert_eq!(alert(&demo.plan, Parts { follow_up: false, ..ALL }, false), None);
+}
+
 /// The list never scrolls past its end, and the line under it counts what is
 /// out of sight; with everything in sight it is not there.
 #[test]
@@ -529,6 +578,80 @@ mod measured {
     }
 
     /// The headline and the list beside it, too.
+    /// Taking a block in hand and selecting a task: the column, its times, the
+    /// distances, the plate, the numbered free stretches, the outline of `p`,
+    /// the deadline and the week's cells are where the prototype has them.
+    #[test]
+    fn planning_by_hand_is_the_picture() {
+        use super::desk::{Desk, Press, Scene};
+        let demo = Demo::read(None, WINDOW);
+        let load = demo.plan.load();
+        let order = demo.ranked.clone();
+        let scene = Scene { plan: &demo.plan, order: &order, parts: ALL };
+        let task = |name: &str| demo.plan.tasks.iter().find(|task| task.name.contains(name)).map(|task| task.id);
+        let right = [Press::Right; 3];
+        for (state, front, selected, keys) in [("hand", Some(3), task("Algorithms exam"), &[Press::Key('p')][..]), ("between", Some(2), task("Review PR"), &[Press::Key('p'), right[0], right[1], right[2]]), ("task", None, task("home insurance"), &[])] {
+            let mut desk = Desk::default();
+            (desk.view.front, desk.selected) = (front, selected);
+            for key in keys {
+                desk.press(&scene, *key);
+            }
+            let acting = desk.acting(&scene, None);
+            in_the_faces(|measure, _| {
+                let input = Input { acting: &acting, ..input(&demo, &load, desk.shown(&demo.plan), measure) };
+                let board = board(&input);
+                let mut all: HashMap<&str, Vec<Part>> = HashMap::new();
+                let mut put = |is, x: f32, y: f32, w: f32, h: f32, text: &str| all.entry(is).or_default().push(Part { x: LABEL as f32 + x, y: BOARD_TOP as f32 + y, w, h, text: text.into() });
+                for row in &board.days {
+                    let (y, h, scale) = (row.y as f32, row.h as f32, row.scale as f32);
+                    for free in row.free.iter().filter(|_| state != "task") {
+                        put("well", free.x as f32, y + scale, free.w as f32, h - scale, "");
+                        for text in free.number.map(|n| n.to_string()).iter().chain(&free.text) {
+                            put("well.b", free.x as f32, 0.0, 0.0, 0.0, text);
+                        }
+                    }
+                    if let Some((x, w)) = row.preview {
+                        put("pvw", x as f32, y + scale, w as f32, h - scale, "");
+                    }
+                    for plate in row.plates.iter().filter(|plate| plate.selected) {
+                        put("dl.sel", plate.x as f32, y + plate.y as f32, plate.w as f32, plate.h as f32, &format!("{}{}", plate.severity.flatten().unwrap_or(0), plate.text));
+                    }
+                    let Some(held) = &row.held else { continue };
+                    let (x, w) = (held.x as f32, held.w as f32);
+                    put("gcol", x, y, w, h, "");
+                    let words = held.words.as_ref().expect("the day in front has room for words");
+                    put("gbar", x, y + h - 78.0, w, 21.0, "");
+                    let detail: String = words.detail.iter().map(|(text, _)| text.as_str()).collect();
+                    put("gcap", x, y + h - 53.0, 0.0, 39.0, &format!("{}{detail}", words.name));
+                    for (x, w, text) in &words.around {
+                        put("dimn", *x as f32, y + h - 73.0, *w as f32, 11.0, "");
+                        put("dimn.b", *x as f32, 0.0, 0.0, 0.0, text);
+                    }
+                }
+                for week in &board.weeks {
+                    for (n, cell) in week.cells.iter().enumerate().filter(|(_, cell)| cell.frame == CellFrame::Selected) {
+                        put("wc.sel", CELL * n as f32 + 2.0, week.y as f32, CELL - 3.0, week.h as f32 - 4.0, "");
+                        let line = cell.lines.iter().find(|line| line.selected).expect("its own line");
+                        assert!(line.text == cell.lines[0].text, "{state}: it comes first");
+                        put("ln.sl", 0.0, 0.0, 0.0, 0.0, &line.text);
+                    }
+                }
+                for is in ["well", "pvw", "dl.sel", "gcol", "gbar", "wc.sel", "dimn"] {
+                    same(state, is, all.remove(is).unwrap_or_default(), 1.0, true);
+                }
+                // Of the words, that they are the same.
+                for is in ["well.b", "gcap", "dimn.b", "ln.sl"] {
+                    let said = |parts: Vec<Part>| {
+                        let mut texts: Vec<String> = parts.into_iter().map(|part| part.text).collect();
+                        texts.sort();
+                        texts
+                    };
+                    assert_eq!(said(all.remove(is).unwrap_or_default()), said(expected(state, is)), "{state}: {is}");
+                }
+            });
+        }
+    }
+
     #[test]
     fn next_up_and_the_task_list_are_the_pictures() {
         in_the_faces(|measure, _| {
