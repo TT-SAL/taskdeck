@@ -48,7 +48,7 @@ impl Table {
                     assert_eq!(state(&back), state(&before), "{edits:?} can be taken back");
                 }
                 self.order.extend(self.plan.tasks.iter().map(|task| task.id).filter(|id| before.task(*id).is_none()));
-                self.desk.carried_out(&edits);
+                self.desk.carried_out(&edits, false);
                 self.undo = Some((edits, before, selected));
             }
             Act::Undo => match self.undo.take() {
@@ -1187,7 +1187,7 @@ fn a_task_with_hours_becomes_an_event() {
     assert_eq!(t.line_says(), "EVENT report · Mon 21 Dec 09:00–11:00 · Mine · replaces the original");
     t.press(Press::Enter);
     assert_eq!((t.plan.task(1), t.event("report").day), (None, 3));
-    assert_eq!(t.undo.as_ref().unwrap().0[0], Edit::Drop(1), "the task goes to the archive");
+    assert!(matches!(&t.undo.as_ref().unwrap().0[..], [Edit::Event { from: None, .. }, Edit::Drop(1)]), "the task goes to the archive when the event is there");
     // And an event into time off, a routine of one day.
     t.keys(&[Press::Key('l'), Press::Tab, Press::Enter]);
     t.write("off market 19.12 12-14");

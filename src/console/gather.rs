@@ -493,7 +493,6 @@ mod tests {
         (dinner.is_event, dinner.deadline, dinner.duration_minutes) = (true, Some(at(19, 18, 0)), Some(60));
         let mut marks = Marks::from(at(16, 12, 0));
         marks.mark_block(1, sessions[1].start, 60, OfBlock { done: true, ..OfBlock::default() });
-        marks.mark_block(1, sessions[3].start, 60, OfBlock { planner: true, ..OfBlock::default() });
         marks.mark_block(1, sessions[3].start, 45, OfBlock { planner: true, ..OfBlock::default() });
         marks.mark_item(2, |mark| (mark.star, mark.backdrop) = (true, true));
         let events = || vec![entry(7, 18, 1320, 1440, "late film"), entry(7, 19, 0, 90, "late film"), entry(7, 21, 480, 1200, "period")];

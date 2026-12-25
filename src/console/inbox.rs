@@ -9,6 +9,7 @@ use super::line::{For, Ink, Words};
 use super::{clock, day_name, duration};
 use crate::plan::edit::Edit;
 use crate::plan::sorting::{Becomes, Changed, Entry, How, Role, Waiting, Waits, When, Which, work_of};
+use crate::plan::typed::quoted;
 use crate::plan::{DAY, Event, EventId, Horizon, Load, OWN, Plan, Task, abs};
 
 /// The card of the entry that is open.
@@ -261,10 +262,6 @@ fn remembered(more: usize) -> String {
     if more > 0 { format!(" · remembered, and applied to {more} more like it") } else { " · remembered for this kind".into() }
 }
 
-fn quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "'"))
-}
-
 impl Desk {
     /// The keys while an entry of the inbox is open. A letter decides for its
     /// kind; with Shift, and with Enter, for this one alone.
@@ -491,7 +488,7 @@ mod tests {
         if let Act::Edit(edits) = act {
             let edits = plan.numbered(&edits);
             plan.carry_out(&edits);
-            desk.carried_out(&edits);
+            desk.carried_out(&edits, false);
         }
         desk.follow(&Scene { plan, order: &order, parts: Parts { kinds: true, quiet: true, follow_up: true } });
     }

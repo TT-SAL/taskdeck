@@ -11,6 +11,7 @@ use chrono::{DateTime, Days, Local, NaiveDate, Timelike};
 
 use super::gather::{event_of, horizon_level, routine_of, task_of};
 use super::marks::{FeedEvent, Marks, OfBlock, Prepares};
+use crate::archive::Archived;
 use crate::board::{BoardError, Command, Kind, Reply};
 use crate::deck::Deck;
 use crate::plan::edit::{Edit, Routine};
@@ -56,6 +57,9 @@ pub enum Stays {
     /// How long a task takes, in minutes.
     Length(i32),
     Severity(u8),
+    /// An event off the quarters of an hour, or without a length: now it is
+    /// from here to there.
+    Quarters(i32, i32),
 }
 
 /// The board, this desktop's marks, and the calendars' events by the ids the
@@ -84,9 +88,12 @@ impl Desktop<'_> {
 
     /// Which session of its task a block is, and that session.
     fn session_of(&self, block: &Block) -> Option<(usize, Session)> {
-        let item = self.item(block.task)?;
+        self.session_in(&self.item(block.task)?.sessions, block)
+    }
+
+    fn session_in(&self, sessions: &[Session], block: &Block) -> Option<(usize, Session)> {
         let on = date(self.today, block.day);
-        item.sessions.iter().copied().enumerate().find(|(_, session)| {
+        sessions.iter().copied().enumerate().find(|(_, session)| {
             let start = session.start.naive_local();
             start.date() == on && (start.hour() * 60 + start.minute()) as i32 == block.start && session.minutes.max(MIN_BLOCK_MINUTES) as i32 == block.minutes()
         })
@@ -101,7 +108,11 @@ impl Desktop<'_> {
     /// what they bring back is still in the archive.
     pub fn can(&self, edits: &[Edit]) -> bool {
         edits.iter().all(|edit| match edit {
-            Edit::Block { from: Some(from), .. } => self.session_of(from).is_some(),
+            // A block may come back with its task.
+            Edit::Block { from: Some(from), .. } => {
+                let archived = || self.archived(from.task).filter(|_| edits.contains(&Edit::Restore(from.task)));
+                self.session_of(from).or_else(|| self.session_in(&archived()?.sessions, from)).is_some()
+            }
             // What was made and is to be unmade must not have been worked on.
             Edit::Task { from: Some(from), to } => {
                 let item = self.item(from.id).filter(|item| to.is_some() || item.sessions.is_empty());
@@ -116,9 +127,9 @@ impl Desktop<'_> {
         })
     }
 
-    /// When an item went to the archive, the last time it did.
-    fn archived(&self, id: u64) -> Option<DateTime<Local>> {
-        self.deck.archive.entries().iter().filter(|row| row.id == id).map(|row| row.archived_at).max()
+    /// An item as it went to the archive, the last time it did.
+    fn archived(&self, id: u64) -> Option<&Archived> {
+        self.deck.archive.entries().iter().filter(|row| row.id == id).max_by_key(|row| row.archived_at)
     }
 
     /// Carries the edits out in order. At the first the board refuses it
@@ -156,7 +167,7 @@ impl Desktop<'_> {
             Edit::Finish(id) => drop(self.deck.apply(Command::Complete { id: *id, at: None })?),
             Edit::Drop(id) => drop(self.deck.apply(Command::Delete { id: *id, at: None })?),
             Edit::Restore(id) => {
-                let archived_at = self.archived(*id).ok_or_else(|| gone("That row"))?;
+                let archived_at = self.archived(*id).ok_or_else(|| gone("That row"))?.archived_at;
                 self.deck.apply(Command::Restore { id: *id, archived_at })?;
             }
             Edit::Star(EventId::Item(id), on) => self.marks.mark_item(*id, |mark| mark.star = *on),
@@ -207,7 +218,7 @@ impl Desktop<'_> {
             (None, None) => None,
         };
         if let (Some(from), Some((_, was))) = (from, was) {
-            self.marks.clear_block(from.task, was.start);
+            self.marks.clear_block(from.task, was.start, was.minutes);
         }
         if let (Some(to), Some(session)) = (to, session) {
             marks.push((to.task, session, OfBlock::of(to)));
@@ -231,10 +242,14 @@ impl Desktop<'_> {
                     is_event: false,
                     time_importance: undated.then(|| horizon_level(to.horizon)),
                 })?;
-                Task { id: made.id.ok_or_else(|| gone("That task"))?, estimate: None, star: false, job: false, prepares: None, made_of: None, ..to.clone() }
+                let id = made.id.ok_or_else(|| gone("That task"))?;
+                self.marks.clear_item(id);
+                Task { id, estimate: None, star: false, job: false, prepares: None, made_of: None, ..to.clone() }
             }
         };
         let result = self.change_task(&mut now, to, written);
+        // What the board says of it: beside a deadline there is no horizon.
+        now.horizon = self.item(now.id).map_or(now.horizon, |item| task_of(item, self.today, self.marks).horizon);
         if from != Some(&now) {
             written.done.push(Edit::Task { from: from.cloned(), to: Some(now) });
         }
@@ -271,7 +286,7 @@ impl Desktop<'_> {
             (Some(estimate), None) => written.stays.push(Stays::Length(estimate)),
             _ => {}
         }
-        if now.horizon != to.horizon {
+        if now.horizon != to.horizon && to.due.is_none() {
             self.deck.apply(Command::SetHorizon { id, level: horizon_level(to.horizon) })?;
             now.horizon = to.horizon;
         }
@@ -299,7 +314,7 @@ impl Desktop<'_> {
 
     /// Makes an event of the user's own, or makes the one there is into `to`.
     fn event(&mut self, from: Option<&Event>, to: &Event, written: &mut Written) -> Result<(), BoardError> {
-        let place = (date(self.today, to.day), to.start, (to.end - to.start).unsigned_abs());
+        let place = (date(self.today, to.day), to.start, self.minutes_of(to));
         let id = match from {
             Some(from) => item_of(from),
             None => self.make(Kind::Event, &to.title, place)?,
@@ -323,6 +338,9 @@ impl Desktop<'_> {
         // As far as it came, it can be taken back.
         let now = self.item(id).and_then(|item| event_of(item, self.today, self.marks)).ok_or_else(|| gone("That event"))?;
         let now = Event { made_of: to.made_of, ..now };
+        if (now.day, now.start, now.end) != (to.day, to.start, to.end) {
+            written.stays.push(Stays::Quarters(now.start, now.end));
+        }
         if from != Some(&now) {
             written.done.push(Edit::Event { from: from.cloned(), to: Some(now) });
         }
@@ -358,8 +376,20 @@ impl Desktop<'_> {
         result
     }
 
+    /// How long an event takes, in the minutes that pass: in the night in which
+    /// the clocks change that is not what they show.
+    fn minutes_of(&self, event: &Event) -> u32 {
+        let at = |minute: i32| planner::resolve_on_day(date(self.today, event.day + minute.div_euclid(DAY)), minute.rem_euclid(DAY));
+        let passed = at(event.start).zip(at(event.end)).map(|(from, to)| (to - from).num_minutes());
+        passed.and_then(|minutes| u32::try_from(minutes).ok()).unwrap_or((event.end - event.start).unsigned_abs())
+    }
+
     fn make(&mut self, kind: Kind, name: &str, (day, start, minutes): (NaiveDate, i32, u32)) -> Result<u64, BoardError> {
-        self.deck.apply(Command::Create { kind, name: name.into(), day, start, minutes })?.id.ok_or_else(|| gone("What was made"))
+        let id = self.deck.apply(Command::Create { kind, name: name.into(), day, start, minutes })?.id.ok_or_else(|| gone("What was made"))?;
+        // A number may be given out again when the item that had it is
+        // forgotten for good.
+        self.marks.clear_item(id);
+        Ok(id)
     }
 
     /// Takes back what was just made, without a trace.
@@ -677,6 +707,248 @@ mod tests {
         let longer = Edit::Task { from: Some(was.clone()), to: Some(Task { estimate: Some(30), ..was }) };
         let feeds = desk.read().feeds;
         assert!(Desktop { deck: &mut desk.deck, marks: &mut desk.marks, feeds: &feeds, today: now().date_naive() }.can(&[longer]));
+    }
+
+    /// The board, the keys and what the last change was, as the window has them.
+    struct Seat {
+        desk: Desk,
+        keys: crate::console::desk::Desk,
+        back: Vec<Edit>,
+    }
+
+    impl Seat {
+        fn new(desk: Desk) -> Seat {
+            Seat { desk, keys: Default::default(), back: Vec::new() }
+        }
+
+        /// Does something with the keys on the board as it is, and carries out
+        /// what comes of it.
+        fn act(&mut self, act: impl FnOnce(&mut crate::console::desk::Desk, &crate::console::desk::Scene) -> crate::console::desk::Act) -> Option<Written> {
+            let plan = self.desk.read().plan;
+            let order: Vec<u64> = plan.tasks.iter().map(|task| task.id).collect();
+            let scene = crate::console::desk::Scene { plan: &plan, order: &order, parts: crate::console::Parts { kinds: true, quiet: true, follow_up: true } };
+            let crate::console::desk::Act::Edit(edits) = act(&mut self.keys, &scene) else { return None };
+            let written = self.desk.write(&edits);
+            self.keys.carried_out(&written.done, written.refused.is_some());
+            self.back = written.done.iter().rev().map(Edit::inverse).collect();
+            Some(written)
+        }
+
+        fn press(&mut self, key: crate::console::desk::Press) -> Option<Written> {
+            self.act(|keys, scene| keys.press(scene, key))
+        }
+
+        /// The typed line says this now.
+        fn typed(&mut self, text: &str) {
+            let plan = self.desk.read().plan;
+            self.keys.typed(&plan, text.into());
+        }
+
+        /// `u`: what had to stay, or nothing if it could not be done.
+        fn take_back(&mut self) -> Option<Vec<Stays>> {
+            let feeds = self.desk.read().feeds;
+            let mut desktop = Desktop { deck: &mut self.desk.deck, marks: &mut self.desk.marks, feeds: &feeds, today: now().date_naive() };
+            if !desktop.can(&self.back) {
+                return None;
+            }
+            let written = desktop.carry_out(&self.back);
+            assert!(written.refused.is_none(), "{written:?}");
+            Some(written.stays)
+        }
+
+        /// The board to the last field, without its archive.
+        fn board(&self) -> String {
+            serde_json::to_string(&self.desk.deck.items).unwrap()
+        }
+    }
+
+    /// A task that is finished from the card, with a block that was worked on,
+    /// comes back with that block as it was.
+    #[test]
+    fn a_task_finished_with_its_block_comes_back_with_it() {
+        let mut seat = Seat::new(Desk::new());
+        // What was over before the screen was first used counts as done.
+        seat.desk.marks.since = Some(now() - chrono::Duration::days(1));
+        let report = seat.desk.task("report");
+        seat.desk.write(&[Edit::Block { from: None, to: Some(Block::new(0, report, 0, 660, 720)) }]);
+        let (board, marks) = (seat.board(), seat.desk.marks.clone());
+        let block = seat.desk.read().plan.blocks[0].clone();
+        let written = seat.act(|_, _| crate::console::desk::Act::Edit(vec![Edit::Block { from: Some(block.clone()), to: Some(Block { done: true, ..block.clone() }) }, Edit::Finish(report)])).unwrap();
+        assert!(written.refused.is_none() && seat.desk.read().plan.task(report).is_none());
+        assert_eq!(seat.take_back(), Some(vec![]));
+        assert_eq!(seat.board(), board);
+        assert_eq!(seat.desk.marks, marks);
+        // The block has to have gone with it, though.
+        seat.back = vec![Edit::Restore(report), Edit::Block { from: Some(Block { start: 675, ..block }), to: None }];
+        seat.desk.write(&[Edit::Finish(report)]);
+        assert_eq!(seat.take_back(), None);
+    }
+
+    /// A task that is made with a deadline and a horizon has none on the
+    /// board, and can be taken back.
+    #[test]
+    fn beside_a_deadline_there_is_no_horizon() {
+        let mut desk = Desk::new();
+        let made = desk.write(&[Edit::Task { from: None, to: Some(Task { due: Some((5, 720)), horizon: Horizon::Month, severity: Some(3), ..Task::new(0, "quiz") }) }]);
+        let id = desk.task("quiz");
+        assert_eq!(desk.deck.items.iter().find(|item| item.id == id).unwrap().time_importance, None);
+        let back: Vec<Edit> = made.done.iter().map(Edit::inverse).collect();
+        assert!(Desktop { deck: &mut desk.deck, marks: &mut desk.marks, feeds: &HashMap::new(), today: now().date_naive() }.can(&back));
+        assert!(desk.write(&back).refused.is_none() && desk.deck.items.iter().all(|item| item.id != id));
+    }
+
+    /// Two blocks of a task that begin together each have their own marks.
+    #[test]
+    fn blocks_that_begin_together_are_marked_apart() {
+        let mut desk = Desk::new();
+        let report = desk.task("report");
+        let block = |end| Block::new(0, report, 0, 600, end);
+        desk.write(&[Edit::Block { from: None, to: Some(block(660)) }, Edit::Block { from: None, to: Some(block(690)) }]);
+        for end in [660, 690] {
+            desk.write(&[Edit::Block { from: Some(block(end)), to: Some(Block { done: true, ..block(end) }) }]);
+        }
+        assert!(desk.read().plan.blocks.iter().all(|block| block.done), "{:?}", desk.read().plan.blocks);
+    }
+
+    /// An event ends when its line says, also in the nights in which the
+    /// clocks change (in a time zone that has such nights).
+    #[test]
+    fn an_event_ends_by_the_clock() {
+        let mut desk = Desk::new();
+        let offset = |day: i32| (date(now().date_naive(), day).and_hms_opt(12, 0, 0).unwrap().and_local_timezone(Local).unwrap()).offset().to_string();
+        let nights: Vec<i32> = (0..400).filter(|day| offset(*day) != offset(day + 1)).chain([3]).collect();
+        for day in nights {
+            for (start, end) in [(1320, DAY + 360), (1380, DAY + 60), (1200, DAY + 240)] {
+                let written = desk.write(&[Edit::Event { from: None, to: Some(Event::new(EventId::Item(0), day, start, end, "train", OWN)) }]);
+                let Some(Edit::Event { to: Some(train), .. }) = written.done.first() else { panic!("{written:?}") };
+                assert_eq!((train.day, train.start, train.end), (day, start, end), "{day}");
+                let Written { done, .. } = desk.write(&[Edit::Event { from: Some(train.clone()), to: Some(Event { start: start + 30, ..train.clone() }) }]);
+                let Some(Edit::Event { to: Some(train), .. }) = done.first() else { panic!("{done:?}") };
+                assert_eq!((train.day, train.start, train.end), (day, start + 30, end), "{day}");
+            }
+        }
+    }
+
+    /// The board may give a number out again when the item that had it is
+    /// forgotten for good. What was marked on that one is not the new one's.
+    #[test]
+    fn a_new_item_has_no_marks_of_an_old_one() {
+        let mut desk = Desk::new();
+        let next = desk.deck.items.iter().map(|item| item.id).max().unwrap() + 1;
+        let lecture = desk.read().feeds.values().next().unwrap().clone();
+        for id in next..next + 3 {
+            desk.marks.mark_item(id, |mark| (mark.star, mark.backdrop, mark.made_of, mark.prepares) = (true, true, Some(lecture.clone()), Some(Prepares::Event(lecture.clone()))));
+        }
+        desk.write(&[
+            Edit::Task { from: None, to: Some(Task::new(0, "milk")) },
+            Edit::Event { from: None, to: Some(Event::new(EventId::Item(0), 2, 600, 660, "talk", OWN)) },
+            Edit::Routine { from: None, to: Some(Routine { id: 0, name: "gym".into(), weekdays: 0b10, day: 4, start: 1080, end: 1170 }) },
+        ]);
+        assert_eq!(desk.marks.items().count(), 0, "{:?}", desk.marks.items().collect::<Vec<_>>());
+    }
+
+    /// An event of the app's older dialogs has no length and may begin off the
+    /// quarters. A new name changes nothing of that; other hours do, and taken
+    /// back it says what the board cannot keep.
+    #[test]
+    fn an_event_without_a_length_is_only_named_anew() {
+        use crate::console::desk::Press;
+        let mut seat = Seat::new(Desk::new());
+        let id = seat.desk.deck.apply(Command::Add { name: "Train".into(), deadline: Local.with_ymd_and_hms(2026, 12, 21, 14, 10, 0).single(), importance: None, is_event: true, time_importance: None }).unwrap().id.unwrap();
+        let of = |seat: &Seat| {
+            let event = seat.desk.read().plan.event(EventId::Item(id)).cloned().unwrap();
+            (event.title.clone(), event.start, event.end)
+        };
+        let save = |seat: &mut Seat, from: &str, to: &str| {
+            seat.act(|keys, scene| keys.choose(scene, crate::console::Item::Event(EventId::Item(id)), crate::console::desk::Choice::Edit));
+            let line = seat.keys.line.text.replace(from, to);
+            seat.typed(&line);
+            seat.press(Press::Enter).expect("a change")
+        };
+        let board = seat.board();
+        save(&mut seat, "Train", "Train to Turku");
+        assert_eq!(of(&seat), ("Train to Turku".into(), 850, 850));
+        assert_eq!((seat.take_back(), seat.board()), (Some(vec![]), board));
+        save(&mut seat, "14:10", "15:00-16:30");
+        assert_eq!(of(&seat), ("Train".into(), 900, 990));
+        assert_eq!(seat.take_back(), Some(vec![Stays::Quarters(855, 870)]));
+        assert_eq!(of(&seat), ("Train".into(), 855, 870));
+    }
+
+    /// When the board refuses what a task is to become, the task is still
+    /// there.
+    #[test]
+    fn a_task_goes_only_when_what_it_becomes_is_there() {
+        use crate::console::desk::Press;
+        let mut seat = Seat::new(Desk::new());
+        let board = seat.board();
+        seat.keys.selected = Some(seat.desk.task("report"));
+        seat.press(Press::Key('e'));
+        let long = format!("\"{}\" 9-10", "report ".repeat(40));
+        seat.typed(&long);
+        let written = seat.press(Press::Enter).unwrap();
+        assert!(written.refused.is_some() && written.done.is_empty(), "{written:?}");
+        assert_eq!(seat.board(), board);
+        assert_eq!((seat.keys.line.open, seat.keys.line.text.as_str()), (true, long.as_str()), "to be mended");
+        assert!(seat.keys.line.purpose != Default::default(), "it is still that task's");
+        // One that it takes is there instead, and taken back it is a task again.
+        seat.typed("report 9-10");
+        seat.press(Press::Enter).unwrap();
+        assert!(seat.desk.read().plan.tasks.iter().all(|task| task.name != "report"));
+        assert!(seat.take_back().is_some());
+        assert_eq!(seat.desk.read().plan.tasks.iter().filter(|task| task.name == "report").count(), 1);
+    }
+
+    /// What is opened as a line and saved as it is stays as it is on the board,
+    /// to the last field: also what the app's older dialogs make, events
+    /// without a length and off the quarters, and names of every kind.
+    #[test]
+    fn what_is_only_looked_at_stays_as_it_is() {
+        use crate::console::desk::{Act, Choice, Desk as Table, Press, Scene};
+        use crate::console::{Item, Parts};
+        let mut desk = Desk::new();
+        let at = |day: u32, hour: u32, minute: u32| Local.with_ymd_and_hms(2026, 12, day, hour, minute, 0).single();
+        let mut add = |name: &str, deadline: Option<DateTime<Local>>, is_event: bool| desk.deck.apply(Command::Add { name: name.into(), deadline, importance: (!is_event).then_some(3), is_event, time_importance: None }).unwrap().id.unwrap();
+        for (name, deadline, is_event) in [
+            ("Concert", at(21, 19, 0), true),
+            ("Train to Turku", at(22, 14, 20), true),
+            ("Off-site meeting", at(21, 9, 0), true),
+            ("Off to Stockholm", at(24, 7, 10), true),
+            ("off", at(24, 23, 55), true),
+            ("Read \"Dune\"", at(24, 12, 0), false),
+            ("Off-site report by fri 15 !2", at(24, 12, 5), false),
+            ("24\" monitor 9-10", None, false),
+            ("by 24.12 * @work", at(24, 23, 59), false),
+        ] {
+            add(name, deadline, is_event);
+        }
+        let long = add("Off work \"early\"", at(23, 17, 0), true);
+        desk.deck.apply(Command::MoveBlock { id: long, session: None, day: at(23, 17, 0).unwrap().date_naive(), start: 1020, minutes: 600 }).unwrap();
+        for (name, days) in [("Off work", 0b1_1111), ("Gym \"A\"", 0b101), ("off", 0b111_1111), ("Off once", 0)] {
+            let id = desk.deck.apply(Command::Create { kind: Kind::Routine, name: name.into(), day: now().date_naive(), start: 1020, minutes: 60 }).unwrap().id.unwrap();
+            desk.deck.apply(Command::SetRepeat { id, days, day: now().date_naive() }).unwrap();
+        }
+        let before = serde_json::to_string(&desk.deck.items).unwrap();
+        for item in desk.deck.items.clone() {
+            let plan = desk.read().plan;
+            let order: Vec<u64> = plan.tasks.iter().map(|task| task.id).collect();
+            let scene = Scene { plan: &plan, order: &order, parts: Parts { kinds: true, quiet: true, follow_up: true } };
+            let mut table = Table::default();
+            if item.is_event || item.recurrence.is_some() {
+                table.choose(&scene, Item::Event(EventId::Item(item.id)), Choice::Edit);
+            } else {
+                table.selected = Some(item.id);
+                table.press(&scene, Press::Key('e'));
+            }
+            let line = table.line.text.clone();
+            assert!(!line.is_empty(), "{:?}", item.name);
+            if let Act::Edit(edits) = table.press(&scene, Press::Enter) {
+                let written = desk.write(&edits);
+                assert!(written.refused.is_none(), "{line}: {written:?}");
+            }
+            assert_eq!(serde_json::to_string(&desk.deck.items).unwrap(), before, "{line}");
+        }
+        assert!(desk.deck.archive.entries().is_empty(), "nothing was replaced");
     }
 
     /// The board cannot clear a length or a severity: taking back the first

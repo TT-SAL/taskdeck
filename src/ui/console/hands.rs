@@ -255,8 +255,11 @@ impl TaskApp {
         } else {
             self.console_write(edits)
         };
-        self.console.desk.carried_out(&done);
-        self.console.undo = (!done.is_empty()).then(|| Undo { back: Back::Edits(done.iter().rev().map(Edit::inverse).collect()), today, selected });
+        self.console.desk.carried_out(&done, refused.is_some());
+        // Where nothing was done, the change before it is still the last one.
+        if !done.is_empty() {
+            self.console.undo = Some(Undo { back: Back::Edits(done.iter().rev().map(Edit::inverse).collect()), today, selected });
+        }
         match refused {
             Some(error) => {
                 self.console.desk.hand = None;
@@ -329,6 +332,7 @@ impl TaskApp {
         Ok(stays.first().map(|stays| match stays {
             Stays::Length(minutes) => format!("its {} stay: the board cannot clear a length yet", layout::duration(*minutes)),
             Stays::Severity(level) => format!("its severity {level} stays: the board cannot clear one yet"),
+            Stays::Quarters(start, end) => format!("the board keeps quarters of an hour: it is {} now", crate::plan::typed::hours(*start, *end)),
         }))
     }
 

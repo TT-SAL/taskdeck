@@ -270,6 +270,7 @@ fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Re
             let new = Task { horizon: Horizon::Whenever, ..Task::new(0, "") };
             let mut task = Task { name: typed.title.clone(), due, star: typed.star, job, prepares, ..was.cloned().unwrap_or(new) };
             task.estimate = match (estimate, was.and_then(|was| was.estimate)) {
+                (Some(minutes), was) if was == Some(minutes) => was,
                 (Some(minutes), _) => {
                     if minutes < 15 {
                         notes.push("the board counts from 15m".into());
@@ -299,9 +300,17 @@ fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Re
             let was = if let For::Routine(id) = purpose { plan.routine(id) } else { None };
             if repeats.is_none() && !off && calendar != Some(ROUTINES) && (was.is_none() || calendar.is_some()) {
                 let was = if let For::Event(id) = purpose { plan.event(EventId::Item(id)) } else { None };
-                let (from, minutes) = event_span(i64::from(start), i64::from(end - start));
-                let span = (from, from + minutes.cast_signed());
-                if span != (start, end) {
+                // One that is left at its time stays as it is, also off the
+                // quarters or without a length.
+                let left = was.filter(|was| (was.day, was.start) == (day, start) && (was.end == end || typed.open && was.end == was.start));
+                let span = left.map_or_else(
+                    || {
+                        let (from, minutes) = event_span(i64::from(start), i64::from(end - start));
+                        (from, from + minutes.cast_signed())
+                    },
+                    |was| (was.start, was.end),
+                );
+                if left.is_none() && span != (start, end) {
                     notes.push("the board keeps quarters of an hour".into());
                 }
                 let new = Event::new(EventId::Item(0), day, 0, 0, "", OWN);
@@ -317,7 +326,10 @@ fn keep(plan: &Plan, purpose: For, typed: &Typed, notes: &mut Vec<String>) -> Re
                 Some(Repeat::Weekly) => 1 << plan.weekday(day),
                 None => was.as_ref().map_or(0, |was| was.weekdays),
             };
-            let (from, minutes) = fit_length(i64::from(start), i64::from(end.min(DAY) - start));
+            let (from, minutes) = match &was {
+                Some(was) if (was.start, was.end) == (start, end) => (start, (end - start).cast_unsigned()),
+                _ => fit_length(i64::from(start), i64::from(end.min(DAY) - start)),
+            };
             let first = Routine { id: was.map_or(0, |was| was.id), name: typed.title.clone(), weekdays, day, start: from, end: from + minutes.cast_signed() };
             let rest = (end > DAY).then(|| {
                 let (_, minutes) = fit_length(0, i64::from(end - DAY));
@@ -353,7 +365,12 @@ fn day_said(plan: &Plan, day: i32) -> String {
 /// What the line makes, in words: what it is, and the rest.
 fn describe(plan: &Plan, typed: &Typed, kept: Option<&Kept>) -> (String, String) {
     let title = &typed.title;
-    let hours = |start: i32, end: i32| format!("{}–{}{}", clock(start), clock(if end > DAY { end - DAY } else { end }), if end > DAY { " next day" } else { "" });
+    let hours = |start: i32, end: i32| match end {
+        // The board has events without a length.
+        end if end == start => clock(start),
+        end if end > DAY => format!("{}–{} next day", clock(start), clock(end - DAY)),
+        end => format!("{}–{}", clock(start), clock(end)),
+    };
     let calendar = |at: usize| plan.calendars.get(at).map_or("Mine", |calendar| calendar.name.as_str());
     match (kept, &typed.what) {
         (Some(Kept::Event(event)), _) => ("EVENT".into(), format!("{title} · {} {} · {}", day_said(plan, event.day), hours(event.start, event.end), calendar(event.calendar))),
@@ -427,11 +444,13 @@ fn edits(plan: &Plan, purpose: For, kept: Kept) -> Vec<Edit> {
     let was_task = if let For::Task(id) = purpose { plan.task(id).cloned() } else { None };
     let was_event = if let For::Event(id) = purpose { plan.event(EventId::Item(id)).cloned() } else { None };
     let was_routine = if let For::Routine(id) = purpose { plan.routine(id) } else { None };
-    // What becomes something else goes, and the other comes in its place.
-    let mut edits = match (&kept, purpose) {
-        (Kept::Task(_), For::Event(id) | For::Routine(id)) | (Kept::Event(_), For::Task(id) | For::Routine(id)) | (Kept::Routine(..), For::Task(id) | For::Event(id)) => vec![Edit::Drop(id)],
-        _ => Vec::new(),
+    // What becomes something else goes when the other is there: the board may
+    // refuse that one.
+    let goes = match (&kept, purpose) {
+        (Kept::Task(_), For::Event(id) | For::Routine(id)) | (Kept::Event(_), For::Task(id) | For::Routine(id)) | (Kept::Routine(..), For::Task(id) | For::Event(id)) => Some(Edit::Drop(id)),
+        _ => None,
     };
+    let mut edits = Vec::new();
     match kept {
         Kept::Task(task) => {
             // What one prepares for is a landmark.
@@ -471,6 +490,7 @@ fn edits(plan: &Plan, purpose: For, kept: Kept) -> Vec<Edit> {
             edits.extend(rest.map(|rest| Edit::Routine { from: None, to: Some(rest) }));
         }
     }
+    edits.extend(goes);
     edits
 }
 

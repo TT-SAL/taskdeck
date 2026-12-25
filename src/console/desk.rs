@@ -17,7 +17,7 @@ use super::{Item, Parts, Scale, Step, View, clock, day_name, duration, plan};
 use crate::plan::edit::Edit;
 use crate::plan::planner::{Fill, Proposed, Redo};
 use crate::plan::sorting::Waiting;
-use crate::plan::typed::{amount, hours, window};
+use crate::plan::typed::{amount, hours, quoted, window};
 use crate::plan::{Block, ByHand, DayType, EventId, JOB, JobHours, Plan, Span, Task, Why, quarter_down, quarter_up};
 
 /// The board as the keys act on it.
@@ -259,6 +259,8 @@ pub struct Desk {
     pub inbox: Option<usize>,
     reads: Option<EventId>,
     pub line: Line,
+    /// The line whose changes the board has not answered yet.
+    sent: Option<Line>,
     pub offer: Option<Offer>,
     pub review: Option<Review>,
     /// The sheet with all keys is open.
@@ -405,8 +407,12 @@ impl Desk {
     }
 
     /// What was asked for has been done: a task that was just made is the one
-    /// to go on with.
-    pub fn carried_out(&mut self, edits: &[Edit]) {
+    /// to go on with. A line that the board has `refused` altogether is open
+    /// again as it was.
+    pub fn carried_out(&mut self, edits: &[Edit], refused: bool) {
+        if let Some(line) = self.sent.take().filter(|_| refused && edits.is_empty()) {
+            self.line = Line { opened: self.line.opened, ..line };
+        }
         let made = edits.iter().find_map(|edit| if let Edit::Task { from: None, to: Some(task) } = edit { Some(task.id) } else { None });
         self.selected = made.or(self.selected);
     }
@@ -1520,11 +1526,13 @@ impl Desk {
                 }
                 // The weeks stay where the new thing has landed.
                 self.line.weeks_before = None;
+                let sent = self.line.clone();
                 self.close_line();
                 if edits.is_empty() {
                     self.say("Nothing has changed");
                     return Act::Shown;
                 }
+                self.sent = Some(sent);
                 self.told(after, edits)
             }
         }
@@ -1550,7 +1558,7 @@ impl Desk {
     /// A line for the task that prepares for an event.
     fn prepare_for(&mut self, plan: &Plan, id: EventId) -> Act {
         if let Some(event) = plan.event(id) {
-            self.open_line(plan, For::Prepare(id), format!("\"Prepare for {}\" ", event.title.replace('"', "'")));
+            self.open_line(plan, For::Prepare(id), format!("{} ", quoted(&format!("Prepare for {}", event.title))));
         }
         Act::Shown
     }

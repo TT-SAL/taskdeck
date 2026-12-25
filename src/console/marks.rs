@@ -193,12 +193,12 @@ impl Marks {
     }
 
     /// Forgets what was known of a block of this time.
-    pub fn clear_block(&mut self, item: u64, start: DateTime<Local>) {
-        self.blocks.retain(|mark| !(mark.item == item && mark.start == start));
+    pub fn clear_block(&mut self, item: u64, start: DateTime<Local>, minutes: u32) {
+        self.blocks.retain(|mark| (mark.item, mark.start, mark.minutes) != (item, start, minutes));
     }
 
     pub fn mark_block(&mut self, item: u64, start: DateTime<Local>, minutes: u32, of: OfBlock) {
-        self.clear_block(item, start);
+        self.clear_block(item, start, minutes);
         if of != OfBlock::default() {
             self.blocks.push(BlockMark { item, start, minutes, of });
         }

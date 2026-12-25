@@ -81,6 +81,8 @@ pub struct Typed {
     pub notes: Vec<String>,
     /// What `for:` named, when no event is called that.
     pub unmatched: Option<String>,
+    /// How long an event lasts was not said: it has an hour.
+    pub open: bool,
 }
 
 /// The part of a word that is still to be read.
@@ -289,15 +291,45 @@ impl Token {
     }
 }
 
+/// A name as a line keeps it: in quotes, where `\"` is a quote in the name.
+pub fn quoted(name: &str) -> String {
+    let mut out = String::from("\"");
+    let mut letters = name.chars().peekable();
+    while let Some(letter) = letters.next() {
+        if letter == '"' || letter == '\\' && matches!(letters.peek(), None | Some('"' | '\\')) {
+            out.push('\\');
+        }
+        out.push(letter);
+    }
+    out + "\""
+}
+
+/// A quoted name up to its closing quote, and what comes after that.
+fn unquoted(text: &str) -> Option<(String, &str)> {
+    let mut name = String::new();
+    let mut letters = text.char_indices().peekable();
+    while let Some((at, letter)) = letters.next() {
+        match (letter, letters.peek()) {
+            ('"', _) => return Some((name, &text[at + 1..])),
+            ('\\', Some((_, kept @ ('"' | '\\')))) => {
+                name.push(*kept);
+                letters.next();
+            }
+            _ => name.push(letter),
+        }
+    }
+    None
+}
+
 /// The line's words, with quoted names in one piece.
 fn tokens(text: &str) -> Vec<Token> {
     let mut out = Vec::new();
     let mut rest = text;
     let words = |text: &str, out: &mut Vec<Token>| out.extend(text.split_whitespace().map(|word| Token::Word(word.into())));
     while let Some((before, after)) = rest.split_once('"') {
-        let Some((name, after)) = after.split_once('"') else { break };
+        let Some((name, after)) = unquoted(after) else { break };
         words(before, &mut out);
-        out.push(Token::Name(name.into()));
+        out.push(Token::Name(name));
         rest = after;
     }
     words(rest, &mut out);
@@ -492,6 +524,9 @@ impl Plan {
         // Where the last day stood; the time it could have been instead; and a
         // date like 2.3 that may have been a number.
         let (mut day_at, mut dotted, mut bare_date) = (None, None, None);
+        // The line begins with "off", as a word of its own: "Off-site meeting"
+        // is a name, and so is whatever stands in quotes.
+        let mut begins_off = false;
 
         let mut skip = false;
         for (at, token) in tokens.iter().enumerate() {
@@ -639,6 +674,7 @@ impl Plan {
             if looks_like_a_time(&l) {
                 unread.push(word.clone());
             }
+            begins_off |= title.is_empty() && l == "off";
             title.push(word.clone());
         }
 
@@ -659,11 +695,10 @@ impl Plan {
         if title.is_empty() {
             return None;
         }
-        let mut off = false;
-        let after_off = title.get(..3).filter(|head| head.eq_ignore_ascii_case("off")).map(|_| &title[3..]);
-        if let (Some(rest), Some(_)) = (after_off.filter(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')), start) {
-            off = true;
-            title = if rest.trim().is_empty() { "Off".into() } else { rest.trim_start().into() };
+        let off = begins_off && start.is_some();
+        if off {
+            let rest = title[3..].trim_start();
+            title = if rest.is_empty() { "Off".into() } else { rest.into() };
         }
 
         let event = match (&wanted, prepares) {
@@ -677,6 +712,7 @@ impl Plan {
             due = Some((Some(event.day), if event.all_day { to } else { event.start }));
         }
 
+        let open = start.is_some() && end.is_none() && estimate == 0;
         let what = if let Some(start) = start {
             let end = end.unwrap_or_else(|| (start + if estimate > 0 { estimate } else { 60 }).min(DAY));
             // Whatever repeats at a time is time that is spoken for.
@@ -690,7 +726,7 @@ impl Plan {
             let due = due.or(day.map(|day| (Some(day), to))).map(|(day, minute)| (day.unwrap_or(i32::from(minute <= self.now)), minute));
             What::Task { estimate: Some(estimate).filter(|minutes| *minutes > 0), due, horizon, severity, prepares: event.map(|event| event.id) }
         };
-        Some(Typed { title, what, calendar, star, took, unread, notes, unmatched })
+        Some(Typed { title, what, calendar, star, took, unread, notes, unmatched, open })
     }
 
     /// `26.12-28.12`: the first and the last day.
@@ -809,11 +845,6 @@ fn twelve_hours(word: &str) -> Option<String> {
         start -= 12;
     }
     Some(format!("{start:02}:{from_minutes:02}-{end:02}:{to_minutes:02}"))
-}
-
-/// A name as a line keeps it.
-fn quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "'"))
 }
 
 /// `45m`, `2h`, `1h30`.
@@ -955,6 +986,26 @@ mod tests {
         }
         assert_eq!(plan.read("\\fri \\by \\!4 1h", 0, None).unwrap().title, "fri by !4");
         assert_eq!(plan.read("say \"hello", 0, None).unwrap().title, "say \"hello", "a quote that never ends is a letter");
+        // Written out and read again a name is the same, whatever is in it.
+        for name in ["Read \"Dune\"", "24\" monitor", "\"", "\\", "C:\\temp\\", "a\\\"b", "\\\\\"\"\\", "it's", "%s {} \\ /"] {
+            assert_eq!(plan.read(&format!("{} 30m", quoted(name)), 0, None).unwrap().title, name, "{}", quoted(name));
+        }
+        assert_eq!((quoted("24\" monitor"), quoted("C:\\temp")), ("\"24\\\" monitor\"".into(), "\"C:\\temp\"".into()));
+    }
+
+    /// "off" is time off as a word of its own, at the start; not in a longer
+    /// word, nor in quotes. The prototype takes "Off-site meeting" for time off
+    /// called "-site meeting".
+    #[test]
+    fn only_the_word_off_is_time_off() {
+        let plan = plan();
+        let read = |line: &str| {
+            let read = plan.read(line, 0, None).unwrap();
+            (read.title, matches!(read.what, What::Event { off: true, .. }))
+        };
+        for (line, title, off) in [("off fri 19-24", "Off", true), ("Off gym 18-19", "gym", true), ("OFF 18-19", "Off", true), ("Off-site meeting 9-10", "Off-site meeting", false), ("Offä 9-10", "Offä", false), ("\"Off work\" 17-18", "Off work", false), ("day off 9-10", "day off", false), ("\\off 9-10", "off", false)] {
+            assert_eq!(read(line), (title.into(), off), "{line}");
+        }
     }
 
     /// A date or an hour that does not exist is no other one. The prototype
@@ -993,7 +1044,7 @@ mod tests {
             for task in &tasks {
                 let line = plan.task_line(task);
                 let read = plan.read(&line, 0, None).unwrap_or_else(|| panic!("{line}: nothing"));
-                assert_eq!(read.title, task.name.replace('"', "'"), "{line}");
+                assert_eq!(read.title, task.name, "{line}");
                 let What::Task { estimate, due, horizon, severity, .. } = read.what else { panic!("{line}: a task") };
                 assert_eq!((estimate, due, severity), (task.estimate, task.due, task.severity), "{line}");
                 assert_eq!(horizon, if due.is_none() { Some(task.horizon) } else { None }, "{line}");
@@ -1016,7 +1067,7 @@ mod tests {
                 let line = plan.event_line(&event);
                 let read = plan.read(&line, 0, None).unwrap_or_else(|| panic!("{line}: nothing"));
                 let what = if all_day { What::AllDay { day, days } } else { What::Event { day, start, end, off: false, repeats: None } };
-                assert_eq!((read.title.as_str(), read.what, read.calendar, read.star), ("tea at 5 'sharp'", what, Some(1), event.star), "{line}");
+                assert_eq!((read.title.as_str(), read.what, read.calendar, read.star), (event.title.as_str(), what, Some(1), event.star), "{line}");
             }
         }
     }
