@@ -796,7 +796,7 @@ fn notes_merge_rows(ui: &mut Ui, merge: &taskdeck_device::NotesMerge, merged: &m
 /// selectable and not editable.
 fn notes_merge_box(ui: &mut Ui, id: &str, text: &mut dyn egui::TextBuffer, width: f32) {
     egui::ScrollArea::vertical().id_salt(id).max_height(NOTES_MERGE_BOX_HEIGHT).show(ui, |ui| {
-        ui.add(egui::TextEdit::multiline(text).desired_width(width));
+        crate::text_field::lines(ui, text, egui::FontSelection::Default, None, |edit| edit.desired_width(width));
     });
 }
 
@@ -1295,11 +1295,7 @@ fn archive_filter_row(
 
     ui.horizontal(|ui| {
         ui.add_space(14.0);
-        let search = ui.add(
-            egui::TextEdit::singleline(&mut view.filter.query)
-                .hint_text("search  (/)")
-                .desired_width(200.0),
-        );
+        let search = crate::text_field::line(ui, &mut view.filter.query, |edit| edit.hint_text("search  (/)").desired_width(200.0));
         // One frame only. Re-requesting focus every frame is how a text field
         // becomes impossible to leave — see `planner_naming_focus`.
         if std::mem::take(&mut view.focus_search) {
@@ -2843,28 +2839,27 @@ impl TaskApp {
                         .max_height(text_height)
                         .max_width(width)
                         .show(ui, |ui| {
-                            let response = ui.add(
-                                egui::TextEdit::multiline(&mut self.notes_input)
-                                    // The card is the frame; a second one drawn
-                                    // inside it is just a box in a box.
-                                    .frame(egui::Frame::NONE)
+                            let hint = match window {
+                                Some(frame) => frame.soft(),
+                                None if label => crate::skin::LABEL_INK.gamma_multiply(0.6),
+                                None => ui.visuals().weak_text_color(),
+                            };
+                            let ink = match window {
+                                Some(frame) => Some(frame.ink()),
+                                None => label.then_some(crate::skin::UMBER),
+                            };
+                            let response = crate::text_field::lines(ui, &mut self.notes_input, font.clone().into(), ink, |edit| {
+                                // The card is the frame; a second one drawn
+                                // inside it is just a box in a box.
+                                edit.frame(egui::Frame::NONE)
                                     .margin(Margin::ZERO)
-                                    .hint_text(RichText::new("anything worth keeping in front of you").color(match window {
-                                        Some(frame) => frame.soft(),
-                                        None if label => crate::skin::LABEL_INK.gamma_multiply(0.6),
-                                        None => ui.visuals().weak_text_color(),
-                                    }))
-                                    .text_color_opt(match window {
-                                        Some(frame) => Some(frame.ink()),
-                                        None => label.then_some(crate::skin::UMBER),
-                                    })
+                                    .hint_text(RichText::new("anything worth keeping in front of you").color(hint))
                                     // The card's width, less room for the
                                     // scrollbar to sit beside the text rather
                                     // than over the ends of the lines.
                                     .desired_width(width - 10.0)
                                     .desired_rows(rows)
-                                    .font(font.clone()),
-                            );
+                            });
 
                             if response.changed() {
                                 // Typed or pasted tabs would be painted as
@@ -4140,9 +4135,7 @@ impl TaskApp {
                         });
                     }
                     let mut name = subscription.name.clone();
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut name).desired_width(SETTINGS_CONTROL_WIDTH * 0.7),
-                    );
+                    let field = crate::text_field::line(ui, &mut name, |edit| edit.desired_width(SETTINGS_CONTROL_WIDTH * 0.7));
                     if field.changed() {
                         // Held only while typing; the command goes on blur, so
                         // one rename is one command rather than one per key.
@@ -4166,11 +4159,7 @@ impl TaskApp {
 
             if subscribed.len() < subscriptions::SUBSCRIPTIONS_MAX {
                 settings_row(ui, "Add", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.calendar_url_input)
-                            .hint_text("https://…/basic.ics")
-                            .desired_width(SETTINGS_CONTROL_WIDTH * 1.4),
-                    );
+                    crate::text_field::line(ui, &mut self.calendar_url_input, |edit| edit.hint_text("https://…/basic.ics").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
                     if settings_button(ui, "Subscribe").clicked() {
                         let url = std::mem::take(&mut self.calendar_url_input);
                         let name = String::new();
@@ -4231,9 +4220,7 @@ impl TaskApp {
         }
         settings_row(ui, "", |ui| {
             let input = self.feed_filter_inputs.entry(id).or_default();
-            let field = ui.add(
-                egui::TextEdit::singleline(input).hint_text("hide titles holding…").desired_width(SETTINGS_CONTROL_WIDTH * 0.7),
-            );
+            let field = crate::text_field::line(ui, input, |edit| edit.hint_text("hide titles holding…").desired_width(SETTINGS_CONTROL_WIDTH * 0.7));
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if settings_button(ui, "Hide").clicked() || enter {
                 let text = std::mem::take(input);
@@ -4579,11 +4566,9 @@ impl TaskApp {
     fn sync_export_legacy(&mut self, ui: &mut Ui, device: &taskdeck_device::Device) {
         settings_row(ui, "Export legacy", |ui| settings_note(ui, "today's files of the board, for an old TaskDeck"));
         settings_row(ui, "Folder", |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.sync_ui.export_target)
-                    .hint_text("full path of a new or empty folder")
-                    .desired_width(SETTINGS_CONTROL_WIDTH * 1.4),
-            );
+            crate::text_field::line(ui, &mut self.sync_ui.export_target, |edit| {
+                edit.hint_text("full path of a new or empty folder").desired_width(SETTINGS_CONTROL_WIDTH * 1.4)
+            });
             let ready = self.sync_ui.busy.is_none() && !self.sync_ui.export_target.trim().is_empty();
             if ui.add_enabled(ready, Button::new(RichText::new("Export").size(SETTINGS_LABEL_SIZE)).min_size(vec2(0.0, 28.0))).clicked() {
                 self.sync_ui.message = None;
@@ -4614,15 +4599,15 @@ impl TaskApp {
         if !joining {
             settings_row(ui, "Create a board", |ui| settings_note(ui, "a new board on a relay, synced from this computer"));
             settings_row(ui, "Relay", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.relay_host).hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+                crate::text_field::line(ui, &mut self.sync_ui.relay_host, |edit| edit.hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
             });
             settings_row(ui, "Create secret", |ui| {
                 crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| {
-                    e.password(true).hint_text("64 hex characters, pasted").desired_width(SETTINGS_CONTROL_WIDTH * 1.4)
+                    e.hint_text("64 hex characters, pasted").desired_width(SETTINGS_CONTROL_WIDTH * 1.4)
                 });
             });
             settings_row(ui, "This device", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.device_name).desired_width(SETTINGS_CONTROL_WIDTH));
+                crate::text_field::line(ui, &mut self.sync_ui.device_name, |edit| edit.desired_width(SETTINGS_CONTROL_WIDTH));
             });
             // "Create board from this folder" is the default when the folder
             // holds a board (device.md §18.2); the import runs first and its
@@ -4646,7 +4631,7 @@ impl TaskApp {
             }
             settings_row(ui, "Join a board", |ui| settings_note(ui, "the address and code another device shows"));
             settings_row(ui, "Address", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).hint_text("relay.example.org/…").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+                crate::text_field::line(ui, &mut self.sync_ui.join_address, |edit| edit.hint_text("relay.example.org/…").desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
             });
             settings_row(ui, "Code", |ui| {
                 // Typed, not suggested: no autocomplete in egui's fields.
@@ -4678,7 +4663,7 @@ impl TaskApp {
         if let Some(finish) = kind.finish_button() {
             settings_row(ui, "Create secret", |ui| {
                 crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| {
-                    e.password(true).hint_text("64 hex characters, from the paper").desired_width(SETTINGS_CONTROL_WIDTH * 1.4)
+                    e.hint_text("64 hex characters, from the paper").desired_width(SETTINGS_CONTROL_WIDTH * 1.4)
                 });
             });
             settings_row(ui, "", |ui| {
@@ -4830,7 +4815,11 @@ impl TaskApp {
                 }
             });
         }
-        if let Some(merge) = self.board.notes_merge() {
+        if let Some(mut merge) = self.board.notes_merge() {
+            // With the line ends the fields know (`text_field::lines`): two of
+            // the boxes are only read, and the merged text follows `mine`.
+            crate::text_field::plain_line_ends(&mut merge.mine);
+            crate::text_field::plain_line_ends(&mut merge.theirs);
             self.sync_notes_merge(ui, &merge);
         }
         // The device list (`status().engine.devices`).
@@ -4926,7 +4915,7 @@ impl TaskApp {
                                 ui.selectable_value(&mut self.sync_ui.adopt_dev, Some(*dev), name.as_str());
                             }
                         });
-                    ui.add(egui::TextEdit::singleline(&mut self.sync_ui.adopt_fp).hint_text("its key, as its screen shows it").desired_width(SETTINGS_CONTROL_WIDTH));
+                    crate::text_field::line(ui, &mut self.sync_ui.adopt_fp, |edit| edit.hint_text("its key, as its screen shows it").desired_width(SETTINGS_CONTROL_WIDTH));
                     let ready = idle && self.sync_ui.adopt_dev.is_some() && !self.sync_ui.adopt_fp.trim().is_empty();
                     if ui.add_enabled(ready, Button::new("Adopt this state")).clicked()
                         && let Some(dev) = self.sync_ui.adopt_dev
@@ -5029,8 +5018,8 @@ impl TaskApp {
 
         // Move board (§17.8): the new relay and its create secret.
         settings_row(ui, "Move board", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.sync_ui.move_host).hint_text("new-relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));
-            crate::secret_field::show(ui, "move_secret", &mut self.sync_ui.move_secret, false, |e| e.password(true).hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
+            crate::text_field::line(ui, &mut self.sync_ui.move_host, |edit| edit.hint_text("new-relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));
+            crate::secret_field::show(ui, "move_secret", &mut self.sync_ui.move_secret, false, |e| e.hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
             let ready = idle && !self.sync_ui.move_host.trim().is_empty() && !self.sync_ui.move_secret.trim().is_empty();
             if ui.add_enabled(ready, Button::new("Move")).clicked() {
                 self.sync_ask(SyncPending::Move);
@@ -5038,7 +5027,7 @@ impl TaskApp {
         });
         // Follow a moved board, for a device that was away (§17.8).
         settings_row(ui, "Follow a move", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.sync_ui.follow_address).hint_text("the new address").desired_width(SETTINGS_CONTROL_WIDTH));
+            crate::text_field::line(ui, &mut self.sync_ui.follow_address, |edit| edit.hint_text("the new address").desired_width(SETTINGS_CONTROL_WIDTH));
             crate::secret_field::show(ui, "follow_code", &mut self.sync_ui.follow_code, false, |e| e.hint_text("the move code").desired_width(SETTINGS_CONTROL_WIDTH * 0.7));
             let ready = idle && !self.sync_ui.follow_address.trim().is_empty() && !self.sync_ui.follow_code.trim().is_empty();
             if ui.add_enabled(ready, Button::new("Follow")).clicked() {
@@ -5064,8 +5053,8 @@ impl TaskApp {
             settings_row(ui, "", |ui| settings_note(ui, note));
         } else {
             settings_row(ui, "", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.relay_host).hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));
-                crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| e.password(true).hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
+                crate::text_field::line(ui, &mut self.sync_ui.relay_host, |edit| edit.hint_text("relay.example.org").desired_width(SETTINGS_CONTROL_WIDTH));
+                crate::secret_field::show(ui, "create_secret", &mut self.sync_ui.create_secret, false, |e| e.hint_text("its create secret").desired_width(SETTINGS_CONTROL_WIDTH));
                 let ready = idle && !self.sync_ui.relay_host.trim().is_empty() && !self.sync_ui.create_secret.trim().is_empty();
                 if ui.add_enabled(ready, Button::new("Reset trust")).clicked() {
                     self.sync_ask(SyncPending::Reset);
@@ -5102,11 +5091,7 @@ impl TaskApp {
                 settings_note(ui, format!("Compare with the fingerprint on the printed recovery sheet: {fp}"));
             });
             settings_row(ui, "", |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.sync_ui.backup_fp)
-                        .hint_text("type it from the sheet")
-                        .desired_width(SETTINGS_CONTROL_WIDTH),
-                );
+                crate::text_field::line(ui, &mut self.sync_ui.backup_fp, |edit| edit.hint_text("type it from the sheet").desired_width(SETTINGS_CONTROL_WIDTH));
                 if ui.add_enabled(idle && !self.sync_ui.backup_fp.trim().is_empty(), Button::new("Confirm")).clicked() {
                     self.sync_flows.pin_recovery_fingerprint(device, &self.sync_ui.backup_fp);
                     self.sync_ui.busy = Some("Confirming the recovery key…");
@@ -5145,12 +5130,10 @@ impl TaskApp {
         }
         if list.len() < 4 {
             settings_row(ui, "Add a folder", |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.sync_ui.backup_path)
-                        .hint_text("full path: OneDrive, iCloud Drive, a second disk")
-                        .desired_width(SETTINGS_CONTROL_WIDTH * 1.2),
-                );
-                ui.add(egui::TextEdit::singleline(&mut self.sync_ui.backup_label).hint_text("name").desired_width(SETTINGS_CONTROL_WIDTH * 0.5));
+                crate::text_field::line(ui, &mut self.sync_ui.backup_path, |edit| {
+                    edit.hint_text("full path: OneDrive, iCloud Drive, a second disk").desired_width(SETTINGS_CONTROL_WIDTH * 1.2)
+                });
+                crate::text_field::line(ui, &mut self.sync_ui.backup_label, |edit| edit.hint_text("name").desired_width(SETTINGS_CONTROL_WIDTH * 0.5));
                 ui.checkbox(&mut self.sync_ui.backup_removable, "removable drive");
                 let ready = idle && !self.sync_ui.backup_path.trim().is_empty();
                 if ui.add_enabled(ready, Button::new("Add")).clicked()
@@ -5227,7 +5210,7 @@ impl TaskApp {
         }
         settings_row(ui, "Pair again", |ui| settings_note(ui, deck_sync::pair_again_note(device.mode())));
         settings_row(ui, "Address", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.sync_ui.join_address).desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
+            crate::text_field::line(ui, &mut self.sync_ui.join_address, |edit| edit.desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
         });
         settings_row(ui, "Code", |ui| {
             crate::secret_field::show(ui, "join_code", &mut self.sync_ui.join_code, false, |e| e.desired_width(SETTINGS_CONTROL_WIDTH * 1.4));
@@ -6763,11 +6746,9 @@ impl TaskApp {
 
     /// The tray's quick-add field: a name and Enter makes an undated task.
     fn planner_tray_quick_add(&mut self, ui: &mut Ui) {
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut self.planner_quick_add_input)
-                .hint_text("+ add a task")
-                .desired_width(PLANNER_TRAY_WIDTH - 16.0),
-        );
+        let response = crate::text_field::line(ui, &mut self.planner_quick_add_input, |edit| {
+            edit.hint_text("+ add a task").desired_width(PLANNER_TRAY_WIDTH - 16.0)
+        });
         if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
             self.commit_planner_quick_add();
             // Keep the field hot: a brain-dump is several tasks, not one.
@@ -7439,16 +7420,15 @@ impl TaskApp {
     fn planner_name_field(&mut self, ui: &mut Ui, width: f32) {
         let Some(id) = self.planner_naming else { return };
 
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut self.planner_name_input)
-                // Keyed to the item, not to where the field happens to sit.
-                // The block moves as neighbours re-flow around it, and an id
-                // derived from its position would change with it — dropping
-                // focus, and with it the edit, mid-word.
-                .id(egui::Id::new(("planner_name_editor", id)))
+        let response = crate::text_field::line(ui, &mut self.planner_name_input, |edit| {
+            // Keyed to the item, not to where the field happens to sit.
+            // The block moves as neighbours re-flow around it, and an id
+            // derived from its position would change with it — dropping
+            // focus, and with it the edit, mid-word.
+            edit.id(egui::Id::new(("planner_name_editor", id)))
                 .hint_text("name it")
-                .desired_width(width),
-        );
+                .desired_width(width)
+        });
 
         // Claim focus once, when the editor appears. This used to run every
         // frame, which is why Enter did nothing: `lost_focus` is a live query
@@ -9671,7 +9651,7 @@ impl TaskApp {
                     ui.vertical(|ui| {
                         ui.add_space(5.0);
                         ui.label("Event Name:");
-                        let name = ui.add(egui::TextEdit::singleline(&mut self.event_name_input).hint_text("Attend meeting"));
+                        let name = crate::text_field::line(ui, &mut self.event_name_input, |edit| edit.hint_text("Attend meeting"));
                         if std::mem::take(&mut self.dialog_wants_focus) {
                             name.request_focus();
                         }
@@ -9717,7 +9697,7 @@ impl TaskApp {
                     ui.vertical(|ui| {
                         //insert fields
                         ui.label("Task Name:");
-                        let name = ui.add(egui::TextEdit::singleline(&mut self.task_name_input).hint_text("Complete assignment"));
+                        let name = crate::text_field::line(ui, &mut self.task_name_input, |edit| edit.hint_text("Complete assignment"));
                         // One frame only — see `planner_naming_focus` for what
                         // re-requesting focus every frame does to a field.
                         if std::mem::take(&mut self.dialog_wants_focus) {
@@ -10420,7 +10400,7 @@ impl TaskApp {
                 .show(ctx, |ui| {
                     ui.vertical_centered(|ui| {
 
-                        ui.text_edit_singleline(&mut self.colorscheme_rename_input);
+                        crate::text_field::line(ui, &mut self.colorscheme_rename_input, |edit| edit);
 
                         ui.add_space(5.0);
 

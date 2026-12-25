@@ -7,6 +7,9 @@ pub mod ui;
 // The text field every SYNC secret is typed into (no undo copies, no clipboard).
 #[cfg(feature = "desk")]
 pub mod secret_field;
+// What every text field is drawn with (a cursor that counts the text right).
+#[cfg(feature = "desk")]
+pub mod text_field;
 pub mod utilities;
 // The forecast. Not behind `desk`: the fetch, the report and the symbol table
 // are plain data, and only the toolkit's own `ImageSource` inside it is

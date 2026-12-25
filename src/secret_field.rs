@@ -10,7 +10,7 @@
 //! - each field has a fixed id (from its salt), so its state can be found;
 //! - its undo history is cleared at the end of every frame it is drawn;
 //! - copy and cut events are dropped while it has the focus, and paste too
-//!   except in the create secret (see `PASTE_OK`);
+//!   except in the create secret (see `PASSWORDS`);
 //! - [`sweep`], called once at the end of every frame, removes the egui state
 //!   of every secret field that was not drawn in that frame (its sheet or
 //!   flow closed).
@@ -18,17 +18,20 @@
 //! The text itself stays in the caller's `Zeroizing<String>`.
 
 use egui::text_edit::TextEditState;
-use egui::{Context, Event, Id, Response, TextEdit, Ui};
+use egui::{Context, Event, FontSelection, Id, Response, TextEdit, Ui};
 use zeroize::Zeroizing;
+
+use crate::text_field;
 
 /// The salts of every secret field, so [`sweep`] can find them.
 pub const SALTS: &[&str] = &["sheet_typed", "join_code", "sas", "move_code", "move_secret", "follow_code", "create_secret"];
 
-/// The fields that still take a paste: the create secret (the Relay and Move
-/// screens). It comes from the relay's deploy output, already on the clipboard,
-/// and its hint says "pasted"; it is a password field, so egui never copies it.
-/// Every other secret field (the sheet, the codes, the digits) takes none.
-const PASTE_OK: &[&str] = &["create_secret", "move_secret"];
+/// The password fields, drawn as dots: the create secret (the Relay and Move
+/// screens). They still take a paste, for it comes from the relay's deploy
+/// output, already on the clipboard, and its hint says "pasted"; egui never
+/// copies from a password field. Every other secret field (the sheet, the
+/// codes, the digits) takes none.
+const PASSWORDS: &[&str] = &["create_secret", "move_secret"];
 
 /// The fixed egui id of the secret field with this salt.
 pub fn id(salt: &str) -> Id {
@@ -40,16 +43,23 @@ fn shown_id() -> Id {
 }
 
 /// Draws the secret field `salt` over `text`. `style` sets its look (width,
-/// rows, hint, password); `multiline` picks the kind of field.
+/// rows, hint); `multiline` picks the kind of field. The dots of a password are
+/// not `style`'s to ask for: only `PASSWORDS` are left to egui's own layouter,
+/// which draws them; `text_field`'s shows what is typed.
 pub fn show(ui: &mut Ui, salt: &'static str, text: &mut Zeroizing<String>, multiline: bool, style: impl FnOnce(TextEdit<'_>) -> TextEdit<'_>) -> Response {
     debug_assert!(SALTS.contains(&salt), "a secret field salt missing from SALTS");
     let id = id(salt);
+    let password = PASSWORDS.contains(&salt);
     if ui.memory(|m| m.has_focus(id)) {
-        let paste_ok = PASTE_OK.contains(&salt);
-        ui.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Copy | Event::Cut) && (paste_ok || !matches!(e, Event::Paste(_)))));
+        ui.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Copy | Event::Cut) && (password || !matches!(e, Event::Paste(_)))));
     }
-    let edit = if multiline { TextEdit::multiline(&mut **text) } else { TextEdit::singleline(&mut **text) };
-    let response = ui.add(style(edit.id(id)));
+    let response = if password {
+        ui.add(style(TextEdit::singleline(&mut **text).id(id)).password(true))
+    } else if multiline {
+        text_field::lines(ui, &mut **text, FontSelection::Default, None, |edit| style(edit.id(id)))
+    } else {
+        text_field::line(ui, &mut **text, |edit| style(edit.id(id)))
+    };
     let ctx = ui.ctx();
     if let Some(mut state) = TextEditState::load(ctx, id) {
         state.clear_undoer();
@@ -142,6 +152,34 @@ mod tests {
         drop(std::mem::replace(&mut typed, Zeroizing::new(String::new())));
         frame(&ctx, t, vec![], None, false);
         assert!(TextEditState::load(&ctx, id("sheet_typed")).is_none(), "the field's egui state is gone once the sheet closed");
+    }
+
+    /// Letters written from the right in a secret field (the wrong keyboard
+    /// layout), then End and Ctrl+Delete: that ended the app (`text_field`).
+    /// Every field stays, and the passwords, whatever is typed, are dots.
+    #[test]
+    fn letters_from_the_right_are_counted_and_a_password_stays_hidden() {
+        for salt in SALTS {
+            for multiline in [false, true] {
+                let password = PASSWORDS.contains(salt);
+                if multiline && password {
+                    continue;
+                }
+                let ctx = Context::default();
+                let mut typed = Zeroizing::new(String::new());
+                frame(&ctx, 0.0, vec![], Some((salt, &mut typed, multiline)), true);
+                let pressed = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+                let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+                let keys = vec![pressed(egui::Key::End, Default::default()), pressed(egui::Key::Delete, ctrl), Event::Text("!".into())];
+                frame(&ctx, 0.1, vec![Event::Text("עברית 9-10".into())], Some((salt, &mut typed, multiline)), false);
+                let out = frame(&ctx, 0.2, keys, Some((salt, &mut typed, multiline)), false);
+                assert_eq!(typed.as_str(), "עברית 9-10!", "{salt}");
+                let texts: Vec<&str> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text()) } else { None }).collect();
+                let shown = if password { "•".repeat(typed.chars().count()) } else { typed.to_string() };
+                assert!(texts.contains(&shown.as_str()), "{salt}: {texts:?}");
+                assert_eq!(texts.iter().any(|t| t.contains("9-10")), !password, "{salt}: {texts:?}");
+            }
+        }
     }
 
     #[test]

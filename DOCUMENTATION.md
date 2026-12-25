@@ -735,6 +735,32 @@ Fixedsys, which has no tab glyph, and epaint asks the font for one rather than h
 editor, which is what used to insert them: `Tab` now leaves the field, as it does everywhere else,
 and only a paste can still bring one in.
 
+**Line ends are made plain** (`text_field::lines`): `\r\n` and a lone `\r`, which an old file or
+another device may bring, become `\n` before the field is drawn, and so do those of a paste. egui 0.35
+takes a `\r` for the end of a line in one place (`is_linebreak`) and not in another
+(`find_line_start`), so a double click behind one selected the wrong words, for the next key to
+replace; a debug build ended there. The board keeps what it has until the note is edited. The notes
+merge view's boxes get both versions this way, too.
+
+**Every text field is drawn through `text_field.rs`** (`line`, `lines`; the secret ones by way of
+`secret_field.rs`), never as a bare `TextEdit`, which can end the app: a test looks for one
+(`every_field_of_the_window_is_drawn_here`). egui's cursor counts glyphs and its text buffer
+characters, and epaint 0.35 makes too many glyphs of letters that are written from the right.
+`עברית 9-10` is ten characters and was nineteen glyphs: End put the cursor at nineteen, and
+Ctrl+Delete there panicked. So a field has a layouter of its own:
+
+- **A letter written from the right is laid out by itself**, with its vowel points, one after the
+  other from the left, as the cursor counts them. In a field a Hebrew word therefore reads from the
+  left, and Arabic letters stand unjoined, where a label draws both as they are written: egui has no
+  cursor for text from the right.
+- **What is one glyph too many even so** (a mark without a letter under it, the Thai ำ) is taken off
+  the end of its line. The cursor sees that and the picture does not.
+- **Any other text is egui's own layout**, to the pixel.
+
+A password is the exception. Its dots are drawn by egui's own layouter alone, so `secret_field.rs`
+leaves those fields to it. egui's number fields (`DragValue`, a slider's) take no layouter, and still
+have the fault.
+
 ---
 
 ### 9.2 The coordinate picker
