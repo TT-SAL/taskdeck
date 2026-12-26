@@ -497,8 +497,9 @@ pub fn trial_card_motion_to_file(steady: bool) -> &'static str {
 /// Ines's PASSE-PARTOUT (the owner: "I like it so much that I'd like to see
 /// it implemented ... I want to sort of get a feel for it in the app"), or
 /// her BEVEL DELUXE (the owner's favourite of the windows, grown), or Kai's
-/// LEADLIGHT (§14.18). `trial_skin` in the file: `"glass"`, the default,
-/// `"passe-partout"`, `"bevel-deluxe"` or `"leadlight"`; F4 goes through them, Shift+F4 back, and so does
+/// LEADLIGHT (§14.18), or CONSOLE, the new main screen (§14.19). `trial_skin`
+/// in the file: `"glass"`, the default, `"passe-partout"`, `"bevel-deluxe"`,
+/// `"leadlight"` or `"console"`; F4 goes through them, Shift+F4 back, and so does
 /// Settings, Window. What each draws is its description, `skin::Skin`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrialSkin {
@@ -506,11 +507,12 @@ pub enum TrialSkin {
     PassePartout,
     BevelDeluxe,
     Leadlight,
+    Console,
 }
 
 impl TrialSkin {
     /// Every skin, in the order F4 goes through them.
-    pub const ALL: [TrialSkin; 4] = [TrialSkin::Glass, TrialSkin::PassePartout, TrialSkin::BevelDeluxe, TrialSkin::Leadlight];
+    pub const ALL: [TrialSkin; 5] = [TrialSkin::Glass, TrialSkin::PassePartout, TrialSkin::BevelDeluxe, TrialSkin::Leadlight, TrialSkin::Console];
 
     /// The one F4 switches to: the next in `ALL`, the first after the last.
     pub fn next(self) -> Self {
@@ -531,6 +533,7 @@ impl TrialSkin {
             Self::PassePartout => "PASSE-PARTOUT",
             Self::BevelDeluxe => "BEVEL DELUXE",
             Self::Leadlight => "LEADLIGHT",
+            Self::Console => "CONSOLE (the new main screen)",
         }
     }
 }
@@ -541,6 +544,7 @@ pub fn trial_skin_from(text: Option<&str>) -> TrialSkin {
         Some("passe-partout") => TrialSkin::PassePartout,
         Some("bevel-deluxe") => TrialSkin::BevelDeluxe,
         Some("leadlight") => TrialSkin::Leadlight,
+        Some("console") => TrialSkin::Console,
         _ => TrialSkin::Glass,
     }
 }
@@ -552,6 +556,7 @@ pub fn trial_skin_to_file(skin: TrialSkin) -> &'static str {
         TrialSkin::PassePartout => "passe-partout",
         TrialSkin::BevelDeluxe => "bevel-deluxe",
         TrialSkin::Leadlight => "leadlight",
+        TrialSkin::Console => "console",
     }
 }
 
@@ -906,6 +911,7 @@ fn config_from(extracted: &HashMap<String, String>) -> Config {
         trial_panes: trial_switch_from(extracted.get("trial_panes").map(String::as_str)),
         trial_neon: trial_switch_from(extracted.get("trial_neon").map(String::as_str)),
         trial_skin: trial_skin_from(extracted.get("trial_skin").map(String::as_str)),
+        days: crate::console::days::read(|key| extracted.get(key).map(String::as_str)),
     }
 }
 
@@ -982,6 +988,9 @@ fn write_normalized_config(path: &Path, config: &Config) {
     doc["trial_panes"] = value(trial_switch_to_file(config.trial_panes));
     doc["trial_neon"] = value(trial_switch_to_file(config.trial_neon));
     doc["trial_skin"] = value(trial_skin_to_file(config.trial_skin));
+    for (key, of_days) in crate::console::days::written(&config.days) {
+        doc[key] = value(of_days);
+    }
 
     let _ = write_atomically(path, &doc.to_string());
 }
@@ -1035,6 +1044,9 @@ pub struct Config {
     pub trial_neon: bool,
     /// Today's glass, or PASSE-PARTOUT (v2.0.1).
     pub trial_skin: TrialSkin,
+    /// The days of CONSOLE (§14.19): the hours they show, the usual week, the
+    /// job's hours, and how much work they may hold.
+    pub days: crate::plan::Settings,
 }
 
 #[cfg(feature = "desk")]
@@ -1546,7 +1558,7 @@ impl<'a> App<'a> {
     /// besides. The owner: "a clock that is synced up to the minute", at one
     /// frame a minute, without leaving the sleep.
     fn arm_change_wake(&mut self, event_loop: &ActiveEventLoop) {
-        self.sleep_wake_at = change_wake(self.task_app.next_change(), chrono::Local::now(), Instant::now());
+        self.sleep_wake_at = change_wake(self.task_app.next_change(), crate::clock::now(), Instant::now());
         event_loop.set_control_flow(match self.sleep_wake_at {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
@@ -1982,6 +1994,13 @@ impl ApplicationHandler for App<'_> {
                     return;
                 }
                 self.handle_redraw(event_loop);
+                // The one frame for the next change began something that moves
+                // by itself (CONSOLE's cue before a start, §14.19): the rest is
+                // over until that is.
+                if self.in_sleep && self.task_app.in_motion() {
+                    self.in_sleep = false;
+                    self.last_active = None;
+                }
 
                 if !self.in_sleep && !self.occluded {
                     self.sleep_wake_at = None;
@@ -2105,6 +2124,7 @@ mod tests {
             trial_panes: false,
             trial_neon: false,
             trial_skin: TrialSkin::Glass,
+            days: crate::plan::Settings::default(),
         }
     }
 
@@ -2336,6 +2356,7 @@ mod tests {
         assert_eq!(read("trial_skin = \"passe-partout\"\n"), TrialSkin::PassePartout);
         assert_eq!(read("trial_skin = \"bevel-deluxe\"\n"), TrialSkin::BevelDeluxe);
         assert_eq!(read("trial_skin = \"leadlight\"\n"), TrialSkin::Leadlight);
+        assert_eq!(read("trial_skin = \"console\"\n"), TrialSkin::Console);
         assert_eq!(read("trial_skin = \"velvet\"\n"), TrialSkin::Glass, "unknown: glass");
         for skin in TrialSkin::ALL {
             assert_eq!(trial_skin_from(Some(trial_skin_to_file(skin))), skin);
@@ -2432,6 +2453,21 @@ mod tests {
         assert_eq!(doc["frame_cap_mode"].as_str(), Some("auto"));
         assert_eq!(doc["frame_cap_fps"].as_integer(), Some(0));
         assert_eq!(get_check_and_set_config(&path).frame_cap_fps, FRAME_CAP_AUTO, "and reads back as auto");
+    }
+
+    /// The days of CONSOLE are keys like the others: read by `console::days`,
+    /// and written back as they are.
+    #[test]
+    fn the_days_are_in_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("userconfig.toml");
+        fs::write(&path, "day_window = [7, 23]\nusual_week = [\"office\", \"free\", \"free\", \"free\", \"free\", \"free\", \"off\"]\ndaily_limit_minutes = 5\n").unwrap();
+        let days = get_check_and_set_config(&path).days;
+        assert_eq!((days.window, days.limit), ((420, 1380), 420), "a limit of five minutes is none");
+        assert_eq!((days.week[0], days.week[6]), (crate::plan::DayType::Office, crate::plan::DayType::Off));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("daily_limit_minutes = 420") && text.contains("office_hours = [\"09:30\", \"10:00\", \"16:00\", \"16:45\"]"), "{text}");
+        assert_eq!(get_check_and_set_config(&path).days, days);
     }
 
     #[test]

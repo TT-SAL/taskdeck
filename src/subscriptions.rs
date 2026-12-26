@@ -614,12 +614,22 @@ pub fn save_feed_filters(filters: &FeedFilters, data_dir: &Path) -> Result<(), B
     write_atomically(data_dir, FEED_FILTERS_FILE, &serde_json::to_string_pretty(filters)?)
 }
 
-fn write_atomically(dir: &Path, name: &str, text: &str) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_atomically(dir: &Path, name: &str, text: &str) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(text.as_bytes())?;
     temp.as_file_mut().sync_all()?;
-    temp.persist(dir.join(name))?;
+    // On Windows a virus scanner or a backup that reads the file right now
+    // keeps it from being replaced, for a moment.
+    let mut tries = if cfg!(windows) { 6 } else { 0 };
+    while let Err(error) = temp.persist(dir.join(name)) {
+        if tries == 0 || error.error.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(error.into());
+        }
+        tries -= 1;
+        temp = error.file;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     crate::tasks::sync_directory(dir);
     Ok(())
 }
@@ -627,6 +637,25 @@ fn write_atomically(dir: &Path, name: &str, text: &str) -> Result<(), Box<dyn Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another program that has the file open for a moment does not keep it
+    /// from being written.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_is_read_right_now_is_written_a_little_later() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        write_atomically(dir.path(), "a.json", "1").unwrap();
+        // It shares the file with nobody who would delete it.
+        let reader = fs::OpenOptions::new().read(true).share_mode(1).open(dir.path().join("a.json")).unwrap();
+        let lets_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(reader);
+        });
+        write_atomically(dir.path(), "a.json", "2").unwrap();
+        lets_go.join().unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("a.json")).unwrap(), "2");
+    }
 
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).expect("a real date")

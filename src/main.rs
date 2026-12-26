@@ -52,7 +52,7 @@ async fn run() {
     // which differs per platform — see `paths`).
     let dirs = AppDirs::resolve();
 
-    let Config { start_in_fullscreen, coordinates, background, enable_fps_counter, window_size_startup, calendar_weeks_to_show, selected_monitor_name, mut selected_colorscheme_id, three_day_weather, background_image_tint_percent, background_blur_percent, background_light_percent: _, ui_scale_percent, frame_cap_fps, presentation, trial_layout, trial_font, trial_glow, trial_text, trial_steady_cards, trial_panes, trial_neon, trial_skin } = get_check_and_set_config(&dirs.config_file());
+    let Config { start_in_fullscreen, coordinates, background, enable_fps_counter, window_size_startup, calendar_weeks_to_show, selected_monitor_name, mut selected_colorscheme_id, three_day_weather, background_image_tint_percent, background_blur_percent, background_light_percent: _, ui_scale_percent, frame_cap_fps, presentation, trial_layout, trial_font, trial_glow, trial_text, trial_steady_cards, trial_panes, trial_neon, trial_skin, days } = get_check_and_set_config(&dirs.config_file());
 
     // Collected non-fatal startup recovery messages (e.g. quarantined corrupt
     // files), surfaced in the error window once the UI is up.
@@ -60,12 +60,9 @@ async fn run() {
 
     // Wakes the event loop from another thread: the weather thread, the
     // calendars thread and the device runtime all use it.
-    let wake: deck_sync::Wake = {
-        let proxy = proxy.clone();
-        Arc::new(move || {
-            let _ = proxy.send_event(());
-        })
-    };
+    let wake: deck_sync::Wake = Arc::new(move || {
+        let _ = proxy.send_event(());
+    });
 
     // A first start, or an images folder with no picture in it, gets the
     // default photograph, so a new Mac or PC has a backdrop to show and to
@@ -152,7 +149,7 @@ async fn run() {
         } else {
             Some(startup_errors.join("\n\n"))
         },
-        event_proxy: proxy,
+        wake,
         frame_cap_fps,
         presentation,
         trial_layout,
@@ -163,6 +160,7 @@ async fn run() {
         trial_panes,
         trial_neon,
         trial_skin,
+        days,
     };
 
     let mut task_app = TaskApp::new(setup_config);

@@ -1,4 +1,6 @@
 pub mod archive;
+// The desktop's clock: the system's, or a moment to test with.
+pub mod clock;
 pub mod tasks;
 // The window and everything that only it needs. Behind `desk` so the library
 // can be built and tested without a graphics toolkit — see Cargo.toml.
@@ -30,6 +32,10 @@ pub mod planner;
 // Everything one day holds, in time order: the day list of the desktop's trial
 // layouts (v2.0.1). Plain data, so not behind `desk`.
 pub mod daydock;
+// The new main screen without its window: what the days hold and what of them
+// is free, and where everything stands on the board. Plain data, too.
+pub mod plan;
+pub mod console;
 pub mod board;
 // The board on the device runtime, and the display mirror the window reads.
 pub mod deck;

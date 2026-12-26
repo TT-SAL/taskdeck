@@ -161,6 +161,7 @@ pub static BEVEL_DELUXE: Skin = Skin {
     files: FILES,
     grid: super::V2_GRID,
     palette: None,
+    own_screen: false,
 };
 
 #[cfg(test)]

@@ -3,7 +3,6 @@ use std::{collections::HashMap, error::Error, fs, path::PathBuf, process::{Comma
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike, Weekday};
 use egui::{self, Align, Button, Color32, ColorImage, ComboBox, Context, CornerRadius, Event, FontData, FontDefinitions, FontFamily, FontId, Grid, Key, Label, Layout, Margin, PointerButton, Pos2, Rect, RichText, Stroke, StrokeKind, TextureHandle, Ui, Vec2, ViewportCommand, pos2, vec2};
 use image::{ImageBuffer, Rgba};
-use winit::event_loop::EventLoopProxy;
 
 use crate::{archive::{self, ArchiveKey, ArchiveLog, Archived, KindFilter, Outcome, OutcomeFilter}, board::{self}, deck::{self, Deck}, deck_sync, calendarwidgets, color::{self, ColorScheme}, initialization::{DESIGN_WIDTH_POINTS, FRAME_CAP_DEFAULT, FRAME_CAP_MAX, FRAME_CAP_MIN, FRAME_CAP_AUTO, FRAME_CAP_UNCAPPED, UI_SCALE_AUTO, UI_SCALE_FIT_MAX, UI_SCALE_MAX, UI_SCALE_MIN, clamp_frame_cap, clamp_ui_scale_percent, frame_cap_to_file}, paths::AppDirs, planner, subscriptions, utilities::{self, next_three_weekdays, resolve_colorscheme}, tasks::{self, Active}, weather};
 
@@ -851,6 +850,8 @@ use planner::Drag as PlannerDrag;
 
 // The main screen's trial layouts (v2.0.1, §14.7): concepts A and B.
 mod trial;
+// The new main screen, CONSOLE (§14.19).
+mod console;
 
 /// One row on the planner timeline: an item, and where it sits on the day being
 /// shown. Rebuilt each frame from `board.items` — the planner has no cached
@@ -1877,7 +1878,7 @@ pub struct TaskAppConfig {
     /// up. `None` when startup loaded cleanly.
     pub startup_error: Option<String>,
     /// Wakes the event loop from another thread.
-    pub event_proxy: EventLoopProxy<()>,
+    pub wake: deck_sync::Wake,
     /// Frame cap while awake, `FRAME_CAP_AUTO` or `FRAME_CAP_UNCAPPED`.
     pub frame_cap_fps: u32,
     /// How frames reach the screen (v2.0.1).
@@ -1898,6 +1899,8 @@ pub struct TaskAppConfig {
     pub trial_neon: bool,
     /// Today's glass, or PASSE-PARTOUT (v2.0.1).
     pub trial_skin: crate::initialization::TrialSkin,
+    /// The days of CONSOLE (§14.19).
+    pub days: crate::plan::Settings,
 }
 
 /// Settings → SYNC's fields and sheets. The create secret, the code typed
@@ -2296,20 +2299,19 @@ pub struct TaskApp {
     /// Whether the window is excluded from capture now (DEV-PAIR-001).
     capture_excluded: bool,
 
+    /* ───────────────────────── CONSOLE (§14.19) ───────────────────────── */
+    /// What the new main screen keeps between frames (`ui/console.rs`).
+    console: console::ConsoleState,
+
     /* ───────────────────────── Misc ───────────────────────── */
     use_date_for_addable: bool,
 }
 
 impl TaskApp {
     pub fn new(config: TaskAppConfig) -> Self {
-        let now = Local::now();
+        let now = crate::clock::now();
         // Settings → SYNC's worker threads wake the event loop when done.
-        let sync_wake: deck_sync::Wake = {
-            let proxy = config.event_proxy.clone();
-            Arc::new(move || {
-                let _ = proxy.send_event(());
-            })
-        };
+        let sync_wake = Arc::clone(&config.wake);
 
         let active_colorscheme =
             resolve_colorscheme(&config.colorschemes, config.selected_colorscheme_id);
@@ -2494,6 +2496,8 @@ impl TaskApp {
             capture_excluded: false,
 
             /* Misc */
+            console: console::ConsoleState::new(config.days),
+
             use_date_for_addable: true,
         };
 
@@ -3946,7 +3950,7 @@ impl TaskApp {
     /// the point of the tray: "owed today and not yet planned" is the one list
     /// a day planner should lead with.
     fn planner_backlog_items(&self) -> (Vec<BacklogCard>, Vec<BacklogCard>) {
-        let now = Local::now();
+        let now = crate::clock::now();
         let mut items: Vec<(f32, &Active)> = self
             .board.items
             .iter()
@@ -3990,7 +3994,7 @@ impl TaskApp {
     /// Minutes of `day`'s booked work already behind the now-line — the
     /// masthead's "behind" figure. Zero on any day but today, which has no now.
     fn planner_behind_minutes(&self, day: NaiveDate) -> i32 {
-        self.board.behind_minutes(day, Local::now())
+        self.board.behind_minutes(day, crate::clock::now())
     }
 
     /// Slide `day`'s remaining work past now, in order, around events and
@@ -3999,7 +4003,7 @@ impl TaskApp {
     fn reflow_day(&mut self, day: NaiveDate) -> usize {
         // With this desk's own now, so a copy queued for a server slides the
         // day the way it slid here, however much later it is replayed.
-        let from = planner::now_marker(day, Local::now());
+        let from = planner::now_marker(day, crate::clock::now());
         self.apply_or_report(board::Command::Reflow { day, from })
             .and_then(|reply| reply.moved)
             .unwrap_or(0)
@@ -6735,7 +6739,7 @@ impl TaskApp {
                 return;
             }
 
-            let now = Local::now();
+            let now = crate::clock::now();
             egui::ScrollArea::vertical()
                 .id_salt("planner_backlog")
                 .max_height((body_height - 96.0).max(120.0))
@@ -7800,8 +7804,8 @@ impl TaskApp {
         // that quietly eats the task. A stale confirmation for an item that
         // is already gone is simply dismissed, not reported.
         let command = match outcome {
-            Outcome::Finished => board::Command::Complete { id, at: Some(Local::now()) },
-            Outcome::Dropped => board::Command::Delete { id, at: Some(Local::now()) },
+            Outcome::Finished => board::Command::Complete { id, at: Some(crate::clock::now()) },
+            Outcome::Dropped => board::Command::Delete { id, at: Some(crate::clock::now()) },
         };
         if let Err(error) = self.apply(command)
             && error.status != 410
@@ -8082,7 +8086,15 @@ impl TaskApp {
     /// `points × zoom` is a constant and re-running this on the next frame yields
     /// the same answer.
     fn apply_ui_scale(&mut self, ctx: &Context) {
-        let target = if self.ui_scale_percent == UI_SCALE_AUTO {
+        let target = if self.skin().own_screen {
+            // CONSOLE (§14.19) fits its whole screen, by width and height, as
+            // it is: no quarter steps, no limit at 100 %, no scale by hand.
+            let size = ctx.viewport_rect().size() * ctx.zoom_factor();
+            if size.x <= 0.0 || size.y <= 0.0 {
+                return;
+            }
+            crate::skin::console::fit(size)
+        } else if self.ui_scale_percent == UI_SCALE_AUTO {
             let current_zoom = ctx.zoom_factor();
             let width_in_points = ctx.viewport_rect().width();
             if width_in_points <= 0.0 {
@@ -8676,6 +8688,7 @@ impl TaskApp {
         crate::skin::set(skin);
         load_skin_pictures(ctx);
         load_fonts(ctx, self.trial_font, self.trial_text);
+        apply_text_rendering(ctx, self.trial_text);
         crate::glow::set(self.glow());
         let windows = self.skin().backdrop.windows();
         if windows
@@ -8687,6 +8700,13 @@ impl TaskApp {
         if !windows {
             self.crisp_photo = None;
         }
+        if self.skin().own_screen {
+            self.console.wakes();
+        } else {
+            self.console.rest();
+        }
+        // CONSOLE has a scale of its own.
+        self.apply_ui_scale(ctx);
         self.persist_config_value("trial_skin", crate::initialization::trial_skin_to_file(skin));
     }
 
@@ -9256,6 +9276,13 @@ impl TaskApp {
         let ctx_owned = ui.ctx().clone();
         let ctx = &ctx_owned;
 
+        // At night CONSOLE sleeps while nobody uses it (§14.19). The key or the
+        // click that wakes it does nothing else, so it is taken out before
+        // anything reads the input.
+        if self.skin().own_screen {
+            self.console_watch(ctx);
+        }
+
         // Captured **before** anything is drawn, and for the same reason
         // `naming_owned_frame` is: a window closes itself during its own draw,
         // so by the end of the frame it looks as though nothing was ever open —
@@ -9290,22 +9317,26 @@ impl TaskApp {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!old_fullscreen));
         }
 
+        // On a screen of its own (CONSOLE, §14.19) the trial switches below
+        // change nothing to be seen, so there they leave the other skins'
+        // settings alone; F4 and F11 work everywhere.
+        let trials = !self.skin().own_screen;
         // F8: the next trial layout (v2.0.1, §14.7), saved for this desktop.
-        if ctx.input(|i| i.key_pressed(Key::F8)) {
+        if trials && ctx.input(|i| i.key_pressed(Key::F8)) {
             self.set_trial_layout(self.trial_layout.next());
         }
         // F9: the next trial font, Shift+F9 the one before (v2.0.1, §14.8),
         // saved for this desktop.
-        if ctx.input(|i| i.key_pressed(Key::F9)) {
+        if trials && ctx.input(|i| i.key_pressed(Key::F9)) {
             let font = if ctx.input(|i| i.modifiers.shift) { self.trial_font.prev() } else { self.trial_font.next() };
             self.set_trial_font(ctx, font);
         }
         // F10: the next glow (v2.0.1, §14.9), saved for this desktop.
-        if ctx.input(|i| i.key_pressed(Key::F10)) {
+        if trials && ctx.input(|i| i.key_pressed(Key::F10)) {
             self.set_trial_glow(self.trial_glow.next());
         }
         // F7: the cards in motion, as before or steady (v2.0.1, §14.11), saved for this desktop.
-        if ctx.input(|i| i.key_pressed(Key::F7)) {
+        if trials && ctx.input(|i| i.key_pressed(Key::F7)) {
             self.set_trial_card_motion(!self.trial_steady_cards);
         }
         // F4: the next skin, Shift+F4 the one before (v2.0.1, §14.14,
@@ -9315,15 +9346,15 @@ impl TaskApp {
             self.set_trial_skin(ctx, skin);
         }
         // F5: the unified panes on or off (v2.0.1, §14.12), saved for this desktop.
-        if ctx.input(|i| i.key_pressed(Key::F5)) {
+        if trials && ctx.input(|i| i.key_pressed(Key::F5)) {
             self.set_trial_panes(!self.trial_panes);
         }
         // F6: the neon cards on or off (v2.0.1, §14.13), saved for this desktop.
-        if ctx.input(|i| i.key_pressed(Key::F6)) {
+        if trials && ctx.input(|i| i.key_pressed(Key::F6)) {
             self.set_trial_neon(!self.trial_neon);
         }
         // F12: the next way of drawing text (v2.0.1, §14.10), saved for this desktop.
-        if ctx.input(|i| i.key_pressed(Key::F12)) {
+        if trials && ctx.input(|i| i.key_pressed(Key::F12)) {
             self.set_trial_text(ctx, self.trial_text.next());
         }
 
@@ -9338,7 +9369,7 @@ impl TaskApp {
         let photo_under_all = matches!(self.skin().panels, crate::skin::Panels::Sashes(_)).then(|| ctx.layer_painter(egui::LayerId::background()).add(egui::Shape::Noop));
 
         let old_date = self.date;
-        self.date = chrono::Local::now();
+        self.date = crate::clock::now();
         if self.date.day() != old_date.day() {
             self.summarize_calendar();
             self.next_three_weekdays = next_three_weekdays(self.date);
@@ -9347,6 +9378,14 @@ impl TaskApp {
         // Usually already taken in from `App::user_event`; this catches
         // anything that arrived since, before the frame draws it.
         self.take_background_changes();
+
+        // A skin with a main screen of its own draws the whole window
+        // (CONSOLE, §14.19); the app's windows below open over it as over any.
+        'screen: {
+        if self.skin().own_screen {
+            self.show_console(ui, modal_owned_frame);
+            break 'screen;
+        }
 
         // In PASSE-PARTOUT the top bar is the mat a shade deeper (§14.14).
         // In BEVEL DELUXE the bar is its strip, drawn under it once its size
@@ -9597,6 +9636,7 @@ impl TaskApp {
         });
         // BEVEL DELUXE's clock plate, over the photograph under the bar (§14.17).
         self.paint_clock_plate(ui.painter(), ui.max_rect());
+        }
 
         if self.user_wants_to_complete_task_flag {
             if let Some(id) = self.confirm_complete_task {
@@ -10496,7 +10536,10 @@ impl TaskApp {
     // when nothing is open, and Escape for the two windows that answer nothing
     // of their own.
     self.handle_overlay_close_keys(ctx);
-    self.handle_menu_keys(ctx, modal_owned_frame);
+    // The letters are the old top bar's; CONSOLE answers its own (§14.19).
+    if !self.skin().own_screen {
+        self.handle_menu_keys(ctx, modal_owned_frame);
+    }
     // The secret fields not drawn this frame (their sheet or flow closed) leave egui's memory.
     crate::secret_field::sweep(ctx);
 
@@ -10567,7 +10610,8 @@ pub fn load_fonts(ctx: &egui::Context, trial: crate::initialization::TrialFont, 
 fn apply_text_rendering(ctx: &egui::Context, text: crate::initialization::TrialText) {
     let mut style = (*ctx.global_style()).clone();
     style.visuals.text_options.color_transfer_function = match text {
-        crate::initialization::TrialText::Soft => egui::epaint::FontColorTransferFunction::Gamma(TEXT_SOFT_GAMMA),
+        // CONSOLE is drawn on egui's curve, whatever F12 says (§14.19).
+        crate::initialization::TrialText::Soft if !crate::skin::current().own_screen => egui::epaint::FontColorTransferFunction::Gamma(TEXT_SOFT_GAMMA),
         _ => egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq,
     };
     ctx.set_global_style(style);
@@ -10695,6 +10739,18 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
     fonts.families.insert(FontFamily::Name("news".into()), vec!["newscycler".to_owned(), "dejavu".to_owned()]);
     fonts.families.insert(FontFamily::Name("della".into()), vec!["dellarespira".to_owned(), "dejavu".to_owned()]);
     fonts.families.insert(FontFamily::Name("newsb".into()), vec!["newscycleb".to_owned(), "dejavu".to_owned()]);
+    // CONSOLE's five faces (§14.19).
+    for (family, name, bytes) in crate::skin::console::FACES {
+        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+        fonts.families.insert(FontFamily::Name(family.into()), vec![name.to_owned(), "dejavu".to_owned()]);
+    }
+    // egui keeps the letters it has drawn while the definitions stay the same.
+    // This family, there only while CONSOLE is on, makes them differ, so that
+    // its letters go when it does and the glass is drawn from letters of its
+    // own, to the pixel as when it starts.
+    if crate::skin::current().own_screen {
+        fonts.families.insert(FontFamily::Name("console".into()), vec!["dejavu".to_owned()]);
+    }
     let (reading, cards) = if let Some(set) = own { (set.reading.0, set.cards.0) } else if gallery { ("sourceserif", "sourceserifsm") } else { match trial {
         crate::initialization::TrialFont::Current => ("bungee", "space"),
         crate::initialization::TrialFont::Lexend => ("lexend", "lexend"),
@@ -10779,6 +10835,10 @@ fn font_definitions(trial: crate::initialization::TrialFont, text: crate::initia
         if name != "fixedsys" {
             let mut outline = (**data).clone();
             outline.tweak = egui::epaint::text::FontTweak { scale: outline.tweak.scale, ..tweak.clone() };
+            // CONSOLE's lettering is drawn as its faces are, whatever F12 says (§14.19).
+            if crate::skin::console::FACES.iter().any(|(_, own, _)| own == name) {
+                outline.tweak = egui::epaint::text::FontTweak { hinting: Some(false), ..Default::default() };
+            }
             *data = Arc::new(outline);
         }
     }
@@ -10897,16 +10957,21 @@ fn load_skin_pictures(ctx: &Context) {
     crate::skin::images::set(images);
 }
 
-fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32, crisp: bool) -> (TextureHandle, TextureHandle, FrostLevels, Option<TextureHandle>) {
-    // Fall back to the embedded default photograph if the name is unusable or
-    // the file can't be loaded. `image_path` keeps this confined to `images/`.
-    let image = dirs.image_path(&name)
+/// The picture `name` of the images folder. Falls back to the embedded default
+/// photograph if the name is unusable or the file can't be loaded.
+/// `image_path` keeps this confined to `images/`.
+fn read_background(dirs: &AppDirs, name: &str) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
+    dirs.image_path(name)
         .and_then(|path| attempt_background(path).ok())
         .unwrap_or_else(|| {
             image::load_from_memory(DEFAULT_BACKGROUND_JPEG)
                 .expect("the embedded default background decodes")
                 .to_rgba8()
-        });
+        })
+}
+
+fn set_background(ctx: &Context, dirs: &AppDirs, name: String, blur_percent: u32, crisp: bool) -> (TextureHandle, TextureHandle, FrostLevels, Option<TextureHandle>) {
+    let image = read_background(dirs, &name);
 
     // `Context::load_texture` *panics* on an image wider or taller than the GPU's
     // limit, so an oversized picture dropped into `images/` would take the whole
@@ -11267,6 +11332,7 @@ mod tests {
     /// stems uneven at 100 %; light hinting keeps their shapes. Light is what
     /// a settings file without `trial_text` gets; Fixedsys, whole pixels at
     /// its own sizes, is left as egui draws it; "egui's" is 2.0.0's drawing.
+    /// CONSOLE's five faces (§14.19) are drawn unhinted, whatever is chosen.
     #[test]
     fn the_outline_faces_are_hinted_lightly_and_fixedsys_is_left_alone() {
         use crate::initialization::{TrialFont, TrialText};
@@ -11274,9 +11340,10 @@ mod tests {
         let light = |t: &egui::epaint::text::FontTweak| {
             t.hinting == Some(true) && matches!(t.hinting_target, HintingTarget::Smooth(SmoothHinting { light: true, .. }))
         };
+        let console = |name: &str| crate::skin::console::FACES.iter().any(|(_, own, _)| *own == name);
         let default_text = crate::initialization::trial_text_from(None);
         let fonts = super::font_definitions(TrialFont::Mixed, default_text);
-        for (name, data) in &fonts.font_data {
+        for (name, data) in fonts.font_data.iter().filter(|(name, _)| !console(name)) {
             if name == "fixedsys" {
                 assert!(!light(&data.tweak) && data.tweak.hinting.is_none(), "fixedsys as egui draws it");
             } else {
@@ -11284,7 +11351,11 @@ mod tests {
             }
         }
         let egui_own = super::font_definitions(TrialFont::Mixed, TrialText::Egui);
-        assert!(egui_own.font_data.values().all(|d| d.tweak.hinting.is_none() && !light(&d.tweak)), "egui's: 2.0.0's drawing");
+        assert!(egui_own.font_data.iter().filter(|(name, _)| !console(name)).all(|(_, d)| d.tweak.hinting.is_none() && !light(&d.tweak)), "egui's: 2.0.0's drawing");
+        for text in [TrialText::Egui, TrialText::Light, TrialText::Soft] {
+            let fonts = super::font_definitions(TrialFont::Mixed, text);
+            assert_eq!(fonts.font_data.iter().filter(|(name, data)| console(name) && data.tweak.hinting == Some(false)).count(), 5, "CONSOLE's, with {text:?}");
+        }
     }
 
     /// The owner's notes conflict (16 Dec 2026): with long notes the merge
@@ -11551,7 +11622,11 @@ mod tests {
             include_str!("planner.rs"), include_str!("resume_watch.rs"), include_str!("secret_field.rs"),
             include_str!("sheet_print.rs"), include_str!("subscriptions.rs"), include_str!("tasks.rs"),
             include_str!("ui.rs"), include_str!("utilities.rs"), include_str!("weather.rs"),
-            include_str!("daydock.rs"), include_str!("ui/trial.rs"),
+            include_str!("daydock.rs"), include_str!("ui/trial.rs"), include_str!("ui/console.rs"),
+            include_str!("ui/console/hands.rs"), include_str!("ui/console/lights.rs"), include_str!("ui/console/typing.rs"), include_str!("console/line.rs"),
+            include_str!("console/desk.rs"), include_str!("console/offer.rs"), include_str!("console/write.rs"), include_str!("plan/typed.rs"),
+            include_str!("plan.rs"), include_str!("console.rs"), include_str!("console/gather.rs"),
+            include_str!("skin/console.rs"), include_str!("skin/console/board.rs"), include_str!("skin/console/side.rs"),
         ];
         let mut glyphs: Vec<char> = sources.iter().flat_map(|s| literal_text(s).chars().collect::<Vec<_>>()).filter(|c| !c.is_ascii()).collect();
         glyphs.sort_unstable();

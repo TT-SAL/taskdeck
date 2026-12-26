@@ -156,6 +156,12 @@ The `<root>` is:
 > the shell's directory when started from a terminal. The config and the backgrounds could
 > therefore land somewhere other than the tasks, or nowhere at all.
 
+**A clock to test with.** With `TASKDECK_HOME` set, `TASKDECK_NOW=2026-12-18T13:13` starts the
+desktop at that local time and lets it run on (`clock::now`), so that a picture of the screen can be
+compared with another of the same moment. Without a data folder of its own a run ignores it: a stray
+variable must not file a finished task of the real board under an invented day. The sync and the
+fetchers keep the system's clock.
+
 Files inside `taskdeck_data/`:
 
 | File | Format | Written by |
@@ -171,6 +177,8 @@ Files inside `taskdeck_data/`:
 | `subscriptions.json` | JSON array of `subscriptions::Subscription` | `subscriptions::save` (atomic) — the calendars this board subscribes to (§23). Board data: it changes only through `Board::apply` |
 | `subscribed_cache.json` | JSON `subscriptions::Overlay` | `subscriptions::save_overlay` (atomic) — **derived**, not board data: what those calendars last said, kept only so a restart is not blank until the first fetch returns (§23) |
 | `feed-filters.json` | JSON `subscriptions::FeedFilters` | `subscriptions::save_feed_filters` (atomic) — this desktop's own, not board data: what it hides of each subscribed calendar (§23); missing or unreadable is nothing hidden |
+| `desktop-marks.json` | JSON `console::marks::Marks` | `Marks::save` (atomic) — this desktop's own, not board data: what CONSOLE has marked (§14.19): blocks that were done, stars, backdrops, hidden events, days of another kind, the last three plans a reset replaced, what was decided about the calendars' entries, and what the calendars have changed of that until it was seen; missing is no marks, an unreadable one is kept aside as `desktop-marks.json.unreadable`; one that is there and cannot be opened, five tries long, is not written over until the next start |
+| `desktop-calendars.json` | JSON `console::changes::Said` | `Said::save` (atomic) — **derived**, this desktop's own: the names and times the subscribed calendars gave when CONSOLE last looked at them, to notice what they change, and since when it has looked at each (§14.19); missing or unreadable, the next fetch is the first |
 
 ### 4.1 Atomicity is not exclusion
 
@@ -880,6 +888,14 @@ existing comments, key order, and unknown keys** and writes each value with its 
 | `frame_cap_mode` | string | `"auto"` | `"auto"` = twice the refresh rate of the window's display, clamped `15..=360`, `120` when the display does not say (§14.1); `"fixed"` = `frame_cap_fps`; `"uncapped"` = the uncapped loop of §14.1. Missing (a file from before the key existed): `frame_cap_fps = 0` or none reads as `"auto"`, any other number as `"fixed"` at it |
 | `present_mode` | string | `"low_latency"` (`"vsync"` on macOS) | `"low_latency"` = Mailbox where the driver offers it, else Immediate: the newest frame at each refresh, paced by the frame cap; `"vsync"` = Fifo: every frame on the display's beat, about a frame of delay, paced by the display (§14.1). Missing or unknown: the platform's default. Settings → Window → Presentation; applied on the next frame |
 | `frame_cap_fps` | u32 | `0` | The fixed cap when `frame_cap_mode = "fixed"`, clamped `FRAME_CAP_MIN..=MAX` (`15..=360`); written `0` for the other two modes |
+| `day_window` | `[int; 2]` | `[8, 24]` | the hours every day row of CONSOLE shows (§14.19), from and to: whole hours, at least six apart, ending by 24; anything else is the default |
+| `usual_week` | `[string; 7]` | `"free"` for all seven | CONSOLE (§14.19): what each weekday usually is, Monday first: `"office"`, `"remote"`, `"free"` (or `"no job"`), or `"off"`, on which nothing is planned. No job is the default, because nobody's week is in the code |
+| `office_hours` | `[string; 4]` | `["09:30", "10:00", "16:00", "16:45"]` | an office day: leaving home, the office from and to, home again; in this order, `HH:MM` |
+| `remote_hours` | `[string; 2]` | `["12:00", "15:00"]` | a remote day's job, from and about until, at least a quarter of an hour |
+| `daily_limit_minutes` | int | `420` | the most work `f` and `g` put on one day, the job included: `60..=1440`; `1440` is no limit |
+| `breathing_room_minutes` | int | `10` | what the planner leaves free around a block: `0..=60` |
+| `quiet_evening_minutes` | int | `180` | how long before the night nothing is planned that can wait: `0..=480` |
+| `night_hours`, `night` | `[string; 2]`, bool | `["22:00", "07:00"]`, `true` | the night; when it begins, the planner's day ends. Of these eight keys, each that cannot be meant is its default |
 | `server_url` | string | `""` | a `taskdeck-server` to keep the board on, `http://host:port`; empty means the board lives here (§22) |
 | `server_token` | string | `""` | that server's `phone_token`. **A credential** |
 
@@ -1233,6 +1249,11 @@ on its own timeline, where there is room for them.
 The follow-on — a task dragged out in the planner has no deadline and therefore never appears in
 the calendar — is accepted, not overlooked. It is still visible in the task list, and its slot
 drives its priority there (§7). See §16.4.
+
+On **CONSOLE** (§14.19) this does not hold, by the owner's decision of December 2026: planning happens
+on the main screen itself. Its days are rows on an hour scale, not cells of three items, so a plan has
+its own place there and crowds nothing out; what is due keeps the one mark that is always solid. The
+other skins' calendar is as it was.
 
 ### 14.6 UI scale instead of a responsive layout
 
@@ -1706,6 +1727,406 @@ present, and only the present.
 Not yet: the designers' dialogs and Settings (egui's own), the hovered task's ✓ and ✕ (egui's
 buttons), and the planner and the archive, which are drawn as in the other skins.
 
+### 14.19 CONSOLE: the new main screen
+
+The owner's chosen design for the main screen, A43 of a prototype made between 17 and 23 December
+2026: this week and next as rows on one hour scale, five more weeks under them, the whole task list
+beside them, and planning on that board itself. It looks like a flight console, graphite plates with
+screens cut into them and the picture behind clear glass. The handover that specifies it, with the
+prototype, reference pictures and measurements, is on the branch `design/next-screen`, which shares no
+history with the app and is never merged. It is built in the handover's order, one step after another;
+until it is finished the old screen stays as it is, one F4 away.
+
+- **It is a skin** (`trial_skin`: `console`; F4 goes on to it from LEADLIGHT), so that choosing,
+  saving, and loading and freeing pictures and fonts work as for the others. It is the one skin with
+  a main screen of its own (`Skin::own_screen`): for it `TaskApp::ui` draws nothing of the top bar,
+  the task list, the calendar and the right column, and `src/ui/console.rs` draws the whole window.
+  The settings of the day and the archive are pages of its own; the app's windows (the other settings,
+  the archive with its search, the questions, the sync's sheets) open over it as over any skin. The
+  other skins are untouched by it, to the pixel.
+- **Its size** is 1920 by 1080 points, everything at a fixed place. A window of another size shows
+  the same screen smaller or larger, centred: the zoom is the smaller of the two fits, as it is
+  (`skin::console::fit`), without the quarter steps and the limit at 100 % that Fixedsys needs
+  (§14.6), and the UI scale set by hand does not apply.
+- **Its lettering** is Barlow Semi Condensed for words, JetBrains Mono for times and counts and Barlow
+  Condensed for legends in spaced capitals, medium and semibold: five files, under the OFL 1.1
+  (`fonts/LICENSES/barlow.txt`, `jetbrainsmono.txt`), always registered, with DejaVu Sans behind each.
+  They are drawn as the faces are, unhinted, whatever F12 says, and set to a quarter of a pixel
+  (`skin::console::Pen::text`), which is how the prototype's browser sets them.
+- **F5 to F10 and F12** change nothing on it and are left alone there, so that they do not change the
+  other skins' settings unseen. F4 and F11 work as everywhere.
+
+**How it is made.** Parts, of which only the last needs the window:
+
+- `src/plan.rs`: the days as plain data, counted from today, and the rules on them: what takes time,
+  what of a day is free, what is planned, overdue, and how much work a week asks for against what it
+  can carry. Its tests hold it to the handover's 91 boards (`src/plan/boards.json`).
+- `src/plan/planner.rs`: what the planner proposes, as functions from that data to blocks: where one
+  block goes, what fills a day, a new plan for every day, where the blocks of a switched day go, and
+  what a late day pushes. It never changes the board. Every case of the 91 boards is a test, block for
+  block, and the rules are tested on their own as well.
+- `src/plan/edit.rs`: a change of the board as the screen asks for it, what it makes of the plain data,
+  and what takes it back. Of two plans it gives the fewest changes between them.
+- `src/plan/feeds.rs` and `src/plan/sorting.rs`: what the calendars' entries are, and what was decided of
+  them (the inbox, below).
+- `src/plan/typed.rs`: the typed line, words in any order that make a task, an event or a routine,
+  held to the handover's 93 lines (`src/plan/typed-lines.json`). A date or an hour that does not exist
+  stays in the name instead of becoming another one.
+- `src/console/gather.rs`: the real board as that data. Items, blocks and routines; the subscribed
+  calendars' events, without those this desktop hides (§23), which are neither drawn nor busy here;
+  this desktop's marks; and from the archive what the last 60 days were spent on. A name in several
+  lines is one line here, and stays as it is on the board. Read only.
+- `src/console/line.rs`: the typed line on this screen: what it is open for, which changes its words
+  make, what of them the board would keep otherwise or not at all, and what is said of it meanwhile.
+- `src/console/inbox.rs`: the inbox's keys, and what its card says.
+- `src/console/changes.rs`: what a calendar has moved, renamed or cancelled since it was last looked at, and
+  what goes along with that.
+- `src/console/offer.rs`: a preview: what is proposed, what makes way for it, how its days would be
+  settled, what is said of it, and the changes that Enter makes of it.
+- `src/console/desk.rs`: what the keys and the mouse do: which task is selected, the block in hand, the
+  picked item, the open question, the line, the preview. A key goes in with the board as data, and
+  changes come out. Its tests play 1600 keys on 30 invented boards as they were played on the prototype
+  (`src/console/desk/played.json`, and `previewed.json` for the previews), and compare the state after
+  every one.
+- `src/console/days.rs`: the usual week and the hours in `userconfig.toml` (§11).
+- `src/console/watch.rs`: what the screen does by itself: how the lights breathe and pulse, and when it
+  sleeps at night. `src/ui/console/lights.rs` is where that meets the window.
+- `src/console/page.rs`: the two pages, as plain data: what can be set and to what, what gives way when
+  it is, which rows the archive has, and what the keys do there. `src/ui/console/pages.rs` is where
+  they meet the window, the board and the settings' file.
+- `src/console/write.rs`: carries those changes out through `Deck::apply`, a command each, and
+  `src/console/marks.rs`: what the board has no field for, in this desktop's own file.
+- `src/console.rs`: where everything stands, as functions from that data to positions: the height of
+  each row, the lane of each name, where a line stops at a word, what a week's cell says, Next up and
+  the task list. Its tests hold it to the measurements the handover took of its pictures
+  (`src/console/measured.json`), and to no two names lying on each other with 0, 5 and 100 tasks.
+  Rows that ask for more than the board is high give way in turn: the far weeks first, then the later
+  days, which come down to a name each, and today, tomorrow and the day in front last. What has no room is counted ("+2 more", and
+  "+1" on the last line of a list), never cut or drawn over something else. The prototype's rows run
+  over each other there. `src/console/tests/odd.rs` holds it to that on boards nobody would want,
+  also while keys are pressed at random. `src/console/hit.rs` says what of it is under the pointer.
+- `src/skin/console.rs` and `src/skin/console/`: how it looks. `src/ui/console.rs`,
+  `src/ui/console/hands.rs` and `src/ui/console/typing.rs`: the window's part, which is the mouse, the
+  notes' field, and the keyboard between the typed line and the board. The last is tested in an egui
+  without a window: however many keys fall into one frame, a letter meant for a name does nothing to the
+  board, and none meant for the board gets into a name. `src/ui/console/bench.rs` drives the whole app
+  that way, on a board in a folder of its own and by a clock the test sets. A field's words are laid out
+  by `skin::console::laid_out`, which checks that egui has laid out as many letters as there are: it counts
+  by that, and a cursor past the end of the text would end the app at the next `Ctrl` with an arrow.
+
+The board is gathered again when it, the forecast, the filters or the minute changed, and laid out
+again when that or the view did; a frame in between only draws. Halos and glows are blurred once
+each and kept in textures of their own (`skin/console/soft.rs`), at most three pages of them at 100 %:
+when the last is opened, the next frame starts over, so that nothing waits for its halo. The night's
+pictures are worked out beside the frames, two minutes before they are needed.
+
+**The look** is the handover's, to within a step or two of 255 of its reference pictures, and nothing
+about it is a setting: Settings' picture brightness, blur and colour scheme do not reach it.
+
+- *The plates* (`skin/console/plates.rs`) are graphite with screens cut into them, under one light from
+  the upper left. The light is baked into small grey masks (`images/skins/console/`), nine-slices with a
+  middle of one pixel: tinted black they shade, and tinted with a colour of no opacity they add light,
+  since egui blends premultiplied colours. The brushed metal is worked out once into a picture as large
+  as the screen, because a texture cannot repeat here, and each plate shows its own piece. Everything a
+  window shows lies between its plate (`Plates::under`) and the shadows, the reflection and the
+  backlight on its glass (`Plates::over`); the menu lies over all of it.
+- *The picture* (`skin/console/picture.rs`) is the one chosen in Settings, graded once when it is loaded:
+  fitted over the screen, out of focus, cooler and paler, its highlights rolled off and its shadows
+  lifted, as bright as before, with a fine grain and darker corners. It is worked out at half size, of
+  which the lens leaves nothing to see. Text is readable on it because every letter has a tight dark
+  halo, not because the picture is darkened.
+- Plates, picture, halos and layout are let go when another skin is chosen; what was in view stays.
+
+**What it shows of the board:**
+
+- Every row of days has one hour scale, the **day window** (`day_window` in `userconfig.toml`, §11).
+  A bar has its exact length and its whole name under it. What is over before the window opens is
+  written on the day's label; what comes after it closes, in a dark cap at the row's end.
+- An event marked free, or of 12 hours and more, is a **backdrop**, a dashed outline that takes no
+  time (the rule of §23's background events). Everything else that has a length takes time. One without
+  a length, as the older dialogs make them, takes none, but it is announced like any other.
+- Routines are **quiet zones**, not bars. A calendar does not say that an event repeats: one whose
+  title comes on three or more of the days in view counts as a routine where lanes and weeks are
+  short of room.
+- Each calendar has **two letters**, the first two of its name or the next pair that is free; ME, RT
+  and WK are the user's own, the routines' and the job's.
+- A landmark, which is a starred event or deadline, is counted down to from any distance, and `/` finds
+  what is far ahead as well.
+- A severity is the board's own number plus one, 1 to 5, and a dot where there is none. The tasks are
+  in the board's own order (§14.4) under Overdue, To plan and Planned.
+- A block that has ended waits for an answer, hatched in amber with a `?`, today and on earlier days.
+  What ended before this screen was first used counts as done: nobody has to answer for weeks that are
+  over. Over the landmarks stands how much of it there is ("1h45 behind").
+
+**Planning by hand.** Everything is done on the board, with the keys or the mouse; the planner window
+(§16) is not needed and not opened from here.
+
+- `j` `k`, `↓` `↑` or a click select a task. It lights up where it touches the board: its deadline, its
+  blocks, its week's cell; all free time is tinted, and a dashed outline shows where `p` would put it.
+- `p` or `Enter` takes it **in hand**, `b` the first block of the day in front, a click any block. In hand
+  it moves with `←` `→` a quarter at a time and on into the next free stretch, `Tab` and `Shift+Tab` go
+  from stretch to stretch, `1` to `9` to the one with that number, `↑` `↓` to another day, `{` `}` (or `[`
+  `]`, or `Shift` with `←` `→`) make it shorter and longer, `Enter` drops it, `Del` takes it off the
+  board, `Esc` puts everything back. The numbers stay the same while it is in hand. What a task still
+  needs after a drop is in hand at once; when all of it is planned, the next task is selected. Blocks
+  start and end on quarters, as the board keeps them, so a stretch without a whole quarter is passed
+  over. Two blocks of one task that touch become one.
+- The mouse drags blocks, their ends, tasks from the list, and across free time for the selected task.
+  Resting on a small day opens it; let go over the side column, a block goes back to the list. The
+  right button has a small menu: split, move to the next day, remove; star, backdrop, remove.
+- `Tab` picks the items of the day in front one after the other: `Enter` lifts a block or edits an event,
+  `x` says a block is done, `Del` removes, `t` adds the task that prepares for an event, `*` stars, `b`
+  makes an event a backdrop or takes its time back. An event of a calendar cannot be edited or deleted:
+  removing hides it on this desktop, and the menu shows the hidden ones again.
+- `c` goes through the blocks that wait for an answer: `d` it was done, `p` partly (how long is typed, and
+  the rest is in hand again), `n` it was not and is back in hand, `x` the whole task is finished. A block
+  an event has landed on is asked about, too: plan it again, split it around the event (`s`), or keep it
+  there.
+- `r` when the day runs late. `Enter` alone moves everything that is still open today so that nothing
+  starts before now; an amount, like `30`, pushes all that is left of today by so much, and a running
+  block ends that much later as far as the next event allows. What no longer fits goes back to the list.
+- `x` finishes the selected task, `Del` drops it; both go to the archive.
+- `u`, or `Ctrl+Z`, takes the last change back, whole and once, and brings the selection back. It asks
+  first whether the board is still as the change left it: what another device has moved since is not
+  touched, and the line says so. What a rule or a calendar has decided since stays.
+- What is selected, picked, asked about, in hand or dragged and then changes on another device is let go
+  with a word, so that the next key does not hit something else in its place.
+- The notes take a click anywhere in their window. What another device writes in them is there at once,
+  unless words of one's own are not saved yet. `Tab` indents.
+- The line under the typed line's place says what the keys act on, and after a change what it did. An
+  error is said there, too, not in a window.
+
+**The kinds of day.** Most of a week is decided by what kind of day each day is. The word on a day's
+label says it: *office day*, *remote day*, *no job*, or *off*, on which nothing is planned at all. Each
+weekday has a usual kind, and the kinds have their hours (`usual_week`, `office_hours`, `remote_hours`,
+§11): the way there, the office and the way home, or the daily and the job after it. Without the keys no
+day has a job.
+
+- The job's hours are quiet zones in the job's colour. They are never items: they are not on the board,
+  not on another device, and count in no number of items. They take time, and the work in them counts
+  against the daily limit, once where a meeting lies inside them.
+- A click on the word opens the four kinds with their hours; `d` turns the day in front into a remote
+  day, or a remote one into an office day; `off 24.12-26.12` in the typed line, or the menu of an event
+  over several days, makes off days. What a day is by hand is this desktop's (`desktop-marks.json`), by
+  its date; the menu leads back to the usual.
+- Where the new hours lie on planned blocks, or leave the day over its limit, a preview shows where those
+  go: the same day if it has room, then the nearest days before each deadline. The user's own blocks only
+  move when their time is taken. What finds no place goes back to the list, and the line says so.
+- The right button on the job's hours makes them half an hour longer or shorter on that day, with what
+  follows them, or writes them out as a line. Such a day keeps its hours when the usual ones change.
+- A task marked as the job's (`@work`) may be planned inside those hours. Its time there is the job's own
+  and costs the day nothing.
+
+**Load.** The Load window sets the work with a deadline, or wanted within a time, against the time there
+is for it until then, up to the daily limit: this week and next, planned, still to plan and free. The
+labels say what share of it each day should carry for a steady pace. When it cannot all be done, a red
+plate over the landmarks says how much will not fit, by when, and which task is the first to miss; a task
+that will miss has a `✕` before its deadline. Work planned after its own deadline, and a deadline that
+has just passed, stand there, too. A click on a landmark or on a week of the load brings its day to the
+front.
+
+**Proposals.** Nothing that is planned moves by itself, and nothing is planned by itself (§20.4). On a
+key press the planner makes a proposal, and it is a preview until `Enter`:
+
+- `f` fills the day in front, up to the daily limit; again, it plans the whole day anew; again, only the
+  steady share. `g` plans every day in view anew, keeping the user's own blocks; again, those, too.
+- Proposed blocks are dashed in amber, the one under the cursor solid with a ring, what they replace is
+  hidden, and the label counts them ("+2h30 proposed"). `Tab` goes from one to the next, `Del` leaves one
+  out, `Enter` makes them so, and `Esc` puts everything back: the board, the days, the selection, and
+  what `u` would take back. Meanwhile no other key or click changes anything.
+- When a new plan puts work on a trip, an own event over two days or more, the preview says how much, and
+  `a` leaves those days empty. The board keeps no such event of the user's own yet; for one in a
+  subscribed calendar, which may as well be an exam week, its menu makes the off days.
+- `u` takes a reset back in one step. After other changes, and days later, the menu still has the last
+  three plans that were replaced: "Bring back the plan from before the reset". What the reset set down
+  goes, and the old blocks return where their task is still open and their time still free.
+- `w` walks through this week's share, the nearest deadline first, with each task's block in hand.
+- A preview is worked out for the board as it is. When that changes meanwhile, here or on another device,
+  or at midnight, it is put away with a word.
+- The planner's own blocks are known as such by this desktop's marks; one that is moved, resized or
+  dropped by hand is the user's from then on.
+
+**The typed line.** `n`, or a click into it, opens it; `Enter` makes what it says, `Esc` puts it away.
+One line makes a task, an event or a routine, in words of any order, and the board shows the result on
+its day while it is typed; the line under it says what `Enter` will make, with anything that looks like
+a time but was not read as one first, in orange. The words are described at the top of
+`src/plan/typed.rs`; a short list of them stands under the line while it is open.
+
+- `↑` `↓` move what is typed by a day, `Shift` with them by a quarter of an hour. A date beyond the weeks
+  in view takes them there, and `Esc` brings them back.
+- `e` writes the selected task out as such a line, and `Enter` saves over it; the picked event, likewise,
+  and from the right button's menu a routine, all of its days at once. Only what differs is changed: when
+  another device changes the same item while the line is open, what the line leaves as it was stays as it
+  is there, and the line says that there is more. The day and the hours are two things in this.
+  What is written over as something else, a task that got hours, goes to the archive and the new item
+  takes its place.
+- A weekday beside a date is that date ("mon 11.01 9:00"); beside a date on another weekday it counts
+  alone. Of two times or days the later one counts, and an event has no deadline, severity or horizon. What is
+  left out so is named in orange. The prototype reads "11.01" there as one past eleven, and says nothing of
+  the others. A comma behind a word, spaces around a dash and "7 - 9 pm" are read as one would say them.
+- `t` on a picked event makes the task that prepares for it: due when the event starts, also after that
+  is moved, here or by its calendar, and the event becomes a landmark. `for:exam` in a line does the same.
+- `o` begins a line for time off on the day in front. A drag across open time with no task selected
+  opens the line with that day and those hours, and only the name is left to type.
+- `/` searches: the list narrows to the tasks and events with all the words in their names, they stand
+  out on the board, and `Enter` goes to the one that is marked.
+- `window 7-23` sets the hours every day row shows (`day_window`, §11).
+- Left for the mouse or the notes, a half-typed line stays in its box and on the board, and `n` goes on
+  with it. A search or another question ends when it is left.
+
+The board cannot keep all that the line can say, and the line says so before `Enter`. Hours are kept on
+quarters. A task's length is 15 minutes to 24 hours, and can be changed but not cleared; the same holds
+for a severity, so `u` after the first one leaves it and says so. An own event of whole days does not
+exist: such a line is refused, and its words stay. A routine ends by midnight, so that one from 22 to 7
+becomes two; one day of a routine cannot be changed alone. A subscribed calendar is only read, so that
+`@` with its name makes the item the user's own. A task without a date gets no severity unless one is
+typed, as in the New Task dialog.
+
+**What only this desktop knows** is in `desktop-marks.json`: which blocks were done, may lie under an
+event, or were made by the planner; stars; backdrops and hidden events; which tasks and events are the
+job's (`@work`), which event a task prepares for, and which entry of a calendar one was made of; what was
+decided about the calendars, and what they have changed since; days whose kind or job was changed by hand;
+the last three plans a reset replaced; which windows are rolled up; and when this screen was first used. A mark names a block by its item, its
+start and its length. When no block is there any more, someone has moved it, and the mark is dropped at
+the next change; what was decided about a single entry goes ninety days after it. A file that cannot be read is kept
+aside once as `desktop-marks.json.unreadable`.
+
+**Moving around:** `l` `h` or `→` `←` bring the next or the previous day to the front, and left of
+today the past, a day at a time; `t` goes back to the resting view, and from there brings today to the
+front; `Esc` goes one step back; `Page Down` and `Page Up`, or the wheel over them, page the far weeks.
+A click on a day's label, a compact row or a week's cell brings that day to the front, and again puts
+it back. The small keys on the title strips do the same, and roll a window up. The TaskDeck window's
+menu has both pages, all keys, `f` and `g`, the replaced plans and Quit, and its strip says how sync
+stands. `?` opens and closes a sheet with all keys under the typed line.
+
+**The inbox.** A calendar's entry that is new is on the board at once, hatched and with a `?`, and is used
+as its calendar's role says until it is sorted. `i` goes through what waits, the soonest first, a series
+once: `a` attend, `b` a backdrop, `p` attend and add the work it needs as a task, `t` a task instead, `s`
+skip, `*` a landmark, `r` a short name for its course; a deadline becomes a task with `t`, or an event with
+`e`, at the hours its name says if it says any. What needs a number goes through the typed line, with the
+rest of it written.
+
+- **A letter decides for the kind**: the same calendar and course, and the same name with its numbers
+  ignored, so that "Quiz 1" and "Quiz 7" are one kind. It holds for all that waits and all that is yet to
+  come. With `Shift`, and with `Enter`, which takes what is proposed, it is this one alone; of a series,
+  the series, for the calendar has more of it every week.
+- `plan/feeds.rs` reads what an entry is, from the names that real timetables and course sites write: the
+  endless "CODE, Course, Course, period - Kind - Group - Room" becomes "Course · Kind", with the room kept
+  apart, and a moment without a length that "is due" or "closes" is a deadline, in English, Finnish and
+  Swedish. The reader gives such a moment a quarter of an hour (§23.6); one of that length that ends the day
+  is a deadline as well. The same session from two calendars, or once for each of its rooms, is one, and so is
+  the same deadline from two calendars; what was decided in one of them holds for the other, but nothing
+  leaves the user's own calendar because it was skipped in another one. Two of one name that begin together in
+  one calendar are two: every course has an "Assignment 1", and all of them end at 23:59. A name that begins
+  with "Canceled:", "Peruttu:" or "Inställt:" is cancelled. That something opens is said beside the deadline
+  of that name; where there is none, it is an event like any other.
+- `plan/sorting.rs` has what was decided as plain data, and makes the events, the deadlines that wait and
+  the inbox from the entries and that. So nothing that was sorted comes back with the next fetch, and `u`
+  puts the former decisions in place. What is over, what lasts whole days, and the entries of a calendar
+  that is the user's own are not asked about; but a deadline that passes while it waits goes on waiting,
+  for it may still be open. What was over when its calendar was first looked at here never waits (`since`
+  in `desktop-calendars.json`). What was skipped comes back from the TaskDeck menu ("Show the 2 hidden
+  events again"), and the rules that skip go with it. `t` on a series makes a task for each of its dates in
+  view, how many is said before `Enter`, and its rule makes the next ones as they come near.
+- Its tests play 405 random keys on nine invented calendars as the prototype did
+  (`console/desk/inbox.json`), and sort a term of 117 entries in eleven keys.
+
+**When a calendar changes what was sorted**, that holds at once and waits first in the inbox until it was
+seen: a moved event stands at its new time with a `⇄`, and an amber dashed line shows where it was; a
+cancelled one stays, struck through and without its time; a moved deadline takes the task along that was made
+of it. The alert says so from the chair. `Enter` has seen it; a cancelled event can be kept as one's own
+(`m`), and what was made of a deadline that is gone stays until the user keeps it without one or drops it
+(`Del`). `u` takes these answers back, but not what the calendar did.
+
+- A calendar hands out what it holds now and nothing about before, and the reader does not pass on the id an
+  event has in its file. So `console/changes.rs` keeps what each calendar said last, name by name
+  (`desktop-calendars.json`), and compares after a fetch: at the same time under a like name it is the same
+  entry (another room); the same series at another time, the nearest within 14 days, has moved, and so has
+  everything of one name that went together, however far; and what is nowhere was cancelled, unless it had
+  begun, for some calendars list only what is ahead: there the last day is new, and nothing has moved to it. A
+  deadline can be put off when it has passed, so these are kept apart for sixty days: a later one of that name
+  takes the task along as long as that is not done, but one that comes every week is another one each week.
+  All this also holds for calendars that make new ids with every export. An event that gets another time *and*
+  another name at once is seen as one that is cancelled and one that is new. Names are alike when they share
+  half of their words; deadlines at one minute also have to have the same numbers, for "Quiz 3" is not what
+  "Quiz 2" was. What is skipped nobody sees: there one name has to hold all words of the other, and an exam in
+  the place of one lecture is asked about.
+- A series that has another name everywhere, a term that is published in another language, keeps what was
+  decided of it, and its rule. One date of it that turns into something that is skipped is told as cancelled.
+- Everything known of an entry goes along with it: what was decided, that it was skipped or hidden, a star,
+  the task that prepares for it, the task that was made of it. The first of these also follows an event that
+  was not sorted yet, or that is in the user's own calendar. A task or an event the user has given another
+  time than the calendar's keeps that, and the card says so.
+- **A silence is no cancellation.** A calendar that could not be read, was not read whole, or has suddenly
+  nothing to say is not compared, and neither is one that is switched off. What another calendar still has was
+  not cancelled, and what was decided of it holds there from then on. In another time zone everything stands at another time, and nothing has moved; each calendar's
+  times are of the zone in which it was last fetched, which after a start may be another than the computer's.
+- What is over, what nobody has sorted yet, whole days, and calendars that are the user's own are not told.
+  What was moved in the same way is one thing to look at, a term of lectures, too.
+
+**The two pages** lie over the darkened board: the settings (`s`) and the archive (`a`). Each closes on its
+own key and on `Esc`, and `u` takes the last change back there, too. At night they are put away when the
+screen falls asleep.
+
+- *Settings* has what this desktop has settled about its days (the eight keys of §11): the hours of a day
+  row, the daily limit, the usual week with the hours of each kind of day, the quiet evening, the
+  breathing room, and the night. A change holds and is saved at once. `Tab` goes from box to box, `↑` `↓`
+  choose the next one or the one before, `Enter` opens the list; the mouse does the same. The four times
+  of an office day stay in their order: the others give way to the one that was changed. Nothing that is
+  planned moves by it, and the page says that `g` plans around the new hours. The routines can be edited
+  and removed there. What only the app's own window has, the skins, the picture, sync and the rest, is
+  one button further ("Other settings…").
+- Its *Calendars* say what each subscribed calendar's entries are used for until they are sorted: they
+  block time (which is what holds at first), are the job's and count as work, are shown as a backdrop,
+  become tasks, or are the user's own entries, which nobody is asked about. Beside that are the calendar's
+  two letters, which can be written over but not with those another one has, and words that make landmarks
+  of the events that were accepted. What is written holds on `Enter`, on `Tab` and on a click elsewhere;
+  `Esc` leaves it as it was. A calendar's colour is with the subscription, in the app's own window. Under
+  *Import rules* is every letter that was given in the inbox, with how often it was used since; a rule can
+  be removed, and what it did stays.
+- *The archive* has the tasks that were finished or dropped, the latest first, with the time spent on
+  each against its estimate (the bar's middle is the estimate), and says how the last fifty with both
+  numbers ran: "the work took 1.36× your estimate". Time spent is what a task's blocks up to the moment
+  it left the board add up to. An event or a routine is there only if it was dropped. `r` puts the marked
+  row back on the board, and `u` returns it to the archive with the day it had. `f` asks, and a second `f`
+  forgets the row for good, which nothing takes back; on a synced board the page then says where the text
+  lingers, in the words of §17's dialog. That window, with its search and filters, is the settings page's
+  "Search the archive…".
+
+**From the chair.** Nothing pops up and nothing makes a sound; the light does it.
+
+- Five minutes before something starts, the strip of Next up turns amber, the window counts down ("In 4 min:
+  Christmas market") and a light around it breathes, once in 2.6 seconds. The last five minutes of a block
+  show the same way. At the minute of the start the window and the bar on the board pulse six times, and
+  when a block has ended without an answer, the alert does. A deadline breathes in red in its last quarter
+  of an hour.
+- What another device has just changed glows on the board and in the list, and fades over ten seconds. Two
+  whole plans that were made apart lie on top of each other when the devices meet again: that is said, with
+  the key that makes one of them, `g`. What the sync has refused or replaced, and what has happened to the
+  board's devices and keys, is counted by its mark, which also says when the sync has stopped. When it waits for
+  the user then, or the clock is not the relay's, the alert over the landmarks says so, and a click on it opens
+  the settings.
+- Between `night_hours` (§11) the picture is darker and paler. Two minutes after the last key, click, turn
+  of the wheel or real move of the pointer the screen **sleeps**: over three seconds everything but the
+  clock, Next up and the alert sinks into a still darker picture. Anything wakes it, in half a second, and
+  the key or the click that does so does nothing else, for in the dark nobody sees what it would do: it is
+  taken out of the frame's input before any part of the app reads it (`TaskApp::console_watch`). A window
+  over the board keeps the screen awake.
+- The app rests ten seconds after it lost the focus and the pointer, and then draws once a minute
+  (`next_change`, §14.7). All of this begins on a whole minute but falling asleep, whose moment
+  `next_change` names as well. While something breathes, pulses or fades, the app does not rest
+  (`TaskApp::in_motion`).
+
+**To compare it with the pictures**, a debug build shows the handover's demo board when it is started
+with `TASKDECK_DEMO=1` (with `TASKDECK_HOME` and `TASKDECK_NOW`, §4), and with `TASKDECK_DEMO=change` after a
+fetch that has changed three things on it. A release build has neither the demo board nor the switch.
+
+Left out of what the handover has: the two-note sound with a start and a block's end, for the app has
+nothing that plays sound, and a new dependency is the owner's to allow (`deny.toml`, `supply-chain/`); exporting,
+importing and emptying the data, which the prototype needs because it keeps them in a browser, while the
+board has its backups and its sync; and printing the day, which the prototype only names. What the other
+screen can do and this one cannot yet is one F4 away.
+
 ---
 
 ## 15. Platform Notes
@@ -2075,6 +2496,13 @@ deadline until the due editor gives it one, so it **does not appear in the calen
 lives in the task list — where its sessions drive its priority (§7) — and on the planner's
 timeline. A dragged-out *event* does appear in the calendar, because its slot is its deadline;
 so does any task the moment it is given a due date.
+
+**On CONSOLE (§14.19)** two sentences of this are otherwise, by the owner's decision of December 2026.
+Plans are on its main screen. And a session whose time has passed is *asked about*: it was done, or it
+was not and its time goes back to the task. The answer is no field of the session, and the board knows
+nothing of it: it is a mark of that desktop, in a file beside `feed-filters.json` (`desktop-marks.json`),
+named by the item and the session's time. So a session is still a start and a length, a task still has
+one ✓, and the phone and the other desktops see what they saw before.
 
 ### 16.5 Structure
 
@@ -2463,6 +2891,12 @@ something. That is why `toggle` takes the shown day.
 > better word turns up, this is the thing it would fix. `Block` is taken (a task's session is a
 > block, and `＋ Block` adds one), which rules out the obvious candidate.
 
+"No business on the wall calendar" still holds for the other skins' month. On **CONSOLE** (§14.19) a
+routine is on the main screen, by the owner's decision of December 2026: as a *quiet zone*, a fine hatch
+behind the day and never a bar, for there it is what is left of a day that is planned, and a routine
+that did not show would leave a hole nobody could explain. In the far weeks only a weekly one is
+counted, and one of every day is not mentioned at all.
+
 ### 18.5 Which days, and what a drag means
 
 A routine's one knob is *which days*, and it sits in the same footer slot a dated task's **severity**
@@ -2722,6 +3156,14 @@ asserting the clock, not to assert it more confidently.
 which is what the masthead's separate `routine` figure started (§18.2) — and let an over-booked day
 look over-booked. A planner that quietly accepts sixteen hours of commitments in a day is not
 helping.
+
+**On CONSOLE (§14.19)** both of these are otherwise, by the owner's decision of December 2026: `g` lays
+out every day in view, and `f` fills one. What the two paragraphs warn of is kept out in another way. It
+happens on a key press and never by itself; it is a preview, block by block, until `Enter`, and one step
+back after it; the user's own blocks stay where they are unless they ask otherwise; a daily limit, room
+to breathe and a quiet evening keep a day from being filled to the brim; and what cannot be done in time
+is said, not hidden. Blocks still do not move on their own when the day runs late: `r` does that, when
+asked.
 
 **Treating a slipped plan as a failure.** The scorer already gets this right and it is worth
 keeping: a missed *deadline* escalates, a missed *plan* tops out at the task's own weight (§7.1),
@@ -3858,6 +4300,16 @@ things nobody did. Keeping the two apart costs one extra shape and buys the inva
 What an overlay event *is* for: **"there is a meeting at two, so do not plan work at two."** That is
 answered by drawing it, and by `planner::reflow` stepping around it — which needed no new concept,
 because reflow already takes anchors and a subscribed hour is exactly one.
+
+**On CONSOLE (§14.19)** one sentence of this is otherwise, by the owner's decision of December 2026: a
+deadline in a calendar can become a task, or an event, *when the owner says so*. That is said in the
+inbox, by a key for the entry at hand, or by a letter that holds for its kind; then those like it that
+come with a later fetch become tasks as well. Nothing else fetched ever becomes an item. What is made is
+an ordinary item through the ordinary commands, and from then on the owner's; the entry stays the
+calendar's and is only not shown beside it. What the paragraph above fears is kept off the board: which
+entry an item came from, what was decided and what was skipped is this desktop's alone
+(`desktop-marks.json`), so the board's format, the sync and the other devices know nothing of it. Two
+computers with the same rule would each make the task: such a rule belongs on one of them.
 
 ### 23.2 Two halves, and why the split matters
 

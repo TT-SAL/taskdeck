@@ -17,7 +17,10 @@ Read there first: §14.3 (the pinned animation), §14.7 (the layouts), §14.8 (t
 - BEVEL DELUXE is the favourite; its calendar cards are the part that "need more work". PLATFORM is
   liked for its layout only. The carrier console must not look "cartoony".
 
-**Waiting for their pick:** Kai's three calendars for BEVEL DELUXE (WINDOWS, KEYS, DIALOG) and Ines's
+**The design is chosen**: the console of the branch `design/next-screen`, built as the
+skin CONSOLE (DOCUMENTATION.md §14.19). What follows on picks is history.
+
+**Was waiting for their pick:** Kai's three calendars for BEVEL DELUXE (WINDOWS, KEYS, DIALOG) and Ines's
 three consoles on PLATFORM's layout (BOARD, SCOPE, GLASS). PLATFORM's layout is not in the app.
 
 ## The skin system in practice
@@ -38,7 +41,8 @@ three consoles on PLATFORM's layout (BOARD, SCOPE, GLASS). PLATFORM's layout is 
   next day paints over them.
 - **Pictures** go under `images/skins/<name>/` with the designer's `manifest.json`, and a test holds
   the code to it. CI's path rules know `images/`; `scripts/ci/reads.sh` checks tracked files only, so
-  `git add` before running it. A picture whose name starts with `tile_` repeats.
+  `git add` before running it. A picture whose name starts with `tile_` was
+  meant to repeat, but does not: egui's shader clamps it (`predictable_texture_filtering`).
 - **Process-wide state:** the skin, its pictures and the glow are globals, because the pinned code
   cannot pass anything down. Tests that set them can disturb each other.
 
@@ -94,6 +98,8 @@ Nothing for this is in the repository. What worked, on Linux:
 1. `apt-get install xvfb faketime xdotool imagemagick mesa-vulkan-drivers`.
 2. A folder with `images/` and a copy of `fixtures/boards/small` as `taskdeck_data`, its dates moved to
    the week you want; `userconfig.toml` in it chooses `trial_skin`, `trial_layout` and the rest.
+   Since CONSOLE, `TASKDECK_NOW=2026-12-16T20:15` starts the clock at a moment without `faketime` (it
+   runs on from there; `faketime` is still the way to freeze it for comparing pixels).
 3. `Xvfb :99 -screen 0 1920x1080x24`, then with `DISPLAY=:99 TZ=UTC TASKDECK_HOME=<folder>` and
    `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`:
    `faketime -m --exclude-monotonic '2026-12-16 20:15:00' target/release/TaskDeck`.

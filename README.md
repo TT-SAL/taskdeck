@@ -153,6 +153,7 @@ Images:
 - Blue Marble 2002 by NASA (public domain)
 - The BEVEL DELUXE skin's pictures (`images/skins/bevel-deluxe`) — original work made for TaskDeck
 - The LEADLIGHT skin's pictures (`images/skins/leadlight`) — original work made for TaskDeck
+- The CONSOLE skin's pictures (`images/skins/console`) — original work made for TaskDeck
 
 Fonts, used under the SIL Open Font License (OFL 1.1):
 - Faculty Glyphic — Copyright © The Faculty Glyphic Project Authors
@@ -161,7 +162,7 @@ Fonts, used under the SIL Open Font License (OFL 1.1):
 - Lexend and Lexend Giga — Copyright © The Lexend Project Authors
 - Atkinson Hyperlegible Next — Copyright © The Atkinson Hyperlegible Next Project Authors
 - IBM Plex Sans and IBM Plex Sans Condensed — Copyright © 2017 IBM Corp., with Reserved Font Name "Plex"
-- Barlow and Barlow Semi Condensed — Copyright © 2017 The Barlow Project Authors
+- Barlow, Barlow Semi Condensed and Barlow Condensed — Copyright © 2017 The Barlow Project Authors
 - Space Grotesk — Copyright © 2020 The Space Grotesk Project Authors
 - Mona Sans and Mona Sans SemiCondensed — Copyright © 2023 GitHub
 - Fira Sans and Fira Sans Condensed — Copyright © 2012-2015 The Mozilla Foundation and Telefonica S.A.

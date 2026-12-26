@@ -171,6 +171,7 @@ pub static LEADLIGHT: Skin = Skin {
     // came between panes is a gap of 8 across; down, the gap is as given.
     grid: Grid { cell: [CELL[0], CELL[1]], gap: [8.0, 4.0] },
     palette: Some(PALETTE),
+    own_screen: false,
 };
 
 /// A day pane, and the pitch of the calendar's columns and rows.

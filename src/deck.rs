@@ -522,6 +522,14 @@ impl Deck {
         view.weather().map(|(report, _, _)| crate::weather::grid(report)).unwrap_or_default()
     }
 
+    /// The forecast as the facade published it, each hour with its date: the
+    /// new main screen reads today and tomorrow from it (§14.19), which the
+    /// grid above, 24 hours by day, cannot tell apart after midnight.
+    pub fn with_weather<R>(&self, read: impl FnOnce(&taskdeck_core::weather::Report) -> R) -> Option<R> {
+        let view = self.device.as_ref()?.view();
+        view.weather().map(|(report, _, _)| read(report))
+    }
+
     /* ─────────────────────────── the notepad ─────────────────────────── */
 
     /// What the notepad shows: the draft when there is one, else the board's
