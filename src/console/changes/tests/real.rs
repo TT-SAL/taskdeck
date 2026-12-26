@@ -390,6 +390,20 @@ fn a_deadline_is_put_off_after_it() {
     assert_eq!(table.again(&[&other], &[]), 0);
     assert_eq!(table.tasks(), [("Quiz 2".to_string(), -1)]);
 
+    // The user has done it: then the later one is another thing. Nothing may
+    // go by without a word.
+    let mut table = Table::reads(&[&quiz(18), &other], &[]);
+    table.decide("Quiz 2", Press::Alone('t'));
+    table.items.clear();
+    table.now = at(0, 17 * 60);
+    assert_eq!(table.again(&[&quiz(22), &other], &[]), 0);
+    assert_eq!((table.tasks().len(), table.shows().1), (0, vec!["Quiz 2 ×1".to_string(), "Else ×1".into()]));
+    let mut table = Table::reads(&[&quiz(18), &other], &[]);
+    table.decide("Quiz 2", Press::Alone('s'));
+    table.now = at(0, 17 * 60);
+    table.again(&[&quiz(22), &other], &[]);
+    assert_eq!(table.shows().1, ["Quiz 2 ×1", "Else ×1"]);
+
     let report = |day: u32| on("Report is due", day, "1600", "1600");
     let mut table = Table::reads(&[&report(18), &other], &[]);
     table.decide("Report", Press::Alone('t'));
@@ -469,4 +483,102 @@ fn two_courses_have_two_deadlines_in_any_calendar() {
     assert_eq!(Table::reads(&[&due, &due], &[&due]).shows().1, two);
     assert_eq!(Table::reads(&[&due, &due], &[&due, &due]).shows().1, two);
     assert_eq!(Table::reads(&[&due], &[&due]).shows().1.len(), 1);
+    // One of them is sorted, whichever: then there is one left.
+    for (uni, club) in [(2, 2), (1, 2), (2, 1)] {
+        for first in [0, 1] {
+            let mut table = Table::reads(&vec![due.as_str(); uni], &vec![due.as_str(); club]);
+            let waiting = table.plan().inbox[first].clone();
+            let (edits, _) = table.plan().sort(&waiting, How::from(Becomes::Task), false);
+            table.write(&edits);
+            assert_eq!(table.shows().1, ["Assignment 1 ×1"], "{uni} and {club}, the {first}. first");
+        }
+    }
+    // The other calendar comes later, and stands before this one.
+    for first in [0, 1] {
+        let mut table = Table::reads(&[], &[&due, &due]);
+        let waiting = table.plan().inbox[first].clone();
+        let (edits, _) = table.plan().sort(&waiting, How::from(Becomes::Task), false);
+        table.write(&edits);
+        table.again(&[&due, &due], &[&due, &due]);
+        assert_eq!(table.shows().1, ["Assignment 1 ×1"], "the {first}. first");
+    }
+}
+
+/// What is in the user's own calendar stays on the board, whatever is decided
+/// of the same in another one, and when that one is switched off.
+#[test]
+fn the_user_s_own_calendar_stays() {
+    let dinner = on("Dinner", 21, "1800", "2000");
+    for (becomes, frames) in [(Becomes::Skip, false), (Becomes::Task, false), (Becomes::Attend, false), (Becomes::Backdrop, true)] {
+        for own in [UNI, CLUB] {
+            let mut table = Table::reads(&[&dinner], &[&dinner]);
+            table.marks.sorting.calendars.entry(own).or_default().role = Role::Own;
+            let other = if own == UNI { CLUB } else { UNI };
+            let theirs = table.plan().entries.iter().find(|entry| entry.by.calendar == other).unwrap().by.clone();
+            table.marks.sorting.decide(Which::One(theirs), becomes);
+            for on in [true, false, true] {
+                table.subscriptions[usize::from(other == CLUB)].enabled = on;
+                table.look();
+                let plan = table.plan();
+                assert_eq!((plan.events.len(), plan.events.iter().any(|event| event.backdrop), plan.inbox.len()), (1, frames, 0), "{becomes:?}, own {own}, the other is on: {on}");
+            }
+        }
+    }
+}
+
+/// A weekly deadline goes to another weekday, and those that have passed stay
+/// where they were: all that are to come were moved by the same time.
+#[test]
+fn a_weekly_deadline_goes_together() {
+    let every = |title: &str, day: u32| every_week(title, day, "1600", "1600");
+    let mut table = Table::reads(&[&every("Report is due", 7)], &[]);
+    table.decide("Report", Press::Key('t'));
+    table.follow_rules();
+    let before = table.tasks();
+    let moved = [on("Report is due", 7, "1600", "1600"), on("Report is due", 14, "1600", "1600"), every("Report is due", 25)];
+    let count = table.again(&texts(&moved), &[]);
+    assert_eq!(table.shows().1, [format!("⇄ Report ×{count}")]);
+    let later: Vec<(String, i32)> = before.iter().map(|(name, day)| (name.clone(), day + 4)).collect();
+    assert_eq!(table.tasks(), later);
+}
+
+/// Two of three that begin together are gone: both are told.
+#[test]
+fn two_of_three_are_gone() {
+    let busy = [on("Busy", 21, "1000", "1100"), on("Busy", 21, "1000", "1200"), on("Busy", 21, "1000", "1300")];
+    for stays in 0..3 {
+        let mut table = Table::reads(&[], &[&busy[0], &busy[1], &busy[2]]);
+        table.sort(Becomes::Attend);
+        assert_eq!(table.again(&[], &[&busy[stays]]), 2, "{stays}");
+        assert_eq!(table.shows().1, ["⇄ Busy ×2"], "{stays}: {:?}", table.marks.changes);
+        let names: HashSet<&FeedEvent> = table.marks.changes.iter().map(|changed| &changed.entry).collect();
+        assert_eq!(names.len(), 2, "{stays}: {names:?}");
+        assert_eq!(table.again(&[], &[&busy[stays]]), 0);
+        assert_eq!(table.shows().1, ["⇄ Busy ×2"], "{stays}");
+    }
+}
+
+/// An exam in the place of one lecture that was skipped is asked about; a term
+/// that is called otherwise is not.
+#[test]
+fn an_exam_is_not_skipped_with_its_lecture() {
+    let of = |kind: &str| format!("ABC-D1234\\, Navigation\\, spring 1.1.-1.5.2027 - {kind} - All - Dome");
+    let term = |kind: &str| -> Vec<String> { [21, 23, 28].map(|day| on(&of(kind), day, "1000", "1145")).to_vec() };
+    let make = || {
+        let mut table = Table::reads(&texts(&term("Lecture")), &[]);
+        let plan = table.plan();
+        let one = plan.entries.iter().find(|entry| entry.day == 5).unwrap().by.clone();
+        table.marks.sorting.decide(Which::One(one), Becomes::Skip);
+        table.sort(Becomes::Attend);
+        assert_eq!((table.shows().0.len(), table.shows().1.len()), (2, 0), "{:?}", table.shows());
+        table
+    };
+    let mut table = make();
+    let mut with_exam = term("Lecture");
+    with_exam[1] = on(&of("Exam"), 23, "1000", "1145");
+    table.again(&texts(&with_exam), &[]);
+    assert_eq!(table.shows().1, ["Navigation · Exam ×1"]);
+    let mut table = make();
+    table.again(&texts(&term("Luento")), &[]);
+    assert_eq!((table.shows().0.len(), table.shows().1.len()), (2, 0), "{:?}", table.shows());
 }

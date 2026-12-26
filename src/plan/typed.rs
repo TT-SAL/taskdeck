@@ -13,9 +13,11 @@
 //! | a name, as it is written | `"Read by Friday"` `\2.3` |
 //!
 //! It is the prototype's `parse.js` (branch `design/next-screen`), and the
-//! handover's 93 lines with what each reads as are its test. It differs in one
-//! thing: a date or an hour that does not exist (31.2, 25-26) is never read as
-//! another one; it stays in the name, and the screen can say so.
+//! handover's 93 lines with what each reads as are its test. Beyond them it
+//! differs where the prototype guesses: a date or an hour that does not exist
+//! (31.2, 25-26) is never read as another one, a weekday beside a date is that
+//! date ("mon 11.01"), and commas, spaces around a dash and "7 - 9 pm" are read
+//! as one would say them. What is left out the screen can say.
 
 use chrono::{Datelike, NaiveDate};
 

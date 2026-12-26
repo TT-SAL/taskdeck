@@ -6,6 +6,7 @@
 //! holds at once, and what is known of the entry goes along with it. The user
 //! is told in the inbox.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
@@ -16,7 +17,7 @@ use super::gather::{places, wholes};
 use super::marks::{FeedEvent, Marks, Prepares, read_if_there};
 use crate::plan::edit::Edit;
 use crate::plan::feeds::{Named, is_due, named, opens};
-use crate::plan::sorting::{Becomes, Changed, Decisions, Entry, Series, When};
+use crate::plan::sorting::{Becomes, Changed, Decisions, Entry, Role, Series, When};
 use crate::plan::{DAY, Event, EventId, Plan, Task, abs};
 use crate::subscriptions::{FeedFilters, FetchOutcome, Overlay, OverlayEvent, Subscription};
 
@@ -36,9 +37,11 @@ pub struct Said {
     /// Since when each calendar has been looked at here.
     pub since: BTreeMap<u64, DateTime<Local>>,
     calendars: BTreeMap<u64, BTreeMap<String, Vec<When>>>,
+    /// The deadlines that have passed, for so many days: they may be put off.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    passed: BTreeMap<u64, BTreeMap<String, Vec<When>>>,
 }
 
-/// For how many days a deadline that has passed is still known.
 const PASSED: i32 = 60;
 
 /// The computer's time zone in the year of a day.
@@ -57,11 +60,13 @@ impl Said {
         for whole in wholes(overlay, &places(subscriptions), today, |_| false) {
             let over = if whole.event.all_day { whole.day + whole.days <= 0 } else { abs(whole.day, whole.end) <= 0 };
             let when = if whole.event.all_day { When(whole.event.day, 0, DAY) } else { When(whole.event.day, whole.event.start, whole.end) };
-            // A deadline can be put off when it has passed.
-            let waits = || whole.day >= -PASSED && !whole.event.all_day && One::new(whole.event.subscription, &whole.event.summary, when, 0).says().1;
-            if !over || waits() {
-                said.calendars.entry(whole.event.subscription).or_default().entry(whole.event.summary.clone()).or_default().push(when);
-            }
+            let was_due = || whole.day >= -PASSED && !whole.event.all_day && One::new(whole.event.subscription, &whole.event.summary, when, 0).says().1;
+            let calendars = match over {
+                false => &mut said.calendars,
+                true if was_due() => &mut said.passed,
+                true => continue,
+            };
+            calendars.entry(whole.event.subscription).or_default().entry(whole.event.summary.clone()).or_default().push(when);
         }
         said.as_before(before, today);
         said
@@ -98,6 +103,19 @@ impl Said {
     fn entries(&self, calendar: u64) -> impl Iterator<Item = (&str, When, u32)> {
         let which = |at: &[When], n: usize| at[..n].iter().filter(|other| (other.0, other.1) == (at[n].0, at[n].1)).count() as u32;
         self.calendars.get(&calendar).into_iter().flatten().flat_map(move |(title, at)| at.iter().enumerate().map(move |(n, when)| (title.as_str(), *when, which(at, n))))
+    }
+
+    /// When a calendar has something of this name, also when that has passed.
+    fn times(&self, calendar: u64, title: &str) -> Vec<When> {
+        [&self.calendars, &self.passed].into_iter().filter_map(|of| of.get(&calendar)?.get(title)).flatten().copied().collect()
+    }
+
+    /// The deadlines of a calendar of which each has a name for itself, and
+    /// that are over.
+    fn late(&self, calendar: u64, is_over: impl Fn(When) -> bool) -> Vec<One> {
+        let names: BTreeSet<&String> = [&self.calendars, &self.passed].into_iter().filter_map(|of| of.get(&calendar)).flat_map(|names| names.keys()).collect();
+        let only = names.into_iter().filter_map(|title| Some((title, *self.times(calendar, title).first().filter(|when| is_over(**when) && self.times(calendar, title).len() == 1)?)));
+        only.map(|(title, when)| One::new(calendar, title, when, 0)).filter(|one| one.says().1).collect()
     }
 
     /// How many entries of a calendar are called the same and begin together.
@@ -141,11 +159,11 @@ impl Said {
     /// whole, and what the others had said.
     pub fn after(&self, former: &Said, subscriptions: &[Subscription], read: impl Fn(u64) -> bool) -> Said {
         // One that was never looked at begins with what it said last.
-        let kept = |id: u64| if read(id) || !former.calendars.contains_key(&id) { self.calendars.get(&id) } else { former.calendars.get(&id) };
+        let of = |id: u64| if read(id) || !former.calendars.contains_key(&id) { self } else { former };
+        let kept = |calendars: fn(&Said) -> &BTreeMap<u64, BTreeMap<String, Vec<When>>>| subscriptions.iter().filter_map(|one| Some((one.id, calendars(of(one.id)).get(&one.id)?.clone()))).collect();
         let ids = || subscriptions.iter().map(|subscription| subscription.id);
         let since = ids().filter_map(|id| Some((id, *former.since.get(&id).or_else(|| self.since.get(&id))?))).collect();
-        let zone = |id: u64| if read(id) || !former.calendars.contains_key(&id) { self.zones.get(&id) } else { former.zones.get(&id) };
-        Said { zones: ids().filter_map(|id| Some((id, *zone(id)?))).collect(), since, calendars: ids().filter_map(|id| Some((id, kept(id)?.clone()))).collect() }
+        Said { zones: ids().filter_map(|id| Some((id, *of(id).zones.get(&id)?))).collect(), since, calendars: kept(|said| &said.calendars), passed: kept(|said| &said.passed) }
     }
 
     /// Whether the last fetch of a calendar brought all that it holds. A server
@@ -180,10 +198,11 @@ pub struct Noticed {
 
 impl Noticed {
     /// `twin` stands for `old` from now on, unless something was decided of it
-    /// already.
-    fn stands(&mut self, old: &One, twin: One, about: impl Fn(&One) -> Option<Becomes>) {
-        if about(&twin).is_none() {
-            self.stands.extend(about(old).map(|becomes| (twin.by.clone(), becomes)));
+    /// already. What is in the user's `own` calendar stays on the board.
+    fn stands(&mut self, old: &One, twin: One, about: impl Fn(&One) -> Option<Becomes>, own: bool) {
+        let becomes = about(old);
+        if about(&twin).is_none() && !(own && matches!(becomes, Some(Becomes::Skip | Becomes::Task | Becomes::Event))) {
+            self.stands.extend(becomes.map(|becomes| (twin.by.clone(), becomes)));
             self.moved.push((old.by.clone(), twin.by));
         }
     }
@@ -402,6 +421,7 @@ impl Look<'_> {
         };
 
         let is_on = |calendar: &u64| self.subscriptions.iter().any(|subscription| subscription.id == *calendar && subscription.enabled);
+        let is_own = |one: &One| marks.sorting.role(one.by.calendar) == Role::Own;
         // The same in another calendar, which stands for one that is gone.
         let mut at_time: HashMap<(NaiveDate, i32), Vec<(u64, &str, When, u32)>> = HashMap::new();
         for calendar in now.calendars.keys() {
@@ -415,7 +435,8 @@ impl Look<'_> {
         let mut former: Vec<Option<Changed>> = std::mem::take(&mut noticed.changes).into_iter().map(Some).collect();
         let prepared: HashSet<&FeedEvent> = marks.items().filter_map(|(_, mark)| if let Some(Prepares::Event(event)) = &mark.prepares { Some(event) } else { None }).collect();
         let mut series: HashMap<Series, HashSet<Series>> = HashMap::new();
-        for calendar in before.calendars.keys().copied().filter(|calendar| is_on(calendar) && read(*calendar)) {
+        let known: BTreeSet<u64> = before.calendars.keys().chain(before.passed.keys()).copied().collect();
+        for calendar in known.iter().copied().filter(|calendar| is_on(calendar) && read(*calendar)) {
             // In another time zone everything is at another time, and what is
             // known goes along; but nothing has changed.
             let elsewhere = before.zones.get(&calendar) != now.zones.get(&calendar);
@@ -423,8 +444,11 @@ impl Look<'_> {
             let nothing = Said::default();
             let gone = before.without(calendar, if elsewhere { &nothing } else { now });
             let mut once: HashSet<FeedEvent> = HashSet::new();
-            let missing = unseen.chain(gone).filter(|one| one.when.0 <= self.until && (!self.is_over(one.when) || one.says().1) && once.insert(one.by.clone()));
-            let (passed, missing): (Vec<One>, Vec<One>) = missing.partition(|one| self.is_over(one.when));
+            let missing: Vec<One> = unseen.chain(gone).filter(|one| !self.is_over(one.when) && one.when.0 <= self.until && once.insert(one.by.clone())).collect();
+            // A deadline can be put off when it has passed. What was made of it
+            // is still to be done then: if it is not, the later one is another.
+            let late = if elsewhere { Vec::new() } else { before.late(calendar, |when| self.is_over(when)) };
+            let late: Vec<One> = late.into_iter().filter(|one| matters(one) && now.times(calendar, &one.by.title).len() == 1).collect();
             if !elsewhere {
                 let counted = before.counted_otherwise(calendar, now);
                 for (old, new) in &counted {
@@ -432,21 +456,18 @@ impl Look<'_> {
                 }
                 noticed.moved.extend(counted);
             }
-            if missing.is_empty() && passed.is_empty() {
+            if missing.is_empty() && late.is_empty() {
                 continue;
             }
             let mut new = now.without(calendar, if elsewhere { &nothing } else { before });
-            // One that had passed was put off if there is a later one of its name,
-            // and that is the only one: what comes every week is another one each
-            // time.
             let mut put_off = Vec::new();
-            for old in passed.into_iter().filter(|_| !elsewhere) {
-                let alone = |said: &Said| said.entries(calendar).filter(|(title, ..)| *title == old.by.title).count() == 1;
-                let becomes = |new: &One| {
+            for old in late {
+                // What comes every week is another one each week.
+                let is_later = |new: &One| {
                     let apart = later(&old, new);
-                    new.by.title == old.by.title && new.says().1 && (1..=NEAR * i64::from(DAY)).contains(&apart) && (apart % (7 * i64::from(DAY)) != 0 || !words(old.says().0, true).is_empty())
+                    new.by.title == old.by.title && (1..=NEAR * i64::from(DAY)).contains(&apart) && (apart % (7 * i64::from(DAY)) != 0 || !words(old.says().0, true).is_empty())
                 };
-                if let Some(at) = new.iter().position(becomes).filter(|_| alone(before) && alone(now)) {
+                if let Some(at) = new.iter().position(is_later) {
                     put_off.push((old, new.remove(at)));
                 }
             }
@@ -455,10 +476,13 @@ impl Look<'_> {
             // Where a calendar lists only the days ahead, one that has begun has
             // left it, and another day has joined at its end.
             let left = |(old, new): &(One, One)| !elsewhere && self.has_begun(old.when) && old.when.0 != new.when.0;
+            let still = LazyCell::new(|| now.entries(calendar).filter(|(_, when, _)| !self.is_over(*when)).map(|(title, when, nth)| One::new(calendar, title, when, nth).series()).collect::<HashSet<Series>>());
             for (old, new) in put_off.into_iter().chain(moved.into_iter().filter(|pair| !left(pair))) {
-                // What is skipped is not seen: of something that only has a like
-                // name at its hour the user is asked.
-                if old.series() != new.series() && !one_lesson(&old, &new) && !holds(&old, &new) && decided.about(&self.entry(&old)) == Some(Becomes::Skip) {
+                // What is skipped is not seen. So of something that only has a like
+                // name at its hour the user is asked, and of an exam that is in the
+                // place of one lecture, too; but not where all of a course are
+                // called otherwise.
+                if old.series() != new.series() && decided.about(&self.entry(&old)) == Some(Becomes::Skip) && !holds(&old, &new) && !(one_lesson(&old, &new) && !still.contains(&old.series())) {
                     continue;
                 }
                 let matters = !elsewhere && matters(&old);
@@ -489,7 +513,8 @@ impl Look<'_> {
                     noticed.went.push((old, new));
                 }
             }
-            for old in nowhere.into_iter().filter(|old| !self.has_begun(old.when)) {
+            let gone: HashSet<FeedEvent> = nowhere.iter().map(|old| old.by.clone()).collect();
+            for mut old in nowhere.into_iter().filter(|old| !self.has_begun(old.when)) {
                 let known = former.iter().position(|changed| changed.as_ref().is_some_and(|changed| changed.entry == old.by));
                 if elsewhere || known.and_then(|at| former[at].as_ref()).is_some_and(|changed| changed.was.is_none()) {
                     continue;
@@ -499,17 +524,17 @@ impl Look<'_> {
                 if decided.about(&self.entry(&old)).is_some()
                     && let Some(twin) = twin_of(&old)
                 {
-                    noticed.stands(&old, twin, |one| decided.about(&self.entry(one)));
+                    let own = is_own(&twin);
+                    noticed.stands(&old, twin, |one| decided.about(&self.entry(one)), own);
                     continue;
                 }
                 if !matters(&old) {
                     continue;
                 }
                 known.map(|at| former[at].take());
-                let mut old = old;
                 if now.together(&old.by) > old.by.nth {
-                    // Another one of its name has taken its number.
-                    let taken = |by: &FeedEvent| former.iter().flatten().chain(&noticed.changes).any(|changed| changed.entry == *by);
+                    // Another one of its name has its number now.
+                    let taken = |by: &FeedEvent| gone.contains(by) || former.iter().flatten().chain(&noticed.changes).any(|changed| changed.entry == *by);
                     let mut by = FeedEvent { nth: now.together(&old.by), ..old.by.clone() };
                     while taken(&by) {
                         by.nth += 1;
@@ -535,12 +560,13 @@ impl Look<'_> {
         }
         // What was decided in a calendar that is switched off holds for the same
         // in another one.
-        for calendar in before.calendars.keys().copied().filter(|calendar| !is_on(calendar)) {
+        for calendar in known.into_iter().filter(|calendar| !is_on(calendar)) {
             for old in before.entries(calendar).map(|(title, when, nth)| One::new(calendar, title, when, nth)).filter(|old| !self.is_over(old.when)) {
                 if decided.about(&self.entry(&old)).is_some()
                     && let Some(twin) = twin_of(&old)
                 {
-                    noticed.stands(&old, twin, |one| decided.about(&self.entry(one)));
+                    let own = is_own(&twin);
+                    noticed.stands(&old, twin, |one| decided.about(&self.entry(one)), own);
                 }
             }
         }

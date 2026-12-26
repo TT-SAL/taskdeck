@@ -241,16 +241,21 @@ pub struct Sorting {
 const DECIDED_MAX: usize = 20_000;
 
 impl Series {
-    /// The kinds that it is one of, as an event and as a deadline.
-    fn kinds(&self) -> [Kind; 2] {
-        [false, true].map(|due| Kind { calendar: self.calendar, due, code: self.code.clone(), shape: shape(if due { is_due(&self.name).unwrap_or(&self.name) } else { &self.name }) })
+    /// What it is called as an event, or as a deadline.
+    fn called(&self, due: bool) -> &str {
+        is_due(&self.name).filter(|_| due).unwrap_or(&self.name)
+    }
+
+    /// The kind that it is one of, as an event or as a deadline.
+    fn kind(&self, due: bool) -> Kind {
+        Kind { calendar: self.calendar, due, code: self.code.clone(), shape: shape(self.called(due)) }
     }
 }
 
 impl Sorting {
     /// Whether something holds for all of a series: a decision, or a rule.
     pub fn knows_all(&self, series: &Series) -> bool {
-        self.decided.iter().any(|decided| decided.which == Which::All(series.clone())) || !self.rules.is_empty() && self.rules.iter().any(|rule| series.kinds().contains(&rule.kind))
+        self.decided.iter().any(|decided| decided.which == Which::All(series.clone())) || [false, true].into_iter().any(|due| self.rule(&series.kind(due)).is_some())
     }
 
     /// A series is called otherwise now: what holds for all of it goes along. A
@@ -260,13 +265,12 @@ impl Sorting {
         if let (Some(at), None) = (of(old), of(new)) {
             self.decided[at].which = Which::All(new.clone());
         }
-        for (was, is) in old.kinds().into_iter().zip(new.kinds()) {
-            if self.rules.iter().any(|rule| rule.kind == is) {
-                continue;
-            }
-            if let Some(rule) = self.rules.iter().find(|rule| rule.kind == was).cloned() {
-                let label = rule.label.replace(&numbers_out(&old.name), &numbers_out(&new.name));
-                self.rules.push(Rule { kind: is, label: if label == rule.label { numbers_out(&new.name) } else { label }, used: 0, ..rule });
+        for due in [false, true] {
+            if let (Some(rule), None) = (self.rule(&old.kind(due)).cloned(), self.rule(&new.kind(due))) {
+                // "Course · Kind": what is called otherwise stands at the end.
+                let (from, to) = (numbers_out(old.called(due)), numbers_out(new.called(due)));
+                let label = rule.label.strip_suffix(&from).map_or_else(|| to.clone(), |course| format!("{course}{to}"));
+                self.rules.push(Rule { kind: new.kind(due), label, used: 0, ..rule });
             }
         }
     }
@@ -609,20 +613,30 @@ impl Plan {
             None => (entry.named.course.clone(), entry.day, entry.start, entry.end),
         };
         let deadline_of = |entry: &Entry| (what_is_due(entry), entry.due());
-        // How many of one deadline a calendar has: two courses may each have an
-        // "Assignment 1" at the last minute of a day.
-        type OfEach = HashMap<((Option<String>, String), (i32, i32)), BTreeMap<u64, usize>>;
-        let (mut settled, mut settled_due) = (HashMap::new(), OfEach::new());
-        for (entry, _) in entries.iter().zip(&becomes_of).filter(|(entry, becomes)| becomes.is_some() && !entry.gone) {
+        // Two courses may each have an "Assignment 1" at the last minute of a
+        // day. So the first of them in one calendar is the first in another, and
+        // the second the second.
+        let mut before: HashMap<_, usize> = HashMap::new();
+        let deadlines_of: HashMap<u64, _> = entries
+            .iter()
+            .filter(|entry| kind_of(entry) == Is::Due && !entry.gone && !entry.marked.hidden)
+            .map(|entry| {
+                let of = deadline_of(entry);
+                let nth = before.entry((entry.by.calendar, of.clone())).or_default();
+                *nth += 1;
+                (entry.id, (of, *nth))
+            })
+            .collect();
+        let (mut settled, mut settled_due) = (HashMap::new(), HashSet::new());
+        for (entry, becomes) in entries.iter().zip(&becomes_of).filter_map(|(entry, becomes)| Some((entry, (*becomes)?))).filter(|(entry, _)| !entry.gone) {
             match kind_of(entry) {
-                Is::Event => drop(settled.entry(session_of(entry)).or_insert(entry.id)),
-                Is::Due => *settled_due.entry(deadline_of(entry)).or_default().entry(entry.by.calendar).or_default() += 1,
+                Is::Event => drop(settled.entry(session_of(entry)).or_insert((entry.id, becomes))),
+                Is::Due => settled_due.extend(deadlines_of.get(&entry.id)),
                 Is::Opens => {}
             }
         }
         let mut sessions: HashMap<(String, i32, i32, i32), (Option<usize>, &Entry)> = HashMap::new();
-        // Those that are shown, and all that came so far.
-        let (mut deadlines, mut came_so_far) = (OfEach::new(), OfEach::new());
+        let mut deadlines = HashSet::new();
         // Of something that comes again and again, and becomes a task each time,
         // only the dates in view are made tasks; the rest follow in their time.
         let each_a_task: HashSet<&Kind> = sorting.rules.iter().filter(|rule| matches!(rule.how.becomes, Becomes::Task | Becomes::Event)).map(|rule| &rule.kind).collect();
@@ -673,16 +687,10 @@ impl Plan {
             }
             if is == Is::Due {
                 let due = entry.due();
-                let of = deadline_of(entry);
-                let so_far = came_so_far.entry(of.clone()).or_default().entry(entry.by.calendar).or_default();
-                let nth = std::mem::replace(so_far, *so_far + 1);
-                // The first of them is the first of another calendar, the second
-                // its second, if it has two.
-                let elsewhere = |those: &OfEach| those.get(&of).is_some_and(|each| each.iter().any(|(calendar, many)| *calendar != entry.by.calendar && *many > nth));
-                if becomes.is_none() && elsewhere(&settled_due) || elsewhere(&deadlines) {
+                let of = deadlines_of.get(&entry.id);
+                if of.is_none_or(|of| becomes.is_none() && settled_due.contains(of) || !deadlines.insert(of)) {
                     continue;
                 }
-                *deadlines.entry(of).or_default().entry(entry.by.calendar).or_default() += 1;
                 if becomes.is_none() && (entry.waited || abs(due.0, due.1) > now) {
                     let what = entry.named.what();
                     let opens = opening.get(&(entry.named.code.clone(), is_due(what).unwrap_or(what).to_string())).copied();
@@ -693,12 +701,16 @@ impl Plan {
                 continue;
             }
             let session = session_of(entry);
-            if becomes.is_none() && settled.get(&session).is_some_and(|other| *other != entry.id) {
+            // What is in the user's own calendar stays there, also when the same
+            // is skipped in another one.
+            let own = role == Role::Own;
+            let off = |becomes: Becomes| matches!(becomes, Becomes::Skip | Becomes::Task | Becomes::Event);
+            if becomes.is_none() && settled.get(&session).is_some_and(|(other, becomes)| *other != entry.id && !(own && off(*becomes))) {
                 continue;
             }
             // A lecture that is gone is not the exercise that is in its place.
             let another = |other: &Entry| entry.gone && other.by.calendar == entry.by.calendar && other.named.what() != entry.named.what();
-            if let Some((there, _)) = sessions.get(&session).filter(|(_, other)| !another(other)) {
+            if let Some((there, _)) = sessions.get(&session).filter(|(there, other)| !another(other) && (there.is_some() || !own)) {
                 // Its room may be another one.
                 if let Some(event) = there.map(|at| &mut self.events[at]).filter(|event| !event.place.contains(&entry.place)) {
                     event.place = if event.place.is_empty() { entry.place.clone() } else { format!("{} / {}", event.place, entry.place) };
@@ -709,7 +721,7 @@ impl Plan {
                 begins.entry(entry.series()).or_insert((entry.day, entry.start));
             }
             sessions.insert(session.clone(), (None, entry));
-            if matches!(becomes, Some(Becomes::Skip | Becomes::Task | Becomes::Event)) {
+            if becomes.is_some_and(off) {
                 continue;
             }
             let change = change.filter(|_| becomes.is_some());

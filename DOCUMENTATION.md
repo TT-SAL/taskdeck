@@ -1957,13 +1957,13 @@ a time but was not read as one first, in orange. The words are described at the 
 - `e` writes the selected task out as such a line, and `Enter` saves over it; the picked event, likewise,
   and from the right button's menu a routine, all of its days at once. Only what differs is changed: when
   another device changes the same item while the line is open, what the line leaves as it was stays as it
-  is there, and the line says that there is more.
+  is there, and the line says that there is more. The day and the hours are two things in this.
   What is written over as something else, a task that got hours, goes to the archive and the new item
   takes its place.
 - A weekday beside a date is that date ("mon 11.01 9:00"); beside a date on another weekday it counts
   alone. Of two times or days the later one counts, and an event has no deadline, severity or horizon. What is
   left out so is named in orange. The prototype reads "11.01" there as one past eleven, and says nothing of
-  the others.
+  the others. A comma behind a word, spaces around a dash and "7 - 9 pm" are read as one would say them.
 - `t` on a picked event makes the task that prepares for it: due when the event starts, also after that
   is moved, here or by its calendar, and the event becomes a landmark. `for:exam` in a line does the same.
 - `o` begins a line for time off on the day in front. A drag across open time with no task selected
@@ -2013,12 +2013,13 @@ rest of it written.
 - `plan/feeds.rs` reads what an entry is, from the names that real timetables and course sites write: the
   endless "CODE, Course, Course, period - Kind - Group - Room" becomes "Course · Kind", with the room kept
   apart, and a moment without a length that "is due" or "closes" is a deadline, in English, Finnish and
-  Swedish. The reader gives such a moment a quarter of an hour (§23.6); one of that length that ends the
-  day is a deadline as well. The same session from two calendars, or once for each of its rooms, is one, and
-  so is the same deadline from two calendars; what was decided in one of them holds for the other. Two of one
-  name that begin together in one calendar are two: every course has an "Assignment 1", and all of them end at
-  23:59. A name that begins with "Canceled:", "Peruttu:" or "Inställt:" is cancelled. That something opens is
-  said beside the deadline of that name; where there is none, it is an event like any other.
+  Swedish. The reader gives such a moment a quarter of an hour (§23.6); one of that length that ends the day
+  is a deadline as well. The same session from two calendars, or once for each of its rooms, is one, and so is
+  the same deadline from two calendars; what was decided in one of them holds for the other, but nothing
+  leaves the user's own calendar because it was skipped in another one. Two of one name that begin together in
+  one calendar are two: every course has an "Assignment 1", and all of them end at 23:59. A name that begins
+  with "Canceled:", "Peruttu:" or "Inställt:" is cancelled. That something opens is said beside the deadline
+  of that name; where there is none, it is an event like any other.
 - `plan/sorting.rs` has what was decided as plain data, and makes the events, the deadlines that wait and
   the inbox from the entries and that. So nothing that was sorted comes back with the next fetch, and `u`
   puts the former decisions in place. What is over, what lasts whole days, and the entries of a calendar
@@ -2042,19 +2043,23 @@ of it. The alert says so from the chair. `Enter` has seen it; a cancelled event 
   (`desktop-calendars.json`), and compares after a fetch: at the same time under a like name it is the same
   entry (another room); the same series at another time, the nearest within 14 days, has moved, and so has
   everything of one name that went together, however far; and what is nowhere was cancelled, unless it had
-  begun, for some calendars list only what is ahead. That also holds for calendars that make new ids with
-  every export. An event that gets another time *and* another name at once is seen as one that is cancelled
-  and one that is new. Names are alike when they share half of their words; deadlines at one minute also have
-  to have the same numbers, for "Quiz 3" is not what "Quiz 2" was.
+  begun, for some calendars list only what is ahead: there the last day is new, and nothing has moved to it. A
+  deadline can be put off when it has passed, so these are kept apart for sixty days: a later one of that name
+  takes the task along as long as that is not done, but one that comes every week is another one each week.
+  All this also holds for calendars that make new ids with every export. An event that gets another time *and*
+  another name at once is seen as one that is cancelled and one that is new. Names are alike when they share
+  half of their words; deadlines at one minute also have to have the same numbers, for "Quiz 3" is not what
+  "Quiz 2" was. What is skipped nobody sees: there one name has to hold all words of the other, and an exam in
+  the place of one lecture is asked about.
 - A series that has another name everywhere, a term that is published in another language, keeps what was
-  decided of it. One date of it that turns into something that is skipped is told as cancelled.
+  decided of it, and its rule. One date of it that turns into something that is skipped is told as cancelled.
 - Everything known of an entry goes along with it: what was decided, that it was skipped or hidden, a star,
   the task that prepares for it, the task that was made of it. The first of these also follows an event that
   was not sorted yet, or that is in the user's own calendar. A task or an event the user has given another
   time than the calendar's keeps that, and the card says so.
 - **A silence is no cancellation.** A calendar that could not be read, was not read whole, or has suddenly
   nothing to say is not compared, and neither is one that is switched off. What another calendar still has was
-  not cancelled. In another time zone everything stands at another time, and nothing has moved; each calendar's
+  not cancelled, and what was decided of it holds there from then on. In another time zone everything stands at another time, and nothing has moved; each calendar's
   times are of the zone in which it was last fetched, which after a start may be another than the computer's.
 - What is over, what nobody has sorted yet, whole days, and calendars that are the user's own are not told.
   What was moved in the same way is one thing to look at, a term of lectures, too.
