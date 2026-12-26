@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Rolled, gather};
 pub use crate::plan::sorting::{FeedEvent, OfEvent};
-use crate::plan::sorting::{Changed, Series, Sorting, Which};
+use crate::plan::sorting::{Becomes, Changed, Series, Sorting, Which};
 use crate::plan::{Block, ByHand, Event, EventId, JOB, OldPlan, Why};
 use crate::planner;
 use crate::tasks::{Active, Session};
@@ -231,7 +231,7 @@ impl Marks {
 
     /// Entries of the calendars are at another time now, or have another name,
     /// and so have whole series: everything that is known of them goes along.
-    pub fn follow(&mut self, moved: &[(FeedEvent, FeedEvent)], renamed: &[(Series, Series)]) {
+    pub fn follow(&mut self, moved: &[(FeedEvent, FeedEvent)], renamed: &[(Series, Series)], stands: &[(FeedEvent, Becomes)]) {
         // Where something comes to stand in the place of another, that one's
         // decision is over.
         let from: std::collections::HashSet<&FeedEvent> = moved.iter().map(|(from, _)| from).collect();
@@ -257,10 +257,10 @@ impl Marks {
             }
         }
         for (old, new) in renamed {
-            let of = |series: &Series| self.sorting.decided.iter().position(|decided| decided.which == Which::All(series.clone()));
-            if let (Some(at), None) = (of(old), of(new)) {
-                self.sorting.decided[at].which = Which::All(new.clone());
-            }
+            self.sorting.rename(old, new);
+        }
+        for (event, becomes) in stands {
+            self.sorting.stand_in(event, *becomes);
         }
     }
 

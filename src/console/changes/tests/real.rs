@@ -313,3 +313,160 @@ fn a_start_in_another_time_zone_moves_nothing() {
         assert_eq!(table.fetch(all(0)), 4);
     }
 }
+
+fn every_week(title: &str, day: u32, from: &str, to: &str) -> String {
+    format!("{}\nRRULE:FREQ=WEEKLY", on(title, day, from, to))
+}
+
+/// The days from the 18th on that a calendar lists which has only what is ahead.
+fn daily(title: &str, days: std::ops::Range<u32>) -> Vec<String> {
+    days.map(|day| on(title, 18 + day, "1330", "1400")).collect()
+}
+
+fn texts(all: &[String]) -> Vec<&str> {
+    all.iter().map(String::as_str).collect()
+}
+
+/// A change is told until it was seen: also where another one of that name is
+/// still there, and something else changes meanwhile.
+#[test]
+fn what_is_told_stays_until_it_is_seen() {
+    let due = on("Assignment 1 is due", 21, "2359", "2359");
+    let mut table = Table::reads(&[&due, &due], &[]);
+    table.sort(Becomes::Task);
+    assert_eq!(table.again(&[&due], &[]), 1);
+    assert_eq!(table.again(&[&due], &[&on("Choir", 23, "1700", "1800")]), 0);
+    assert_eq!(table.shows().1, ["⇄ Assignment 1 ×1", "Choir ×1"]);
+    // The last of them goes as well: that is another one.
+    assert_eq!(table.again(&[], &[&on("Choir", 23, "1700", "1800")]), 1);
+    assert_eq!(table.shows().1, ["⇄ Assignment 1 ×2", "Choir ×1"]);
+
+    // Of two that begin together either can go, the shorter one, too.
+    let busy = [on("Busy", 21, "1000", "1100"), on("Busy", 21, "1000", "1230")];
+    for stays in [0, 1] {
+        let mut table = Table::reads(&[], &[&busy[0], &busy[1]]);
+        table.sort(Becomes::Attend);
+        for count in [1, 0] {
+            assert_eq!(table.again(&[], &[&busy[stays]]), count);
+            assert_eq!(table.shows(), (vec!["3 600 Busy".to_string(), "3 600 Busy cancelled".into()], vec!["⇄ Busy ×1".to_string()]), "{stays}");
+        }
+    }
+}
+
+/// A calendar that lists only the coming days is read while the meeting of
+/// today runs: that one has left it, and the last day is new. Nothing has moved.
+#[test]
+fn a_calendar_of_the_coming_days_moves_nothing() {
+    for window in [5, 7, 13] {
+        let mut table = Table::reads(&[], &texts(&daily("Stand-up", 0..window)));
+        table.decide("Stand-up", Press::Key('p'));
+        assert_eq!(table.tasks(), [("Prepare for Stand-up".to_string(), 0)]);
+        table.sort(Becomes::Attend);
+        table.now = at(0, 820);
+        assert_eq!(table.again(&[], &texts(&daily("Stand-up", 1..window + 1))), 0, "{window} days");
+        assert_eq!(table.tasks(), [("Prepare for Stand-up".to_string(), 0)]);
+        assert!(table.shows().1.iter().all(|text| !text.starts_with('⇄')), "{:?}", table.shows().1);
+    }
+}
+
+/// A deadline may be put off after it has passed: its task goes along, and that
+/// is told. What is due every week is another thing each week.
+#[test]
+fn a_deadline_is_put_off_after_it() {
+    let quiz = |day: u32| on("Quiz 2 closes", day, "1600", "1600");
+    let other = on("Else", 28, "1000", "1100");
+    for (key, later) in [(Press::Alone('t'), 0), (Press::Key('t'), 0), (Press::Key('t'), 1)] {
+        let mut table = Table::reads(&[&quiz(18), &other], &[]);
+        table.decide("Quiz 2", key);
+        table.now = at(later, 17 * 60);
+        assert_eq!(table.again(&[&quiz(22), &other], &[]), 1, "{key:?}, {later} days later");
+        table.follow_rules();
+        assert_eq!((table.tasks(), table.shows().1[0].as_str()), (vec![("Quiz 2".to_string(), 4 - later)], "⇄ Quiz 2 ×1"));
+    }
+    // It leaves the calendar when it has passed, and that is all.
+    let mut table = Table::reads(&[&quiz(18), &other], &[]);
+    table.decide("Quiz 2", Press::Key('t'));
+    table.now = at(1, 600);
+    assert_eq!(table.again(&[&other], &[]), 0);
+    assert_eq!(table.tasks(), [("Quiz 2".to_string(), -1)]);
+
+    let report = |day: u32| on("Report is due", day, "1600", "1600");
+    let mut table = Table::reads(&[&report(18), &other], &[]);
+    table.decide("Report", Press::Alone('t'));
+    table.now = at(0, 17 * 60);
+    assert_eq!(table.again(&[&report(25), &other], &[]), 0);
+    assert_eq!((table.tasks(), table.shows().1), (vec![("Report".to_string(), 0)], vec!["Report ×1".to_string(), "Else ×1".into()]));
+}
+
+/// What comes in the place of something that is skipped is asked about, unless
+/// it is the same under a longer name: nobody would see it.
+#[test]
+fn a_skipped_thing_hides_no_other() {
+    for (old, new, same) in [("Team lunch", "Team review", false), ("Guest lecture: Algebra", "Guest lecture: Biology", false), ("Meeting with Bob", "Meeting with Alice", false), ("Team lunch", "Team lunch (new cafeteria)", true)] {
+        let mut table = Table::reads(&[], &[&every_week(old, 22, "1100", "1200")]);
+        table.decide(old, Press::Alone('s'));
+        assert_eq!(table.again(&[], &[&every_week(new, 22, "1100", "1200")]), 0);
+        let (events, asks) = table.shows();
+        assert_eq!((events.is_empty(), asks.len()), if same { (true, 0) } else { (false, 1) }, "{old} is {new}: {asks:?}");
+    }
+}
+
+/// A rule goes along when a series is called otherwise, and goes on making its
+/// tasks; the dates that are still far away are not asked about.
+#[test]
+fn a_rule_follows_its_series() {
+    for (old, new, short) in [("Weekly report", "Weekly report (new form)", "Weekly report"), ("Weekly report is due", "Weekly status report is due", "Weekly report")] {
+        let of = |title: &str| every_week(title, 24, "1600", "1600").replace("T160000Z\nRRULE", if title.ends_with("due") { "T160000Z\nRRULE" } else { "T163000Z\nRRULE" });
+        let mut table = Table::reads(&[&of(old)], &[]);
+        table.decide(short, Press::Key('t'));
+        table.follow_rules();
+        let before = table.tasks().len();
+        assert!(before >= 5, "{:?}", table.tasks());
+        table.again(&[&of(new)], &[]);
+        table.follow_rules();
+        assert_eq!((table.tasks().len(), table.shows().1.len()), (before, 0), "{new}: {:?}", table.shows().1);
+        table.now += chrono::Duration::days(14);
+        table.again(&[&of(new)], &[]);
+        table.follow_rules();
+        assert_eq!((table.tasks().len(), table.shows().1.len()), (before + 2, 0), "{new}, two weeks on");
+    }
+}
+
+/// Of what two calendars have, it is enough to say it once: also when the one
+/// in which it was said is switched off, or drops a date.
+#[test]
+fn either_calendar_will_do() {
+    let title = "ABC-D1234\\, Navigation\\, spring 1.1.-1.5.2027 - Lecture - All - Dome";
+    let (lecture, essay) = (weekly(title, 21, "1000", "1145", 3), on("Essay is due", 22, "2359", "2359"));
+    let make = || {
+        let mut table = Table::reads(&[&lecture, &essay], &[]);
+        while let Some(waiting) = table.plan().inbox.first().cloned() {
+            let (edits, _) = table.plan().sort(&waiting, How::from(if waiting.is_due() { Becomes::Task } else { Becomes::Skip }), true);
+            table.write(&edits);
+        }
+        assert_eq!(table.again(&[&lecture, &essay], &[&lecture, &essay]), 0);
+        table
+    };
+    let quiet = |table: &Table| (table.shows(), table.tasks()) == ((Vec::new(), Vec::new()), vec![("Essay".to_string(), 4)]);
+    let mut table = make();
+    assert!(quiet(&table));
+    table.subscriptions[0].enabled = false;
+    table.look();
+    assert!(quiet(&table), "{:?}", table.shows());
+    let mut table = make();
+    table.again(&[&format!("{lecture}\nEXDATE:20261228T100000Z"), &essay], &[&lecture, &essay]);
+    assert!(quiet(&table), "{:?}", table.shows());
+}
+
+/// Two courses have an "Assignment 1" at the same minute: two are asked about,
+/// also where another calendar has only one of them, whichever comes first.
+#[test]
+fn two_courses_have_two_deadlines_in_any_calendar() {
+    let due = on("Assignment 1 is due", 21, "2359", "2359");
+    let two = ["Assignment 1 ×1", "Assignment 1 ×1"];
+    assert_eq!(Table::reads(&[], &[&due, &due]).shows().1, two);
+    assert_eq!(Table::reads(&[&due], &[&due, &due]).shows().1, two);
+    assert_eq!(Table::reads(&[&due, &due], &[&due]).shows().1, two);
+    assert_eq!(Table::reads(&[&due, &due], &[&due, &due]).shows().1, two);
+    assert_eq!(Table::reads(&[&due], &[&due]).shows().1.len(), 1);
+}

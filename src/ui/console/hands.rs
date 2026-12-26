@@ -143,7 +143,7 @@ impl TaskApp {
         let changed = !noticed.moved.is_empty() || !noticed.renamed.is_empty() || noticed.changes != self.console.marks.changes;
         if changed {
             // The marks first: they are what knows the items by the entries.
-            self.console.marks.follow(&noticed.moved, &noticed.renamed);
+            self.console.marks.follow(&noticed.moved, &noticed.renamed, &noticed.stands);
             self.console.marks.changes = noticed.changes;
             self.console.changes += 1;
             self.console_save_marks();
